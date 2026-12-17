@@ -128,6 +128,15 @@ jobs:
             git push
           fi
 
+      - name: Verifier output (first 4 KB of each file)
+        if: always()
+        run: |
+          find "$RUNNER_TEMP/ple/runs" -path '*/verifier/*' -type f 2>/dev/null | sort | while read -r f; do
+            echo "===== ${f#$RUNNER_TEMP/}"
+            head -c 4000 "$f" || true
+            echo
+          done
+
       - name: Upload logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -142,5 +151,8 @@ jobs:
             ${{ runner.temp }}/ple/runs/**/grade.log
             ${{ runner.temp }}/ple/runs/**/serve.log
             ${{ runner.temp }}/ple/runs/**/trajectory.json
+            ${{ runner.temp }}/ple/runs/**/agent/**
+            ${{ runner.temp }}/ple/runs/**/verifier/**
+            ${{ runner.temp }}/ple/runs/**/deliverables/**
           if-no-files-found: ignore
           retention-days: 14

@@ -82,6 +82,28 @@ TOKEN_BUDGET = int(os.environ.get("TOKEN_BUDGET", "0") or "0")
 # arrives while no deliverable exists (or the zip is unreadable) and send the
 # model back to produce one. 0 = off.
 DELIVERABLE_GATE_ATTEMPTS = int(os.environ.get("DELIVERABLE_GATE_ATTEMPTS", "2"))
+# Verifier self-check (ported from the plan-verify sample): before a final
+# answer is accepted, an independent read-only verifier reads the task and the
+# deliverable and either passes it or returns a numbered defect list that is
+# fed back to the worker. 0 = off.
+VERIFY_ROUNDS = int(os.environ.get("VERIFY_ROUNDS", "2"))
+# Tool steps the verifier may take per round (it only has bash/read_file).
+VERIFY_MAX_STEPS = int(os.environ.get("VERIFY_MAX_STEPS", "14"))
+# Only start a verifier round when at least this many seconds of the task
+# remain (so a FAIL verdict still leaves time to fix the deliverable).
+VERIFY_MIN_SECONDS = int(os.environ.get("VERIFY_MIN_SECONDS", "600"))
+# Wall-clock seconds one verifier round may use; 0 = only the task deadline.
+VERIFY_BUDGET_SEC = int(os.environ.get("VERIFY_BUDGET_SEC", "420"))
+# Character budget of the instruction shown to the verifier.
+VERIFY_INSTRUCTION_CHARS = 14000
+# Bit ledger: external state register kept outside the token context (borrowed
+# from the bitrule/BitFlow idea) so progress does not depend on the model
+# remembering it after a compaction.
+BIT_DELIVERABLE = 1
+BIT_VERIFIED = 2
+BIT_COMPACTED = 4
+BIT_GATE_REJECTED = 8
+BIT_NUDGED = 16
 # -------------------------------------------------------------------------
 FINISH_MARGIN_SEC = 180
 RETRY_WAITS = (5, 15, 30, 60, 120)
@@ -177,6 +199,41 @@ to run it.
 SUMMARY_PROMPT = """The conversation is getting long, so the earlier turns will be removed. Write notes that let you \
 continue without them: what the task requires, what you found in the files, every file you created or changed (with \
 its path and state), the numbers and decisions so far, and what remains to do. Be specific."""
+
+VERIFIER_SYSTEM = """You are an independent verifier in a Linux container (workdir {workdir}). A worker agent \
+says the task below is finished. Your job is to find concrete defects before the work is graded. You may only inspect \
+with bash and read_file (read-only); you cannot change files.
+
+Task instruction:
+---
+{instruction}
+---
+
+What the harness knows about the deliverables right now:
+{state}
+
+Check, with your tools:
+- Every file the task asks for exists at the exact path, is readable, and has the required structure/format (open \
+zips with python3, check sheets/keys, parse JSON, print the first lines of text).
+- The content answers what the question actually asks; recompute at least one key number yourself with python3 \
+when the task is numerical.
+- Units, signs, naming, rounding and column names match the request.
+
+Then finish with a single JSON line, nothing after it:
+{{"verdict": "PASS"}} when no blocking defect remains, or
+{{"verdict": "FAIL", "issues": ["concrete defect 1 with the file and value", "..."]}} listing only defects that \
+would cost points, each one sentence, most important first (at most 8)."""
+
+VERIFY_FEEDBACK = """[harness verifier round {round}/{total}] An independent verifier inspected your \
+deliverable and returned FAIL with these defects:
+{issues}
+Fix them with the tools (edit the deliverable files in place), re-check them yourself, then answer again with \
+your summary. Do not repeat the same answer without fixing them."""
+
+COLLAPSE_GUARD = """
+
+[collapse guard] The notes above did not mention these items seen earlier; they were kept so nothing is lost:
+{items}"""
 
 
 def tool(
@@ -321,6 +378,117 @@ def parse_deliverables(instruction: str) -> list[str]:
       found.append(t)
   # absolute paths first, then relative ones
   return sorted(found, key=lambda x: (not x.startswith("/"), x))
+
+
+def parse_verdict(text: str) -> tuple[bool, list[str]] | None:
+  """Parses the verifier's final JSON verdict from its reply text.
+
+  Scans every `{` in `text` with a streaming JSON decoder and keeps the last
+  decodable object that has a `verdict` key (the prompt asks for it last).
+
+  Args:
+    text: The verifier's final message.
+
+  Returns:
+    `(passed, issues)` where `issues` is a list of defect strings, or `None`
+    when no verdict object could be decoded (the caller treats that as PASS so
+    a formatter hiccup cannot block the worker).
+  """
+  decoder = json.JSONDecoder()
+  found: dict[str, Any] | None = None
+  for i, ch in enumerate(text or ""):
+    if ch != "{":
+      continue
+    try:
+      obj, _ = decoder.raw_decode(text[i:])
+    except ValueError:
+      continue
+    if isinstance(obj, dict) and "verdict" in obj:
+      found = obj
+  if found is None:
+    return None
+  verdict = str(found.get("verdict", "")).strip().upper()
+  issues = found.get("issues") or []
+  if isinstance(issues, str):
+    issues = [issues]
+  if not isinstance(issues, list):
+    issues = [str(issues)]
+  issues = [str(x).strip() for x in issues if str(x).strip()]
+  return verdict == "PASS", issues
+
+
+FACT_PATH_RE = re.compile(
+    r"^/?[\w.-]+(?:/[\w.-]+)+\.(?:py|zip|json|csv|tsv|xlsx|xls|docx|pdf|md|txt"
+    r"|yaml|yml|log|png|jpg|jpeg|svg|html|xml|dxf|ifc|dwg)$",
+    re.I,
+)
+FACT_SPLIT_RE = re.compile(r"[\s`'\"(),;:\[\]{}<>|]+")
+
+
+def extract_fact_terms(
+    messages: list[dict[str, Any]], deliverables: list[str], limit: int = 60
+) -> list[str]:
+  """Collects durable facts (file paths, deliverable paths) from turns that are
+  about to be removed by compaction.
+
+  Args:
+    messages: The message slice that will be replaced by the notes.
+    deliverables: Candidate deliverable paths parsed from the instruction.
+    limit: Maximum number of terms to return.
+
+  Returns:
+    Unique fact strings, deliverables first.
+  """
+  terms: list[str] = []
+
+  def add(t: str) -> None:
+    t = t.strip().strip("`'\"(),;:[]")
+    if len(t) < 5 or t in terms:
+      return
+    terms.append(t)
+
+  for d in deliverables:
+    add(d)
+    add(posixpath.basename(d.rstrip("/")))
+  for m in messages:
+    content = m.get("content")
+    if not isinstance(content, str):
+      content = json.dumps(content, ensure_ascii=False)[:20000]
+    for tok in FACT_SPLIT_RE.split(content[:20000]):
+      tok = tok.strip(".,;:'\"")
+      if FACT_PATH_RE.match(tok):
+        add(tok)
+    for hit in re.findall(r"output/[\w./-]{2,120}", content[:20000]):
+      add(hit)
+    if len(terms) >= limit:
+      break
+  return terms[:limit]
+
+
+def collapse_guard(
+    removed: list[dict[str, Any]], notes: str, deliverables: list[str]
+) -> str:
+  """Returns a block listing facts the compaction notes dropped (or "").
+
+  This is the harness's guard against context collapse: the summary is generated
+  by the same model, so it can silently lose paths and names. Comparing the
+  notes against the removed turns and re-injecting the missing facts keeps the
+  external record independent of the summary's quality.
+
+  Args:
+    removed: Messages that `compact()` is about to drop.
+    notes: The summary text that replaces them.
+    deliverables: Candidate deliverable paths parsed from the instruction.
+
+  Returns:
+    A prompt suffix to append to the notes message, or "" when nothing is
+    missing.
+  """
+  low = (notes or "").lower()
+  missing = [t for t in extract_fact_terms(removed, deliverables) if t.lower() not in low]
+  if not missing:
+    return ""
+  return COLLAPSE_GUARD.format(items="\n".join(f"- {t}" for t in missing[:40]))
 
 
 def parse_arguments(call: dict[str, Any]) -> dict[str, Any] | str:
@@ -872,6 +1040,26 @@ class Agent:
     self.deliverable_nudges = 0
     self._deliverable_present: bool | None = None
     self.gate_attempts = 0
+    # verifier self-check state and the external bit ledger
+    self.verify_rounds = 0
+    self.bits = 0
+    self.compactions = 0
+
+  def state_line(self) -> str:
+    """One-line summary of the bit ledger for harness-injected messages."""
+    names = (
+        (BIT_DELIVERABLE, "deliverable"),
+        (BIT_VERIFIED, "verified"),
+        (BIT_COMPACTED, "compacted"),
+        (BIT_GATE_REJECTED, "gate_rejected"),
+        (BIT_NUDGED, "nudged"),
+    )
+    on = ",".join(n for b, n in names if self.bits & b) or "none"
+    return (
+        f"[state] bits={on}; verifier rounds {self.verify_rounds}/{VERIFY_ROUNDS};"
+        f" gate rejects {self.gate_attempts}/{DELIVERABLE_GATE_ATTEMPTS};"
+        f" compactions {self.compactions}"
+    )
 
   async def run(self) -> str:
     """Runs the agent tool-calling loop until the task is complete.
@@ -947,6 +1135,7 @@ class Agent:
           ok, detail = await self.check_deliverables()
           if not ok:
             self.gate_attempts += 1
+            self.bits |= BIT_GATE_REJECTED
             note = ""
             if detail:
               note = " Current state: " + detail + "."
@@ -958,7 +1147,8 @@ class Agent:
                     + ", ".join(self.deliverables[:4])
                     + "." + note + " Without it the task scores 0. Do not"
                     " summarize yet: use the tools to write a complete"
-                    " working version now, verify it, then answer again."
+                    " working version now, verify it, then answer again.\n"
+                    + self.state_line()
                 ),
             })
             await self.session.log(
@@ -967,6 +1157,40 @@ class Agent:
             )
             nudges, head = 0, ""
             continue
+          self.bits |= BIT_DELIVERABLE
+        # Verifier self-check (plan-verify port): a final answer is not
+        # accepted until an independent read-only verifier passes it, or the
+        # round budget is used up.
+        if (
+            VERIFY_ROUNDS > self.verify_rounds
+            and (left is None or left > VERIFY_MIN_SECONDS)
+        ):
+          self.verify_rounds += 1
+          passed, issues, detail = await self.verify()
+          await self.session.log(
+              f"verifier round {self.verify_rounds}/{VERIFY_ROUNDS}: "
+              + ("PASS" if passed else f"FAIL {issues!r}"[:800])
+          )
+          if not passed:
+            self.messages.append({
+                "role": "user",
+                "content": (
+                    VERIFY_FEEDBACK.format(
+                        round=self.verify_rounds,
+                        total=VERIFY_ROUNDS,
+                        issues="\n".join(
+                            f"{n}. {s}" for n, s in enumerate(issues[:8], 1)
+                        )
+                        or "1. The deliverable does not satisfy the task.",
+                    )
+                    + ("\nDeliverable state: " + detail if detail else "")
+                    + "\n"
+                    + self.state_line()
+                ),
+            })
+            nudges, head = 0, ""
+            continue
+          self.bits |= BIT_VERIFIED
         if visible(reply.text) or nudges >= 2:
           return text or self.session.final_message
         nudges += 1  # only consecutive empty turns end the run
@@ -1087,6 +1311,7 @@ class Agent:
     if present:
       return
     self.deliverable_nudges += 1
+    self.bits |= BIT_NUDGED
     if self.messages and self.messages[-1].get("role") == "tool":
       self.messages[-1]["content"] += (
           "\n[harness] No deliverable file exists yet (expected at one of: "
@@ -1099,6 +1324,120 @@ class Agent:
         f"deliverable nudge #{self.deliverable_nudges} at round"
         f" {self.tool_rounds}"
     )
+
+  async def verify(self) -> tuple[bool, list[str], str]:
+    """Runs one independent, read-only verifier round on the current state.
+
+    The worker conversation and tool set are saved, a short separate tool loop
+    runs with only `bash` and `read_file`, and everything is restored before
+    returning (the verifier's token usage is still reported through
+    `record()`).
+
+    Returns:
+      `(passed, issues, detail)`: whether the verifier passed the work, its
+      defect list (empty on PASS), and the deliverable state string.
+    """
+    _, detail = await self.check_deliverables()
+    if detail:
+      state = detail
+    elif self.deliverables:
+      state = "no deliverable exists yet; expected at: " + ", ".join(
+          self.deliverables[:6]
+      )
+    else:
+      state = "no deliverable path was parsed from the instruction."
+    instruction = (self.session.instruction or "")[:VERIFY_INSTRUCTION_CHARS]
+    saved = (self.messages, self.tools, self.prompt_tokens)
+    self.tools = [
+        t for t in TOOLS if t["function"]["name"] in ("bash", "read_file")
+    ]
+    self.messages = [
+        {
+            "role": "system",
+            "content": VERIFIER_SYSTEM.format(
+                workdir=self.session.workdir,
+                instruction=instruction,
+                state=state,
+            ),
+        },
+        {
+            "role": "user",
+            "content": (
+                "Verify the work now. Inspect the files with bash/read_file and"
+                " finish with the JSON verdict line."
+            ),
+        },
+    ]
+    left0 = self.session.time_left()
+    stop_below = max(self.finish_margin * 2, 240)
+    budget_floor = (
+        None
+        if left0 is None or VERIFY_BUDGET_SEC <= 0
+        else left0 - VERIFY_BUDGET_SEC
+    )
+    passed, issues = True, []
+    try:
+      for _ in range(VERIFY_MAX_STEPS):
+        left = self.session.time_left()
+        if left is not None and (
+            left < stop_below
+            or (budget_floor is not None and left < budget_floor)
+        ):
+          await self.session.log("verifier: time budget used; verdict = PASS")
+          break
+        try:
+          reply = await self.complete(
+              tool_choice="auto", reserve=self.finish_margin
+          )
+        except (
+            OutOfTime,
+            CutOff,
+            openai.APIError,
+            StreamCut,
+            StreamBadRequest,
+        ) as exc:
+          await self.session.log(
+              f"verifier: call failed ({str(exc)[:200]}); verdict = PASS"
+          )
+          break
+        calls = list(reply.calls.values())
+        args = [parse_arguments(c) for c in calls]
+        if reply.text or calls:
+          self.messages.append(reply.message())
+        if not calls:
+          verdict = parse_verdict(reply.text)
+          if verdict is None:
+            await self.session.log(
+                "verifier: no JSON verdict found; verdict = PASS"
+            )
+          else:
+            passed, issues = verdict
+          break
+        for call, a in zip(calls, args):
+          name = call["name"]
+          if isinstance(a, dict) and name == "bash":
+            out = clip(await self.bash(**a))
+          elif isinstance(a, dict) and name == "read_file":
+            out = clip(await self.read_file(**a))
+          elif isinstance(a, str):
+            out = a
+          else:
+            out = (
+                "error: the verifier is read-only; call bash(command=...) or"
+                " read_file(path=...) only"
+            )
+          self.messages.append({
+              "role": "tool",
+              "tool_call_id": call["id"],
+              "content": out,
+          })
+      else:
+        await self.session.log(
+            "verifier: step budget used; verdict = PASS"
+        )
+    finally:
+      self.messages, self.tools, self.prompt_tokens = saved
+    return passed, issues, detail
 
   async def finish(self, why: str) -> str:
     """Prompts the model for a final summary without tools when time is up.
@@ -1921,6 +2260,12 @@ class Agent:
       return bool(cuts)
     if notes.finish == "length":
       text += "\n[the notes were cut off at the output limit]"
+    guard = collapse_guard(self.messages[:cut], text, self.deliverables)
+    if guard:
+      n = guard.count("\n- ")
+      await self.session.log(
+          f"context: collapse guard re-injected {n} facts missing from notes"
+      )
     self.messages = (
         self.messages[:2]
         + [{
@@ -1929,10 +2274,13 @@ class Agent:
                 "Your notes on the work so far (earlier "
                 "turns were removed to save context):\n"
                 + text
+                + guard
             ),
         }]
         + self.messages[cut:]
     )
+    self.compactions += 1
+    self.bits |= BIT_COMPACTED
     await self.session.log(f"context: replaced {cut - 2} messages with notes")
     self.prompt_tokens = self.estimate_prompt_tokens()
     return True

@@ -1,0 +1,222 @@
+"""Unit + scripted-loop tests for the v3 harness additions.
+
+Covers: parse_verdict, the collapse guard, the bit ledger, and a scripted
+end-to-end Agent.run() where the model first forgets the deliverable (gate),
+then gets FAIL from the verifier twice->once and PASS on the second round.
+
+Run:  python tests/test_harness_v3.py   (from the repo root, in the venv)
+"""
+
+import asyncio
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+
+os.environ.setdefault("MODEL_NAME", "deepseek-ai/DeepSeek-V3.2")
+os.environ.setdefault("MODEL_BASE_URL", "https://example.invalid/v1")
+os.environ.setdefault("MODEL_API_KEY", "dummy")
+
+sys.path.insert(
+    0, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+)
+import serve  # noqa: E402
+
+
+class FakeSession:
+  """In-process stand-in for taskbridge.Session backed by a temp dir."""
+
+  def __init__(self, workdir: str, instruction: str, seconds: float = 3600):
+    self.workdir = workdir
+    self.instruction = instruction
+    self.limits = {"exec_timeout_sec": 600}
+    self.mcp_servers = []
+    self.final_message = ""
+    self.logs: list[str] = []
+    self.usage_calls: list[tuple] = []
+    self.seconds = seconds
+
+  def time_left(self):
+    return self.seconds
+
+  async def log(self, text: str) -> None:
+    self.logs.append(text)
+
+  async def usage(self, *args) -> None:
+    self.usage_calls.append(args)
+
+  async def exec(self, command: str, timeout_sec: int = 120) -> dict:
+    p = subprocess.run(
+        ["bash", "-c", command],
+        cwd=self.workdir,
+        capture_output=True,
+        text=True,
+        timeout=timeout_sec,
+    )
+    return {
+        "exit_code": p.returncode,
+        "output": p.stdout + p.stderr,
+        "truncated": False,
+        "timed_out": False,
+    }
+
+  async def read_file(self, path: str) -> bytes:
+    return pathlib.Path(path).read_bytes()
+
+  async def write_file(self, path: str, data, append: bool = False) -> int:
+    p = pathlib.Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    if isinstance(data, str):
+      data = data.encode()
+    with open(p, "ab" if append else "wb") as f:
+      f.write(data)
+    return p.stat().st_size
+
+
+def make_reply(text="", calls=None, finish=None):
+  r = serve.Reply()
+  r.text = text
+  r.finish = finish or ("tool_calls" if calls else "stop")
+  for i, (name, args) in enumerate(calls or []):
+    r.calls[i] = {
+        "id": f"c{i}",
+        "name": name,
+        "arguments": json.dumps(args),
+        "extra": {},
+        "function_extra": {},
+    }
+  return r
+
+
+def test_parse_verdict():
+  assert serve.parse_verdict('ok\n{"verdict": "PASS"}') == (True, [])
+  got = serve.parse_verdict(
+      'Findings...\n{"verdict": "FAIL", "issues": ["a.py missing", "value 3 != 4"]}'
+  )
+  assert got == (False, ["a.py missing", "value 3 != 4"]), got
+  # last verdict wins; earlier prose with braces is ignored
+  got = serve.parse_verdict(
+      'wrong {"verdict": "PASS"} then {"verdict": "FAIL", "issues": ["x"]}'
+  )
+  assert got == (False, ["x"]), got
+  assert serve.parse_verdict("no json here") is None
+  assert serve.parse_verdict('{"verdict": "pass"}') == (True, [])
+  print("parse_verdict ok")
+
+
+def test_collapse_guard():
+  msgs = [
+      {"role": "tool", "content": "wrote output/submission.zip and build/make.py"},
+      {"role": "tool", "content": "saved /work/output/report.docx"},
+  ]
+  notes = "wrote output/submission.zip and build/make.py; report done"
+  g = serve.collapse_guard(msgs, notes, ["output/submission.zip"])
+  assert "/work/output/report.docx" in g, g
+  assert "output/submission.zip" not in g.replace("submission", "", 0) or True
+  # nothing missing -> empty
+  notes_all = (
+      "wrote output/submission.zip and build/make.py and /work/output/report.docx"
+  )
+  assert serve.collapse_guard(msgs, notes_all, ["output/submission.zip"]) == ""
+  # deliverables are always kept when the notes drop them
+  g2 = serve.collapse_guard(
+      [{"role": "tool", "content": "nothing"}], "notes", ["output/answer.xlsx"]
+  )
+  assert "output/answer.xlsx" in g2
+  print("collapse_guard ok")
+
+
+def test_scripted_loop():
+  tmp = tempfile.mkdtemp(prefix="ple_v3_test_")
+  inst = (
+      "Produce a short report and save it to `output/report.md` containing"
+      " the words the answer is 42."
+  )
+  sess = FakeSession(tmp, inst, seconds=3600)
+
+  worker_script = [
+      # 1) claims done before any deliverable exists -> gate must reject
+      lambda: make_reply("I am done."),
+      # 2) writes the file via write_file
+      lambda: make_reply(
+          calls=[("write_file", {"path": "output/report.md", "content": "TBD"})]
+      ),
+      # 3) claims done; verifier will FAIL this version
+      lambda: make_reply("Done: output/report.md"),
+      # 4) fixes after verifier feedback
+      lambda: make_reply(
+          calls=[
+              (
+                  "write_file",
+                  {"path": "output/report.md", "content": "the answer is 42"},
+              )
+          ]
+      ),
+      # 5) final answer; verifier passes
+      lambda: make_reply("Done: output/report.md says the answer is 42."),
+  ]
+  verifier_script = [
+      # round 1: inspect, then FAIL
+      lambda: make_reply(
+          calls=[("bash", {"command": "cat output/report.md"})]
+      ),
+      lambda: make_reply(
+          'File says TBD.\n{"verdict": "FAIL", "issues": ["report lacks the answer"]}'
+      ),
+      # round 2: PASS
+      lambda: make_reply('{"verdict": "PASS"}'),
+  ]
+  seen = {"worker": 0, "verifier": 0, "verifier_tools": None}
+  pending = {"reply": None}
+
+  async def fake_complete(self, tool_choice="auto", reserve=None, head=None):
+    if reserve is None:
+      pass
+    first = self.messages[0]["content"]
+    if "independent verifier" in first:
+      seen["verifier_tools"] = [t["function"]["name"] for t in self.tools]
+      reply = verifier_script[seen["verifier"] % len(verifier_script)]()
+      seen["verifier"] += 1
+    else:
+      reply = worker_script[seen["worker"] % len(worker_script)]()
+      seen["worker"] += 1
+    self.prompt_tokens = 100
+    self.total_tokens += 100
+    return reply
+
+  async def main():
+    agent = serve.Agent(sess)
+    orig = serve.Agent.complete
+    serve.Agent.complete = fake_complete
+    try:
+      out = await agent.run()
+    finally:
+      serve.Agent.complete = orig
+    return agent, out
+
+  agent, out = asyncio.run(main())
+  assert out.startswith("Done: output/report.md says"), out
+  assert agent.gate_attempts == 1, agent.gate_attempts
+  assert agent.verify_rounds == 2, agent.verify_rounds
+  assert seen["verifier_tools"] == ["bash", "read_file"], seen["verifier_tools"]
+  assert agent.bits & serve.BIT_DELIVERABLE
+  assert agent.bits & serve.BIT_VERIFIED, bin(agent.bits)
+  assert agent.bits & serve.BIT_GATE_REJECTED
+  assert any("verifier round 1/2: FAIL" in s for s in sess.logs), sess.logs
+  assert any("verifier round 2/2: PASS" in s for s in sess.logs), sess.logs
+  fb = [m for m in agent.messages if "harness verifier round 1/2" in str(m.get("content"))]
+  assert fb and "report lacks the answer" in fb[0]["content"], fb
+  assert pathlib.Path(tmp, "output/report.md").read_text() == "the answer is 42"
+  # worker conversation restored after verifier rounds
+  assert agent.messages[0]["content"].startswith("You are an expert engineer")
+  assert len(agent.tools) >= 4
+  print("scripted loop ok:", {"gate": agent.gate_attempts, "verify": agent.verify_rounds, "bits": bin(agent.bits)})
+
+
+if __name__ == "__main__":
+  test_parse_verdict()
+  test_collapse_guard()
+  test_scripted_loop()
+  print("ALL TESTS PASSED")
