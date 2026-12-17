@@ -52,6 +52,9 @@ jobs:
         env:
           MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HOST_MODE: ${{ inputs.host_mode }}
+          DEV_JUDGE_BASE_URL: https://api.siliconflow.cn/v1
+          DEV_JUDGE_MODEL: deepseek-ai/DeepSeek-V3.2
         run: |
           umask 077
           F="$RUNNER_TEMP/local.env"
@@ -60,6 +63,13 @@ jobs:
             v="${!k}"
             if [ -n "$v" ]; then echo "$k=$v" >> "$F"; fi
           done
+          # Non-host mode: the dev model is an OpenAI-compatible endpoint
+          # (SiliconFlow); the dev judge uses the same model and key.
+          if [ "$HOST_MODE" != "true" ] && [ -n "$MODEL_API_KEY" ]; then
+            echo "JUDGE_BASE_URL=$DEV_JUDGE_BASE_URL" >> "$F"
+            echo "JUDGE_API_KEY=$MODEL_API_KEY" >> "$F"
+            echo "JUDGE_MODEL=$DEV_JUDGE_MODEL" >> "$F"
+          fi
           echo "local.env keys: $(cut -d= -f1 "$F" | tr '\n' ' ')"
 
       - name: Resolve self-hosted model endpoint
