@@ -165,8 +165,11 @@ def test_scripted_loop():
       lambda: make_reply(
           'File says TBD.\n{"verdict": "FAIL", "issues": ["report lacks the answer"]}'
       ),
-      # round 2: PASS
-      lambda: make_reply('{"verdict": "PASS"}'),
+      # round 2: inspect, then PASS
+      lambda: make_reply(
+          calls=[("bash", {"command": "cat output/report.md"})]
+      ),
+      lambda: make_reply('{"verdict": "PASS", "checked": ["cat report"]}'),
   ]
   seen = {"worker": 0, "verifier": 0, "verifier_tools": None}
   pending = {"reply": None}
@@ -215,8 +218,42 @@ def test_scripted_loop():
   print("scripted loop ok:", {"gate": agent.gate_attempts, "verify": agent.verify_rounds, "bits": bin(agent.bits)})
 
 
+def test_pass_without_inspection_is_reasked():
+  tmp = tempfile.mkdtemp(prefix="ple_v3_test2_")
+  pathlib.Path(tmp, "output").mkdir()
+  pathlib.Path(tmp, "output/report.md").write_text("the answer is 42")
+  sess = FakeSession(tmp, "Save the report to `output/report.md`.", 3600)
+  script = [
+      lambda: make_reply('{"verdict": "PASS"}'),  # lazy PASS, no tool call
+      lambda: make_reply(calls=[("bash", {"command": "cat output/report.md"})]),
+      lambda: make_reply('{"verdict": "PASS", "checked": ["cat"]}'),
+  ]
+  seen = {"n": 0}
+
+  async def fake_complete(self, tool_choice="auto", reserve=None, head=None):
+    r = script[min(seen["n"], len(script) - 1)]()
+    seen["n"] += 1
+    return r
+
+  async def main():
+    agent = serve.Agent(sess)
+    orig = serve.Agent.complete
+    serve.Agent.complete = fake_complete
+    try:
+      return await agent.verify()
+    finally:
+      serve.Agent.complete = orig
+
+  passed, issues, _ = asyncio.run(main())
+  assert passed and issues == [], (passed, issues)
+  assert seen["n"] == 3, seen["n"]
+  assert any("PASS without any inspection" in x for x in sess.logs), sess.logs
+  print("pass-without-inspection re-ask ok")
+
+
 if __name__ == "__main__":
   test_parse_verdict()
   test_collapse_guard()
   test_scripted_loop()
+  test_pass_without_inspection_is_reasked()
   print("ALL TESTS PASSED")

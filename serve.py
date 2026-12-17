@@ -88,12 +88,12 @@ DELIVERABLE_GATE_ATTEMPTS = int(os.environ.get("DELIVERABLE_GATE_ATTEMPTS", "2")
 # fed back to the worker. 0 = off.
 VERIFY_ROUNDS = int(os.environ.get("VERIFY_ROUNDS", "2"))
 # Tool steps the verifier may take per round (it only has bash/read_file).
-VERIFY_MAX_STEPS = int(os.environ.get("VERIFY_MAX_STEPS", "14"))
+VERIFY_MAX_STEPS = int(os.environ.get("VERIFY_MAX_STEPS", "20"))
 # Only start a verifier round when at least this many seconds of the task
 # remain (so a FAIL verdict still leaves time to fix the deliverable).
 VERIFY_MIN_SECONDS = int(os.environ.get("VERIFY_MIN_SECONDS", "600"))
 # Wall-clock seconds one verifier round may use; 0 = only the task deadline.
-VERIFY_BUDGET_SEC = int(os.environ.get("VERIFY_BUDGET_SEC", "420"))
+VERIFY_BUDGET_SEC = int(os.environ.get("VERIFY_BUDGET_SEC", "600"))
 # Character budget of the instruction shown to the verifier.
 VERIFY_INSTRUCTION_CHARS = 14000
 # Bit ledger: external state register kept outside the token context (borrowed
@@ -181,6 +181,12 @@ improve it.
 - Produce office and binary formats (docx, xlsx, pdf, ...) with code, such as python3 and the libraries in the \
 container, so they are real files of that format.
 - Before you finish, open every deliverable again and check that it is complete and readable.
+- When the task says how it is graded, write a small python3 checker that opens your deliverable the way the grader \
+would (exact headers, required rows/sheets/sections, no placeholders, values recomputed from the inputs) and run it; \
+fix every failure it prints before you answer.
+- When a task asks for a requirement, constraint or basis register (document, clause, value), copy document names \
+and clause numbers exactly as printed and only numbers that clause prints; never invent a clause number or cite a \
+superseded revision.
 - You have about {minutes} minutes in total; the time left is shown after the results of your tools.
 
 When the work is done, answer without calling a tool: a short summary of what you delivered (the path of each file) \
@@ -200,29 +206,44 @@ SUMMARY_PROMPT = """The conversation is getting long, so the earlier turns will 
 continue without them: what the task requires, what you found in the files, every file you created or changed (with \
 its path and state), the numbers and decisions so far, and what remains to do. Be specific."""
 
-VERIFIER_SYSTEM = """You are an independent verifier in a Linux container (workdir {workdir}). A worker agent \
-says the task below is finished. Your job is to find concrete defects before the work is graded. You may only inspect \
-with bash and read_file (read-only); you cannot change files.
+VERIFIER_SYSTEM = """You are a ruthless independent verifier in a Linux container (workdir {workdir}). A worker agent \
+says the task below is finished. Your job is to find every concrete defect that will cost points when the work is \
+graded. You are read-only: only bash and read_file. Do not trust the worker's summary; trust only what you can show \
+with commands.
 
 Task instruction:
 ---
 {instruction}
 ---
 
-What the harness knows about the deliverables right now:
-{state}
+Harness state: {state}
 
-Check, with your tools:
-- Every file the task asks for exists at the exact path, is readable, and has the required structure/format (open \
-zips with python3, check sheets/keys, parse JSON, print the first lines of text).
-- The content answers what the question actually asks; recompute at least one key number yourself with python3 \
-when the task is numerical.
-- Units, signs, naming, rounding and column names match the request.
+Method — do all of it with your tools and print real evidence:
+1. Extract the task's own grading contract from the instruction: every deliverable file, every schema/column/key/\
+section it names, every rule in its "how it is graded" part (including register / document / clause rules), every \
+explicit format, naming or limit requirement.
+2. For each deliverable, open it with python3 (zipfile, openpyxl, json, pdfplumber, ...) and print the real sheet \
+names, column headers, row counts and key values. Compare them to the contract word by word. A missing file, a \
+missing sheet, a wrong or missing header, a placeholder (TBD / N/A / -), an empty sheet, or a count that contradicts \
+the instruction is a FAIL.
+3. Recompute at least one key number yourself from the raw inputs with python3 and compare. Check units and signs.
+4. Look for fabricated or contradictory content: numbers not derivable from the inputs, citations whose document or \
+clause does not exist in the corpus, values that contradict the clause they quote, superseded revisions cited.
+5. Check completeness against the instruction's required sections, tables and limits.
 
-Then finish with a single JSON line, nothing after it:
-{{"verdict": "PASS"}} when no blocking defect remains, or
-{{"verdict": "FAIL", "issues": ["concrete defect 1 with the file and value", "..."]}} listing only defects that \
-would cost points, each one sentence, most important first (at most 8)."""
+Rules:
+- PASS is allowed only after you have run inspection commands and every item of the grading contract checks out.
+- When in doubt, FAIL: a missed defect costs points; a false FAIL only costs one more revision round.
+- Each issue: one sentence, with the file, the value you saw, and what the contract requires.
+- At most 8 issues, most costly first.
+
+Finish with a single JSON line, nothing after it:
+{{"verdict": "PASS", "checked": ["what you verified and with which command", "..."]}} or
+{{"verdict": "FAIL", "issues": ["..."]}}"""
+
+VERIFY_INSPECT_FIRST = """You returned PASS without running any inspection command. That is not acceptable: \
+use bash / read_file to open the deliverable files and check them against the grading contract, then give the \
+verdict again."""
 
 VERIFY_FEEDBACK = """[harness verifier round {round}/{total}] An independent verifier inspected your \
 deliverable and returned FAIL with these defects:
@@ -1376,6 +1397,7 @@ class Agent:
         else left0 - VERIFY_BUDGET_SEC
     )
     passed, issues = True, []
+    inspected, forced = 0, False
     try:
       for _ in range(VERIFY_MAX_STEPS):
         left = self.session.time_left()
@@ -1410,15 +1432,27 @@ class Agent:
             await self.session.log(
                 "verifier: no JSON verdict found; verdict = PASS"
             )
-          else:
-            passed, issues = verdict
+            break
+          passed, issues = verdict
+          if passed and inspected == 0 and not forced:
+            forced = True
+            await self.session.log(
+                "verifier: PASS without any inspection command; re-asked"
+            )
+            self.messages.append({
+                "role": "user",
+                "content": VERIFY_INSPECT_FIRST,
+            })
+            continue
           break
         for call, a in zip(calls, args):
           name = call["name"]
           if isinstance(a, dict) and name == "bash":
             out = clip(await self.bash(**a))
+            inspected += 1
           elif isinstance(a, dict) and name == "read_file":
             out = clip(await self.read_file(**a))
+            inspected += 1
           elif isinstance(a, str):
             out = a
           else:
