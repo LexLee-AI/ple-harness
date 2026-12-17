@@ -3,7 +3,7 @@
 # during development we run the same harness on an openai-compatible model
 # served by Alibaba Bailian (documented in the writeup).
 name: lex-ple-harness
-model_api: openai-compatible/deepseek-v4-pro-0813
+model_api: openai-compatible/qwen3.8-flash
 model_base_url: https://ws-e6kuoaxgb5fck489.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
 install: >-
   uv venv --python 3.12 /opt/harness/venv
