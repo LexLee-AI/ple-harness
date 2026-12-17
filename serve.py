@@ -397,6 +397,17 @@ def parse_deliverables(instruction: str) -> list[str]:
       continue
     if t not in found:
       found.append(t)
+  # absolute paths named in prose ("saved as /filesystem/..."), even when
+  # they are not backticked (rubric-style memos often write them plain)
+  for m in re.finditer(
+      r"(?:saved|save|written|write|stored|store|delivered|deliver|placed|place)"
+      r"\s+(?:as|to|at|in)\s+`?(/[\w./-]{3,200})`?",
+      instruction or "",
+      re.I,
+  ):
+    t = m.group(1).rstrip(".,;:)")
+    if t not in found:
+      found.append(t)
   # absolute paths first, then relative ones
   return sorted(found, key=lambda x: (not x.startswith("/"), x))
 
