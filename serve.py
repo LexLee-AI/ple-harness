@@ -33,6 +33,7 @@ import json
 import os
 import posixpath
 import re
+import shlex
 import sys
 import types
 from typing import Any
@@ -77,6 +78,10 @@ DELIVERABLE_NUDGE_AT = tuple(
 # Optional cap on the cumulative (prompt + completion) tokens of one task run;
 # 0 = no cap. When reached the harness asks for the final summary and stops.
 TOKEN_BUDGET = int(os.environ.get("TOKEN_BUDGET", "0") or "0")
+# Deliverable gate: how many times the harness may reject a final answer that
+# arrives while no deliverable exists (or the zip is unreadable) and send the
+# model back to produce one. 0 = off.
+DELIVERABLE_GATE_ATTEMPTS = int(os.environ.get("DELIVERABLE_GATE_ATTEMPTS", "2"))
 # -------------------------------------------------------------------------
 FINISH_MARGIN_SEC = 180
 RETRY_WAITS = (5, 15, 30, 60, 120)
@@ -866,6 +871,7 @@ class Agent:
     self.deliverables = parse_deliverables(session.instruction)
     self.deliverable_nudges = 0
     self._deliverable_present: bool | None = None
+    self.gate_attempts = 0
 
   async def run(self) -> str:
     """Runs the agent tool-calling loop until the task is complete.
@@ -933,6 +939,34 @@ class Agent:
               ),
           })
           continue
+        if (
+            DELIVERABLE_GATE_ATTEMPTS > self.gate_attempts
+            and (left is None or left > self.finish_margin)
+            and self.deliverables
+        ):
+          ok, detail = await self.check_deliverables()
+          if not ok:
+            self.gate_attempts += 1
+            note = ""
+            if detail:
+              note = " Current state: " + detail + "."
+            self.messages.append({
+                "role": "user",
+                "content": (
+                    "[harness gate] You answered as if the task were done, "
+                    "but there is no usable deliverable at any of: "
+                    + ", ".join(self.deliverables[:4])
+                    + "." + note + " Without it the task scores 0. Do not"
+                    " summarize yet: use the tools to write a complete"
+                    " working version now, verify it, then answer again."
+                ),
+            })
+            await self.session.log(
+                f"deliverable gate rejected final answer"
+                f" #{self.gate_attempts}"
+            )
+            nudges, head = 0, ""
+            continue
         if visible(reply.text) or nudges >= 2:
           return text or self.session.final_message
         nudges += 1  # only consecutive empty turns end the run
@@ -966,6 +1000,66 @@ class Agent:
         await self.compact()
       self.tool_rounds += 1
       await self.nudge_deliverable()
+
+  async def check_deliverables(self) -> tuple[bool, str]:
+    """Checks the deliverable paths parsed from the instruction, in-container.
+
+    A deliverable counts as usable when the file exists, is non-empty, and (for
+    `.zip` files) opens as a valid zip archive.
+
+    Returns:
+      (ok, detail): whether at least one usable deliverable exists, and a short
+      human-readable description of what does exist (sizes, zip entries, zip
+      errors) for the gate feedback message.
+    """
+    if not self.deliverables:
+      return True, ""
+    cmd = (
+        "PLE_DELIVERABLE_PATHS="
+        + shlex.quote(json.dumps(self.deliverables[:6]))
+        + " python3 - <<'PY'\n"
+        "import json, os, zipfile\n"
+        "paths = json.loads(os.environ['PLE_DELIVERABLE_PATHS'])\n"
+        "out = []\n"
+        "for p in paths:\n"
+        "    if os.path.exists(p):\n"
+        "        d = {'path': p, 'size': os.path.getsize(p)}\n"
+        "        if p.lower().endswith('.zip'):\n"
+        "            try:\n"
+        "                z = zipfile.ZipFile(p)\n"
+        "                d['files'] = z.namelist()[:40]\n"
+        "                d['bad'] = z.testzip()\n"
+        "            except Exception as e:\n"
+        "                d['zip_error'] = str(e)[:200]\n"
+        "        out.append(d)\n"
+        "print(json.dumps(out))\n"
+        "PY"
+    )
+    try:
+      res = await self.session.exec(cmd)
+      lines = (res.get("output") or "").strip().splitlines()
+      info = json.loads(lines[-1]) if lines else []
+    except Exception:  # pylint: disable=broad-except
+      return True, ""
+    if not info:
+      return False, ""
+    good, notes = False, []
+    for d in info:
+      size = int(d.get("size", 0))
+      name = os.path.basename(str(d.get("path", ""))) or str(d.get("path"))
+      if d.get("zip_error"):
+        notes.append(f"{name}: {size} bytes, unreadable zip ({d['zip_error']})")
+      elif d.get("bad"):
+        notes.append(f"{name}: {size} bytes, corrupt zip member {d['bad']}")
+      elif size <= 0:
+        notes.append(f"{name}: empty file")
+      else:
+        good = True
+        note = f"{name}: {size} bytes"
+        if d.get("files"):
+          note += f", {len(d['files'])} entries: " + ", ".join(d["files"][:12])
+        notes.append(note)
+    return good, "; ".join(notes)
 
   async def nudge_deliverable(self) -> None:
     """Reminds the model when a deliverable file still does not exist.
