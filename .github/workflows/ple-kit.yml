@@ -1,0 +1,115 @@
+name: ple-kit
+
+on:
+  workflow_dispatch:
+    inputs:
+      command:
+        description: "kit subcommand: check | validate | artifacts | eval"
+        default: "check"
+      tasks:
+        description: "dev task ids (comma separated) for eval; empty = all"
+        default: ""
+      extra:
+        description: "extra args appended to the command"
+        default: ""
+      trials:
+        description: "parallel trials for eval"
+        default: "1"
+      attempts:
+        description: "attempts per task for eval"
+        default: "1"
+      commit_artifacts:
+        description: "commit & push artifacts/ after eval"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  kit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install uv and Harbor
+        run: |
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
+          "$HOME/.local/bin/uv" tool install harbor==0.20.0 --with websockets
+
+      - name: Clone ple kit
+        run: git clone --depth 1 https://github.com/google-research/ple.git "$RUNNER_TEMP/ple"
+
+      - name: Write local.env
+        env:
+          MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          MODEL_API_KEY_2: ${{ secrets.MODEL_API_KEY_2 }}
+          JUDGE_BASE_URL: ${{ secrets.JUDGE_BASE_URL }}
+          JUDGE_API_KEY: ${{ secrets.JUDGE_API_KEY }}
+          JUDGE_MODEL: ${{ secrets.JUDGE_MODEL }}
+        run: |
+          umask 077
+          F="$RUNNER_TEMP/local.env"
+          : > "$F"
+          for k in MODEL_API_KEY HF_TOKEN MODEL_API_KEY_2 JUDGE_BASE_URL JUDGE_API_KEY JUDGE_MODEL; do
+            v="${!k}"
+            if [ -n "$v" ]; then echo "$k=$v" >> "$F"; fi
+          done
+          echo "local.env keys: $(cut -d= -f1 "$F" | tr '\n' ' ')"
+          df -h / | tail -1; free -m | head -2; nproc
+
+      - name: Run
+        working-directory: ${{ runner.temp }}/ple
+        env:
+          INPUT_COMMAND: ${{ inputs.command }}
+          INPUT_TASKS: ${{ inputs.tasks }}
+          INPUT_EXTRA: ${{ inputs.extra }}
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          ENVFILE="$RUNNER_TEMP/local.env"
+          set -o pipefail
+          if [ "$INPUT_COMMAND" = "eval" ]; then
+            args=(eval/run.py "$GITHUB_WORKSPACE" --env-file "$ENVFILE" --trials "${{ inputs.trials }}" --attempts "${{ inputs.attempts }}")
+            if [ -n "$INPUT_TASKS" ]; then args+=(--tasks "$INPUT_TASKS"); fi
+            uv run python "${args[@]}" $INPUT_EXTRA 2>&1 | tee "$RUNNER_TEMP/ple_run.log"
+            rc=${PIPESTATUS[0]}
+          else
+            uv run python -m kit "$INPUT_COMMAND" "$GITHUB_WORKSPACE" --env-file "$ENVFILE" $INPUT_EXTRA 2>&1 | tee "$RUNNER_TEMP/ple_run.log"
+            rc=${PIPESTATUS[0]}
+          fi
+          echo "rc=$rc"; df -h / | tail -1
+          exit $rc
+
+      - name: Commit artifacts
+        if: ${{ inputs.command == 'eval' && inputs.commit_artifacts }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A artifacts
+          if git diff --cached --quiet; then echo "no artifact changes"; else
+            git commit -m "dev artifacts: ${{ inputs.tasks }}"
+            git push
+          fi
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ple-logs-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/ple_run.log
+            ${{ runner.temp }}/ple/runs/**/harbor.log
+            ${{ runner.temp }}/ple/runs/**/results.json
+            ${{ runner.temp }}/ple/runs/**/result.json
+            ${{ runner.temp }}/ple/runs/**/grade.json
+            ${{ runner.temp }}/ple/runs/**/grade.log
+            ${{ runner.temp }}/ple/runs/**/serve.log
+            ${{ runner.temp }}/ple/runs/**/trajectory.json
+          if-no-files-found: ignore
+          retention-days: 14
