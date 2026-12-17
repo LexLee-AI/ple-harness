@@ -12,23 +12,21 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          curl -s -m 60 -o /tmp/models.json -w "catalog http=%{http_code} size=%{size_download}\n" \
-            https://models.github.ai/catalog/models -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json"
+          curl -s -m 60 -o /tmp/models.json -w "catalog http=%{http_code} size=%{size_download}\n" https://models.github.ai/catalog/models -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json"
           head -c 300 /tmp/models.json; echo
-          python3 -c "
-import json
-try:
-    d=json.load(open('/tmp/models.json'))
-    print('n models', len(d))
-    for m in d[:80]: print(m.get('id'), m.get('publisher'))
-except Exception as e: print('parse err', e)
-"
+          python3 - <<'PY'
+          import json
+          try:
+              d = json.load(open('/tmp/models.json'))
+              print('n models', len(d))
+              for m in d[:60]:
+                  print(m.get('id'), m.get('publisher'))
+          except Exception as e:
+              print('parse err', e)
+          PY
       - name: chat test
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          curl -s -m 120 -o /tmp/chat.json -w "chat http=%{http_code}\n" \
-            https://models.github.ai/inference/chat/completions \
-            -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/json" \
-            -d '{"model":"openai/gpt-4o-mini","messages":[{"role":"user","content":"say hi in 3 words"}],"max_tokens":20}'
+          curl -s -m 120 -o /tmp/chat.json -w "chat http=%{http_code}\n" https://models.github.ai/inference/chat/completions -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/json" -d '{"model":"openai/gpt-4o-mini","messages":[{"role":"user","content":"say hi in 3 words"}],"max_tokens":20}'
           head -c 500 /tmp/chat.json; echo
