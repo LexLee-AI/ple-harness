@@ -90,6 +90,23 @@ def make_reply(text="", calls=None, finish=None):
   return r
 
 
+def test_recomputed_ok():
+  assert not serve.recomputed_ok(None)
+  assert not serve.recomputed_ok({"verdict": "PASS"})
+  assert not serve.recomputed_ok({"verdict": "PASS", "recomputed": []})
+  assert not serve.recomputed_ok({"verdict": "PASS", "recomputed": [""]})
+  assert not serve.recomputed_ok({"verdict": "PASS", "recomputed": [{}]})
+  assert serve.recomputed_ok({"verdict": "PASS", "recomputed": ["x"]})
+  assert serve.recomputed_ok(
+      {"verdict": "PASS", "recomputed": [{"claim": "dx", "recomputed_value": "0.125"}]}
+  )
+  obj = serve.parse_verdict_obj(
+      'junk {"verdict": "FAIL"} tail {"verdict": "PASS", "recomputed": ["a"]}'
+  )
+  assert obj and obj["verdict"] == "PASS" and obj["recomputed"] == ["a"], obj
+  print("recomputed_ok ok")
+
+
 def test_parse_verdict():
   assert serve.parse_verdict('ok\n{"verdict": "PASS"}') == (True, [])
   got = serve.parse_verdict(
@@ -169,7 +186,12 @@ def test_scripted_loop():
       lambda: make_reply(
           calls=[("bash", {"command": "cat output/report.md"})]
       ),
-      lambda: make_reply('{"verdict": "PASS", "checked": ["cat report"]}'),
+      lambda: make_reply(
+          '{"verdict": "PASS", "checked": ["cat report"], "recomputed":'
+          ' [{"claim": "the answer is 42", "value_in_deliverable": "42",'
+          ' "recomputed_value": "42", "source": "output/report.md", "how":'
+          ' "cat output/report.md"}]}'
+      ),
   ]
   seen = {"worker": 0, "verifier": 0, "verifier_tools": None}
   pending = {"reply": None}
@@ -226,7 +248,10 @@ def test_pass_without_inspection_is_reasked():
   script = [
       lambda: make_reply('{"verdict": "PASS"}'),  # lazy PASS, no tool call
       lambda: make_reply(calls=[("bash", {"command": "cat output/report.md"})]),
-      lambda: make_reply('{"verdict": "PASS", "checked": ["cat"]}'),
+      lambda: make_reply(
+          '{"verdict": "PASS", "checked": ["cat"], "recomputed":'
+          ' ["no quantitative claims in the deliverable"]}'
+      ),
   ]
   seen = {"n": 0}
 
@@ -251,9 +276,53 @@ def test_pass_without_inspection_is_reasked():
   print("pass-without-inspection re-ask ok")
 
 
+def test_pass_without_recompute_is_reasked():
+  tmp = tempfile.mkdtemp(prefix="ple_v3_test3_")
+  pathlib.Path(tmp, "output").mkdir()
+  pathlib.Path(tmp, "output/report.md").write_text("the answer is 42")
+  sess = FakeSession(tmp, "Save the report to `output/report.md`.", 3600)
+  script = [
+      lambda: make_reply(calls=[("bash", {"command": "cat output/report.md"})]),
+      lambda: make_reply('{"verdict": "PASS", "checked": ["cat"]}'),
+      lambda: make_reply(
+          calls=[("bash", {"command": "python3 -c \'print(6*7)\'"})]
+      ),
+      lambda: make_reply(
+          '{"verdict": "PASS", "checked": ["cat"], "recomputed":'
+          ' [{"claim": "answer is 42", "value_in_deliverable": "42",'
+          ' "recomputed_value": "42", "source": "output/report.md", "how":'
+          ' "python3 -c print(6*7)"}]}'
+      ),
+  ]
+  seen = {"n": 0}
+
+  async def fake_complete(self, tool_choice="auto", reserve=None, head=None):
+    r = script[min(seen["n"], len(script) - 1)]()
+    seen["n"] += 1
+    return r
+
+  async def main():
+    agent = serve.Agent(sess)
+    orig = serve.Agent.complete
+    serve.Agent.complete = fake_complete
+    try:
+      return await agent.verify()
+    finally:
+      serve.Agent.complete = orig
+
+  passed, issues, _ = asyncio.run(main())
+  assert passed and issues == [], (passed, issues)
+  assert seen["n"] == 4, seen["n"]
+  assert any("without any recomputed value" in x for x in sess.logs), sess.logs
+  assert any("PASS accepted" in x for x in sess.logs), sess.logs
+  print("pass-without-recompute re-ask ok")
+
+
 if __name__ == "__main__":
+  test_recomputed_ok()
   test_parse_verdict()
   test_collapse_guard()
   test_scripted_loop()
   test_pass_without_inspection_is_reasked()
+  test_pass_without_recompute_is_reasked()
   print("ALL TESTS PASSED")

@@ -96,6 +96,10 @@ VERIFY_MIN_SECONDS = int(os.environ.get("VERIFY_MIN_SECONDS", "600"))
 VERIFY_BUDGET_SEC = int(os.environ.get("VERIFY_BUDGET_SEC", "600"))
 # Character budget of the instruction shown to the verifier.
 VERIFY_INSTRUCTION_CHARS = 14000
+# v3.2: a PASS verdict must carry at least one independently recomputed
+# number (or an explicit "no quantitative claims" note). A PASS whose
+# `recomputed` list is missing/empty is sent back to the verifier once.
+VERIFY_REQUIRE_RECOMPUTE = os.environ.get("VERIFY_REQUIRE_RECOMPUTE", "1") != "0"
 # Bit ledger: external state register kept outside the token context (borrowed
 # from the bitrule/BitFlow idea) so progress does not depend on the model
 # remembering it after a compaction.
@@ -226,24 +230,39 @@ explicit format, naming or limit requirement.
 names, column headers, row counts and key values. Compare them to the contract word by word. A missing file, a \
 missing sheet, a wrong or missing header, a placeholder (TBD / N/A / -), an empty sheet, or a count that contradicts \
 the instruction is a FAIL.
-3. Recompute at least one key number yourself from the raw inputs with python3 and compare. Check units and signs.
+3. Recompute key numbers yourself from the RAW inputs with python3 — never trust a number the worker wrote or \
+paraphrased. For every quantitative claim in the deliverable: find the source document/table/file it came from \
+(grep/cat the source line), read the raw digits with python3, redo the arithmetic (unit conversions, averages, \
+ratios, sums, criteria comparisons), and compare digit by digit to what the deliverable states. A number that \
+differs in the last digit, a wrong unit, a wrong grid/zone chosen, or a "close enough" substitution is a FAIL. \
+Put each check in the `recomputed` list, one entry per number: claim, value_in_deliverable, recomputed_value, \
+source (file + line/table), and how (the python one-liner or formula you ran).
 4. Look for fabricated or contradictory content: numbers not derivable from the inputs, citations whose document or \
 clause does not exist in the corpus, values that contradict the clause they quote, superseded revisions cited.
 5. Check completeness against the instruction's required sections, tables and limits.
 
 Rules:
-- PASS is allowed only after you have run inspection commands and every item of the grading contract checks out.
+- PASS is allowed only after you have run inspection commands, every item of the grading contract checks out, and \
+`recomputed` is non-empty (one entry per key number; if the deliverable truly has no quantitative claim, write \
+one entry ["no quantitative claims in the deliverable: <why>"]).
 - When in doubt, FAIL: a missed defect costs points; a false FAIL only costs one more revision round.
 - Each issue: one sentence, with the file, the value you saw, and what the contract requires.
 - At most 8 issues, most costly first.
 
 Finish with a single JSON line, nothing after it:
-{{"verdict": "PASS", "checked": ["what you verified and with which command", "..."]}} or
-{{"verdict": "FAIL", "issues": ["..."]}}"""
+{{"verdict": "PASS", "checked": ["what you verified and with which command", "..."], "recomputed": \
+[{{"claim": "...", "value_in_deliverable": "...", "recomputed_value": "...", "source": "file:line", "how": "python3 ..."}}]}} \
+or {{"verdict": "FAIL", "issues": ["..."]}}"""
 
 VERIFY_INSPECT_FIRST = """You returned PASS without running any inspection command. That is not acceptable: \
 use bash / read_file to open the deliverable files and check them against the grading contract, then give the \
 verdict again."""
+
+VERIFY_NO_RECOMPUTE = """Your PASS did not include any independently recomputed number. A PASS is not \
+accepted without a `recomputed` list. Use bash with python3 to read the source inputs, redo the key arithmetic \
+(unit conversions, averages, ratios, criteria comparisons), compare each value digit by digit with what the \
+deliverable states, and then give the verdict again. If a number does not match, return FAIL with that issue. \
+If the deliverable truly has no quantitative claim, put one entry saying so in `recomputed`."""
 
 VERIFY_FEEDBACK = """[harness verifier round {round}/{total}] An independent verifier inspected your \
 deliverable and returned FAIL with these defects:
@@ -412,6 +431,40 @@ def parse_deliverables(instruction: str) -> list[str]:
   return sorted(found, key=lambda x: (not x.startswith("/"), x))
 
 
+def parse_verdict_obj(text: str) -> dict[str, Any] | None:
+  """Returns the last decodable JSON object that has a `verdict` key."""
+  decoder = json.JSONDecoder()
+  found: dict[str, Any] | None = None
+  for i, ch in enumerate(text or ""):
+    if ch != "{":
+      continue
+    try:
+      obj, _ = decoder.raw_decode(text[i:])
+    except ValueError:
+      continue
+    if isinstance(obj, dict) and "verdict" in obj:
+      found = obj
+  return found
+
+
+def recomputed_ok(obj: dict[str, Any] | None) -> bool:
+  """True when a PASS verdict carries at least one substantive recompute entry."""
+  if not isinstance(obj, dict):
+    return False
+  rec = obj.get("recomputed")
+  if isinstance(rec, str):
+    rec = [rec]
+  if not isinstance(rec, list) or not rec:
+    return False
+  for item in rec:
+    if isinstance(item, dict):
+      if any(str(v).strip() for v in item.values()):
+        return True
+    elif str(item).strip():
+      return True
+  return False
+
+
 def parse_verdict(text: str) -> tuple[bool, list[str]] | None:
   """Parses the verifier's final JSON verdict from its reply text.
 
@@ -426,17 +479,7 @@ def parse_verdict(text: str) -> tuple[bool, list[str]] | None:
     when no verdict object could be decoded (the caller treats that as PASS so
     a formatter hiccup cannot block the worker).
   """
-  decoder = json.JSONDecoder()
-  found: dict[str, Any] | None = None
-  for i, ch in enumerate(text or ""):
-    if ch != "{":
-      continue
-    try:
-      obj, _ = decoder.raw_decode(text[i:])
-    except ValueError:
-      continue
-    if isinstance(obj, dict) and "verdict" in obj:
-      found = obj
+  found = parse_verdict_obj(text)
   if found is None:
     return None
   verdict = str(found.get("verdict", "")).strip().upper()
@@ -1409,6 +1452,7 @@ class Agent:
     )
     passed, issues = True, []
     inspected, forced = 0, False
+    forced_recompute, py_ran = False, False
     try:
       for _ in range(VERIFY_MAX_STEPS):
         left = self.session.time_left()
@@ -1438,6 +1482,7 @@ class Agent:
         if reply.text or calls:
           self.messages.append(reply.message())
         if not calls:
+          vobj = parse_verdict_obj(reply.text)
           verdict = parse_verdict(reply.text)
           if verdict is None:
             await self.session.log(
@@ -1455,10 +1500,32 @@ class Agent:
                 "content": VERIFY_INSPECT_FIRST,
             })
             continue
+          if (
+              passed
+              and VERIFY_REQUIRE_RECOMPUTE
+              and not forced_recompute
+              and not recomputed_ok(vobj)
+          ):
+            forced_recompute = True
+            await self.session.log(
+                "verifier: PASS without any recomputed value; re-asked"
+            )
+            self.messages.append({
+                "role": "user",
+                "content": VERIFY_NO_RECOMPUTE,
+            })
+            continue
+          if passed:
+            await self.session.log(
+                f"verifier: PASS accepted (inspected={inspected},"
+                f" python={py_ran}, recomputed={recomputed_ok(vobj)})"
+            )
           break
         for call, a in zip(calls, args):
           name = call["name"]
           if isinstance(a, dict) and name == "bash":
+            if "python" in str(a.get("command", "")):
+              py_ran = True
             out = clip(await self.bash(**a))
             inspected += 1
           elif isinstance(a, dict) and name == "read_file":
