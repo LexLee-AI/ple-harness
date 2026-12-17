@@ -191,6 +191,14 @@ fix every failure it prints before you answer.
 - When a task asks for a requirement, constraint or basis register (document, clause, value), copy document names \
 and clause numbers exactly as printed and only numbers that clause prints; never invent a clause number or cite a \
 superseded revision.
+- When a source document states a number, copy it exactly as printed (same digits, same unit, with its file and \
+page/section); never round it, remember it from earlier reading, or substitute a nearby number. When you compute a \
+number, keep the formula and units alongside it.
+- When a task is a review, verification, check, acceptance memo or closure note, do not take the record at face \
+value: cross-check the documents against each other (revision names and dates, narrative values vs test/lab data, \
+stated elevations and assumptions, transmittal routing, sign-offs) and name every conflict, gap or procedural \
+short-fall you find, citing both sources. Say what must happen before the item can close, and never write "can \
+close" when the record contains an unresolved conflict.
 - You have about {minutes} minutes in total; the time left is shown after the results of your tools.
 
 When the work is done, answer without calling a tool: a short summary of what you delivered (the path of each file) \
