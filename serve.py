@@ -88,7 +88,7 @@ DELIVERABLE_GATE_ATTEMPTS = int(os.environ.get("DELIVERABLE_GATE_ATTEMPTS", "2")
 # fed back to the worker. 0 = off.
 VERIFY_ROUNDS = int(os.environ.get("VERIFY_ROUNDS", "2"))
 # Tool steps the verifier may take per round (it only has bash/read_file).
-VERIFY_MAX_STEPS = int(os.environ.get("VERIFY_MAX_STEPS", "20"))
+VERIFY_MAX_STEPS = int(os.environ.get("VERIFY_MAX_STEPS", "24"))
 # Only start a verifier round when at least this many seconds of the task
 # remain (so a FAIL verdict still leaves time to fix the deliverable).
 VERIFY_MIN_SECONDS = int(os.environ.get("VERIFY_MIN_SECONDS", "600"))
@@ -222,6 +222,8 @@ Task instruction:
 
 Harness state: {state}
 
+You have at most {steps} tool calls and about {budget} seconds. Be economical: put several prints into one python3 script, inspect in batches, and give your JSON verdict within the budget (a verdict must arrive before the budget ends, or your work is wasted).
+
 Method — do all of it with your tools and print real evidence:
 1. Extract the task's own grading contract from the instruction: every deliverable file, every schema/column/key/\
 section it names, every rule in its "how it is graded" part (including register / document / clause rules), every \
@@ -257,6 +259,8 @@ or {{"verdict": "FAIL", "issues": ["..."]}}"""
 VERIFY_INSPECT_FIRST = """You returned PASS without running any inspection command. That is not acceptable: \
 use bash / read_file to open the deliverable files and check them against the grading contract, then give the \
 verdict again."""
+
+VERIFY_WRAP_NOW = """You have used almost all of your verifier step budget. Do not start any new inspection: output the single-line JSON verdict now, based on the evidence you already have. A PASS must still include `checked` and a non-empty `recomputed` list; if you saw a defect, return FAIL."""
 
 VERIFY_NO_RECOMPUTE = """Your PASS did not include any independently recomputed number. A PASS is not \
 accepted without a `recomputed` list. Use bash with python3 to read the source inputs, redo the key arithmetic \
@@ -1433,6 +1437,8 @@ class Agent:
                 workdir=self.session.workdir,
                 instruction=instruction,
                 state=state,
+                steps=VERIFY_MAX_STEPS,
+                budget=VERIFY_BUDGET_SEC,
             ),
         },
         {
@@ -1452,9 +1458,15 @@ class Agent:
     )
     passed, issues = True, []
     inspected, forced = 0, False
-    forced_recompute, py_ran = False, False
+    forced_recompute, py_ran, forced_wrap = False, False, False
     try:
-      for _ in range(VERIFY_MAX_STEPS):
+      for step_i in range(VERIFY_MAX_STEPS):
+        if step_i == VERIFY_MAX_STEPS - 4 and not forced_wrap:
+          forced_wrap = True
+          self.messages.append({
+              "role": "user",
+              "content": VERIFY_WRAP_NOW,
+          })
         left = self.session.time_left()
         if left is not None and (
             left < stop_below
