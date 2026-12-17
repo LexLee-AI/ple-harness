@@ -1,14 +1,18 @@
-# PLE harness entry — dev-mode configuration.
-# Final submission must declare one of the eleven google-cloud/<id> models;
-# during development we run the same harness on an openai-compatible model
-# served by Alibaba Bailian (documented in the writeup).
+# PLE harness entry.
+# Target model: google-cloud/gemma-4-26b (Gemma 4 26B A4B) — one of the 11
+# Google-sponsored models. During local development the same model is served
+# from a self-hosted vLLM endpoint (documented in the writeup); the evaluator
+# supplies the official gateway at Stage 2.
 name: lex-ple-harness
-model_api: openai-compatible/qwen3.8-flash
-model_base_url: https://ws-e6kuoaxgb5fck489.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
+model_api: google-cloud/gemma-4-26b
 install: >-
   uv venv --python 3.12 /opt/harness/venv
   && uv pip install --python /opt/harness/venv/bin/python -r {src}/requirements.txt
 serve: /opt/harness/venv/bin/python {src}/serve.py
+# Gemma 4 26B A4B has a 256K-token context window. Compaction starts at 48K
+# prompt tokens: our self-hosted dev endpoint is capped at 64K context
+# (single/dual T4), leaving room for a 16K-token reply.
 env:
   MAX_OUTPUT_TOKENS: "16000"
+  COMPACT_AT_TOKENS: "48000"
   REASONING_EFFORT: "high"

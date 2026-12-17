@@ -22,6 +22,10 @@ on:
         description: "commit & push artifacts/ after eval"
         type: boolean
         default: false
+      host_mode:
+        description: "use the self-hosted endpoint published in host/url.json (MODEL_PROXY_URL)"
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -48,20 +52,37 @@ jobs:
         env:
           MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          MODEL_API_KEY_2: ${{ secrets.MODEL_API_KEY_2 }}
-          JUDGE_BASE_URL: ${{ secrets.JUDGE_BASE_URL }}
-          JUDGE_API_KEY: ${{ secrets.JUDGE_API_KEY }}
-          JUDGE_MODEL: ${{ secrets.JUDGE_MODEL }}
         run: |
           umask 077
           F="$RUNNER_TEMP/local.env"
           : > "$F"
-          for k in MODEL_API_KEY HF_TOKEN MODEL_API_KEY_2 JUDGE_BASE_URL JUDGE_API_KEY JUDGE_MODEL; do
+          for k in MODEL_API_KEY HF_TOKEN; do
             v="${!k}"
             if [ -n "$v" ]; then echo "$k=$v" >> "$F"; fi
           done
           echo "local.env keys: $(cut -d= -f1 "$F" | tr '\n' ' ')"
-          df -h / | tail -1; free -m | head -2; nproc
+
+      - name: Resolve self-hosted model endpoint
+        if: ${{ inputs.host_mode }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          curl -s -m 30 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/ijok86037-cyber/ple-harness/contents/host/url.json" -o "$RUNNER_TEMP/host_api.json"
+          python3 - "$RUNNER_TEMP/host_api.json" "$RUNNER_TEMP/local.env" <<'PY'
+          import json, sys, base64, time
+          d = json.load(open(sys.argv[1]))
+          cfg = json.loads(base64.b64decode(d["content"]))
+          url, key, model = cfg["url"], cfg["key"], cfg["model"]
+          age = time.time() - cfg.get("ts", 0)
+          print(f"host endpoint: {url} model={model} key_len={len(key)} age_s={age:.0f}")
+          with open(sys.argv[2], "a") as f:
+              f.write(f"MODEL_PROXY_URL={url}/v1\n")
+              f.write(f"MODEL_PROXY_KEY={key}\n")
+              f.write(f"JUDGE_BASE_URL={url}/v1\n")
+              f.write(f"JUDGE_API_KEY={key}\n")
+              f.write(f"JUDGE_MODEL={model}\n")
+          PY
 
       - name: Run
         working-directory: ${{ runner.temp }}/ple
