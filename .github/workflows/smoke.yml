@@ -1,0 +1,8 @@
+name: smoke
+on: workflow_dispatch
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker version | head -5; nproc; free -m | head -2; df -h / | tail -1
