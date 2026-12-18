@@ -118,9 +118,18 @@ jobs:
         run: |
           df -h / | tail -1
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
-            /usr/local/share/boost /usr/share/swift /usr/local/share/chromium /opt/microsoft 2>/dev/null || true
+            /usr/local/share/boost /usr/share/swift /usr/local/share/chromium /opt/microsoft \
+            /usr/lib/google-cloud-sdk /usr/lib/jvm /usr/local/.ghcup /usr/share/R \
+            /usr/local/share/powershell /opt/az 2>/dev/null || true
+          # Hosted tool cache (extra python/go/node copies): this job uses system python3 + uv only.
+          sudo rm -rf /opt/hostedtoolcache 2>/dev/null || true
           sudo apt-get clean
+          # ~4 GB swap file: not needed to run the harness, reclaimable.
+          sudo swapoff -a 2>/dev/null || true
+          sudo rm -f /mnt/swapfile /swapfile /mnt/swap.file 2>/dev/null || true
           docker image prune -af 2>/dev/null || true
+          docker system prune -af --volumes 2>/dev/null || true
+          docker builder prune -af 2>/dev/null || true
           df -h / | tail -1
 
       - name: Unit tests (offline, no model endpoint)
