@@ -1,6 +1,6 @@
 # Kaggle submission text pack — lex-ple-harness Writeup (v3.6)
 
-Source of truth: `writeup/WRITEUP.md` (body = 1950 words; hard limit 2,000).
+Source of truth: `writeup/WRITEUP.md` (body = 1950 words counting the H1 and headings conservatively; the Project Description body pasted into Kaggle is 1931 words, 1932 with the 40-char SHA line; hard limit 2,000).
 Everything below is copy-paste material for the Kaggle **New Writeup** form.
 Do not edit the numbers here by hand: edit `WRITEUP.md`; §4 below is a verbatim copy of its body
 (without the H1 title and the HTML comment) and must be re-copied if `WRITEUP.md` changes.
@@ -41,13 +41,16 @@ the captions keep the figure numbers used in the text (Figure 2 = failure decomp
 | (4) | `figures/run_table.png` | **Table 1 — Dev runs of record (numbers verbatim from `RESULTS.md`):** 10 runs, 9 columns (#, harness, task, grading, score, criteria/weight, steps, total tokens, wall s). Referenced **inline** in the Project Description where the text has `![Table 1](figures/run_table.png)` (after the §2 v3.3–v3.6 paragraph). If the editor only allows images that were uploaded to the gallery, upload it too (4th gallery item); otherwise keep the gallery at the 3 required images and insert this one inline. |
 
 Table 1 is an image so the word count does not depend on how the editor counts table cells
-(body = 1950 words under both the whitespace count and the table-expanded count).
+(body = 1950 words under both the whitespace count and the table-expanded count, counting the H1;
+without H1 the pasted description body is 1931 words, 1932 with the 40-char SHA line).
 
 ## 4. Project Description — paste paragraph by paragraph
 
 Paste the blocks below in order into the rich-text editor. **H1 goes into the Title field**, so the description
 starts with the team line. `##` headings map to Heading-2. Table 1 is an image (`figures/run_table.png`), inserted
 where the text has `![Table 1](figures/run_table.png)`; the three required figures follow their `![...](figures/...)` lines.
+There are **no markdown tables** left in the text: if the editor only allows images already in the Media
+Gallery, upload `run_table.png` as a 4th gallery item and insert it inline from there.
 
 <!-- BEGIN DESCRIPTION -->
 **Team lex-ple-harness · final harness v3.6 (`e18045c`) · Kaggle Writeup**
@@ -141,7 +144,7 @@ Kaggle form checklist (all 6 must be green before *Submit* enables):
 - [ ] Subtitle (≤140, filled)
 - [ ] Card and Thumbnail Image (`writeup/cover_560x280.png`)
 - [ ] Submission Track (selected)
-- [ ] Project Description (pasted; the form counter must read ≤2,000 words — our body is 1950 words + 1 SHA line; Table 1 is the image `figures/run_table.png`, no markdown table left in the text)
+- [ ] Project Description (pasted; the form counter must read ≤2,000 words — our description body is 1931 words, 1932 with the 1 SHA line, 1950 counting the H1 conservatively; Table 1 is the image `figures/run_table.png`, no markdown table left in the text)
 - [ ] Project Links (`https://github.com/ijok86037-cyber/ple-harness`)
 
 Content checks before the lead presses Submit:
