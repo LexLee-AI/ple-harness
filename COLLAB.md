@@ -4,6 +4,8 @@ Several sessions (each on its own cloud computer) and in-session sub-agents
 work on this repo in parallel. GitHub is the single source of truth. This file
 is the contract; read it before touching anything.
 
+**Task board**: `TASKS.md` — open tasks, branch names, run ids, how to join.
+
 ## Golden rules
 
 1. `master` is the integration branch. **Only the MainAgent (PLE session) merges
