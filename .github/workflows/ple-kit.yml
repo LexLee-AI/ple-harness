@@ -177,7 +177,9 @@ jobs:
           echo "model proxy ready on 0.0.0.0:4000 (${MODEL_ALIAS} + ${MODEL_ALIAS}-judge -> openai/${UPSTREAM_MODEL} @ ${UPSTREAM_URL})"
 
       - name: Run
-        working-directory: ${{ runner.temp }}/ple
+        # Not `working-directory: ${{ runner.temp }}/ple`: `Clone ple kit` is
+        # skipped for command=test, and a missing working directory fails the
+        # step before its first line runs. cd only where the kit lives.
         env:
           INPUT_COMMAND: ${{ inputs.command }}
           INPUT_TASKS: ${{ inputs.tasks }}
@@ -190,7 +192,7 @@ jobs:
             echo "unit tests ran in the previous step"; exit 0
           fi
           if [ "$INPUT_COMMAND" = "validate" ] || [ "$INPUT_COMMAND" = "artifacts" ]; then
-            uv run python -m kit "$INPUT_COMMAND" "$GITHUB_WORKSPACE" $INPUT_EXTRA 2>&1 | tee "$RUNNER_TEMP/ple_run.log"
+            ( cd "$RUNNER_TEMP/ple" && uv run python -m kit "$INPUT_COMMAND" "$GITHUB_WORKSPACE" $INPUT_EXTRA ) 2>&1 | tee "$RUNNER_TEMP/ple_run.log"
             rc=${PIPESTATUS[0]}
           elif [ "$INPUT_COMMAND" = "check" ] || [ "$INPUT_COMMAND" = "eval" ]; then
             if ! grep -q '^MODEL_PROXY_URL=' "$ENVFILE"; then
@@ -200,10 +202,10 @@ jobs:
             if [ "$INPUT_COMMAND" = "eval" ]; then
               args=(eval/run.py "$GITHUB_WORKSPACE" --env-file "$ENVFILE" --trials "${{ inputs.trials }}" --attempts "${{ inputs.attempts }}")
               if [ -n "$INPUT_TASKS" ]; then args+=(--tasks "$INPUT_TASKS"); fi
-              uv run python "${args[@]}" $INPUT_EXTRA 2>&1 | tee "$RUNNER_TEMP/ple_run.log"
+              ( cd "$RUNNER_TEMP/ple" && uv run python "${args[@]}" $INPUT_EXTRA ) 2>&1 | tee "$RUNNER_TEMP/ple_run.log"
               rc=${PIPESTATUS[0]}
             else
-              uv run python -m kit check "$GITHUB_WORKSPACE" --env-file "$ENVFILE" $INPUT_EXTRA 2>&1 | tee "$RUNNER_TEMP/ple_run.log"
+              ( cd "$RUNNER_TEMP/ple" && uv run python -m kit check "$GITHUB_WORKSPACE" --env-file "$ENVFILE" $INPUT_EXTRA ) 2>&1 | tee "$RUNNER_TEMP/ple_run.log"
               rc=${PIPESTATUS[0]}
             fi
           else
