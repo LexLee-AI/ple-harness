@@ -1,6 +1,6 @@
 # Kaggle submission text pack — lex-ple-harness Writeup (v3.6)
 
-Source of truth: `assist/writeup_v35/WRITEUP.md` (body = 1997 words; hard limit 2,000).
+Source of truth: `assist/writeup_v35/WRITEUP.md` (body = 1948 words; hard limit 2,000).
 Everything below is copy-paste material for the Kaggle **New Writeup** form.
 Do not edit the numbers here by hand: edit `WRITEUP.md`; §4 below is a verbatim copy of its body
 (without the H1 title and the HTML comment) and must be re-copied if `WRITEUP.md` changes.
@@ -28,17 +28,20 @@ Candidate as of this pack: `e18045c7854804bde446276cf9bfe76570197b3c` (= `e18045
 If master moves (new RESULTS.md row or a further fix), replace with `git rev-parse <short>` and
 update the short SHA inside the text (it appears in the team line and in §8).
 
-## 3. Media gallery — 3 images, in text order
+## 3. Media gallery — 3 required images (text order) + Table 1 as an image
 
 | # | File | Caption to paste under the image |
 |---|---|---|
 | 1 | `figures/architecture.png` | **Figure 1 — Architecture of one task attempt in lex-ple-harness v3.6:** worker ReAct loop, harness injections (deliverable nudge, `[state]` line, continue prompt), deliverable gate, independent read-only verifier forced to inspect and recompute before PASS, and the 11-step version ladder v1 → v3.6 (v3.6 = `google-cloud/glm-5.2` via in-job LiteLLM proxy). |
 | 2 | `figures/failure_decomposition.png` | **Figure 2 — Failure decomposition across the 7 rubric-graded dev runs:** 103 of 168 criteria failed and 595 of 750 weight points were lost, split per run (A) and by cause (B): missing statement 271 pts (41 criteria), uncaptured deliverable 163 (35), missed planted conflict 86 (12), hard number / input selection 39 (7), wrong disposition 33 (7), judge noise 3 (1). |
 | 3 | `figures/score_vs_cost.png` | **Figure 3 — Score vs cost across the 9 logged runs with token records:** score vs billed tokens (A), score vs wall-clock (B), and token composition per run (C; cached input is 87–95% of input tokens). |
+| (4) | `figures/run_table.png` | **Table 1 — Dev runs of record (numbers verbatim from `RESULTS.md`):** 10 runs, 9 columns (#, harness, task, grading, score, criteria/weight, steps, total tokens, wall s). Referenced **inline** in the Project Description where the text has `![Table 1](figures/run_table.png)` (after the §2 v3.3–v3.6 paragraph). If the editor only allows images that were uploaded to the gallery, upload it too (4th gallery item); otherwise keep the gallery at the 3 required images and insert this one inline. |
 
 The three required images are all here: architecture diagram (1), failure breakdown on the dev tasks (2),
 score-vs-cost plot (3). Upload order = text order; if the gallery UI insists on the guideline order
 (architecture → score-vs-cost → failure breakdown), keep the captions attached to their files.
+Table 1 is a figure only so that the word count does not depend on how the editor counts table cells
+(body = 1948 words under both the whitespace count and the table-expanded count).
 
 ## 4. Project Description — paste paragraph by paragraph
 
@@ -56,7 +59,7 @@ or paste it as a code-free plain text block.
 
 PLE gives an agent a container with an instruction and messy records (PDF, DOCX, XLSX, CSV, DXF, IFC) and asks for an engineering deliverable; grading is hidden. One dev task (`wind-diaphragm-shear`) uses 36 hard check families (22 hard; register precision below 0.60 voids the register); the others use a weighted LLM rubric (`portable_weighted_rubric_equivalent`) whose criteria state what a reviewer should say — "names the conflict between the two founding elevations", "recomputes D* from the raw inputs".
 
-The starter harness was a bare ReAct loop (`bash`, `read_file`, `write_file`, `edit_file`, task MCP tools). Run 1 (deepseek-v4-pro) spent 25 steps then died on a quota error with no `submission.zip`. Brief: change only the harness, stay model-agnostic, make the worker spend tokens on checking. All dev runs used `ple-kit.yml` on GitHub Actions (`host_mode=false`, `trials=1`, `attempts=1`; the `google-cloud/glm-5.2` run uses `host_mode=true` + in-job proxy, GLM-5.2 worker, judge unchanged); worker and judge are SiliconFlow `deepseek-ai/DeepSeek-V3.2` except run 1; `submission.yaml` declares `google-cloud/glm-5.2`.
+The starter harness was a bare ReAct loop (`bash`, `read_file`, `write_file`, `edit_file`, MCP tools). Run 1 (deepseek-v4-pro) spent 25 steps then died on a quota error with no `submission.zip`. Brief: change only the harness, stay model-agnostic, make the worker spend tokens on checking. All dev runs used `ple-kit.yml` on GitHub Actions (`host_mode=false`, `trials=1`, `attempts=1`; the `google-cloud/glm-5.2` run uses `host_mode=true` + in-job proxy, GLM-5.2 worker, judge unchanged); worker and judge are SiliconFlow `deepseek-ai/DeepSeek-V3.2` except run 1; `submission.yaml` declares `google-cloud/glm-5.2`.
 
 ## 2. Design
 
@@ -66,28 +69,18 @@ The starter harness was a bare ReAct loop (`bash`, `read_file`, `write_file`, `e
 
 **Deliverable nudge.** At tool rounds 8/20/40/80, if no deliverable exists, a reminder is appended to the newest tool result: write a rough complete version now, improve it in place (fired at rounds 8 and 20 in `fire-test` v3.3).
 
-**Deliverable gate.** On a final answer without a tool call, the gate checks parsed deliverable paths: exists, non-empty, `zip` opens; else reject the answer (max twice).
+**Deliverable gate.** On a final answer without a tool call, the gate checks parsed deliverable paths: exists, non-empty, `zip` opens; else reject (max twice).
 
 **Independent verifier.** With ≥600 s left, a fresh read-only loop (`bash`, `read_file` only) sees the instruction (≤14 k chars) and state; ≤24 steps, 600 s, wrap-up at budget − 4 (v3.2.1). Checklist: extract every deliverable, schema and grading rule; open each deliverable with python3 and compare headers, sheets, counts, values; recompute key numbers from raw inputs into a `recomputed` list; hunt fabricated citations and superseded revisions. PASS needs inspection and a substantive `recomputed` list; "when in doubt, FAIL" with ≤8 issues; FAIL returns numbered defects to the worker (≤2 rounds).
 
 **State outside the context.** A bit ledger (`deliverable`, `verified`, `compacted`, `gate_rejected`, `nudged`) is echoed as `[state]`; when compaction replaces old turns with notes, a collapse guard re-injects dropped paths and facts (29 in `fire-test` v3.2, 9 in `engineers-estimate`). Worker prompt: compute with code; write deliverables early where asked; copy source numbers exactly (digits, unit, file, page); review tasks must cross-check documents, name every conflict, never write "can close" with one unresolved.
 
-**v3.3–v3.6.** v3.3 resolves a relative `output/` against the session workdir (e.g. `/app/files/output`) and counts a directory holding a non-empty file. v3.4 turns a 429 into a wait ladder (5, 15, 30, 60, 120 s, then every 120 s while time remains) instead of a crash. v3.5 applies an independent code review (12 findings, 2 High): ten fixed plus 9 regression tests (17/17 pass). Both High findings were harness failures of the kind the harness hunts: a verifier tool call with a wrong argument name raised `TypeError` out of `verify()` and killed the run (F1); a nested `{"verdict": "PASS"}` inside a FAIL's notes overrode the outer verdict (F2). F3 stopped unparsable verdicts becoming a silent PASS; F4/F4b took deliverable parsing from 18/29 to 29/29 dev tasks; F6 made the recompute gate require substance. v3.6 switches `submission.yaml` to `google-cloud/glm-5.2` and starts an in-job LiteLLM proxy serving `glm-5.2` from SiliconFlow `zai-org/GLM-5.2`; the dev judge is SiliconFlow `deepseek-ai/DeepSeek-V3.2` in every mode.
+**v3.3–v3.6.** v3.3 resolves a relative `output/` against the session workdir (e.g. `/app/files/output`) and counts a directory holding a non-empty file. v3.4 turns a 429 into a wait ladder (5, 15, 30, 60, 120 s, then every 120 s while time remains) instead of a crash. v3.5 applies an independent code review (12 findings, 2 High): ten fixed plus 9 regression tests (17/17 pass). Both High findings were harness failures of the kind the harness hunts: a verifier tool call with a wrong argument name raised `TypeError` out of `verify()` and killed the run (F1); a nested `{"verdict": "PASS"}` inside a FAIL's notes overrode the outer verdict (F2). F3 stopped unparsable verdicts becoming a silent PASS; F4/F4b took deliverable parsing from 18/29 to 29/29 dev tasks; F6 made the recompute gate require substance. v3.6 switches `submission.yaml` to `google-cloud/glm-5.2` and starts an in-job LiteLLM proxy serving `glm-5.2` from SiliconFlow `zai-org/GLM-5.2`; the dev judge is SiliconFlow `deepseek-ai/DeepSeek-V3.2`.
 
-|#|harness|task|grading|score|criteria / weight|steps|total tokens|wall s|
-|---|---|---|---|---|---|---|---|---|
-|1|v1 (deepseek-v4-pro)|wind|checks|0.000|—|25|—|1328|
-|2|v2 `2874a57`|wind|checks|0.000|—|69|1,452,044|2760|
-|3|v3 `f48a732`|wind|checks|0.000|—|97|2,310,751|2956|
-|4|v3.1 `61108f3`|les-mesh|rubric|0.3049|5/14 · 25/82|53|1,178,462|1730|
-|5|v3.2 `fad1e3e`|footing|rubric|0.0968|5/17 · 6/62|61|791,442|1254|
-|6|v3.2 `fad1e3e`|fire-test|rubric|0.2163|13/48 · 45/208|101|2,418,881|3233|
-|7|v3.2.2 `fba8a43`|les-mesh|rubric|0.1463|4/14 · 12/82|82|1,247,834|2011|
-|8|v3.2.2 `fba8a43`|footing|rubric|0.2419|9/17 · 15/62|58|1,122,182|1041|
-|9|v3.2.2 `fba8a43`|eng-estimate|rubric|0.0652|3/10 · 3/46|160|3,777,889|5065|
-|10|v3.3 `635316c`|fire-test|rubric|0.2356|26/48 · 49/208|46|995,663|1415|
+![Table 1](figures/run_table.png)
 
-**Table 1.** Dev runs of record, verbatim from `RESULTS.md` (run IDs listed there). Total tokens = input + output, verifier rounds included. A further dispatch (`solar3`, v3.2.2) crashed on the TPM limit at request 4 (0.000) when run concurrently with run 10.
+
+**Table 1.** Dev runs of record, verbatim from `RESULTS.md` (run IDs there). Total tokens = input + output, verifier rounds included. A further dispatch (`solar3`, v3.2.2) crashed on the TPM limit at request 4 (0.000), concurrent with run 10.
 
 ## 3. Results and ablation
 
@@ -137,7 +130,7 @@ A rubric run costs 0.79–3.78 M billed tokens and 17–84 minutes. Spend does n
 
 ## 8. Reproducibility and next steps
 
-The repo `ijok86037-cyber/ple-harness` holds `serve.py`, `submission.yaml`, `tests/` (17 tests), `.github/workflows/ple-kit.yml`, `RESULTS.md`, `fixes/`, `analysis/`, `writeup/make_figures.py` (figures + failure classification). Final harness: commit `e18045c` (v3.6).
+The repo `ijok86037-cyber/ple-harness` holds `serve.py`, `submission.yaml`, `tests/` (17 tests), `.github/workflows/ple-kit.yml`, `RESULTS.md`, `fixes/`, `analysis/`, `writeup/make_figures.py` (figures, classification). Final harness: commit `e18045c` (v3.6).
 
 Next, by expected value: (1) require a conflict register in review tasks and have the verifier search the record for contradictions (prompts alone gave 0/6); (2) have the verifier test the memo against the statements a reviewer would demand — the largest bucket (46%) is missing statements, 20 of 22 in `fire-test` are "does not state"; (3) score the checks task with the verifier on and fix the register-precision collapse; (4) run ≥3 trials per configuration, since judge noise exceeds several ablations; (5) log verifier tokens separately.
 <!-- END DESCRIPTION -->
@@ -149,7 +142,7 @@ Kaggle form checklist (all 6 must be green before *Submit* enables):
 - [ ] Subtitle (≤140, filled)
 - [ ] Card and Thumbnail Image (`assist/cover_560x280.png`)
 - [ ] Submission Track (selected)
-- [ ] Project Description (pasted; the form counter must read ≤2,000 words — our body is 1997 words + 1 SHA line)
+- [ ] Project Description (pasted; the form counter must read ≤2,000 words — our body is 1948 words + 1 SHA line; Table 1 is the image `figures/run_table.png`, no markdown table left in the text)
 - [ ] Project Links (`https://github.com/ijok86037-cyber/ple-harness`)
 
 Content checks before the lead presses Submit:

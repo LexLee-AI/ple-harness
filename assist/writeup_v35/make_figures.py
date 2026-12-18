@@ -563,10 +563,89 @@ def fig_failure_decomposition() -> None:
     plt.close(fig)
 
 
+# ---------------------------------------------------------------------------
+# Table 1 as an image (run_table.png) — numbers verbatim from RESULTS.md
+# Kept as a figure so the writeup's prose word count does not depend on how a
+# rich-text editor counts table cells.
+# ---------------------------------------------------------------------------
+TABLE1_HEADER = ["#", "harness", "task", "grading", "score", "criteria / weight",
+                 "steps", "total tokens", "wall s"]
+TABLE1_ROWS = [
+    ("1", "v1 (deepseek-v4-pro)", "wind", "checks", "0.000", "—", "25", "—", "1328"),
+    ("2", "v2 2874a57", "wind", "checks", "0.000", "—", "69", "1,452,044", "2760"),
+    ("3", "v3 f48a732", "wind", "checks", "0.000", "—", "97", "2,310,751", "2956"),
+    ("4", "v3.1 61108f3", "les-mesh", "rubric", "0.3049", "5/14 · 25/82", "53", "1,178,462", "1730"),
+    ("5", "v3.2 fad1e3e", "footing", "rubric", "0.0968", "5/17 · 6/62", "61", "791,442", "1254"),
+    ("6", "v3.2 fad1e3e", "fire-test", "rubric", "0.2163", "13/48 · 45/208", "101", "2,418,881", "3233"),
+    ("7", "v3.2.2 fba8a43", "les-mesh", "rubric", "0.1463", "4/14 · 12/82", "82", "1,247,834", "2011"),
+    ("8", "v3.2.2 fba8a43", "footing", "rubric", "0.2419", "9/17 · 15/62", "58", "1,122,182", "1041"),
+    ("9", "v3.2.2 fba8a43", "eng-estimate", "rubric", "0.0652", "3/10 · 3/46", "160", "3,777,889", "5065"),
+    ("10", "v3.3 635316c", "fire-test", "rubric", "0.2356", "26/48 · 49/208", "46", "995,663", "1415"),
+]
+RUN_VER_COL = {"v1": GREY, "v2": AMBER, "v3": GREEN, "v3.1": AMBER, "v3.2": BLUE,
+               "v3.2.2": GREEN, "v3.3": RED}
+
+
+def fig_run_table() -> None:
+    fig = plt.figure(figsize=(16.4, 6.5))
+    ax = fig.add_axes([0.012, 0.0, 0.976, 1.0])
+    ax.set_xlim(0, 100)
+    ax.set_ylim(0, 100)
+    ax.axis("off")
+
+    ax.text(0.6, 96.2, "Table 1 — Dev runs of record (numbers verbatim from RESULTS.md)",
+            fontsize=15.5, fontweight="bold", va="top", ha="left", color=INK)
+
+    n_rows = len(TABLE1_ROWS) + 1
+    # column x anchors (left or right aligned per column)
+    cols = [
+        ("#", 3.2, "right"),
+        ("harness", 5.6, "left"),
+        ("task", 24.5, "left"),
+        ("grading", 37.0, "left"),
+        ("score", 51.5, "right"),
+        ("criteria / weight", 61.5, "center"),
+        ("steps", 76.8, "right"),
+        ("total tokens", 87.6, "right"),
+        ("wall s", 95.4, "right"),
+    ]
+    top = 88.0
+    row_h = 6.6
+    # header band, then header labels on top of it
+    ax.add_patch(Rectangle((0.8, top - row_h / 2), 98.4, row_h, fc=INK, ec="none", zorder=2))
+    for name, x, ha in cols:
+        ax.text(x, top, name, fontsize=11.5, fontweight="bold", color="white",
+                ha=ha, va="center", zorder=5)
+    for i, row in enumerate(TABLE1_ROWS):
+        y = top - row_h * (i + 1.45)
+        if i % 2 == 1:
+            ax.add_patch(Rectangle((0.8, y - row_h / 2), 98.4, row_h,
+                                   fc="#f2f4f7", ec="none", zorder=1))
+        ver = row[1].split()[0]
+        col = RUN_VER_COL.get(ver, INK)
+        for (name, x, ha), val in zip(cols, row):
+            c = col if name == "harness" else INK
+            weight = "bold" if name in ("score", "harness") else "normal"
+            ax.text(x, y, val, fontsize=11.2, color=c, ha=ha, va="center",
+                    fontweight=weight, zorder=4)
+    ax.plot([0.8, 99.2], [top - row_h / 2, top - row_h / 2], color=INK, lw=1.6, zorder=6)
+
+    ax.text(0.6, 5.4,
+            "Runs 1–3 graded by hard checks (wind-diaphragm-shear); runs 4–10 by the weighted LLM rubric (portable_weighted_rubric_equivalent).  "
+            "criteria / weight = passed/total · points/total.  Total tokens = input + output, verifier rounds included.",
+            fontsize=9.6, color=MUTED, ha="left", va="center")
+    ax.text(0.6, 2.2,
+            "Run IDs are listed in RESULTS.md.  A further dispatch (solar3, v3.2.2) crashed on the TPM limit at request 4 (0.000), concurrent with run 10.",
+            fontsize=9.6, color=MUTED, ha="left", va="center")
+    fig.savefig(os.path.join(OUT, "run_table.png"), facecolor="white")
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     fig_architecture()
     fig_score_vs_cost()
     fig_failure_decomposition()
+    fig_run_table()
     for f in sorted(os.listdir(OUT)):
         p = os.path.join(OUT, f)
         print(f"{p}  {os.path.getsize(p) / 1024:.0f} KB")

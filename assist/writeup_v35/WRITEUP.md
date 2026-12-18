@@ -8,7 +8,7 @@
 
 PLE gives an agent a container with an instruction and messy records (PDF, DOCX, XLSX, CSV, DXF, IFC) and asks for an engineering deliverable; grading is hidden. One dev task (`wind-diaphragm-shear`) uses 36 hard check families (22 hard; register precision below 0.60 voids the register); the others use a weighted LLM rubric (`portable_weighted_rubric_equivalent`) whose criteria state what a reviewer should say — "names the conflict between the two founding elevations", "recomputes D* from the raw inputs".
 
-The starter harness was a bare ReAct loop (`bash`, `read_file`, `write_file`, `edit_file`, task MCP tools). Run 1 (deepseek-v4-pro) spent 25 steps then died on a quota error with no `submission.zip`. Brief: change only the harness, stay model-agnostic, make the worker spend tokens on checking. All dev runs used `ple-kit.yml` on GitHub Actions (`host_mode=false`, `trials=1`, `attempts=1`; the `google-cloud/glm-5.2` run uses `host_mode=true` + in-job proxy, GLM-5.2 worker, judge unchanged); worker and judge are SiliconFlow `deepseek-ai/DeepSeek-V3.2` except run 1; `submission.yaml` declares `google-cloud/glm-5.2`.
+The starter harness was a bare ReAct loop (`bash`, `read_file`, `write_file`, `edit_file`, MCP tools). Run 1 (deepseek-v4-pro) spent 25 steps then died on a quota error with no `submission.zip`. Brief: change only the harness, stay model-agnostic, make the worker spend tokens on checking. All dev runs used `ple-kit.yml` on GitHub Actions (`host_mode=false`, `trials=1`, `attempts=1`; the `google-cloud/glm-5.2` run uses `host_mode=true` + in-job proxy, GLM-5.2 worker, judge unchanged); worker and judge are SiliconFlow `deepseek-ai/DeepSeek-V3.2` except run 1; `submission.yaml` declares `google-cloud/glm-5.2`.
 
 ## 2. Design
 
@@ -18,28 +18,18 @@ The starter harness was a bare ReAct loop (`bash`, `read_file`, `write_file`, `e
 
 **Deliverable nudge.** At tool rounds 8/20/40/80, if no deliverable exists, a reminder is appended to the newest tool result: write a rough complete version now, improve it in place (fired at rounds 8 and 20 in `fire-test` v3.3).
 
-**Deliverable gate.** On a final answer without a tool call, the gate checks parsed deliverable paths: exists, non-empty, `zip` opens; else reject the answer (max twice).
+**Deliverable gate.** On a final answer without a tool call, the gate checks parsed deliverable paths: exists, non-empty, `zip` opens; else reject (max twice).
 
 **Independent verifier.** With ≥600 s left, a fresh read-only loop (`bash`, `read_file` only) sees the instruction (≤14 k chars) and state; ≤24 steps, 600 s, wrap-up at budget − 4 (v3.2.1). Checklist: extract every deliverable, schema and grading rule; open each deliverable with python3 and compare headers, sheets, counts, values; recompute key numbers from raw inputs into a `recomputed` list; hunt fabricated citations and superseded revisions. PASS needs inspection and a substantive `recomputed` list; "when in doubt, FAIL" with ≤8 issues; FAIL returns numbered defects to the worker (≤2 rounds).
 
 **State outside the context.** A bit ledger (`deliverable`, `verified`, `compacted`, `gate_rejected`, `nudged`) is echoed as `[state]`; when compaction replaces old turns with notes, a collapse guard re-injects dropped paths and facts (29 in `fire-test` v3.2, 9 in `engineers-estimate`). Worker prompt: compute with code; write deliverables early where asked; copy source numbers exactly (digits, unit, file, page); review tasks must cross-check documents, name every conflict, never write "can close" with one unresolved.
 
-**v3.3–v3.6.** v3.3 resolves a relative `output/` against the session workdir (e.g. `/app/files/output`) and counts a directory holding a non-empty file. v3.4 turns a 429 into a wait ladder (5, 15, 30, 60, 120 s, then every 120 s while time remains) instead of a crash. v3.5 applies an independent code review (12 findings, 2 High): ten fixed plus 9 regression tests (17/17 pass). Both High findings were harness failures of the kind the harness hunts: a verifier tool call with a wrong argument name raised `TypeError` out of `verify()` and killed the run (F1); a nested `{"verdict": "PASS"}` inside a FAIL's notes overrode the outer verdict (F2). F3 stopped unparsable verdicts becoming a silent PASS; F4/F4b took deliverable parsing from 18/29 to 29/29 dev tasks; F6 made the recompute gate require substance. v3.6 switches `submission.yaml` to `google-cloud/glm-5.2` and starts an in-job LiteLLM proxy serving `glm-5.2` from SiliconFlow `zai-org/GLM-5.2`; the dev judge is SiliconFlow `deepseek-ai/DeepSeek-V3.2` in every mode.
+**v3.3–v3.6.** v3.3 resolves a relative `output/` against the session workdir (e.g. `/app/files/output`) and counts a directory holding a non-empty file. v3.4 turns a 429 into a wait ladder (5, 15, 30, 60, 120 s, then every 120 s while time remains) instead of a crash. v3.5 applies an independent code review (12 findings, 2 High): ten fixed plus 9 regression tests (17/17 pass). Both High findings were harness failures of the kind the harness hunts: a verifier tool call with a wrong argument name raised `TypeError` out of `verify()` and killed the run (F1); a nested `{"verdict": "PASS"}` inside a FAIL's notes overrode the outer verdict (F2). F3 stopped unparsable verdicts becoming a silent PASS; F4/F4b took deliverable parsing from 18/29 to 29/29 dev tasks; F6 made the recompute gate require substance. v3.6 switches `submission.yaml` to `google-cloud/glm-5.2` and starts an in-job LiteLLM proxy serving `glm-5.2` from SiliconFlow `zai-org/GLM-5.2`; the dev judge is SiliconFlow `deepseek-ai/DeepSeek-V3.2`.
 
-|#|harness|task|grading|score|criteria / weight|steps|total tokens|wall s|
-|---|---|---|---|---|---|---|---|---|
-|1|v1 (deepseek-v4-pro)|wind|checks|0.000|—|25|—|1328|
-|2|v2 `2874a57`|wind|checks|0.000|—|69|1,452,044|2760|
-|3|v3 `f48a732`|wind|checks|0.000|—|97|2,310,751|2956|
-|4|v3.1 `61108f3`|les-mesh|rubric|0.3049|5/14 · 25/82|53|1,178,462|1730|
-|5|v3.2 `fad1e3e`|footing|rubric|0.0968|5/17 · 6/62|61|791,442|1254|
-|6|v3.2 `fad1e3e`|fire-test|rubric|0.2163|13/48 · 45/208|101|2,418,881|3233|
-|7|v3.2.2 `fba8a43`|les-mesh|rubric|0.1463|4/14 · 12/82|82|1,247,834|2011|
-|8|v3.2.2 `fba8a43`|footing|rubric|0.2419|9/17 · 15/62|58|1,122,182|1041|
-|9|v3.2.2 `fba8a43`|eng-estimate|rubric|0.0652|3/10 · 3/46|160|3,777,889|5065|
-|10|v3.3 `635316c`|fire-test|rubric|0.2356|26/48 · 49/208|46|995,663|1415|
+![Table 1](figures/run_table.png)
 
-**Table 1.** Dev runs of record, verbatim from `RESULTS.md` (run IDs listed there). Total tokens = input + output, verifier rounds included. A further dispatch (`solar3`, v3.2.2) crashed on the TPM limit at request 4 (0.000) when run concurrently with run 10.
+
+**Table 1.** Dev runs of record, verbatim from `RESULTS.md` (run IDs there). Total tokens = input + output, verifier rounds included. A further dispatch (`solar3`, v3.2.2) crashed on the TPM limit at request 4 (0.000), concurrent with run 10.
 
 ## 3. Results and ablation
 
@@ -89,7 +79,7 @@ A rubric run costs 0.79–3.78 M billed tokens and 17–84 minutes. Spend does n
 
 ## 8. Reproducibility and next steps
 
-The repo `ijok86037-cyber/ple-harness` holds `serve.py`, `submission.yaml`, `tests/` (17 tests), `.github/workflows/ple-kit.yml`, `RESULTS.md`, `fixes/`, `analysis/`, `writeup/make_figures.py` (figures + failure classification). Final harness: commit `e18045c` (v3.6).
+The repo `ijok86037-cyber/ple-harness` holds `serve.py`, `submission.yaml`, `tests/` (17 tests), `.github/workflows/ple-kit.yml`, `RESULTS.md`, `fixes/`, `analysis/`, `writeup/make_figures.py` (figures, classification). Final harness: commit `e18045c` (v3.6).
 
 Next, by expected value: (1) require a conflict register in review tasks and have the verifier search the record for contradictions (prompts alone gave 0/6); (2) have the verifier test the memo against the statements a reviewer would demand — the largest bucket (46%) is missing statements, 20 of 22 in `fire-test` are "does not state"; (3) score the checks task with the verifier on and fix the register-precision collapse; (4) run ≥3 trials per configuration, since judge noise exceeds several ablations; (5) log verifier tokens separately.
 
