@@ -380,3 +380,17 @@
 3. 若某题超限，**不要**事后从 `artifacts/` 里删文件（会改 folder digest，`provenance.edited` 变非空，官方按异常处理）；正确做法是在 harness 侧把缓存/临时目录指到非交付路径（`/tmp` 或 `$HOME`）。
 
 （本条不改变 Stage 2 的 NO-GO：`kit check` 仍未跑、artifacts 仍 1/29、Writeup 未重写、未切回 `gemini-4-neon`。）
+
+## §17 路线 A 裁决后的 QA 复核（2026-12-18 19:00 CST）
+
+总指挥在 #4 裁决 **路线 A**：`model_api` 冻结 `google-cloud/gemma-4-26b`，不再切回 `gemini-4-neon`；理由是 Stage 2 分数取决于 serve.py 在隐藏题上的稳定性，而非声明模型强弱，且 manifest 与 submission 逐字一致可省掉全部解释成本。QA 据此：
+
+1. 把 `qa/stage2_gate.sh` 的默认期望模型从 `gemini-4-neon` 改为 `gemma-4-26b`，并在脚本头注明裁决来源。
+2. 对候选 `67aa57b` 复跑门禁：**pass=13 / fail=4**。4 条 FAIL = 头部注释仍写 gemini（新暴露，代码侧唯一）、artifacts 1/29、交付形态 28 题缺失（G-F 同一根因拆成两条）。
+3. 新发现两处"照 gemini 配的"残留，均建议在 29 题导出前修：
+   - `submission.yaml` 头部仍宣称 gemini 为 chosen、并列 1,048,576 上下文与 $3/$15（gemini 参数），与冻结值矛盾，且在文件第一屏；
+   - `COMPACT_AT_TOKENS 200000 + MAX_OUTPUT_TOKENS 65536 = 265,536 > 262,144`（自托管窗口），compaction 边界必吃一次 400，靠 `9d3af53` 的修复才活下来；建议 `COMPACT_AT_TOKENS=180000`。
+   - 附带：`REASONING_EFFORT=high` 在 Gemma 模板上每任务一次 400（`llama400_smoke` 的 "1 rejected" 即此），建议删除该 env。
+4. 时序要求：以上三处必须在 artifacts 批量导出**之前**落地，否则 `manifest.harness` 摘要变 `changed`，终验要多一条解释。
+
+**状态**：Stage 2 仍 NO-GO（G-F artifacts、G-G writeup 未完成；G-H 已由路线 A 关闭；G-I 待定稿）。`kit check` 链路已由 run `50277671015` 证明可行（替身上游），真 Gemma 的质量待 Kaggle GPU。
