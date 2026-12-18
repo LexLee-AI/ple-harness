@@ -80,7 +80,9 @@ uv run python -m kit artifacts "$REPO_DIR"
   cd "$REPO_DIR"
   grep -RInE 'TODO|e18045c|PLACEHOLDER|FINAL_SHA' writeup assist/writeup_v35 2>/dev/null | head -n 40
   ```
-  交付给 Kaggle 的 Project Description 中不得含 `TODO`、`e18045c` 或任何旧短 SHA；team line 与 §8 的短 SHA 必须是 `$FINAL_SHA` 的前 7 位；描述第一行是完整 `$FINAL_SHA`。
+  交付给 Kaggle 的 Project Description 中不得含 `TODO`、`e18045c` 或任何旧短 SHA；描述第一行是完整 `$FINAL_SHA`；若 repo 文本仍保留短 SHA，须与总指挥确认其指向（见下）。
+
+  **冻结顺序/自引用 SHA 风险（先问总指挥）**：若 final commit 是 workflow `commit_artifacts=true` 自动生成的提交 D，之后为了在 repo 内回填 D 的 SHA 再提交 E，会使 `manifest.harness.tree` 相对 HEAD 变旧（review 警告 `harness changed after…`），且最终 SHA 变成 E。建议：最终 40 位 SHA **只写入 Kaggle Project Description 第一行**（repo 文本在 artifact run 前定稿、run 后不再改仓）；或由总指挥明确接受 post-run 回填警告。QA 不自行改 repo 回填。
 - [ ] **C2 — 字数（硬限 2000；总指挥 13:48 决策：按最严口径执行）**：
 
   **三种口径（都先去掉 `<!-- 合并说明 -->` 注释和末尾 `---`；本地脚本保守地保留 H1，比真正 Project Description 多约 19 词）**
@@ -91,14 +93,14 @@ uv run python -m kit artifacts "$REPO_DIR"
   **取舍 / 判定规则**
   1. 本地 gate：**B ≤ 2000**，目标 **≤ 1950** 留余量；B > 2000 直接 FAIL（A 再低也不算过）。
   2. 最终事实：**Kaggle Project Description 编辑器实时计数器**。粘贴后实时计数必须 ≤ 2000，且目标留 10+ 词；实时计数 > 2000 即 FAIL，即使 A/B 都低。记录实时计数截图/数值。
-  3. 若总指挥批准改 Table 1 为图片（不占词数），则 B 应显著降低；同时检查图库是否允许 4 图并记录批准。
+  3. 91408db 已把 Table 1 改为图片 `figures/run_table.png`（不占词数）；Table 1 若上传图库会变成第 4 张图（需按 `KAGGLE_PACK` 的说明或确认表单是否允许），不影响 3 张必填图。
   4. 任何新增（40 位 SHA 行、solar4/GLM 第 11 行、caption）后都重跑本项。
 
   ```bash
   cd "$REPO_DIR"
   python3 - <<'PY'
   import re
-  for path in ['writeup/WRITEUP.md', 'assist/writeup_v35/WRITEUP_strict.md']:
+  for path in ['writeup/WRITEUP.md', 'assist/writeup_v35/WRITEUP.md']:
       try:
           s=open(path,encoding='utf-8').read()
       except FileNotFoundError:
@@ -111,23 +113,24 @@ uv run python -m kit artifacts "$REPO_DIR"
       print(path, 'A(whitespace)=',A, 'B(pipe->space, GATE)=',B, 'C(regex, ref)=',C)
   PY
   ```
-  参考：`agent/assist` `bf74819` 时主稿 `WRITEUP.md` = A 1997 / **B 2093（FAIL）**；备用 `WRITEUP_strict.md` = A 1915 / **B 1999（PASS 但仅余 1 词，未达 ~1950 目标）**。最终稿不得直接沿用主稿，必须用严格版或继续压缩后再测。
+  参考：`agent/assist` `91408db` = **A 1950 / B 1950 / C 1966**（含 H1 保守计；实际 Project Description 去 H1 为 1931，+1 行 SHA = 1932）；已满足最严口径与 ~1950 目标。若 final 稿加第 11 行/新文字，重新跑本项。
 - [ ] **C3 — Title / Subtitle**：Title ≤80（当前 78）；Subtitle ≤140（当前 125）；与 `KAGGLE_PACK` 最终版一致且没有换行/截断。
-- [ ] **C4 — 三张必填图**（architecture / score-vs-cost / failure decomposition）全部在正文以 `figures/...` 引用，合并后文件存在且为**最新 v3.6 版**（非 master 旧图）；figures ≤1 MB；上传到 Kaggle 的三张图与正文相对路径指向的三份文件字节一致（可 `sha256sum` 比对）。
+- [ ] **C4 — 图件**：三张必填图（architecture / score-vs-cost / failure decomposition）全部在正文以 `figures/...` 引用，合并后文件存在且为**最新 v3.6 版**（非 master 旧图）；另有 `figures/run_table.png`（Table 1 内嵌图，3279×1300，~365 KB）也必须在合并后存在；全部 ≤1 MB；上传到 Kaggle 的三张必填图（+ 必要时 run_table 第 4 张）与正文相对路径指向的文件字节一致（`sha256sum` 比对）。
   ```bash
   ls -lh writeup/figures
   sha256sum writeup/figures/*.png
+  # 期望 4 个 PNG：architecture, failure_decomposition, score_vs_cost, run_table
   ```
 - [ ] **C5 — 封面**：`assist/cover_560x280.png`（560×280）上传到 Card and Thumbnail Image 槽位（不是只放 Media Gallery）。
-- [ ] **C6 — 图序 / 图注 / caption**：三图上传顺序与 `KAGGLE_PACK` 一致；每张 caption 跟文件走；如果最终决定按竞赛列举顺序（architecture → score-vs-cost → failure），确认正文图号、Figure 1/2/3 和 captions 同步改完，不留旧图号。
-- [ ] **C7 — Table 1 与 `RESULTS.md` 逐项一致**（最终版必须重跑，不能只看旧 QA）：
+- [ ] **C6 — 图序 / 图注 / caption**：图库上传顺序按竞赛列举顺序 **architecture → score-vs-cost → failure decomposition**（`KAGGLE_PACK` §3）；caption 跟文件走，正文编号保持 Figure 1（architecture）、Figure 3（score_vs_cost）、Figure 2（failure）；Table 1 = `run_table.png` 内嵌在 §2 末（正文 `![Table 1](...)` + Table 1 caption），不参与 3 张必填图编号；检查正文四张图都正确渲染、图号无错配。
+- [ ] **C7 — Table 1 与 `RESULTS.md` 逐项一致**（最终版必须重跑；91408db 的 Table 1 是图片 `figures/run_table.png`，须逐行目检/OCR 核对，不能只看脚本）：
   - 行数 = RESULTS 中最终采用的 runs；未列的行在表注说明。
   - 每行 score（4 位四舍五入）、criteria、steps、wall s、total tokens = in+out、harness 短 SHA、模型标签均一致。
   - 历史坑：run 1 的 harness 以 `RESULTS.md` 为准（`bailian v4-pro`，不是 `deepseek-v4-pro`），除非 RESULTS 同步更正。
 - [ ] **C8 — 失败分解口径一致**：若最终仍是 runs 4–10 的 7-run 口径，确认 §5 六桶仍为 `163+271+86+39+33+3=595`、`35+41+12+7+7+1=103`、百分比 27/46/14/7/6/1 与图一致，§6 洞察 2 已改为 **27%（163/595）**；若加了第 11 个 rubric run，必须重新生成 Figure 2 / §5 / §6 scope，不能保留“all / seven runs”的旧表述。
 - [ ] **C9 — fair-play 披露**：TL;DR / §1 / §2 / §6.5 写明 `submission.yaml` 声明的 `google-cloud/glm-5.2`、in-job proxy 实际调用 SiliconFlow `zai-org/GLM-5.2`、dev judge 为 SiliconFlow `deepseek-ai/DeepSeek-V3.2`；若新增了 GLM-5.2 实际 run，worker/judge/host_mode/模型族数（“one model family”）随之更新，且不出现“worker and judge are DeepSeek-V3.2”覆盖 GLM worker 的句子。
 - [ ] **C10 — 正文与 pack 一致**：最终把 `KAGGLE_PACK.md` 的 Project Description 与 `writeup/WRITEUP.md` 去 H1/去 HTML 注释/去尾部 `---` 后逐字比对；禁止正文未同步只改 pack；合并不带 `<!-- 合并说明 -->` 注释。
-- [ ] **C11 — 拼写/格式抽查**：markdown 标题层级正常；无乱码/截断；表格 9 列对齐（Kaggle 富文本若丢表，按 `KAGGLE_PACK` 说明手工重建 9 列 11 行含表头的表）；无嵌套 HTML 注释或 `![...](...)` 未渲染文本残留。
+- [ ] **C11 — 拼写/格式抽查**：markdown 标题层级正常；无乱码/截断；**正文无 markdown 表格行**（Table 1 已是图片）；`![Table 1](figures/run_table.png)` 等四张图在 Kaggle 编辑器正常显示；无嵌套 HTML 注释或未渲染的 `![...](...)` 文本残留；`KAGGLE_PACK` 操作说明与最终图片版一致（91408db 的 pack §4 pre-paste 说明仍写旧表工具，提交前须由 author 更新）。
 
 ## D. Kaggle 表单 6 项 checklist（编辑器实际检查）
 
@@ -137,13 +140,13 @@ uv run python -m kit artifacts "$REPO_DIR"
 - [ ] **2. Subtitle** — 已填，≤140 字符（当前 125/140）。
 - [ ] **3. Card and Thumbnail Image** — 已上传 `assist/cover_560x280.png`，预览为 560×280 封面。
 - [ ] **4. Submission Track** — 选中 *Main Track*（Competition track / PLE Writeup，按表单实际名称）。
-- [ ] **5. Project Description** — 已粘最终正文；顶部第一行是完整 40 位 `$FINAL_SHA`；实时词数 ≤2,000；3 张图已按正文位置插入并渲染；表 1 正常显示；无 `TODO`/旧 SHA/HTML 注释。
+- [ ] **5. Project Description** — 已粘最终正文；顶部第一行是完整 40 位 `$FINAL_SHA`；实时词数 ≤2,000；三张必填图 + `run_table.png`（Table 1）共 4 张图按正文位置插入并渲染；Table 1 图片正常显示；无 `TODO`/旧 SHA/HTML 注释。
 - [ ] **6. Project Links** — 只填 `https://github.com/ijok86037-cyber/ple-harness`。
 
 **表单六项之外的硬性项（竞赛必须满足）**：
 
-- [ ] **D7 — Media Gallery**：三张必填图（architecture、score-vs-cost、failure decomposition）已上传为 3 张独立图，caption 正确；封面图另在 Card and Thumbnail 槽位。
-- [ ] **D8 — Preview 复查**：点 Preview 查看渲染稿：SHA 在第一行、标题/副标题/封面正确、三图可见、Figure 1/2/3 编号与正文一致、表格没坏、词数仍 ≤2000。
+- [ ] **D7 — Media Gallery**：三张必填图按 architecture → score-vs-cost → failure decomposition 上传为 3 张独立图，caption 正确（Figure 1 / 3 / 2）；若编辑器不允许正文内嵌未上传图片，则一并上传第 4 张 `run_table.png`（Table 1，inline 引用）；封面图另在 Card and Thumbnail Image 槽位。
+- [ ] **D8 — Preview 复查**：点 Preview 查看渲染稿：SHA 在第一行、标题/副标题/封面正确、四张图（三张必填 + Table 1 图）均可见且清晰、Figure 1/2/3 编号与正文一致、Table 1 图未被裁切、词数仍 ≤2000。
 - [ ] **D9 — 保存并回读**：Save Draft（或自动保存）→ 刷新页面重新打开同一 Writeup → 再确认六项、SHA、词数、图片仍在（防表单丢失）。
 - [ ] **D10 — 谁点 Submit**：由**总指挥**确认并点击 Submit；QA 不代点。若总指挥授权点击，须再次在 #4 明示并记录时间。
 - [ ] **D11 — 提交后确认**：Writeups 页状态为 **Submitted**（不是 Draft）；竞赛页顶部不再显示 “You haven't created a writeup yet”；保存提交 URL、提交时间、final SHA、截图路径；在 issue #4 回报。

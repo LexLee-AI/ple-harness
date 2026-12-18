@@ -1,7 +1,7 @@
 # 独立 QA 报告 — T5 Writeup 草稿（v3.6）
 
 - **QA session**: `38461066311196674`（分支 `agent/qa`，目录 `qa/`）
-- **审计时间**: 2026-12-18 05:45 UTC（13:45 CST）；**增补 05:52 UTC**（纳入总指挥 13:48 词数最严口径指令、`agent/assist` 当前 tip `bf74819` 状态）
+- **审计时间**: 2026-12-18 05:45 UTC（13:45 CST）；**增补 05:52 UTC**；**复审 06:05 UTC（agent/assist = `91408db`，3 个 must-fix 全部 PASS）**
 - **审计对象状态**: `b57cd7a` → `d3cc8c0` → `3f05548`（B2 已修）→ `bf74819`（新增 `WRITEUP_strict.md` 备用稿，主稿仍为原稿）
 - **基线**: `origin/master` = `e733078`；数字口径 = `RESULTS.md`（master）
 - **被审对象**: `agent/assist` `b57cd7a`（总指挥指定的审计对象），并追踪到审计期间 tip `d3cc8c0` → `3f05548` → `bf74819`；本报告标注各版本差异
@@ -9,7 +9,7 @@
 
 ## 0. 结论
 
-**状态（截至 `bf74819`）：B2 已修；仍有 2 个必须先修的内容问题（B1、B3），且主稿在最严词数口径下超限（见 §1 增补）——仍不建议直接合入 `writeup/`。SHA/新 run 是“冻结前 gate”。**
+**状态（截至 `91408db`）：B1、B2、B3 三个 must-fix 全部 PASS；最严词数口径 1950/1950（三口径全 ≤2000）——内容层允许提 PR 到 `writeup/`，但终验仍等 final commit（见 §10）。**
 
 | 编号 | 严重度 | 位置（`d3cc8c0` 行号） | 问题 | 建议 |
 |---|---|---|---|---|
@@ -130,3 +130,41 @@
 ## 9. 待终验
 
 本报告不替代 `qa/FINAL_QA_CHECKLIST.md`。总指挥在 #4 宣布 final commit 后，QA 会话按该清单执行逐项检查（含真实 Kaggle 表单 6 项 checklist、实时词数、40 位 SHA、`kit validate/check/artifacts`、artifacts 合规与 `verify_artifacts.py`）。当前不能给出最终 PASS。
+
+## 10. 复审 `agent/assist` `91408db`（06:05 UTC）— 3 个 must-fix 复核
+
+**复审对象**: `agent/assist` `91408db`（`b57cd7a → 3f05548 → bf74819 → b6d4b38 → 91408db`）；基线 `origin/master` = `e733078` + `RESULTS.md`；`91408db` 自身只改 `assist/writeup_v35/`（`WRITEUP.md`、`KAGGLE_PACK.md`、`README.md`、`figures/run_table.png`、`make_figures.py`），未碰 `writeup/`/master。
+
+### 10.1 must-fix 逐项
+
+| 项 | 结果 | 证据（`91408db`） |
+|---|---|---|
+| **B1 首轮模型名** | **PASS** | `WRITEUP.md` L11 写明 `except run 1 (Bailian deepseek-v4-pro)`；Table 1 图 `figures/run_table.png` 行 1 的 9 列依次为：1 / `v1 (bailian v4-pro)` / wind / checks / 0.000 / — / 25 / — / 1328，与 `RESULTS.md` L10 首列 `v1 (bailian v4-pro)` 逐字一致；表题 “numbers verbatim from RESULTS.md” 成立 |
+| **B2 41% vs 27%** | **PASS** | `WRITEUP.md` L67（§6 洞察 2）为 `27% of lost weight (163 of 595 points)`；全文无旧的 `41%` 口径（仅保留 MISSING 的 `41 criteria`） |
+| **B3 GLM/worker/judge 范围矛盾** | **PASS** | `WRITEUP.md` L11 分句清晰：Runs 1–10 用 `ple-kit.yml`（`host_mode=false`），SiliconFlow `deepseek-ai/DeepSeek-V3.2` worker+judge，run 1 例外（Bailian `deepseek-v4-pro`）；submission-model run 用 `google-cloud/glm-5.2` + `host_mode=true` + in-job proxy（GLM-5.2 worker；judge `deepseek-ai/DeepSeek-V3.2`）；`submission.yaml` 声明 `google-cloud/glm-5.2`。不再自相矛盾 |
+
+### 10.2 最严词数口径与新 Table 1
+
+- Table 1 已改为图片 `figures/run_table.png`（3279×1300 RGBA，364,610 B < 1 MB）；正文 `![Table 1](figures/run_table.png)`（L29）+ 独立 caption（L33），**全文无 markdown 表格行**（检查无行首 `|`）。目检图片：9 列 × 10 数据行齐全，表头/脚注/solar3 注可读，数值与 `RESULTS.md` 逐行一致（含 run 1 `bailian v4-pro`，token=in+out 全对）。
+- 词数（`91408db` 复算；保守含 H1、去注释、去尾部 `---`）：
+
+| 口径 | 数 | 限值 | 判定 |
+|---|---:|---:|---|
+| A 空白分隔 | **1950** | ≤2000 | PASS（余 50；达到总指挥 ~1950 目标） |
+| B 表格展开（竖线→空格，最严 gate） | **1950** | ≤2000 | PASS（无表格，等于 A） |
+| C 正则词元（参考） | 1966 | — | PASS（≤2000） |
+| 实际 Project Description 正文（去 H1） | 1931 | ≤2000 | PASS；+1 行 SHA = 1932（余 68） |
+| `KAGGLE_PACK` 描述正文 | 1931 | — | 与 WRITEUP 正文逐字一致（`equal_body=True`） |
+
+- Title 78/80、Subtitle 125/140 PASS。
+- 必填 3 图仍 <1 MB：`architecture.png` 877,291 B、`failure_decomposition.png` 473,855 B、`score_vs_cost.png` 367,832 B；封面 `cover_560x280.png` 560×280 PASS。
+- `KAGGLE_PACK` §3 图库上传顺序已改为**竞赛列举顺序**：`architecture` → `score_vs_cost` → `failure_decomposition`；caption 仍按正文编号 Figure 1 / Figure 3 / Figure 2，并注明 Table 1 图作 inline 第 4 张（若编辑器只允许图库图片则一并上传）。PASS。
+- v3.6 披露（TL;DR / §1 / §2 / §6.5）仍齐全；`KAGGLE_PACK` 正文与 WRITEUP 同步（`equal_body=True`）。
+
+### 10.3 不影响 PR 的剩余项（提交前必须处理）
+
+1. **`KAGGLE_PACK.md` 操作说明过期（doc nit，必须改 pack）**：L49–L51 仍写 “The table is the only rich element… use the form's table tool (8 columns, 11 rows incl. header)”。Table 1 已改图片，这段会误导 Main；应改为“正文无 markdown 表格；按顺序粘贴正文/标题，Table 1 内嵌 `run_table.png`（必要时作为第 4 张图上传）”。另 L3/L145 的 `body = 1950 words` 是含 H1 的保守计数，实际 Project Description 是 1931（+1 SHA = 1932），建议注明口径。
+2. **SHA 占位符仍是 `e18045c`/TODO**（预期，冻结前 gate）：最终 40 位 SHA 必须在描述第一行、team line、§8 清除旧值。**冻结顺序/自引用风险**：若 final commit 是 workflow `commit_artifacts=true` 自动生成的提交 D，而之后为了在 repo 内回填 D 的 SHA 再提交 E，则 `manifest.harness.tree` 对应 D 的树，E 会让 review 出现 “harness changed after…” 警告（且最终 SHA 变成 E，循环无法闭合）。请总指挥明确：建议将最终 40 位 SHA 只放在 Kaggle Project Description 第一行（repo 文本在 final artifacts run 前定稿，artifact run 后不再改仓）；或明确允许 post-run 回填的警告并接受最终树差。不要在终验前擅自回填提交。
+3. **solar4/GLM 第 11 行**：若加 rubric run 行，必须同时重算/限定 §5 + Figure 2 的 “all 103 / seven rubric runs”；词数 1950 含 H1，+ 第 11 行（run_table 图本来不算词，但 §3/§7 若加一句）需重新按最严口径与 Kaggle 实时计数器复核。
+4. **PR 结论**：**内容层 PASS，可提 PR 到 `writeup/`**（由 assist 提，QA 不碰 writeup）；建议先修 §10.3(1) 的 pack 操作说明，PR 标题/正文标 “待 final SHA 与终验”，不点 Submit。终验仍需按 `qa/FINAL_QA_CHECKLIST.md` 在 final commit + artifacts 就绪后执行。
+
