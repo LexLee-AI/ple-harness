@@ -1,0 +1,103 @@
+diff --git a/.github/workflows/ple-kit.yml b/.github/workflows/ple-kit.yml
+index ee5df9d..cf7a7e5 100644
+--- a/.github/workflows/ple-kit.yml
++++ b/.github/workflows/ple-kit.yml
+@@ -72,36 +72,56 @@ jobs:
+             v="${!k}"
+             if [ -n "$v" ]; then echo "$k=$v" >> "$F"; fi
+           done
+-          # Non-host mode: the dev model is an OpenAI-compatible endpoint
+-          # (SiliconFlow); the dev judge uses the same model and key.
+-          if [ "$HOST_MODE" != "true" ] && [ -n "$MODEL_API_KEY" ]; then
++          # Dev judge: SiliconFlow (any OpenAI-compatible endpoint works).
++          # A google-cloud entry gets no judge of its own (eval/run.py
++          # own_judge -> None), so set JUDGE_* in every mode.
++          if [ -n "$MODEL_API_KEY" ]; then
+             echo "JUDGE_BASE_URL=$DEV_JUDGE_BASE_URL" >> "$F"
+             echo "JUDGE_API_KEY=$MODEL_API_KEY" >> "$F"
+             echo "JUDGE_MODEL=$DEV_JUDGE_MODEL" >> "$F"
+           fi
+           echo "local.env keys: $(cut -d= -f1 "$F" | tr '\n' ' ')"
+ 
+-      - name: Resolve self-hosted model endpoint
++      # google-cloud/glm-5.2 is reached through MODEL_PROXY_URL/MODEL_PROXY_KEY
++      # (docs/models.md). This step starts a LiteLLM proxy inside the job that
++      # serves the bare model id `glm-5.2` and forwards it to the same model on
++      # SiliconFlow: zai-org/GLM-5.2 (the model name the harness sends is
++      # MODEL_NAME=<id>, kit/models.py:365; bare ids: kit/model_proxy/config.yaml).
++      # model_endpoint() rewrites localhost -> host.docker.internal:4000 for the
++      # serve container and adds it to the egress allowlist (kit/check.py:697-727).
++      - name: Start in-job model proxy (glm-5.2)
+         if: ${{ inputs.host_mode }}
+         env:
+-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
++          BACKEND_KEY: ${{ secrets.MODEL_API_KEY }}
+         run: |
+-          curl -s -m 30 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+-            "https://api.github.com/repos/ijok86037-cyber/ple-harness/contents/host/url.json" -o "$RUNNER_TEMP/host_api.json"
+-          python3 - "$RUNNER_TEMP/host_api.json" "$RUNNER_TEMP/local.env" <<'PY'
+-          import json, sys, base64, time
+-          d = json.load(open(sys.argv[1]))
+-          cfg = json.loads(base64.b64decode(d["content"]))
+-          url, key, model = cfg["url"], cfg["key"], cfg["model"]
+-          age = time.time() - cfg.get("ts", 0)
+-          print(f"host endpoint: {url} model={model} key_len={len(key)} age_s={age:.0f}")
+-          with open(sys.argv[2], "a") as f:
+-              f.write(f"MODEL_PROXY_URL={url}/v1\n")
+-              f.write(f"MODEL_PROXY_KEY={key}\n")
+-              f.write(f"JUDGE_BASE_URL={url}/v1\n")
+-              f.write(f"JUDGE_API_KEY={key}\n")
+-              f.write(f"JUDGE_MODEL={model}\n")
+-          PY
++          umask 077
++          PROXY_KEY=$(openssl rand -hex 24)
++          cat > "$RUNNER_TEMP/proxy.yaml" <<YAML
++          model_list:
++            - model_name: glm-5.2
++              litellm_params:
++                model: openai/zai-org/GLM-5.2
++                api_base: https://api.siliconflow.cn/v1
++                api_key: os.environ/BACKEND_KEY
++          litellm_settings:
++            drop_params: true
++            num_retries: 3
++            request_timeout: 1800
++          general_settings:
++            master_key: os.environ/PROXY_KEY
++          YAML
++          PROXY_KEY="$PROXY_KEY" BACKEND_KEY="$BACKEND_KEY" nohup uv run --no-project --python 3.11 \
++            --with 'litellm[proxy]==1.90.0' litellm --config "$RUNNER_TEMP/proxy.yaml" \
++            --host 0.0.0.0 --port 4000 > "$RUNNER_TEMP/proxy.log" 2>&1 &
++          ok=0
++          for i in $(seq 1 90); do
++            if curl -sf -m 3 http://localhost:4000/health/liveliness >/dev/null; then ok=1; break; fi
++            sleep 2
++          done
++          if [ "$ok" != 1 ]; then echo "model proxy did not start"; tail -50 "$RUNNER_TEMP/proxy.log"; exit 1; fi
++          echo "MODEL_PROXY_URL=http://localhost:4000" >> "$RUNNER_TEMP/local.env"
++          echo "MODEL_PROXY_KEY=$PROXY_KEY" >> "$RUNNER_TEMP/local.env"
++          echo "model proxy ready on 0.0.0.0:4000 (glm-5.2 -> SiliconFlow zai-org/GLM-5.2)"
+ 
+       - name: Run
+         working-directory: ${{ runner.temp }}/ple
+diff --git a/submission.yaml b/submission.yaml
+index 1002d2b..cf9f64a 100644
+--- a/submission.yaml
++++ b/submission.yaml
+@@ -1,10 +1,10 @@
+-# PLE harness entry — dev-mode configuration.
+-# Final submission must declare one of the eleven google-cloud/<id> models;
+-# during development the same harness runs on an OpenAI-compatible model
+-# served by SiliconFlow (documented in the writeup).
++# PLE harness entry — final submission configuration.
++# Declares one of the eleven google-cloud/<id> models: google-cloud/glm-5.2.
++# In dev the same model (Z.ai GLM-5.2, zai-org/GLM-5.2) is served to the
++# harness through the in-job LiteLLM proxy started in ple-kit.yml from
++# SiliconFlow; google-cloud entries get no model_base_url (kit/models.py).
+ name: lex-ple-harness
+-model_api: openai-compatible/deepseek-ai/DeepSeek-V3.2
+-model_base_url: https://api.siliconflow.cn/v1
++model_api: google-cloud/glm-5.2
+ install: >-
+   uv venv --python 3.12 /opt/harness/venv
+   && uv pip install --python /opt/harness/venv/bin/python -r {src}/requirements.txt
