@@ -299,3 +299,39 @@ PLE_KIT_PY=/path/to/ple/.venv/bin/python bash qa/stage2_gate.sh /path/to/ple-har
 - 附带 `tools/verify_artifacts.py`（快速验收脚本）可用，但不是阻断项。
 
 **建议顺序**：FF master → 9d3af53；跑 `command=test`（应为史上第一次绿）→ `command=validate` → 再走 §8 的 B0 三步。别去追 `harness changed` 警告变长（分支多了 tests/ 与 tools/，警告是信息性的）。
+
+---
+
+## 10. `tools/verify_artifacts.py` 会把 1/29 判成 PASS（工具口径过松，别拿它当验收）
+
+实跑（master `9d3af53` 导出树）：`python3 tools/verify_artifacts.py . --allow-model-mismatch` →
+
+```
+ok   A submission.yaml model_api: google-cloud/gemma-4-26b
+WARN B manifest.harness.model_api: artifacts made with 'google-cloud/glm-5.2', entry declares 'google-cloud/gemma-4-26b'
+ok   D manifest.harness.dirty: False
+ok   C every task tree == manifest.harness.tree: 1 task(s)
+     footing-settlement-verification: 0 file(s), final_message
+ok   E tasks with a payload: 1 of 1
+VERDICT: PASS
+```
+
+问题在两处，都会让 Stage 2 的「29/29」被误判为通过：
+
+1. **E 的条件是 `usable > 0`**，不是"每题都有 payload"；只要有一题有 `final_message.md` 就判 ok。
+2. **分母取自 `manifest["tasks"]`**，不是 dev_set 的 29。manifest 只有 1 题时，输出是「1 of 1」，看起来完美。
+
+建议补丁（`tools/` 属 fixes 目录，QA 不直接改）：
+
+```python
+  ap = argparse.ArgumentParser()
+  ap.add_argument("--expect", type=int, default=0,
+                  help="expected task count (29 for the dev set)")
+  ...
+  say(len(tasks) >= expect if expect else len(tasks) > 0,
+      "E task count", f"{len(tasks)} of {expect or len(tasks)}")
+  say(usable == len(tasks), "F every task has a payload",
+      f"{usable} of {len(tasks)}")
+```
+
+验收命令应写成 `python3 tools/verify_artifacts.py . --allow-model-mismatch --expect 29`，并同时要求 `F` 行 ok。`kit artifacts` 仍是权威（它会给 `missing=N`），这个脚本只是快速自检——但自检不能比权威更宽松。
