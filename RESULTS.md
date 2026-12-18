@@ -16,6 +16,8 @@ judge (the competition `google-cloud/<id>` model ids are used only for the final
 | 7 | 50132880475 | v3.2.2 `fba8a43` | les-mesh-resolution | rubric | 0.146341 | 4/14 | 82 | 2011 | 1,210,605 | 1,118,976 | 37,229 | verifier FAIL x2 with real recomputes (D* 3.76 vs 3.74231, site 4.9% vs 2.4%); worker still dx=0.5 m |
 | 8 | 50132921251 | v3.2.2 `fba8a43` | footing-settlement-verification | rubric | 0.241935 | 9/17 | 58 | 1041 | 1,102,661 | 1,035,648 | 19,521 | verifier PASS accepted (inspected=20, python=True, recomputed=True); worker now "cannot close / remain OPEN" + consolidation derivation |
 | 9 | 50210141168 | v3.2.2 `fba8a43` | engineers-estimate-check | rubric | 0.065217 | 3/10 | 160 | 5065 | 3,708,593 | 3,416,448 | 69,296 | verifier FAIL x2 (float nit 10,325.33 CY; a wrong subtotal accusation); worker bond $5,360,000 vs $5,384,000, subtotal $1,280,102.75 vs $1,303,717.70 |
+| 10 | 50224144294 | v3.3 `635316c` | fire-test-validation-memo | rubric | 0.235577 | 26/48 (49/208) | 46 | 1415 | 976,332 | 925,696 | 19,331 | output-contract fix confirmed: 9 files collected from /app/files/output (candidate 54,053 chars); worker crashed on SiliconFlow 429 TPM limit at step 46 (after deliverables existed, before verifier); concurrent with solar3 |
+| 11 | 50222525839 | v3.2.2 `fba8a43`+disk | solar-supplemental-review | rubric | 0.000 | — | 4 | 252 | 10,943 | 5,120 | 161 | crashed on 429 TPM limit at request 4 (concurrent with fire2) — disk fix worked, no disk error; 0 deliverables |
 
 ## Harness version history
 
@@ -29,6 +31,7 @@ judge (the competition `google-cloud/<id>` model ids are used only for the final
 | v3.2.1 | `fb252b8` | verifier wrap-up prompt at step budget-4, 24-step budget, batching hint |
 | v3.2.2 | `fba8a43` | worker prompt: copy source numbers exactly (file+page); review/verification tasks must cross-check documents and name conflicts |
 | v3.3 | `635316c` | output contract: resolve relative `output/` against session workdir (e.g. /app/files/output, not /app/output); directory deliverables count when they hold a non-empty file; gate names the absolute path; worker prompt notes relative paths are relative to workdir |
+| v3.4 | (this commit) | 429 rate-limit ladder: after (5,15,30,60,120) s the retry keeps backing off every RATE_LIMIT_WAIT_SEC=120 s while task time remains (was: crash the run); other errors still fail |
 
 ## Key observations
 
@@ -49,3 +52,19 @@ judge (the competition `google-cloud/<id>` model ids are used only for the final
    FAIL in another for near-identical statements; one criterion's reason says
    "met" but scores False). Single-run deltas of ±0.05-0.15 should not be read as
    signal.
+
+5. **Never run two evals at once on the same SiliconFlow key.** SiliconFlow
+   enforces an account TPM limit (error 50602 "TPM limit reached"). solar3 (run
+   11) and fire2 (run 10) ran concurrently and starved each other: solar died
+   after 4 requests, fire2 after 44 (right after writing its deliverables, so
+   it was still graded 0.236). v3.4 keeps waiting on 429 instead of crashing,
+   but the real fix is serial dispatch. SiliconFlow 429s also hit the rubric
+   judge (`judge call failed ... 429 ... TPM limit reached` in grade.log), so
+   the judge competes with a running worker for the same quota.
+6. **The output contract fix (v3.3) works.** fire2 collected 9 deliverables
+   from `/app/files/output` (candidate "output/ contract collection (9 file(s),
+   world diffed in the container)", 54,053 chars); criteria passed went 13/48
+   -> 26/48. The remaining failures are the 10-pt "hidden conflict" items
+   (displacement common to both criteria, lag on field-mean path, corrective
+   scope limits, non-conservative inherited bias, Phase 1 restrictions, peer
+   review checklist) — content depth, not path errors.

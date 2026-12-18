@@ -340,6 +340,53 @@ def test_output_contract_and_dir_gate():
   print("output-contract dir gate ok")
 
 
+def test_rate_limit_keeps_waiting():
+  """v3.4: a 429 beyond the short RETRY_WAITS ladder waits instead of crashing."""
+
+  class FakeResponse:
+    status_code = 429
+    headers = {}
+    request = None
+
+  tmp = tempfile.mkdtemp(prefix="ple_v3d_")
+  sess = FakeSession(tmp, "hi", 3600)
+  agent = serve.Agent(sess)
+  agent.messages = [{"role": "user", "content": "hi"}]
+  calls = {"n": 0}
+
+  def make_429():
+    return serve.openai.APIStatusError(
+        "429 TPM limit reached", response=FakeResponse(), body=None
+    )
+
+  async def fake_stream(self, messages, tool_choice, reserve, head):
+    calls["n"] += 1
+    if calls["n"] <= 8:  # more failures than len(RETRY_WAITS)=5
+      raise make_429()
+    r = make_reply("recovered")
+    return r
+
+  async def main():
+    orig_stream = serve.Agent.stream
+    orig_waits = serve.RETRY_WAITS
+    orig_wait = serve.RATE_LIMIT_WAIT_SEC
+    serve.Agent.stream = fake_stream
+    serve.RETRY_WAITS = (0, 0)  # already exhausted after 2 tries
+    serve.RATE_LIMIT_WAIT_SEC = 0
+    try:
+      reply = await agent.complete(tool_choice="auto")
+    finally:
+      serve.Agent.stream = orig_stream
+      serve.RETRY_WAITS = orig_waits
+      serve.RATE_LIMIT_WAIT_SEC = orig_wait
+    return reply
+
+  reply = asyncio.run(main())
+  assert reply.text == "recovered", reply.text
+  assert calls["n"] == 9, calls["n"]
+  print("rate-limit retry ok")
+
+
 if __name__ == "__main__":
   test_recomputed_ok()
   test_parse_verdict()
@@ -348,4 +395,5 @@ if __name__ == "__main__":
   test_pass_without_inspection_is_reasked()
   test_pass_without_recompute_is_reasked()
   test_output_contract_and_dir_gate()
+  test_rate_limit_keeps_waiting()
   print("ALL TESTS PASSED")

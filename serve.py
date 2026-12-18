@@ -111,6 +111,10 @@ BIT_NUDGED = 16
 # -------------------------------------------------------------------------
 FINISH_MARGIN_SEC = 180
 RETRY_WAITS = (5, 15, 30, 60, 120)
+# After RETRY_WAITS is spent, a 429 rate limit is still transient: keep backing
+# off by this many seconds until the task's own time budget runs out (v3.4).
+# Other errors still fail immediately once the ladder is exhausted.
+RATE_LIMIT_WAIT_SEC = float(os.environ.get("RATE_LIMIT_WAIT_SEC", "120"))
 # How endpoints word an error saying the conversation no longer fits (xAI's:
 # "maximum prompt length is N but the request contains M tokens"). OpenAI's
 # error for too many tools ("'tools': array too long") does not match.
@@ -1823,7 +1827,13 @@ class Agent:
         failure = exc
       wait = next(waits, None)
       if wait is None:
-        raise failure
+        if getattr(failure, "status_code", None) == 429:
+          # Rate limited (e.g. SiliconFlow "TPM limit reached"): the quota
+          # window resets in a minute, so keep waiting instead of crashing the
+          # run after the short ladder. OutOfTime below still bounds this.
+          wait = RATE_LIMIT_WAIT_SEC
+        else:
+          raise failure
       left = self.session.time_left()
       if left is not None and left - wait < reserve:
         await self.session.log(
