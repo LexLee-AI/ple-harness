@@ -47,13 +47,14 @@ gh workflow run ple-kit.yml -R ijok86037-cyber/ple-harness --ref master \
   -f upstream_url="<https://xxx.trycloudflare.com/v1>"
 
 # 3) 合并 5 个 shard 的 artifacts 并推 stage2-artifacts
-bash /tmp/ple_merge.sh <run_id>
+bash tools/ple_merge.sh <run_id> --expect 29        # 下载 5 片 -> 合并 -> 验 29/29 -> 一次提交
+# 需要推送时加 --push（目标 stage2-artifacts，不会碰 master）
 
 # 4) 验收（必须 29/29 + 模型一致才 PASS）
 uv run --offline python -m kit artifacts /path/to/ple-main
 python3 tools/verify_artifacts.py /path/to/ple-main
 ```
-`commit_artifacts=false` + 上传 artifacts 树，是为了避免 5 个 shard 同时 push 打架；合并由 `ple_merge.sh` 一次提交。
+`commit_artifacts=false` + 上传 artifacts 树，是为了避免 5 个 shard 同时 push 打架；合并由 `tools/ple_merge.sh`（包装 `tools/merge_shard_artifacts.py`）一次提交；脚本入库，`/tmp` 里的旧副本不再需要。
 
 ## 4. 失败桶（拿到数据后跑的）
 
