@@ -48,6 +48,15 @@ jobs:
       - name: Clone ple kit
         run: git clone --depth 1 https://github.com/google-research/ple.git "$RUNNER_TEMP/ple"
 
+      - name: Free disk space (ubuntu-latest has ~14 GB; large task images filled it)
+        run: |
+          df -h / | tail -1
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost /usr/share/swift /usr/local/share/chromium /opt/microsoft 2>/dev/null || true
+          sudo apt-get clean
+          docker image prune -af 2>/dev/null || true
+          df -h / | tail -1
+
       - name: Write local.env
         env:
           MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}
