@@ -61,7 +61,7 @@ plt.rcParams.update(
 
 
 # ---------------------------------------------------------------------------
-# Figure 1 — architecture of one task attempt (harness v3.5, commit d7d8d71)
+# Figure 1 — architecture of one task attempt (harness v3.6, commit e18045c)
 # ---------------------------------------------------------------------------
 def fig_architecture() -> None:
     fig, ax = plt.subplots(figsize=(16.0, 12.6))
@@ -97,15 +97,16 @@ def fig_architecture() -> None:
         ax.plot(xs, ys, color=color, lw=lw, ls=ls, zorder=4, solid_capstyle="butt")
         arrow(pts[-2], pts[-1], color=color, lw=lw)
 
-    ax.text(50, 99.0, "lex-ple-harness v3.5 — what happens inside one task attempt",
+    ax.text(50, 99.0, "lex-ple-harness v3.6 — what happens inside one task attempt",
             ha="center", va="top", fontsize=16.0, fontweight="bold")
 
     # --- task ---------------------------------------------------------------
     box(5, 86.6, 95, 96.2,
         "Task in the container: instruction + files (PDF / DOCX / XLSX / CSV / DXF / IFC); the grading contract is hidden from the worker",
         ["grader = hard checks (wind-diaphragm-shear) or a weighted LLM rubric judge (portable_weighted_rubric_equivalent)",
-         "the worker sees the instruction only; the verifier sees the instruction too and re-derives its grading contract"],
-        GREY_L, GREY, tsize=10.8, bsize=8.6)
+         "the worker sees the instruction only; the verifier sees the instruction too and re-derives its grading contract",
+         "v3.6 route: MODEL_API = google-cloud/glm-5.2 \u2192 in-job LiteLLM proxy :4000 \u2192 SiliconFlow zai-org/GLM-5.2  (dev judge: DeepSeek-V3.2)"],
+        GREY_L, GREY, tsize=10.8, bsize=8.6, step=1.95)
 
     # --- worker -------------------------------------------------------------
     box(5, 56.0, 55, 84.4, "Worker agent — ReAct loop (OpenAI-compatible model)",
@@ -200,18 +201,22 @@ def fig_architecture() -> None:
         ("v3.3", "output contract:\nworkdir + dir gate", TEAL),
         ("v3.4", "429 ladder:\nwait, don't crash", TEAL),
         ("v3.5", "10 review fixes:\n29/29 deliverables", RED),
+        ("v3.6", "google-cloud/glm-5.2\nvia in-job proxy", RED),
     ]
+    n = len(ladder)
+    bw = 7.65
+    gap = (89.4 - n * bw) / (n - 1)
     x = 5.5
     for i, (name, desc, col) in enumerate(ladder):
-        ax.add_patch(FancyBboxPatch((x, 1.7), 8.2, 5.4, boxstyle="round,pad=0,rounding_size=0.6",
+        ax.add_patch(FancyBboxPatch((x, 1.7), bw, 5.4, boxstyle="round,pad=0,rounding_size=0.6",
                                     fc="white", ec=col, lw=1.5, zorder=3))
-        ax.text(x + 4.1, 5.95, name, ha="center", va="center", fontsize=8.8,
+        ax.text(x + bw / 2, 5.95, name, ha="center", va="center", fontsize=8.6,
                 fontweight="bold", color=col, zorder=4)
-        ax.text(x + 4.1, 3.55, desc, ha="center", va="center", fontsize=5.9,
+        ax.text(x + bw / 2, 3.55, desc, ha="center", va="center", fontsize=5.3,
                 color=INK, zorder=4, linespacing=1.15)
-        if i < len(ladder) - 1:
-            arrow((x + 8.25, 4.4), (x + 8.95, 4.4), color=MUTED, lw=1.0)
-        x += 9.0
+        if i < n - 1:
+            arrow((x + bw + 0.05, 4.4), (x + bw + gap - 0.05, 4.4), color=MUTED, lw=1.0)
+        x += bw + gap
 
     fig.subplots_adjust(0, 0, 1, 1)
     fig.savefig(os.path.join(OUT, "architecture.png"), facecolor="white")

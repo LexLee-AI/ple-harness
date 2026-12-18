@@ -1,16 +1,17 @@
-# writeup v3.5 draft (T5) — assist session 38461066147510018
+# writeup v3.6 draft (T5) — assist session 38461066147510018
 
-Draft refresh of `writeup/WRITEUP.md` from v3.2.2 / 8 runs to **v3.5 / runs 1–10**,
-plus the three regenerated figures. Kept here (not in `writeup/`) so the writeup
-owner or Main can merge it with one copy.
+Draft refresh of `writeup/WRITEUP.md` from v3.2.2 / 8 runs to **v3.6 (`e18045c`) / runs 1–10**,
+plus the three regenerated figures and the Kaggle text pack. Kept here (not in `writeup/`)
+so the writeup owner or Main can merge it with one copy.
 
 ## Files
 
 | file | what |
 |---|---|
-| `WRITEUP.md` | refreshed writeup, **1995 words** excluding the `<!-- 合并说明 -->` comment at the bottom |
+| `WRITEUP.md` | refreshed writeup, **1997 words** excluding the `<!-- 合并说明 -->` comment at the bottom (limit 2,000) |
+| `KAGGLE_PACK.md` | Kaggle form text pack: Title (78 chars), Subtitle (125), 3 gallery captions, paragraph-ordered description (auto-copied from `WRITEUP.md`), SHA placeholder, pre-submit checklist |
 | `make_figures.py` | updated copy of `writeup/make_figures.py` (same CLI, same output filenames) |
-| `figures/architecture.png` | v3.5 ladder (10 versions: + v3.3 output contract, v3.4 429 ladder, v3.5 review fixes); gate box notes the v3.3 output contract |
+| `figures/architecture.png` | **v3.6** ladder (11 versions: + v3.3 output contract, v3.4 429 ladder, v3.5 review fixes, v3.6 `google-cloud/glm-5.2` via in-job LiteLLM proxy); task box shows the v3.6 model route |
 | `figures/score_vs_cost.png` | 9 runs with token records: adds `eng1` (3.78 M tok, 84 min, 0.065) and `fire2` (1.00 M tok, 24 min, 0.236) |
 | `figures/failure_decomposition.png` | 7 rubric runs, **103 of 168 criteria failed, 595 of 750 weight points lost** (was 74/110, 393/496); adds `fire2` (155 MISSING + 4 OVERCLAIM) and `eng1` (23 MISSING + 20 HARD) |
 
@@ -37,3 +38,12 @@ lands in `RESULTS.md`.
   - `eng1` 7 fails = 5 MISSING (items 2.36, 2.38, 2.03, 2.30, basin access ramp = 23 pts) + 2 HARD (bond $5,360,000 vs $5,384,000; Section 2 subtotal $1,280,102.75 vs $1,303,717.70 = 20 pts).
   - Totals: UNCAPTURED 163 (35), MISSING 271 (41), CONFLICT 86 (12), HARD 39 (7), OVERCLAIM 33 (7), NOISE 3 (1) = 595 pts, 103 criteria. Assertions in `make_figures.py` check them.
 - **Cost**: 0.79–3.78 M tokens, 17–84 min; cached input 87–95%; output 1.7–3.8%; yield 0.26 (les v3.1) vs 0.017 (eng1).
+## What changed vs the v3.5 text (lead instruction 13:32 CST, master `e18045c`)
+
+- **Header/TL;DR/§1**: final harness `v3.6 (e18045c)`; TL;DR adds v3.3–v3.6 (output contract, 429 wait, 10 review fixes, `google-cloud/glm-5.2` via in-job LiteLLM proxy); §1 last sentence: `submission.yaml` declares `google-cloud/glm-5.2`.
+- **§2**: new paragraph **v3.3–v3.6** (workdir output contract; 429 wait ladder; independent review 12 findings / 2 High → 10 fixed, 17/17 tests; F1 TypeError in verify(), F2 nested verdict; F3 silent PASS; F4/F4b 18/29 → 29/29; F6 recompute substance; v3.6 proxy + judge `deepseek-ai/DeepSeek-V3.2`).
+- **New §4 Walkthrough: `fire-test-validation-memo` — engineer vs agent** (compressed from `assist/engineering_walkthrough.md`): engineer workflow vs v3.3 agent (46 steps, 1,415 s, 0.996 M tok, 26/48 criteria, 49/208 pts; 20 of 22 failed criteria say "does not state"; through-wall bias shared by both heat paths 10 pts; rights sentence).
+- **Renumbered**: §5 Failure analysis, §6 Insights (5 items), §7 Cost (same numbers), §8 Reproducibility (commit `e18045c`).
+- **Word budget**: 1997 words (was 1995 at v3.5; the v3.6 additions were paid for by compressing TL;DR/§1/§2/§4–§8).
+- **Figures**: architecture regenerated with the v3.6 title, an 11-cell ladder and the v3.6 model-route line in the task box; the other two figures unchanged.
+- **Not done here**: no changes under `writeup/`, nothing merged to master; solar4 / glm smoke rows still to append after they land in `RESULTS.md`.
