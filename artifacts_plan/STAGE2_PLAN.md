@@ -477,3 +477,21 @@ gh workflow run ple-kit.yml -R ijok86037-cyber/ple-harness --ref master \
   -f upstream_url="https://<rand>.trycloudflare.com/v1"
 # 默认：model_alias=gemma-4-26b, upstream_model=gemma-4-26b, target_branch=stage2-artifacts
 ```
+
+---
+
+## 12. 关键缺陷修正（v4，2026-12-18）：llama-server 静默忽略 `max_completion_tokens` → 必须 `-n 16384`
+
+**事实链（全部对着 llama.cpp master 源与 serve.py 源核过，不是推测）**
+1. `serve.py:1248`：`self.token_limit = "max_completion_tokens"`；`serve.py:2200-2210` 每次请求带 `{max_completion_tokens: self.max_output}`（`self.max_output = output_limit()` ≤ `MAX_OUTPUT_TOKENS=65536`）。只在后端**显式 400 点名**时才 `use_max_tokens()` 降级（`serve.py:2027-2040`）。
+2. `tools/server/server-task.cpp` 的请求键映射表只有 `{"max_tokens", n_predict}` / `{"n_predict", n_predict}`；`oaicompat_chat_params_parse()` 会把未知键原样留在 `llama_params`，但 slot 只按映射表取值 → **`max_completion_tokens` 被静默忽略，不报错**。
+3. `tools/server/server-context.cpp:2328`：`slot.n_predict_max = task.params.n_predict != -1 ? task.params.n_predict : params_base.n_predict;` → 请求没给 `max_tokens/n_predict` 时回落到服务端默认 `params_base.n_predict`，即 CLI `-n/--n-predict`；不设时默认 **-1 = 生成到上下文满**（我们 `-c 262144`）。
+4. 后果估算：单步最坏 = 262144 tok ÷ ~25 tok/s ≈ **3 小时/步**；历史均值 455 tok/步、p99 也就几 k，所以平时看不出来，一旦模型进入长输出就直接把 355 min 的 job 打爆，且 artifacts 一个都不落。
+
+**修正（dev 侧，零代码改动）**
+- Kaggle 脚本加 `-n 16384`（`NPREDICT` 可覆盖）：单步上限 16k（≈历史均值的 36 倍），最坏 ~11 min；`repeat_last_n` 也随之从 512 提到 16384（`server-context.cpp:7409`），长输出不会陷入复读。
+- 脚本新增 `==== 6c` 探针：发一条 `max_completion_tokens: 6` 的请求并打印 `completion_tokens`。`n<=8` 说明服务端其实认这个键（无需兜底）；`n>8` 说明如预期被忽略、由 `-n` 兜底。
+- 已用本机 LiteLLM 1.90.0 + mock upstream 端到端验证代理层：`/v1/models` 同时列出 `gemma-4-26b` 与 `gemma-4-26b-judge`；两个别名都以上游 `model=gemma-4-26b` 转发；`stream_options.include_usage`、`tool_choice:"auto"`、tools 全部透传；`reasoning_effort` 被 `drop_params` 静默丢弃（正好，llama.cpp 不会因它 400）。
+- **不需要改 workflow / serve.py**：`-n` 是纯 dev 侧兜底；Stage 2 正式跑的是 google-cloud 网关，`max_completion_tokens` 在那边是正确键。
+
+**对总指挥的影响**：已贴 v2 脚本的 notebook **需要重跑一次该 cell**（脚本幂等：`llama-server` 已构建、GGUF 已在 `/kaggle/working` 时只花 ~2–3 min 重启；隧道 URL 会变，重新贴即可）。若不想重跑，本轮 B0 也能跑，但每步没有输出上限，风险自负。

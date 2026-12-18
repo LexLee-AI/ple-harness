@@ -33,6 +33,14 @@
 # 注意：
 #   - 每次新 Kaggle 会话隧道 URL 都会变：把新打印的 UPSTREAM_URL 填进
 #     `gh workflow run ... -f upstream_url=...`。
+#   - **为什么必须设 `-n 16384`（关键，2026-12-18 实源核实）**：serve.py 发的是
+#     `max_completion_tokens`（serve.py:1248 `self.token_limit="max_completion_tokens"`），
+#     而 llama-server 的参数表只认 `max_tokens` / `n_predict`
+#     （tools/server/server-task.cpp 的映射表）；`max_completion_tokens` 被**静默忽略**，
+#     于是 slot 回落到 `params_base.n_predict`（server-context.cpp:2328
+#     `slot.n_predict_max = task.params.n_predict != -1 ? ... : params_base.n_predict`）。
+#     不设 `-n` 时它默认 -1 = "生成到上下文满"（262144 tok）→ 单步可能跑几十分钟。
+#     设 `-n 16384` 后每步上限 16k（历史均值 455 tok/步，够宽松），单步最坏 ~11 min。
 #   - Gemma 4 官方 chat template：`enable_thinking | default(false)`；仍显式传
 #     `{"enable_thinking":false}` 双保险（若某版 GGUF 模板默认 true，不关会让
 #     tool-call 落进 reasoning_content，而 serve.py 读 tool_calls）。
@@ -44,6 +52,7 @@ ALIAS="${ALIAS:-gemma-4-26b}"                       # 上游名：LiteLLM 的 op
 GGUF_REPO="${GGUF_REPO:-unsloth/gemma-4-26B-A4B-it-GGUF}"
 GGUF_FILE="${GGUF_FILE:-gemma-4-26B-A4B-it-UD-Q4_K_M.gguf}"   # 16.95 GB；更快可换 UD-Q3_K_XL（12.91 GB，但 200k ctx 不变）
 CTX="${CTX:-262144}"                                # Gemma 4 上限；要装下 COMPACT_AT_TOKENS=200000 的 prompt
+NPREDICT="${NPREDICT:-16384}"                       # 单步默认输出上限（见下「为什么必须设 -n」）
 PORT="${PORT:-8000}"
 WORK=/kaggle/working
 SUDO=""; if [ "$(id -u)" != 0 ] && command -v sudo >/dev/null 2>&1; then SUDO="sudo"; fi
@@ -94,13 +103,13 @@ PY
 GGUF="$WORK/models/$GGUF_FILE"
 ls -la "$GGUF"
 
-echo "==== 4. start llama-server on 0.0.0.0:$PORT (alias=$ALIAS, ctx=$CTX, KV q8_0)"
+echo "==== 4. start llama-server on 0.0.0.0:$PORT (alias=$ALIAS, ctx=$CTX, KV q8_0, n_predict=$NPREDICT)"
 pkill -f 'llama-server' 2>/dev/null || true
 sleep 2
 nohup "$BIN" -m "$GGUF" --alias "$ALIAS" \
   --host 0.0.0.0 --port "$PORT" --api-key "$KEY" \
   --jinja --chat-template-kwargs '{"enable_thinking":false}' \
-  -c "$CTX" -fa on -ctk q8_0 -ctv q8_0 -ngl 99 -np 1 \
+  -c "$CTX" -n "$NPREDICT" -fa on -ctk q8_0 -ctv q8_0 -ngl 99 -np 1 \
   > /tmp/llama-server.log 2>&1 &
 LPID=$!
 ok=0
@@ -172,6 +181,24 @@ except urllib.error.HTTPError as e:
     print(">>> 若 400 文案含 reasoning_effort: 预期行为（fixes 已核 llama.cpp 原话），serve.py drop_effort() 会自动剥离并重试")
 except Exception as e:
     print("smoke 6b error:", repr(e))
+PY
+
+echo "==== 6c. 输出上限探针（serve.py 发 max_completion_tokens，llama.cpp 不认；确认兜底生效）"
+python3 - "$TUNNEL/v1" "$KEY" "$ALIAS" <<'PY'
+import json, sys, urllib.request
+base, key, model = sys.argv[1:4]
+body = {"model": model, "messages": [{"role": "user", "content": "Count from 1 to 60, comma separated, no other words."}],
+        "stream": False, "max_completion_tokens": 6, "temperature": 0}
+req = urllib.request.Request(base + "/chat/completions", data=json.dumps(body).encode(),
+                             headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"})
+with urllib.request.urlopen(req, timeout=600) as r:
+    d = json.load(r)
+u = d.get("usage") or {}
+n = u.get("completion_tokens")
+fin = (d.get("choices") or [{}])[0].get("finish_reason")
+print(f"completion_tokens={n} finish_reason={fin}")
+print("  若 n<=8 → 服务端真的认 max_completion_tokens（无需 -n 兜底）")
+print("  若 n>8  → 如预期被忽略；此时靠 -n=16384 兜底，单步上限 16k")
 PY
 
 echo "=================================================================="
