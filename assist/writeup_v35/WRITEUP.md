@@ -8,7 +8,7 @@
 
 PLE gives an agent a container with an instruction and messy records (PDF, DOCX, XLSX, CSV, DXF, IFC) and asks for an engineering deliverable; grading is hidden. One dev task (`wind-diaphragm-shear`) uses 36 hard check families (22 hard; register precision below 0.60 voids the register); the others use a weighted LLM rubric (`portable_weighted_rubric_equivalent`) whose criteria state what a reviewer should say — "names the conflict between the two founding elevations", "recomputes D* from the raw inputs".
 
-The starter harness was a bare ReAct loop (`bash`, `read_file`, `write_file`, `edit_file`, task MCP tools). Run 1 (deepseek-v4-pro) spent 25 steps then died on a quota error with no `submission.zip`. Brief: change only the harness, stay model-agnostic, make the worker spend tokens on checking. All dev runs used `ple-kit.yml` on GitHub Actions (`host_mode=false`, `trials=1`, `attempts=1`); worker and judge are SiliconFlow `deepseek-ai/DeepSeek-V3.2` except run 1; `submission.yaml` declares `google-cloud/glm-5.2`.
+The starter harness was a bare ReAct loop (`bash`, `read_file`, `write_file`, `edit_file`, task MCP tools). Run 1 (deepseek-v4-pro) spent 25 steps then died on a quota error with no `submission.zip`. Brief: change only the harness, stay model-agnostic, make the worker spend tokens on checking. All dev runs used `ple-kit.yml` on GitHub Actions (`host_mode=false`, `trials=1`, `attempts=1`; the `google-cloud/glm-5.2` run uses `host_mode=true` + in-job proxy, GLM-5.2 worker, judge unchanged); worker and judge are SiliconFlow `deepseek-ai/DeepSeek-V3.2` except run 1; `submission.yaml` declares `google-cloud/glm-5.2`.
 
 ## 2. Design
 
@@ -51,7 +51,7 @@ The starter harness was a bare ReAct loop (`bash`, `read_file`, `write_file`, `e
 
 The task asks for a validation memo: did the E119 companion CFD simulation (S = 131 min) validate against the certified furnace test? **A licensed engineer** reads the validation procedure for the certified value D and the acceptance criterion; takes D = 118 min, E = S − D = +13 min; compares |E| with 10%·D = 11.8 min and the ±9 min uncertainty; backs out the largest passing S (129.8 min); then states what the exercise does not establish, who may act on the rating, and the checklist disposition.
 
-**The agent** (v3.3, 46 steps, 1,415 s, 0.996 M tokens) read the same records and wrote a 9-file, 54 kB memo package. The numeric chain is right (D, S, E, 11.8, ±9, 129.8 min), as are the 45 min separation, 85 vs 91 °C and the rights sentence ("Only Ironwood (certifying PE) is entitled to act on the rating"): 26/48 criteria, 49/208 points. **It fell short on 22 criteria (159/208): 20 say the memo "does not state"** the through-wall-physics bias shared by both heat paths (10 pts), that the inherited bias is non-conservative, that the field-mean lag rules out the steel tie as sole cause, the corrective scope, that model fidelity remains unestablished, or that no run identifier exists. It answered what was asked and stopped; the skill that separated pass from fail was reading the procedure's definition of the criterion and stating the limits of the evidence.
+**The agent** (v3.3, 46 steps, 1,415 s, 0.996 M tokens) read the same records and wrote a 9-file, 54 kB memo package. The numeric chain is right (D, S, E, 11.8, ±9, 129.8 min), as are the 45 min separation, 85 vs 91 °C and the rights sentence ("Only Ironwood (certifying PE) is entitled to act on the rating"): 26/48 criteria, 49/208 points. **It fell short on 22 criteria (159/208): 20 say the memo "does not state/contain"** the through-wall-physics bias shared by both heat paths (10 pts), that the inherited bias is non-conservative, that the field-mean lag rules out the steel tie as sole cause, the corrective scope, that model fidelity remains unestablished, or that no run identifier exists. It answered what was asked and stopped; what separated pass from fail was reading the procedure's definition of the criterion and stating the limits of the evidence.
 
 ## 5. Failure analysis
 
@@ -61,7 +61,7 @@ The task asks for a validation memo: did the E119 companion CFD simulation (S = 
 
 **1. Deliverable not captured — 163 pts, 27%, 35 criteria (`fire-test` v3.2 only).** The memo was written under `/app/output`; the grader's candidate is the world-diffed `output/` tree, so the judge saw only `FINAL_MESSAGE.md` (2,181 chars). v3.3 fixed the contract: run 10 delivered 9 files.
 
-**2. Missing statement — 271 pts, 46%, 41 criteria.** Criteria reward stating what the record does not support. `fire-test` v3.3 loses 155 here — 20 of 22 failed criteria say the memo "does not state" the required statement (e.g. through-wall bias shared by both heat paths, 10 pts). `engineers-estimate` adds 23: items 2.36, 2.38, 2.03, 2.30 and the basin access ramp absent.
+**2. Missing statement — 271 pts, 46%, 41 criteria.** Criteria reward stating what the record does not support. `fire-test` v3.3 loses 155 here — 20 of 22 failed criteria say the memo "does not state/contain" the required statement (e.g. through-wall bias shared by both heat paths, 10 pts). `engineers-estimate` adds 23: items 2.36, 2.38, 2.03, 2.30 and the basin access ramp absent.
 
 **3. Missed planted conflict — 86 pts, 14%, 12 criteria (both `footing` runs).** Both missed all six: founding elevations 740.5 vs 746.0 ft; Round 15 readings routed to the contractor's staff; S-101 Rev.2 dated 09/12/2025 vs issued 12/12/2025; liquid limit 40–41 vs 34–39; plasticity index 21 vs 15–19; the Level-3 hold point.
 
@@ -77,7 +77,7 @@ The task asks for a validation memo: did the E119 companion CFD simulation (S = 
 2. **The deliverable contract beats reasoning.** 41% of lost weight in the 5-run view was one wrong output root; resolved against the workdir, 9 files landed and 35 criteria became answerable.
 3. **Workers default to agreeable conclusions.** Both `footing` runs returned "satisfactory" or "open" while missing 6/6 conflicts; the v3.2.2 prompt improved the disposition, not the discovery rate.
 4. **Harnesses fail the way agents fail — audit your own parser.** The review found a nested verdict that turns FAIL into PASS, a recompute gate satisfiable by `["x"]`, a deliverable parser blind to 11 of 29 tasks.
-5. **Scope.** Seven rubric runs, three checks runs, one model family, one trial per cell; judge noise (±0.05–0.15) exceeds several ablations; the checks task never scored above zero; dev judge model `deepseek-ai/DeepSeek-V3.2` (SiliconFlow).
+5. **Scope.** Seven rubric runs, three checks runs, one model family, one trial per cell; judge noise (±0.05–0.15) exceeds several ablations; dev judge model `deepseek-ai/DeepSeek-V3.2` (SiliconFlow).
 
 ## 7. Cost and efficiency
 
@@ -85,7 +85,7 @@ The task asks for a validation memo: did the E119 companion CFD simulation (S = 
 
 **Figure 3.** Score vs billed tokens and wall-clock (A, B), token composition per run (C). From `RESULTS.md`; tokens include verifier rounds.
 
-A rubric run costs 0.79–3.78 M billed tokens and 17–84 minutes. Spend does not buy score: the priciest run (`engineers-estimate`, 3.78 M tokens) scored 0.065; the cheapest (`footing` v3.2, 0.79 M) 0.097; `les` v3.1 (1.18 M) scored highest, 0.305. On `footing`, +42% tokens bought +0.145 (one trial, not causal). Cached input is 87–95% of input tokens; output is 19.5 k–69 k tokens, 1.7–3.8% of the total. Tokens, the billed unit, are the honest cost axis (API price is not in the repo). Yield is best for `les` v3.1 (0.26 per million tokens), worst for `engineers-estimate` (0.017).
+A rubric run costs 0.79–3.78 M billed tokens and 17–84 minutes. Spend does not buy score: the priciest run (`engineers-estimate`, 3.78 M tokens) scored 0.065; the cheapest (`footing` v3.2, 0.79 M) 0.097; `les` v3.1 (1.18 M) scored highest, 0.305. On `footing`, +42% tokens bought +0.145 (one trial, not causal). Cached input is 87–95% of input tokens; output is 19.5 k–69 k tokens, 1.7–3.8% of the total. Tokens are the honest cost axis (API prices are not in the repo). Yield is best for `les` v3.1 (0.26 per million tokens), worst for `engineers-estimate` (0.017).
 
 ## 8. Reproducibility and next steps
 
