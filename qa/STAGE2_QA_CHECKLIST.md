@@ -436,10 +436,10 @@ ${{ runner.temp }}/ple/runs/**/build.log
 | 门 | 要求 | 当前状态 | 证据 | 还差什么 |
 |---|---|---|---|---|
 | G-A 仓库/入口 | 根目录 `submission.yaml` + `serve.py`，`kit validate` ok | **PASS** | `ok: lex-ple-harness, google-cloud/gemma-4-26b; egress none` | — |
-| G-B 构建/启动 | 镜像可建、120 s 内绑 `0.0.0.0:$PORT` | **PASS（链路口径）** | run `50277671015`：`build 25 s / 117 MiB`、`listen 2 s` | 真 Gemma 下复测（B0） |
-| G-C 模型连通 | 声明模型经 egress proxy 可达 | **PASS（链路口径）** | `model: answered in 0.5 s`（上游为 qwen2.5:3b 替身） | 真 Gemma 下复测（B0） |
-| G-D 协议 | smoke 完成、MCP 可用 | **WARN** | `smoke 38 s / 2 req / 2109 in / 31 out`；`mcp` WARN：`/app/mcp.txt` 是工具名而非随机词 | `serve.log` 判模型弱 vs relay bug |
-| G-E `kit check` 结论 | `ready to submit` | **PASS（替身上游）** | run `50277671015` rc=0 | 真 Gemma 下重跑 |
+| G-B 构建/启动 | 镜像可建、120 s 内绑 `0.0.0.0:$PORT` | **VERIFIED-ON-RUNNER**（run `50277671015`） | `build 25 s / 117 MiB`、`listen 2 s`（限 120 s） | 真 Gemma 下复测（B0） |
+| G-C 模型连通 | 声明模型经 egress proxy 可达 | **VERIFIED-ON-RUNNER**（链路，非模型身份） | `model: answered in 0.5 s through the egress proxy`（上游为 qwen2.5:3b 替身） | 真 Gemma 下复测（B0） |
+| G-D 协议 | smoke 完成、MCP 可用 | **PASS + 非阻断 WARN** | `smoke 38 s / 2 req / 2109 in / 31 out`；`mcp` WARN 系 3B 替身把工具键名 `apps__secret_word` 当答案（协议层与官方 sample 字节一致） | 真 Gemma 上观察一次 MCP 题 |
+| G-E `kit check` 结论 | `ready to submit` | **VERIFIED-ON-RUNNER**（替身上游） | run `50277671015` rc=0，末行 `ready to submit` | 真 Gemma 下重跑 |
 | G-F artifacts | 29/29 usable、manifest 一致、≤512 MiB/10k | **FAIL** | `1 of 29 usable, 28 missing`；内容为 run 13 `glm-5.2` | 29 题批量导出 |
 | G-G Writeup | 29 题跨 ≥2 模型对比、失败分解、score-vs-budget、≤2000 词、3 图、cover | **FAIL** | Stage 1 稿 1911 词、7 rubric run 口径 | Stage 2 重写 |
 | G-H 模型声明 | 最终 `model_api` 与 manifest 一致（或 Writeup 逐字披露） | **未定** | kit 不比对（§13） | 总指挥选 A/B 路线 |
