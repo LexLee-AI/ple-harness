@@ -392,3 +392,21 @@ ${{ runner.temp }}/ple/runs/**/build.log
 （GitHub 托管的 ubuntu 上 `$HOME=/home/runner`；写死路径比 `~` 稳。）
 
 有了 `check.json` 才能逐阶段看时间、失败项与 `unready` 原因；有了 `serve.log` 才能判 `mcp` 那个 WARN 是模型弱还是 relay 有 bug——这两件事直接决定 MCP 类 held-out 题敢不敢交。
+
+---
+
+## 13. 更正 + 新事实：`kit` 完全不比对 artifacts 与声明模型（F2 的性质因此变了）
+
+**更正**：此前把「artifacts 的 manifest 模型 ≠ submission 声明模型」写成 kit 会报的警告，不准确。全 kit 搜索 `model_api` 只有三处用途：`models.py`（解析/校验 11 个 google-cloud id）、`spec.py`（读 submission.yaml）、`export.py`（把 `model_api` 写进 manifest）。**没有任何一处把 `manifest.harness.model_api` 与 submission 的 `model_api` 做比较**。
+
+实证：当前 master 树的 artifacts 是 run 13 的 `glm-5.2` 产物，submission 声明 `gemma-4-26b`，`kit artifacts --json` 仍返回 `accepted: true, problems: []`，警告只有「28 missing」和「harness changed」两条，**没有模型不一致**。会报这条的只有我们自己的 `tools/verify_artifacts.py`（§10 的 B 行）。
+
+**这改变了 F2 的性质**：
+
+- 它不是工具门禁问题（`kit check`/`kit artifacts` 都不会因此失败），而是**交付物内部可见的不一致**：`artifacts/manifest.json` 里会明写 `"model_api": "google-cloud/gemma-4-26b"`，而 `submission.yaml` 写 `gemini-4-neon`。任何人（含主办方）打开 manifest 就能看到，Writeup 披露只能解释、不能消除。
+- 竞赛页原文允许「本地/自托管模型产出后在提交前切到目标模型」，前提是"记录用了哪种本地模型和裁判设置"。所以两条路都合规，区别在**一致性**：
+  - 路线 A（零不一致）：最终仍声明 `google-cloud/gemma-4-26b`，manifest 与 submission 逐字一致，无需解释。代价是排行榜按 26B 计分（hidden 均分 0.401 vs 0.507 的已知差距）。
+  - 路线 B（分数优先）：最终声明 `gemini-4-neon`，manifest 仍是 gemma，必须在 Writeup 里逐字披露「artifacts 由自托管 Gemma 4 26B 产出」。
+- QA 建议：**若 Stage 2 的目标是"进奖池 + 过 rubric"而不是冲榜，选 A**；只有确定要冲榜才选 B，且 B 的披露必须写进 Writeup 正文而不是脚注。
+
+**顺带**：`kit check` 的 `model` 阶段只探测连通性，不校验模型身份（run `50277671015` 用 qwen2.5:3b 顶替 gemma 也 PASS），所以「`kit check` 通过」永远不能当作「声明模型已验证」的证据。
