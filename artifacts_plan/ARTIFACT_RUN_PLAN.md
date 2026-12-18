@@ -43,7 +43,7 @@ Scope: answer MainAgent's two questions for the first GLM-5.2 smoke run — (A) 
    - `(host, port) in self.exceptions` → returns `[host], "the evaluator's model server"` (`kit/egress.py:199-200`) — note the exception path returns the **hostname**, not an IP;
    - `asyncio.open_connection(address='host.docker.internal', port=4000)` **inside the egress container**, where Docker's `--add-host host.docker.internal:host-gateway` (`kit/stack.py:890-891`) has put `<host-gateway IP> host.docker.internal` into `/etc/hosts`;
    - on success: `{"kind":"allowed", "method":"POST", "host":"host.docker.internal", "port":4000, "address":"host.docker.internal", "reason":"the evaluator's model server"}`, then `"closed"` with `bytes_up/bytes_down`.
-   - The egress container is attached to both networks (`--network EGRESS_NETWORK` + `docker network connect --alias egress <serve network>`) so `egress:<port>` resolves from serve and the egress container can dial the docker host gateway.
+   - The egress container is attached to both networks (`--network EGRESS_NETWORK` + `docker network connect --alias egress <serve network>`) so `egress:<port>` resolves from serve and the egress container can dial the docker host gateway. `EGRESS_NETWORK` is a **plain NAT bridge** (`docker network create`, no `--internal`: `kit/stack.py:714-724`) — it is the same default route that reached `api.siliconflow.cn:443` in v3.5 runs, so `host-gateway` (`172.17.0.1`) is reachable through it.
 7. Allowlist is empty for google-cloud (`allowed_hosts == []`), so the egress `start` line will read `"allow": [], "exceptions": ["host.docker.internal:4000"]` — that line alone confirms `--except` made it in.
 
 ### 1.3 What would show up if it does NOT work
@@ -118,6 +118,12 @@ or, robust to a non-default bridge subnet:
           GW=$(docker network inspect bridge --format '{{range .IPAM.Config}}{{.Gateway}}{{"\n"}}{{end}}' | head -1)
           echo "MODEL_PROXY_URL=http://${GW:-172.17.0.1}:4000" >> "$RUNNER_TEMP/local.env"
 ```
+
+Quick edit for the simple case (line 122 of master's `ple-kit.yml`):
+```bash
+sed -i 's#MODEL_PROXY_URL=http://localhost:4000#MODEL_PROXY_URL=http://172.17.0.1:4000#' .github/workflows/ple-kit.yml
+```
+(the host-side health check `curl http://localhost:4000/health/liveliness` in the step above is unaffected — litellm binds `0.0.0.0:4000`.)
 
 Why this works: `172.17.0.1` is not `this_machine()` → `model_endpoint()` returns it unchanged → `exceptions = ['172.17.0.1:4000']` → egress `decide()` returns `['172.17.0.1']` → `asyncio.open_connection('172.17.0.1', 4000)` direct IP (no DNS needed at all). Both `url_problem` and `model_endpoint` were run on this string (§1.4). On GitHub ubuntu runners the default bridge gateway is `172.17.0.1` — the same address `host-gateway` resolves to, so this is equivalent, just without `/etc/hosts`.
 
