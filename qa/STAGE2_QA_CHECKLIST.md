@@ -335,3 +335,60 @@ VERDICT: PASS
 ```
 
 验收命令应写成 `python3 tools/verify_artifacts.py . --allow-model-mismatch --expect 29`，并同时要求 `F` 行 ok。`kit artifacts` 仍是权威（它会给 `missing=N`），这个脚本只是快速自检——但自检不能比权威更宽松。
+
+---
+
+## 11. `kit check` 首次在 Actions 上跑到 `ready to submit`（run `50277671015`，commit `269011d`）
+
+**结论：§8 的 P1 风险（Docker 29 下容器→宿主代理）已关闭。** 但这次跑的是 Ollama 替身，不等于"Gemma 4 26B 已验证"。
+
+阶段表（`ple_check.log` 原文）：
+
+```
+[PASS] submission.yaml: lex-ple-harness: google-cloud/gemma-4-26b, egress none
+[PASS] files: 48 files
+[PASS] build: bundle 117 MiB, built in 25 s; image plebench-serve:e29f45f81e9bbedd
+[PASS] model: Gemma 4 26B A4B answered in 0.5 s through the egress proxy
+[PASS] listen: websocket accepted 2 s after start
+[PASS] smoke: hello.txt written, done in 38 s with 2 request(s), 2109 in / 31 out tokens; final message 'HDR'
+[WARN] mcp: done after 6 request(s), but /app/mcp.txt holds 'apps__secret_word'
+[WARN] artifacts: 1 of 29 dev tasks usable, 28 missing
+ready to submit
+```
+
+**读法（重要，别误读）**：
+
+1. `model: … answered in 0.5 s through the egress proxy` 证明的是**链路**：serve 容器 → egress proxy → 宿主 `0.0.0.0:4000` 的 LiteLLM。上游是 runner 上的 `qwen2.5:3b`（`ple-check-local.yml` 里别名成 `gemma-4-26b`），**不是真的 Gemma**。所以这条只能写"声明模型名下的链路通"，不能写"Gemma 4 26B 可用"。
+2. `build 25 s / 117 MiB`、`listen 2 s`（限 120 s）、`smoke 38 s / 2 请求 / 2109 in / 31 out` —— 容器规格、启动时限、协议握手都在预算内。
+3. `mcp` 是 **WARN 不是 FAIL**（所以仍 `ready to submit`）。`/app/mcp.txt` 里是工具名 `apps__secret_word` 而不是随机词，说明模型把"工具名"当答案写进文件。两种可能：① 3B 替身模型不会用 MCP；② harness 没把 MCP 工具结果回灌给模型。**现有上传物不足以判定**，需要 `serve.log`/`trajectory`。
+4. `cancel` 未跑（没传 `--cancel-test`），不影响 `ready to submit`。
+
+## 12. 证据缺口：`check.json` 这次仍然没上传（路径指错了目录）
+
+`kit check` 的工作目录是 `$HOME/.cache/plebench/<entry>`（`kit/build.py:161`，日志末尾 `ready to submit (logs in /home/runner/.cache/plebench/lex-ple-harness)` 也印证），而 `ple-check-local.yml` 的诊断与上传写的是：
+
+```yaml
+${{ runner.temp }}/ple/runs/**/check.json
+${{ runner.temp }}/ple/runs/**/egress.log
+${{ runner.temp }}/ple/runs/**/serve.log
+${{ runner.temp }}/ple/runs/**/build.log
+```
+
+`ple/runs` 是 **eval** 的产物目录，`kit check` 不写那里。所以 artifact 里只有 `ple_check.log`、`proxy.log`、`ollama.log` 三个文件。
+
+**应改为**（`Upload logs` 的 `path:` 增加，诊断同路径）：
+
+```yaml
+            ${{ runner.temp }}/ple_check.log
+            ${{ runner.temp }}/proxy.log
+            ${{ runner.temp }}/ollama.log
+            /home/runner/.cache/plebench/**/check.json
+            /home/runner/.cache/plebench/**/egress.log
+            /home/runner/.cache/plebench/**/serve.log
+            /home/runner/.cache/plebench/**/build.log
+            /home/runner/.cache/plebench/**/*.log
+```
+
+（GitHub 托管的 ubuntu 上 `$HOME=/home/runner`；写死路径比 `~` 稳。）
+
+有了 `check.json` 才能逐阶段看时间、失败项与 `unready` 原因；有了 `serve.log` 才能判 `mcp` 那个 WARN 是模型弱还是 relay 有 bug——这两件事直接决定 MCP 类 held-out 题敢不敢交。
