@@ -1,7 +1,16 @@
 diff --git a/.github/workflows/ple-kit.yml b/.github/workflows/ple-kit.yml
-index ee5df9d..cf7a7e5 100644
+index ee5df9d..53c8969 100644
 --- a/.github/workflows/ple-kit.yml
 +++ b/.github/workflows/ple-kit.yml
+@@ -23,7 +23,7 @@ on:
+         type: boolean
+         default: false
+       host_mode:
+-        description: "use the self-hosted endpoint published in host/url.json (MODEL_PROXY_URL)"
++        description: "serve google-cloud/glm-5.2 through the in-job LiteLLM proxy (MODEL_PROXY_URL)"
+         type: boolean
+         default: true
+ 
 @@ -72,36 +72,56 @@ jobs:
              v="${!k}"
              if [ -n "$v" ]; then echo "$k=$v" >> "$F"; fi
@@ -80,6 +89,482 @@ index ee5df9d..cf7a7e5 100644
  
        - name: Run
          working-directory: ${{ runner.temp }}/ple
+diff --git a/artifacts_plan/PLAN.md b/artifacts_plan/PLAN.md
+index b73ca2e..a9c1c01 100644
+--- a/artifacts_plan/PLAN.md
++++ b/artifacts_plan/PLAN.md
+@@ -256,4 +256,46 @@ Optional replay grading: `uv run python eval/run.py --artifacts . --env-file ~/l
+ 1. **Which of the eleven models, and can you create a provider key** (a Google AI Studio Gemini key is the cheapest first try; store it as repo secret `GEMINI_API_KEY` in a private channel — never in the repo)?
+ 2. OK for MainAgent to change `submission.yaml` to `google-cloud/<id>` and add the in-job proxy step to the workflow (both are `master`-only paths)?
+ 
+-Without (1) there is no legitimate path to `artifacts/`; with it, the remaining work is mechanical and bounded by the estimates in §5.3.
+\ No newline at end of file
++Without (1) there is no legitimate path to `artifacts/`; with it, the remaining work is mechanical and bounded by the estimates in §5.3.
++
++---
++
++## 7. UPDATE 2026-12-18 13:20 (+0800) — route confirmed: `google-cloud/glm-5.2` via the existing SiliconFlow key
++
++**No new account is needed.** The repo secret we already use (`MODEL_API_KEY`, SiliconFlow) reaches **`zai-org/GLM-5.2`**, which is one of the eleven `google-cloud/<id>` models. Declare `model_api: google-cloud/glm-5.2` and serve the bare id `glm-5.2` from an in-job LiteLLM proxy whose backend is SiliconFlow's `zai-org/GLM-5.2`.
++
++Why this is legitimate:
++- `docs/models.md:48-52` — any other LiteLLM or OpenAI-compatible proxy that serves those names works; `docs/rules.md:72` — the backend must be the same model. The official kit config maps `glm-5.2` to `vertex_ai/zai-org/glm-5.2-maas` (`kit/model_proxy/config.yaml:27`), i.e. zai-org GLM 5.2 — the same model SiliconFlow serves as `zai-org/GLM-5.2`.
++- Family for `glm-5.2` is `openai` (`kit/models.py:133-142`), so our OpenAI Chat Completions client is the native API.
++
++Evidence gathered on the worker VM (13:10–13:20 +0800):
++1. `GET https://api.siliconflow.cn/v1/models` with the key in `~/.config/siliconflow_key` → 91 models, incl. `zai-org/GLM-5.2` (and GLM-5.3, DeepSeek-V4.1…).
++2. Direct call `zai-org/GLM-5.2` accepts `reasoning_effort: high`, `max_completion_tokens`, `tools` → returned a `tool_calls` reply plus `reasoning_content`.
++3. Local LiteLLM 1.90.0 proxy (`uv run --no-project --python 3.11 --with 'litellm[proxy]==1.90.0'`) with `model_name: glm-5.2` → `openai/zai-org/GLM-5.2`, `api_base: https://api.siliconflow.cn/v1`: `/v1/chat/completions` non-stream and stream (`stream_options.include_usage`, `reasoning_effort: high`, tools) return `reasoning_content` / `content` / `tool_calls` deltas and end `data: [DONE]` — the shapes serve.py accumulates.
++4. `kit validate` on the patched entry: `ok: lex-ple-harness, google-cloud/glm-5.2 (GLM 5.2); egress none`.
++5. `git apply --check` of the patch on origin/master `b22c8ed` → clean.
++
++What the patch does — `artifacts_plan/patches/glm52-unblock.patch` (full files also as `submission.yaml.new`, `ple-kit.yml.new`):
++- `submission.yaml`: `model_api: google-cloud/glm-5.2`; `model_base_url` deleted; header comment updated.
++- `.github/workflows/ple-kit.yml`:
++  - "Write local.env": the SiliconFlow dev judge (`JUDGE_BASE_URL=https://api.siliconflow.cn/v1`, `JUDGE_API_KEY=$MODEL_API_KEY`, `JUDGE_MODEL=deepseek-ai/DeepSeek-V3.2`) is written whenever `MODEL_API_KEY` is set, not only when `host_mode != true`. Required: a google-cloud entry gets no own judge (`eval/run.py:1917-1943`) and without `JUDGE_*` the judge would fall back to `MODEL_PROXY_URL` with `DEFAULT_JUDGE_MODEL = claude-opus-5-5` (`eval/run.py:114`), which the proxy does not serve.
++  - Replaces the dead `host/url.json` step (old lines 84-104) with **"Start in-job model proxy (glm-5.2)"** (`if: inputs.host_mode`): writes `$RUNNER_TEMP/proxy.yaml`, starts litellm on `0.0.0.0:4000` with a random `PROXY_KEY` (`general_settings.master_key`), waits for `/health/liveliness`, appends `MODEL_PROXY_URL=http://localhost:4000` + `MODEL_PROXY_KEY` to `$RUNNER_TEMP/local.env`. Backend key is `secrets.MODEL_API_KEY` as `BACKEND_KEY` (never printed).
++  - Run / Commit steps unchanged. `host/url.json` is gone; `host_mode=true` now means "use the in-job proxy". (`host_mode=false` with the google-cloud entry fails `model_server_problem`: no MODEL_PROXY_URL — as it should.)
++
++How to apply (MainAgent, on master):
++```bash
++git apply artifacts_plan/patches/glm52-unblock.patch
++# or: cp artifacts_plan/patches/submission.yaml.new submission.yaml; cp artifacts_plan/patches/ple-kit.yml.new .github/workflows/ple-kit.yml
++uv run python -m kit validate .      # from the ple repo: ok: lex-ple-harness, google-cloud/glm-5.2 (GLM 5.2)
++git commit -am "submission: declare google-cloud/glm-5.2 + in-job glm-5.2 proxy (SiliconFlow zai-org/GLM-5.2)"
++# one-task smoke; keep host_mode=true and commit_artifacts=true
++gh workflow run ple-kit.yml -R ijok86037-cyber/ple-harness --ref master \
++  -f command=eval -f tasks=<one-task-id> -f trials=1 -f attempts=1 -f commit_artifacts=true -f host_mode=true
++```
++then the remaining tasks in chunks as in §5.3 (≥4 dispatches of ≤355 min; ≈30 min/task; **serial** — the in-job proxy shares the SiliconFlow key/TPM quota with the judge; RESULTS.md observation 5).
++
++Risks / notes:
++- If the egress proxy cannot reach `host.docker.internal` on the runner (it is the container that gets `--add-host host.docker.internal:host-gateway`, `kit/stack.py:890-891`), fall back to `MODEL_PROXY_URL=http://172.17.0.1:4000` (Docker bridge gateway; passes `url_problem`, not loopback so not rewritten). Try `localhost` first (`eval/README.md:102`).
++- After the first remote run, check `$RUNNER_TEMP/proxy.log` (or the run log) to confirm the serve container actually reached the proxy.
++- Grading calls the real `google-cloud/glm-5.2`; our artifacts are produced by the same GLM-5.2 weights via SiliconFlow — no other harness change needed.
++- Tried and abandoned: OpenRouter sign-up via GitHub OAuth / email. Cloudflare Turnstile on `openrouter.ai/sign-up/protect-check` fails with `[Cloudflare Turnstile] Error: 600010` on this VM, and Lex could not pass it either. No account was created; nothing to clean up.
+\ No newline at end of file
+diff --git a/artifacts_plan/patches/README.md b/artifacts_plan/patches/README.md
+new file mode 100644
+index 0000000..c2d96bd
+--- /dev/null
++++ b/artifacts_plan/patches/README.md
+@@ -0,0 +1,24 @@
++# glm-5.2 unblock patch (worker session 38460983693620994, 2026-12-18 13:20 +0800)
++
++Route: declare `model_api: google-cloud/glm-5.2`, serve the bare id `glm-5.2`
++from an in-job LiteLLM proxy whose backend is SiliconFlow's `zai-org/GLM-5.2`
++(reached with the existing `MODEL_API_KEY` repo secret — no new account, no GCP).
++
++Files:
++- `glm52-unblock.patch` — `git apply` patch against origin/master `b22c8ed`; touches `submission.yaml` + `.github/workflows/ple-kit.yml`.
++- `submission.yaml.new` — full patched submission.yaml (`model_api: google-cloud/glm-5.2`, no `model_base_url`).
++- `ple-kit.yml.new` — full patched workflow (in-job proxy step replacing the dead `host/url.json` step; JUDGE_* always written).
++
++Apply (MainAgent, on master):
++```bash
++git apply artifacts_plan/patches/glm52-unblock.patch
++uv run python -m kit validate .    # from the ple repo: ok: lex-ple-harness, google-cloud/glm-5.2 (GLM 5.2)
++git commit -am "submission: google-cloud/glm-5.2 + in-job glm-5.2 proxy (SiliconFlow zai-org/GLM-5.2)"
++gh workflow run ple-kit.yml -R ijok86037-cyber/ple-harness --ref master \
++  -f command=eval -f tasks=<one-task-id> -f trials=1 -f attempts=1 -f commit_artifacts=true -f host_mode=true
++```
++
++Verified on the worker VM: kit validate OK on the patched tree; `git apply --check` clean on b22c8ed;
++LiteLLM 1.90.0 proxy smoke test (stream + reasoning_content + tool_calls) OK; direct SiliconFlow
++`zai-org/GLM-5.2` call with `reasoning_effort: high`, `max_completion_tokens`, `tools` OK.
++Details and caveats: `artifacts_plan/PLAN.md` §7.
+\ No newline at end of file
+diff --git a/artifacts_plan/patches/glm52-unblock.patch b/artifacts_plan/patches/glm52-unblock.patch
+new file mode 100644
+index 0000000..555f8e5
+--- /dev/null
++++ b/artifacts_plan/patches/glm52-unblock.patch
+@@ -0,0 +1,169 @@
++diff --git a/.github/workflows/ple-kit.yml b/.github/workflows/ple-kit.yml
++index ee5df9d..53c8969 100644
++--- a/.github/workflows/ple-kit.yml
+++++ b/.github/workflows/ple-kit.yml
++@@ -23,7 +23,7 @@ on:
++         type: boolean
++         default: false
++       host_mode:
++-        description: "use the self-hosted endpoint published in host/url.json (MODEL_PROXY_URL)"
+++        description: "serve google-cloud/glm-5.2 through the in-job LiteLLM proxy (MODEL_PROXY_URL)"
++         type: boolean
++         default: true
++ 
++@@ -72,36 +72,56 @@ jobs:
++             v="${!k}"
++             if [ -n "$v" ]; then echo "$k=$v" >> "$F"; fi
++           done
++-          # Non-host mode: the dev model is an OpenAI-compatible endpoint
++-          # (SiliconFlow); the dev judge uses the same model and key.
++-          if [ "$HOST_MODE" != "true" ] && [ -n "$MODEL_API_KEY" ]; then
+++          # Dev judge: SiliconFlow (any OpenAI-compatible endpoint works).
+++          # A google-cloud entry gets no judge of its own (eval/run.py
+++          # own_judge -> None), so set JUDGE_* in every mode.
+++          if [ -n "$MODEL_API_KEY" ]; then
++             echo "JUDGE_BASE_URL=$DEV_JUDGE_BASE_URL" >> "$F"
++             echo "JUDGE_API_KEY=$MODEL_API_KEY" >> "$F"
++             echo "JUDGE_MODEL=$DEV_JUDGE_MODEL" >> "$F"
++           fi
++           echo "local.env keys: $(cut -d= -f1 "$F" | tr '\n' ' ')"
++ 
++-      - name: Resolve self-hosted model endpoint
+++      # google-cloud/glm-5.2 is reached through MODEL_PROXY_URL/MODEL_PROXY_KEY
+++      # (docs/models.md). This step starts a LiteLLM proxy inside the job that
+++      # serves the bare model id `glm-5.2` and forwards it to the same model on
+++      # SiliconFlow: zai-org/GLM-5.2 (the model name the harness sends is
+++      # MODEL_NAME=<id>, kit/models.py:365; bare ids: kit/model_proxy/config.yaml).
+++      # model_endpoint() rewrites localhost -> host.docker.internal:4000 for the
+++      # serve container and adds it to the egress allowlist (kit/check.py:697-727).
+++      - name: Start in-job model proxy (glm-5.2)
++         if: ${{ inputs.host_mode }}
++         env:
++-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+++          BACKEND_KEY: ${{ secrets.MODEL_API_KEY }}
++         run: |
++-          curl -s -m 30 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
++-            "https://api.github.com/repos/ijok86037-cyber/ple-harness/contents/host/url.json" -o "$RUNNER_TEMP/host_api.json"
++-          python3 - "$RUNNER_TEMP/host_api.json" "$RUNNER_TEMP/local.env" <<'PY'
++-          import json, sys, base64, time
++-          d = json.load(open(sys.argv[1]))
++-          cfg = json.loads(base64.b64decode(d["content"]))
++-          url, key, model = cfg["url"], cfg["key"], cfg["model"]
++-          age = time.time() - cfg.get("ts", 0)
++-          print(f"host endpoint: {url} model={model} key_len={len(key)} age_s={age:.0f}")
++-          with open(sys.argv[2], "a") as f:
++-              f.write(f"MODEL_PROXY_URL={url}/v1\n")
++-              f.write(f"MODEL_PROXY_KEY={key}\n")
++-              f.write(f"JUDGE_BASE_URL={url}/v1\n")
++-              f.write(f"JUDGE_API_KEY={key}\n")
++-              f.write(f"JUDGE_MODEL={model}\n")
++-          PY
+++          umask 077
+++          PROXY_KEY=$(openssl rand -hex 24)
+++          cat > "$RUNNER_TEMP/proxy.yaml" <<YAML
+++          model_list:
+++            - model_name: glm-5.2
+++              litellm_params:
+++                model: openai/zai-org/GLM-5.2
+++                api_base: https://api.siliconflow.cn/v1
+++                api_key: os.environ/BACKEND_KEY
+++          litellm_settings:
+++            drop_params: true
+++            num_retries: 3
+++            request_timeout: 1800
+++          general_settings:
+++            master_key: os.environ/PROXY_KEY
+++          YAML
+++          PROXY_KEY="$PROXY_KEY" BACKEND_KEY="$BACKEND_KEY" nohup uv run --no-project --python 3.11 \
+++            --with 'litellm[proxy]==1.90.0' litellm --config "$RUNNER_TEMP/proxy.yaml" \
+++            --host 0.0.0.0 --port 4000 > "$RUNNER_TEMP/proxy.log" 2>&1 &
+++          ok=0
+++          for i in $(seq 1 90); do
+++            if curl -sf -m 3 http://localhost:4000/health/liveliness >/dev/null; then ok=1; break; fi
+++            sleep 2
+++          done
+++          if [ "$ok" != 1 ]; then echo "model proxy did not start"; tail -50 "$RUNNER_TEMP/proxy.log"; exit 1; fi
+++          echo "MODEL_PROXY_URL=http://localhost:4000" >> "$RUNNER_TEMP/local.env"
+++          echo "MODEL_PROXY_KEY=$PROXY_KEY" >> "$RUNNER_TEMP/local.env"
+++          echo "model proxy ready on 0.0.0.0:4000 (glm-5.2 -> SiliconFlow zai-org/GLM-5.2)"
++ 
++       - name: Run
++         working-directory: ${{ runner.temp }}/ple
++diff --git a/artifacts_plan/PLAN.md b/artifacts_plan/PLAN.md
++index b73ca2e..a9c1c01 100644
++--- a/artifacts_plan/PLAN.md
+++++ b/artifacts_plan/PLAN.md
++@@ -256,4 +256,46 @@ Optional replay grading: `uv run python eval/run.py --artifacts . --env-file ~/l
++ 1. **Which of the eleven models, and can you create a provider key** (a Google AI Studio Gemini key is the cheapest first try; store it as repo secret `GEMINI_API_KEY` in a private channel — never in the repo)?
++ 2. OK for MainAgent to change `submission.yaml` to `google-cloud/<id>` and add the in-job proxy step to the workflow (both are `master`-only paths)?
++ 
++-Without (1) there is no legitimate path to `artifacts/`; with it, the remaining work is mechanical and bounded by the estimates in §5.3.
++\ No newline at end of file
+++Without (1) there is no legitimate path to `artifacts/`; with it, the remaining work is mechanical and bounded by the estimates in §5.3.
+++
+++---
+++
+++## 7. UPDATE 2026-12-18 13:20 (+0800) — route confirmed: `google-cloud/glm-5.2` via the existing SiliconFlow key
+++
+++**No new account is needed.** The repo secret we already use (`MODEL_API_KEY`, SiliconFlow) reaches **`zai-org/GLM-5.2`**, which is one of the eleven `google-cloud/<id>` models. Declare `model_api: google-cloud/glm-5.2` and serve the bare id `glm-5.2` from an in-job LiteLLM proxy whose backend is SiliconFlow's `zai-org/GLM-5.2`.
+++
+++Why this is legitimate:
+++- `docs/models.md:48-52` — any other LiteLLM or OpenAI-compatible proxy that serves those names works; `docs/rules.md:72` — the backend must be the same model. The official kit config maps `glm-5.2` to `vertex_ai/zai-org/glm-5.2-maas` (`kit/model_proxy/config.yaml:27`), i.e. zai-org GLM 5.2 — the same model SiliconFlow serves as `zai-org/GLM-5.2`.
+++- Family for `glm-5.2` is `openai` (`kit/models.py:133-142`), so our OpenAI Chat Completions client is the native API.
+++
+++Evidence gathered on the worker VM (13:10–13:20 +0800):
+++1. `GET https://api.siliconflow.cn/v1/models` with the key in `~/.config/siliconflow_key` → 91 models, incl. `zai-org/GLM-5.2` (and GLM-5.3, DeepSeek-V4.1…).
+++2. Direct call `zai-org/GLM-5.2` accepts `reasoning_effort: high`, `max_completion_tokens`, `tools` → returned a `tool_calls` reply plus `reasoning_content`.
+++3. Local LiteLLM 1.90.0 proxy (`uv run --no-project --python 3.11 --with 'litellm[proxy]==1.90.0'`) with `model_name: glm-5.2` → `openai/zai-org/GLM-5.2`, `api_base: https://api.siliconflow.cn/v1`: `/v1/chat/completions` non-stream and stream (`stream_options.include_usage`, `reasoning_effort: high`, tools) return `reasoning_content` / `content` / `tool_calls` deltas and end `data: [DONE]` — the shapes serve.py accumulates.
+++4. `kit validate` on the patched entry: `ok: lex-ple-harness, google-cloud/glm-5.2 (GLM 5.2); egress none`.
+++5. `git apply --check` of the patch on origin/master `b22c8ed` → clean.
+++
+++What the patch does — `artifacts_plan/patches/glm52-unblock.patch` (full files also as `submission.yaml.new`, `ple-kit.yml.new`):
+++- `submission.yaml`: `model_api: google-cloud/glm-5.2`; `model_base_url` deleted; header comment updated.
+++- `.github/workflows/ple-kit.yml`:
+++  - "Write local.env": the SiliconFlow dev judge (`JUDGE_BASE_URL=https://api.siliconflow.cn/v1`, `JUDGE_API_KEY=$MODEL_API_KEY`, `JUDGE_MODEL=deepseek-ai/DeepSeek-V3.2`) is written whenever `MODEL_API_KEY` is set, not only when `host_mode != true`. Required: a google-cloud entry gets no own judge (`eval/run.py:1917-1943`) and without `JUDGE_*` the judge would fall back to `MODEL_PROXY_URL` with `DEFAULT_JUDGE_MODEL = claude-opus-5-5` (`eval/run.py:114`), which the proxy does not serve.
+++  - Replaces the dead `host/url.json` step (old lines 84-104) with **"Start in-job model proxy (glm-5.2)"** (`if: inputs.host_mode`): writes `$RUNNER_TEMP/proxy.yaml`, starts litellm on `0.0.0.0:4000` with a random `PROXY_KEY` (`general_settings.master_key`), waits for `/health/liveliness`, appends `MODEL_PROXY_URL=http://localhost:4000` + `MODEL_PROXY_KEY` to `$RUNNER_TEMP/local.env`. Backend key is `secrets.MODEL_API_KEY` as `BACKEND_KEY` (never printed).
+++  - Run / Commit steps unchanged. `host/url.json` is gone; `host_mode=true` now means "use the in-job proxy". (`host_mode=false` with the google-cloud entry fails `model_server_problem`: no MODEL_PROXY_URL — as it should.)
+++
+++How to apply (MainAgent, on master):
+++```bash
+++git apply artifacts_plan/patches/glm52-unblock.patch
+++# or: cp artifacts_plan/patches/submission.yaml.new submission.yaml; cp artifacts_plan/patches/ple-kit.yml.new .github/workflows/ple-kit.yml
+++uv run python -m kit validate .      # from the ple repo: ok: lex-ple-harness, google-cloud/glm-5.2 (GLM 5.2)
+++git commit -am "submission: declare google-cloud/glm-5.2 + in-job glm-5.2 proxy (SiliconFlow zai-org/GLM-5.2)"
+++# one-task smoke; keep host_mode=true and commit_artifacts=true
+++gh workflow run ple-kit.yml -R ijok86037-cyber/ple-harness --ref master \
+++  -f command=eval -f tasks=<one-task-id> -f trials=1 -f attempts=1 -f commit_artifacts=true -f host_mode=true
+++```
+++then the remaining tasks in chunks as in §5.3 (≥4 dispatches of ≤355 min; ≈30 min/task; **serial** — the in-job proxy shares the SiliconFlow key/TPM quota with the judge; RESULTS.md observation 5).
+++
+++Risks / notes:
+++- If the egress proxy cannot reach `host.docker.internal` on the runner (it is the container that gets `--add-host host.docker.internal:host-gateway`, `kit/stack.py:890-891`), fall back to `MODEL_PROXY_URL=http://172.17.0.1:4000` (Docker bridge gateway; passes `url_problem`, not loopback so not rewritten). Try `localhost` first (`eval/README.md:102`).
+++- After the first remote run, check `$RUNNER_TEMP/proxy.log` (or the run log) to confirm the serve container actually reached the proxy.
+++- Grading calls the real `google-cloud/glm-5.2`; our artifacts are produced by the same GLM-5.2 weights via SiliconFlow — no other harness change needed.
+++- Tried and abandoned: OpenRouter sign-up via GitHub OAuth / email. Cloudflare Turnstile on `openrouter.ai/sign-up/protect-check` fails with `[Cloudflare Turnstile] Error: 600010` on this VM, and Lex could not pass it either. No account was created; nothing to clean up.
++\ No newline at end of file
++diff --git a/artifacts_plan/patches/README.md b/artifacts_plan/patches/README.md
++new file mode 100644
++index 0000000..c2d96bd
++--- /dev/null
+++++ b/artifacts_plan/patches/README.md
++@@ -0,0 +1,24 @@
+++# glm-5.2 unblock patch (worker session 38460983693620994, 2026-12-18 13:20 +0800)
+++
+++Route: declare `model_api: google-cloud/glm-5.2`, serve the bare id `glm-5.2`
+++from an in-job LiteLLM proxy whose backend is SiliconFlow's `zai-org/GLM-5.2`
+++(reached with the existing `MODEL_API_KEY` repo secret — no new account, no GCP).
+++
+++Files:
+++- `glm52-unblock.patch` — `git apply` patch against origin/master `b22c8ed`; touches `submission.yaml` + `.github/workflows/ple-kit.yml`.
+++- `submission.yaml.new` — full patched submission.yaml (`model_api: google-cloud/glm-5.2`, no `model_base_url`).
+++- `ple-kit.yml.new` — full patched workflow (in-job proxy step replacing the dead `host/url.json` step; JUDGE_* always written).
+++
+++Apply (MainAgent, on master):
+++```bash
+++git apply artifacts_plan/patches/glm52-unblock.patch
+++uv run python -m kit validate .    # from the ple repo: ok: lex-ple-harness, google-cloud/glm-5.2 (GLM 5.2)
+++git commit -am "submission: google-cloud/glm-5.2 + in-job glm-5.2 proxy (SiliconFlow zai-org/GLM-5.2)"
+++gh workflow run ple-kit.yml -R ijok86037-cyber/ple-harness --ref master \
+++  -f command=eval -f tasks=<one-task-id> -f trials=1 -f attempts=1 -f comm
+\ No newline at end of file
+diff --git a/artifacts_plan/patches/ple-kit.yml.new b/artifacts_plan/patches/ple-kit.yml.new
+new file mode 100644
+index 0000000..53c8969
+--- /dev/null
++++ b/artifacts_plan/patches/ple-kit.yml.new
+@@ -0,0 +1,187 @@
++name: ple-kit
++
++on:
++  workflow_dispatch:
++    inputs:
++      command:
++        description: "kit subcommand: check | validate | artifacts | eval"
++        default: "check"
++      tasks:
++        description: "dev task ids (comma separated) for eval; empty = all"
++        default: ""
++      extra:
++        description: "extra args appended to the command"
++        default: ""
++      trials:
++        description: "parallel trials for eval"
++        default: "1"
++      attempts:
++        description: "attempts per task for eval"
++        default: "1"
++      commit_artifacts:
++        description: "commit & push artifacts/ after eval"
++        type: boolean
++        default: false
++      host_mode:
++        description: "serve google-cloud/glm-5.2 through the in-job LiteLLM proxy (MODEL_PROXY_URL)"
++        type: boolean
++        default: true
++
++permissions:
++  contents: write
++
++jobs:
++  kit:
++    runs-on: ubuntu-latest
++    timeout-minutes: 355
++    steps:
++      - uses: actions/checkout@v4
++        with:
++          fetch-depth: 0
++
++      - name: Install uv and Harbor
++        run: |
++          curl -LsSf https://astral.sh/uv/install.sh | sh
++          echo "$HOME/.local/bin" >> $GITHUB_PATH
++          "$HOME/.local/bin/uv" tool install harbor==0.20.0 --with websockets
++
++      - name: Clone ple kit
++        run: git clone --depth 1 https://github.com/google-research/ple.git "$RUNNER_TEMP/ple"
++
++      - name: Free disk space (ubuntu-latest has ~14 GB; large task images filled it)
++        run: |
++          df -h / | tail -1
++          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
++            /usr/local/share/boost /usr/share/swift /usr/local/share/chromium /opt/microsoft 2>/dev/null || true
++          sudo apt-get clean
++          docker image prune -af 2>/dev/null || true
++          df -h / | tail -1
++
++      - name: Write local.env
++        env:
++          MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}
++          HF_TOKEN: ${{ secrets.HF_TOKEN }}
++          HOST_MODE: ${{ inputs.host_mode }}
++          DEV_JUDGE_BASE_URL: https://api.siliconflow.cn/v1
++          DEV_JUDGE_MODEL: deepseek-ai/DeepSeek-V3.2
++        run: |
++          umask 077
++          F="$RUNNER_TEMP/local.env"
++          : > "$F"
++          for k in MODEL_API_KEY HF_TOKEN; do
++            v="${!k}"
++            if [ -n "$v" ]; then echo "$k=$v" >> "$F"; fi
++          done
++          # Dev judge: SiliconFlow (any OpenAI-compatible endpoint works).
++          # A google-cloud entry gets no judge of its own (eval/run.py
++          # own_judge -> None), so set JUDGE_* in every mode.
++          if [ -n "$MODEL_API_KEY" ]; then
++            echo "JUDGE_BASE_URL=$DEV_JUDGE_BASE_URL" >> "$F"
++            echo "JUDGE_API_KEY=$MODEL_API_KEY" >> "$F"
++            echo "JUDGE_MODEL=$DEV_JUDGE_MODEL" >> "$F"
++          fi
++          echo "local.env keys: $(cut -d= -f1 "$F" | tr '\n' ' ')"
++
++      # google-cloud/glm-5.2 is reached through MODEL_PROXY_URL/MODEL_PROXY_KEY
++      # (docs/models.md). This step starts a LiteLLM proxy inside the job that
++      # serves the bare model id `glm-5.2` and forwards it to the same model on
++      # SiliconFlow: zai-org/GLM-5.2 (the model name the harness sends is
++      # MODEL_NAME=<id>, kit/models.py:365; bare ids: kit/model_proxy/config.yaml).
++      # model_endpoint() rewrites localhost -> host.docker.internal:4000 for the
++      # serve container and adds it to the egress allowlist (kit/check.py:697-727).
++      - name: Start in-job model proxy (glm-5.2)
++        if: ${{ inputs.host_mode }}
++        env:
++          BACKEND_KEY: ${{ secrets.MODEL_API_KEY }}
++        run: |
++          umask 077
++          PROXY_KEY=$(openssl rand -hex 24)
++          cat > "$RUNNER_TEMP/proxy.yaml" <<YAML
++          model_list:
++            - model_name: glm-5.2
++              litellm_params:
++                model: openai/zai-org/GLM-5.2
++                api_base: https://api.siliconflow.cn/v1
++                api_key: os.environ/BACKEND_KEY
++          litellm_settings:
++            drop_params: true
++            num_retries: 3
++            request_timeout: 1800
++          general_settings:
++            master_key: os.environ/PROXY_KEY
++          YAML
++          PROXY_KEY="$PROXY_KEY" BACKEND_KEY="$BACKEND_KEY" nohup uv run --no-project --python 3.11 \
++            --with 'litellm[proxy]==1.90.0' litellm --config "$RUNNER_TEMP/proxy.yaml" \
++            --host 0.0.0.0 --port 4000 > "$RUNNER_TEMP/proxy.log" 2>&1 &
++          ok=0
++          for i in $(seq 1 90); do
++            if curl -sf -m 3 http://localhost:4000/health/liveliness >/dev/null; then ok=1; break; fi
++            sleep 2
++          done
++          if [ "$ok" != 1 ]; then echo "model proxy did not start"; tail -50 "$RUNNER_TEMP/proxy.log"; exit 1; fi
++          echo "MODEL_PROXY_URL=http://localhost:4000" >> "$RUNNER_TEMP/local.env"
++          echo "MODEL_PROXY_KEY=$PROXY_KEY" >> "$RUNNER_TEMP/local.env"
++          echo "model proxy ready on 0.0.0.0:4000 (glm-5.2 -> SiliconFlow zai-org/GLM-5.2)"
++
++      - name: Run
++        working-directory: ${{ runner.temp }}/ple
++        env:
++          INPUT_COMMAND: ${{ inputs.command }}
++          INPUT_TASKS: ${{ inputs.tasks }}
++          INPUT_EXTRA: ${{ inputs.extra }}
++        run: |
++          export PATH="$HOME/.local/bin:$PATH"
++          ENVFILE="$RUNNER_TEMP/local.env"
++          set -o pipefail
++          if [ "$INPUT_COMMAND" = "eval" ]; then
++            args=(eval/run.py "$GITHUB_WORKSPACE" --env-file "$ENVFILE" --trials "${{ inputs.trials }}" --attempts "${{ inputs.attempts }}")
++            if [ -n "$INPUT_TASKS" ]; then args+=(--tasks "$INPUT_TASKS"); fi
++            uv run python "${args[@]}" $INPUT_EXTRA 2>&1 | tee "$RUNNER_TEMP/ple_run.log"
++            rc=${PIPESTATUS[0]}
++          else
++            uv run python -m kit "$INPUT_COMMAND" "$GITHUB_WORKSPACE" --env-file "$ENVFILE" $INPUT_EXTRA 2>&1 | tee "$RUNNER_TEMP/ple_run.log"
++            rc=${PIPESTATUS[0]}
++          fi
++          echo "rc=$rc"; df -h / | tail -1
++          exit $rc
++
++      - name: Commit artifacts
++        if: ${{ inputs.command == 'eval' && inputs.commit_artifacts }}
++        run: |
++          cd "$GITHUB_WORKSPACE"
++          git config user.name "github-actions[bot]"
++          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
++          git add -A artifacts
++          if git diff --cached --quiet; then echo "no artifact changes"; else
++            git commit -m "dev artifacts: ${{ inputs.tasks }}"
++            git push
++          fi
++
++      - name: Verifier output (first 4 KB of each file)
++        if: always()
++        run: |
++          find "$RUNNER_TEMP/ple/runs" -path '*/verifier/*' -type f 2>/dev/null | sort | while read -r f; do
++            echo "===== ${f#$RUNNER_TEMP/}"
++            head -c 4000 "$f" || true
++            echo
++          done
++
++      - name: Upload logs
++        if: always()
++        uses: actions/upload-artifact@v4
++        with:
++          name: ple-logs-${{ github.run_id }}
++          path: |
++            ${{ runner.temp }}/ple_run.log
++            ${{ runner.temp }}/ple/runs/**/harbor.log
++            ${{ runner.temp }}/ple/runs/**/results.json
++            ${{ runner.temp }}/ple/runs/**/result.json
++            ${{ runner.temp }}/ple/runs/**/grade.json
++            ${{ runner.temp }}/ple/runs/**/grade.log
++            ${{ runner.temp }}/ple/runs/**/serve.log
++            ${{ runner.temp }}/ple/runs/**/trajectory.json
++            ${{ runner.temp }}/ple/runs/**/agent/**
++            ${{ runner.temp }}/ple/runs/**/verifier/**
++            ${{ runner.temp }}/ple/runs/**/deliverables/**
++          if-no-files-found: ignore
++          retention-days: 14
+diff --git a/artifacts_plan/patches/submission.yaml.new b/artifacts_plan/patches/submission.yaml.new
+new file mode 100644
+index 0000000..cf9f64a
+--- /dev/null
++++ b/artifacts_plan/patches/submission.yaml.new
+@@ -0,0 +1,15 @@
++# PLE harness entry — final submission configuration.
++# Declares one of the eleven google-cloud/<id> models: google-cloud/glm-5.2.
++# In dev the same model (Z.ai GLM-5.2, zai-org/GLM-5.2) is served to the
++# harness through the in-job LiteLLM proxy started in ple-kit.yml from
++# SiliconFlow; google-cloud entries get no model_base_url (kit/models.py).
++name: lex-ple-harness
++model_api: google-cloud/glm-5.2
++install: >-
++  uv venv --python 3.12 /opt/harness/venv
++  && uv pip install --python /opt/harness/venv/bin/python -r {src}/requirements.txt
++serve: /opt/harness/venv/bin/python {src}/serve.py
++env:
++  MAX_OUTPUT_TOKENS: "16000"
++  COMPACT_AT_TOKENS: "48000"
++  REASONING_EFFORT: "high"
+\ No newline at end of file
 diff --git a/submission.yaml b/submission.yaml
 index 1002d2b..cf9f64a 100644
 --- a/submission.yaml
