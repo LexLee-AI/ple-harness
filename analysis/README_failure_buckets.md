@@ -63,3 +63,13 @@ as rubric rather than checks.
 Intersects the two sweeps, prints mean delta and win/loss/ties, excludes
 unpaired tasks from the delta, and draws the paired dot plot. This is the
 evidence rubric item 3 needs: same harness, same tasks, only the weights differ.
+
+## Merging 5 shards (repo copy of the runbook's `/tmp/ple_merge.sh`)
+
+    python3 analysis/merge_shards.py <run_id> --out /tmp/ple-merged --verify
+
+Lists `ple-artifacts-<run_id>-s*`, downloads each with `gh run download`,
+unions the task directories, and unions `manifest.json`'s `tasks` map (a naive
+`cp -r` lets the last shard win and drops the other shards' entries). Prints
+coverage `n/29`, the missing ids and any task two shards both wrote. It never
+pushes: review, then run `kit artifacts` / `tools/verify_artifacts.py`.
