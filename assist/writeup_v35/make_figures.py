@@ -571,7 +571,7 @@ def fig_failure_decomposition() -> None:
 TABLE1_HEADER = ["#", "harness", "task", "grading", "score", "criteria / weight",
                  "steps", "total tokens", "wall s"]
 TABLE1_ROWS = [
-    ("1", "v1 (deepseek-v4-pro)", "wind", "checks", "0.000", "—", "25", "—", "1328"),
+    ("1", "v1 (bailian v4-pro)", "wind", "checks", "0.000", "—", "25", "—", "1328"),
     ("2", "v2 2874a57", "wind", "checks", "0.000", "—", "69", "1,452,044", "2760"),
     ("3", "v3 f48a732", "wind", "checks", "0.000", "—", "97", "2,310,751", "2956"),
     ("4", "v3.1 61108f3", "les-mesh", "rubric", "0.3049", "5/14 · 25/82", "53", "1,178,462", "1730"),

@@ -1,6 +1,6 @@
 # Kaggle submission text pack — lex-ple-harness Writeup (v3.6)
 
-Source of truth: `assist/writeup_v35/WRITEUP.md` (body = 1948 words; hard limit 2,000).
+Source of truth: `assist/writeup_v35/WRITEUP.md` (body = 1950 words; hard limit 2,000).
 Everything below is copy-paste material for the Kaggle **New Writeup** form.
 Do not edit the numbers here by hand: edit `WRITEUP.md`; §4 below is a verbatim copy of its body
 (without the H1 title and the HTML comment) and must be re-copied if `WRITEUP.md` changes.
@@ -28,20 +28,20 @@ Candidate as of this pack: `e18045c7854804bde446276cf9bfe76570197b3c` (= `e18045
 If master moves (new RESULTS.md row or a further fix), replace with `git rev-parse <short>` and
 update the short SHA inside the text (it appears in the team line and in §8).
 
-## 3. Media gallery — 3 required images (text order) + Table 1 as an image
+## 3. Media gallery — 3 required images + Table 1 as an image
+
+Upload the 3 required images in the order the competition lists them (architecture → score-vs-cost → failure breakdown);
+the captions keep the figure numbers used in the text (Figure 2 = failure decomposition, Figure 3 = score-vs-cost).
 
 | # | File | Caption to paste under the image |
 |---|---|---|
 | 1 | `figures/architecture.png` | **Figure 1 — Architecture of one task attempt in lex-ple-harness v3.6:** worker ReAct loop, harness injections (deliverable nudge, `[state]` line, continue prompt), deliverable gate, independent read-only verifier forced to inspect and recompute before PASS, and the 11-step version ladder v1 → v3.6 (v3.6 = `google-cloud/glm-5.2` via in-job LiteLLM proxy). |
-| 2 | `figures/failure_decomposition.png` | **Figure 2 — Failure decomposition across the 7 rubric-graded dev runs:** 103 of 168 criteria failed and 595 of 750 weight points were lost, split per run (A) and by cause (B): missing statement 271 pts (41 criteria), uncaptured deliverable 163 (35), missed planted conflict 86 (12), hard number / input selection 39 (7), wrong disposition 33 (7), judge noise 3 (1). |
-| 3 | `figures/score_vs_cost.png` | **Figure 3 — Score vs cost across the 9 logged runs with token records:** score vs billed tokens (A), score vs wall-clock (B), and token composition per run (C; cached input is 87–95% of input tokens). |
+| 2 | `figures/score_vs_cost.png` | **Figure 3 — Score vs cost across the 9 logged runs with token records:** score vs billed tokens (A), score vs wall-clock (B), and token composition per run (C; cached input is 87–95% of input tokens). |
+| 3 | `figures/failure_decomposition.png` | **Figure 2 — Failure decomposition across the 7 rubric-graded dev runs:** 103 of 168 criteria failed and 595 of 750 weight points were lost, split per run (A) and by cause (B): missing statement 271 pts (41 criteria), uncaptured deliverable 163 (35), missed planted conflict 86 (12), hard number / input selection 39 (7), wrong disposition 33 (7), judge noise 3 (1). |
 | (4) | `figures/run_table.png` | **Table 1 — Dev runs of record (numbers verbatim from `RESULTS.md`):** 10 runs, 9 columns (#, harness, task, grading, score, criteria/weight, steps, total tokens, wall s). Referenced **inline** in the Project Description where the text has `![Table 1](figures/run_table.png)` (after the §2 v3.3–v3.6 paragraph). If the editor only allows images that were uploaded to the gallery, upload it too (4th gallery item); otherwise keep the gallery at the 3 required images and insert this one inline. |
 
-The three required images are all here: architecture diagram (1), failure breakdown on the dev tasks (2),
-score-vs-cost plot (3). Upload order = text order; if the gallery UI insists on the guideline order
-(architecture → score-vs-cost → failure breakdown), keep the captions attached to their files.
-Table 1 is a figure only so that the word count does not depend on how the editor counts table cells
-(body = 1948 words under both the whitespace count and the table-expanded count).
+Table 1 is an image so the word count does not depend on how the editor counts table cells
+(body = 1950 words under both the whitespace count and the table-expanded count).
 
 ## 4. Project Description — paste paragraph by paragraph
 
@@ -59,7 +59,7 @@ or paste it as a code-free plain text block.
 
 PLE gives an agent a container with an instruction and messy records (PDF, DOCX, XLSX, CSV, DXF, IFC) and asks for an engineering deliverable; grading is hidden. One dev task (`wind-diaphragm-shear`) uses 36 hard check families (22 hard; register precision below 0.60 voids the register); the others use a weighted LLM rubric (`portable_weighted_rubric_equivalent`) whose criteria state what a reviewer should say — "names the conflict between the two founding elevations", "recomputes D* from the raw inputs".
 
-The starter harness was a bare ReAct loop (`bash`, `read_file`, `write_file`, `edit_file`, MCP tools). Run 1 (deepseek-v4-pro) spent 25 steps then died on a quota error with no `submission.zip`. Brief: change only the harness, stay model-agnostic, make the worker spend tokens on checking. All dev runs used `ple-kit.yml` on GitHub Actions (`host_mode=false`, `trials=1`, `attempts=1`; the `google-cloud/glm-5.2` run uses `host_mode=true` + in-job proxy, GLM-5.2 worker, judge unchanged); worker and judge are SiliconFlow `deepseek-ai/DeepSeek-V3.2` except run 1; `submission.yaml` declares `google-cloud/glm-5.2`.
+The starter harness was a bare ReAct loop (`bash`, `read_file`, `write_file`, `edit_file`, MCP tools). Run 1 spent 25 steps then died on a quota error with no `submission.zip`. Brief: change only the harness, stay model-agnostic, make the worker spend tokens on checking. Runs 1–10 used `ple-kit.yml` on GitHub Actions (`host_mode=false`, `trials=1`, `attempts=1`): SiliconFlow `deepseek-ai/DeepSeek-V3.2` as worker and judge, except run 1 (Bailian `deepseek-v4-pro`). The submission-model run sets `google-cloud/glm-5.2` with `host_mode=true` + in-job proxy (GLM-5.2 worker; judge `deepseek-ai/DeepSeek-V3.2`). `submission.yaml` declares `google-cloud/glm-5.2`.
 
 ## 2. Design
 
@@ -142,7 +142,7 @@ Kaggle form checklist (all 6 must be green before *Submit* enables):
 - [ ] Subtitle (≤140, filled)
 - [ ] Card and Thumbnail Image (`assist/cover_560x280.png`)
 - [ ] Submission Track (selected)
-- [ ] Project Description (pasted; the form counter must read ≤2,000 words — our body is 1948 words + 1 SHA line; Table 1 is the image `figures/run_table.png`, no markdown table left in the text)
+- [ ] Project Description (pasted; the form counter must read ≤2,000 words — our body is 1950 words + 1 SHA line; Table 1 is the image `figures/run_table.png`, no markdown table left in the text)
 - [ ] Project Links (`https://github.com/ijok86037-cyber/ple-harness`)
 
 Content checks before the lead presses Submit:

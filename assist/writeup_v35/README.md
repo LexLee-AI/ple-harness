@@ -8,11 +8,11 @@ so the writeup owner or Main can merge it with one copy.
 
 | file | what |
 |---|---|
-| `WRITEUP.md` | refreshed writeup, **1948 words** excluding the `<!-- 合并说明 -->` comment at the bottom (limit 2,000; same under the strict count because the only markdown table, Table 1, is now an image) |
+| `WRITEUP.md` | refreshed writeup, **1950 words** excluding the `<!-- 合并说明 -->` comment at the bottom (limit 2,000; same under the strict count because the only markdown table, Table 1, is now an image) |
 | `KAGGLE_PACK.md` | Kaggle form text pack: Title (78 chars), Subtitle (125), 3 gallery captions + Table 1 image note, paragraph-ordered description (auto-copied from `WRITEUP.md`), SHA placeholder, pre-submit checklist |
 | `make_figures.py` | updated copy of `writeup/make_figures.py` (same CLI, same output filenames) |
 | `sync_pack.py` | after editing `WRITEUP.md`: re-copies its body into `KAGGLE_PACK.md` §4 and refreshes the word count (`python3 assist/writeup_v35/sync_pack.py`) |
-| `figures/run_table.png` | **Table 1 as an image** (16.4×6.5 in, 3279×1300 px): all 9 columns incl. `grading`; rendered by `fig_run_table()` from the same numbers; used because image text does not count toward Kaggle's word limit (strict pipe-count of the whole text = 1948, naive = 1948) |
+| `figures/run_table.png` | **Table 1 as an image** (16.4×6.5 in, 3279×1300 px): all 9 columns incl. `grading`; rendered by `fig_run_table()` from the same numbers; used because image text does not count toward Kaggle's word limit (whitespace count = 1950, table-expanded = 1950 — there is no markdown table left) |
 | `figures/architecture.png` | **v3.6** ladder (11 versions: + v3.3 output contract, v3.4 429 ladder, v3.5 review fixes, v3.6 `google-cloud/glm-5.2` via in-job LiteLLM proxy); task box shows the v3.6 model route |
 | `figures/score_vs_cost.png` | 9 runs with token records: adds `eng1` (3.78 M tok, 84 min, 0.065) and `fire2` (1.00 M tok, 24 min, 0.236) |
 | `figures/failure_decomposition.png` | 7 rubric runs, **103 of 168 criteria failed, 595 of 750 weight points lost** (was 74/110, 393/496); adds `fire2` (155 MISSING + 4 OVERCLAIM) and `eng1` (23 MISSING + 20 HARD) |
@@ -48,5 +48,6 @@ lands in `RESULTS.md`.
 - **Renumbered**: §5 Failure analysis, §6 Insights (5 items), §7 Cost (same numbers), §8 Reproducibility (commit `e18045c`).
 - **Word budget**: 1997 words (was 1995 at v3.5; the v3.6 additions were paid for by compressing TL;DR/§1/§2/§4–§8).
 - **Figures**: architecture regenerated with the v3.6 title, an 11-cell ladder and the v3.6 model-route line in the task box; the other two figures unchanged.
-- **Word-count hardening (lead 13:48)**: Table 1 is now the image `figures/run_table.png` (all 9 columns, incl. `grading`), referenced as `![Table 1](figures/run_table.png)`; caption kept. Body = **1948 words under both counts** (whitespace split and table-cells-expanded). 12 more words were trimmed for the ~1950 buffer (`concurrent with run 10`, `MCP tools`, `run IDs there`, `figures, classification`, `else reject (max twice)`, drop `task`, `in every mode`). `WRITEUP_strict.md` (markdown-table variant, 1999 strict) was removed as obsolete.
+- **Word-count hardening (lead 13:48)**: Table 1 is now the image `figures/run_table.png` (all 9 columns, incl. `grading`), referenced as `![Table 1](figures/run_table.png)`; caption kept. Body = **1950 words under both counts** (whitespace split and table-cells-expanded). 12 more words were trimmed for the ~1950 buffer (`concurrent with run 10`, `MCP tools`, `run IDs there`, `figures, classification`, `else reject (max twice)`, drop `task`, `in every mode`). `WRITEUP_strict.md` (markdown-table variant, 1999 strict) was removed as obsolete.
+- **QA fixes (QA 38461066311196674, 05:48Z)**: B1 run-1 model written as `Bailian deepseek-v4-pro` in text and `v1 (bailian v4-pro)` in `run_table.png` (matches RESULTS.md); B2 41%→27% (already in 3f05548); B3 §1 split: runs 1–10 = SiliconFlow DeepSeek-V3.2 worker+judge (run 1: Bailian deepseek-v4-pro), submission-model run = google-cloud/glm-5.2, host_mode=true + in-job proxy, GLM-5.2 worker, judge still DeepSeek-V3.2. Gallery order in KAGGLE_PACK §3 now architecture → score-vs-cost → failure (QA gate ④).
 - **Not done here**: no changes under `writeup/`, nothing merged to master; solar4 / glm smoke rows still to append after they land in `RESULTS.md`.
