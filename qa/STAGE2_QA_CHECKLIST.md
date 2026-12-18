@@ -410,3 +410,21 @@ ${{ runner.temp }}/ple/runs/**/build.log
 - QA 建议：**若 Stage 2 的目标是"进奖池 + 过 rubric"而不是冲榜，选 A**；只有确定要冲榜才选 B，且 B 的披露必须写进 Writeup 正文而不是脚注。
 
 **顺带**：`kit check` 的 `model` 阶段只探测连通性，不校验模型身份（run `50277671015` 用 qwen2.5:3b 顶替 gemma 也 PASS），所以「`kit check` 通过」永远不能当作「声明模型已验证」的证据。
+
+---
+
+## 14. Stage 2 验收状态板（截至 run `50277671015`，2026-12-18 18:50 CST）
+
+| 门 | 要求 | 当前状态 | 证据 | 还差什么 |
+|---|---|---|---|---|
+| G-A 仓库/入口 | 根目录 `submission.yaml` + `serve.py`，`kit validate` ok | **PASS** | `ok: lex-ple-harness, google-cloud/gemma-4-26b; egress none` | — |
+| G-B 构建/启动 | 镜像可建、120 s 内绑 `0.0.0.0:$PORT` | **PASS（链路口径）** | run `50277671015`：`build 25 s / 117 MiB`、`listen 2 s` | 真 Gemma 下复测（B0） |
+| G-C 模型连通 | 声明模型经 egress proxy 可达 | **PASS（链路口径）** | `model: answered in 0.5 s`（上游为 qwen2.5:3b 替身） | 真 Gemma 下复测（B0） |
+| G-D 协议 | smoke 完成、MCP 可用 | **WARN** | `smoke 38 s / 2 req / 2109 in / 31 out`；`mcp` WARN：`/app/mcp.txt` 是工具名而非随机词 | `serve.log` 判模型弱 vs relay bug |
+| G-E `kit check` 结论 | `ready to submit` | **PASS（替身上游）** | run `50277671015` rc=0 | 真 Gemma 下重跑 |
+| G-F artifacts | 29/29 usable、manifest 一致、≤512 MiB/10k | **FAIL** | `1 of 29 usable, 28 missing`；内容为 run 13 `glm-5.2` | 29 题批量导出 |
+| G-G Writeup | 29 题跨 ≥2 模型对比、失败分解、score-vs-budget、≤2000 词、3 图、cover | **FAIL** | Stage 1 稿 1911 词、7 rubric run 口径 | Stage 2 重写 |
+| G-H 模型声明 | 最终 `model_api` 与 manifest 一致（或 Writeup 逐字披露） | **未定** | kit 不比对（§13） | 总指挥选 A/B 路线 |
+| G-I 最终 commit | 干净树、首行 40 位 SHA 同步 Writeup/`KAGGLE_PACK.md` | **未定** | master 仍在动 | 定稿后统一替换 |
+
+**结论：Stage 2 仍 NO-GO（G-F、G-G 未过；G-D 待证据；G-H/G-I 待决策）。** 已关闭的门：G-A、G-B/G-C 的链路部分、G-E 的替身部分；新增的确定性结论是「Docker 29 + 宿主代理这条路在 Actions 上能跑通」，因此 B0 的真实风险已从"可能连不上"收敛为"真 Gemma 的质量与稳定性"。
