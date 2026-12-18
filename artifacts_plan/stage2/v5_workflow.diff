@@ -1,8 +1,6 @@
-diff --git a/.github/workflows/ple-kit.yml b/artifacts_plan/stage2/ple-kit-stage2.yml
-index aeb59f3..70bf896 100644
---- a/.github/workflows/ple-kit.yml
-+++ b/artifacts_plan/stage2/ple-kit-stage2.yml
-@@ -55,6 +55,12 @@ on:
+--- /tmp/wf_master.yml	2026-12-18 18:47:08.658115483 +0800
++++ artifacts_plan/stage2/ple-kit-stage2.yml	2026-12-18 18:47:05.338727000 +0800
+@@ -55,6 +55,12 @@
        target_branch:
          description: "branch to check out and to receive the artifacts commit"
          default: "stage2-artifacts"
@@ -15,7 +13,23 @@ index aeb59f3..70bf896 100644
  
  permissions:
    contents: write
-@@ -181,9 +187,16 @@ jobs:
+@@ -120,13 +126,13 @@
+       - name: Start in-job model proxy (self-hosted open-weight upstream)
+         if: ${{ inputs.command == 'check' || inputs.command == 'eval' }}
+         env:
+-          UPSTREAM_URL: ${{ inputs.upstream_url }}
++          UPSTREAM_URL: ${{ inputs.upstream_url || vars.UPSTREAM_URL }}   # commit 模式的 notebook 会自动写这个 repo 变量
+           UPSTREAM_KEY: ${{ secrets.LOCAL_MODEL_KEY }}
+           MODEL_ALIAS: ${{ inputs.model_alias }}
+           UPSTREAM_MODEL: ${{ inputs.upstream_model }}
+         run: |
+           umask 077
+-          if [ -z "$UPSTREAM_URL" ]; then echo "inputs.upstream_url is required for ${{ inputs.command }}"; exit 1; fi
++          if [ -z "$UPSTREAM_URL" ]; then echo "inputs.upstream_url (or repo variable UPSTREAM_URL) is required for ${{ inputs.command }}"; exit 1; fi
+           if [ -z "$UPSTREAM_KEY" ]; then echo "secret LOCAL_MODEL_KEY is not set"; exit 1; fi
+           UPSTREAM_URL="${UPSTREAM_URL%/}"
+           PROXY_KEY=$(openssl rand -hex 24)
+@@ -181,9 +187,16 @@
            INPUT_COMMAND: ${{ inputs.command }}
            INPUT_TASKS: ${{ inputs.tasks }}
            INPUT_EXTRA: ${{ inputs.extra }}
@@ -32,7 +46,7 @@ index aeb59f3..70bf896 100644
            set -o pipefail
            if [ "$INPUT_COMMAND" = "test" ]; then
              echo "unit tests ran in the previous step"; exit 0
-@@ -197,10 +210,35 @@ jobs:
+@@ -197,10 +210,35 @@
                exit 2
              fi
              if [ "$INPUT_COMMAND" = "eval" ]; then

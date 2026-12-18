@@ -126,13 +126,13 @@ jobs:
       - name: Start in-job model proxy (self-hosted open-weight upstream)
         if: ${{ inputs.command == 'check' || inputs.command == 'eval' }}
         env:
-          UPSTREAM_URL: ${{ inputs.upstream_url }}
+          UPSTREAM_URL: ${{ inputs.upstream_url || vars.UPSTREAM_URL }}   # commit 模式的 notebook 会自动写这个 repo 变量
           UPSTREAM_KEY: ${{ secrets.LOCAL_MODEL_KEY }}
           MODEL_ALIAS: ${{ inputs.model_alias }}
           UPSTREAM_MODEL: ${{ inputs.upstream_model }}
         run: |
           umask 077
-          if [ -z "$UPSTREAM_URL" ]; then echo "inputs.upstream_url is required for ${{ inputs.command }}"; exit 1; fi
+          if [ -z "$UPSTREAM_URL" ]; then echo "inputs.upstream_url (or repo variable UPSTREAM_URL) is required for ${{ inputs.command }}"; exit 1; fi
           if [ -z "$UPSTREAM_KEY" ]; then echo "secret LOCAL_MODEL_KEY is not set"; exit 1; fi
           UPSTREAM_URL="${UPSTREAM_URL%/}"
           PROXY_KEY=$(openssl rand -hex 24)

@@ -515,3 +515,51 @@ gh workflow run ple-kit.yml -R ijok86037-cyber/ple-harness --ref master \
 **本地实测**（`bash -e -o pipefail` + 假 `uv` + 临时裸仓）：`a` 正常 → 提交推送；`hang` 被 `timeout` 杀掉 rc=124，**循环继续**；`fail` rc=3 仍提交已有文件、不吞后续；`b` 正常。远端得到 3 个独立 commit，`eval_rc=3` 正确带出。YAML `safe_load` + 每个 `run:` 段 `bash -n` 全绿。
 
 **为什么值得多合一次 master**：29 题按 40–60 min 计是 19–29 h 墙钟；不改的话任何一次卡题都要重跑整批（3–5 题白烧 = 6–10 GPU-h，约一周配额的 1/3）。
+
+---
+
+## 14. Runbook：分批串行口径（`/tmp/ple_drive.sh` 语义，已固化进 `run_batches.sh`）
+
+> 驱动脚本口径：**先 `check` 探活 → B0 单题验 judge → B1..B6 串行**，每批 `commit_artifacts=true` 且 `target_branch=stage2-artifacts`。
+> 本机 `/tmp/ple_drive.sh` 未留存副本，下列口径以其行为描述为准，`artifacts_plan/stage2/run_batches.sh` 是等价实现（可直接替代它跑）。
+
+**顺序（不可并行、不可乱序）**
+1. `command=check`，`tasks` 空。目的：拉起 in-job LiteLLM（两个别名）+ 打 `$UPSTREAM_URL/models` + 双别名 smoke。**红则立刻停**，不要往下烧 GPU。
+2. **B0 = `footing-settlement-verification`（单题）**。唯一目的：验证 `serve.py → 代理 → llama-server` 与 `verifier 容器 → 代理 -judge 别名` 两条链路都通，并落 `artifacts/`。看 3 个信号：`rc=0`、`runs/**/grade.json` 存在且 `usable`、`stage2-artifacts` 上出现 `stage2 dev artifacts: footing-...` 的 commit。
+3. **B1→B6 串行**：一批跑完、`verify_artifacts.sh` 复核、再派下一批。理由：同一个 Kaggle 隧道单实例（`-np 1`），并发只会互相排队并把 355 min 的 job 拖死。
+4. 每批结束自动 `gh run download` 留档到 `runs/<batch>_<run_id>/`（`grade.json`/`serve.log`/`verifier/`），失败的题带日志进 #4，不重试超过 1 次。
+
+**每批的固定参数**
+| 参数 | 值 | 理由 |
+|---|---|---|
+| `command` | `eval` | 跑 dev 任务 |
+| `commit_artifacts` | `true` | artifacts 必须落 `stage2-artifacts` |
+| `target_branch` | `stage2-artifacts` | 29/29 后由总指挥合 master |
+| `model_alias` / `upstream_model` | `gemma-4-26b` | 与 dev `submission.yaml` 一致（不冒充） |
+| `trials` / `attempts` | `1` / `1` | 配额有限，先保覆盖再谈稳定性 |
+| `per_task_timeout_min` | `60` | 单题硬上限；v5 才有，未合并前靠 job 355 min 兜底 |
+| `token_budget` | `0`（非 rubric）/ `450000`（rubric） | rubric 题靠 `final_message` 判 usable，小预算换确定性 |
+
+**命令（二选一）**
+```bash
+# A. 驱动脚本（推荐）：CHUNK 控制每 run 题数、BUDGET 控制预算
+CHUNK=2 TASK_TIMEOUT=60 bash artifacts_plan/stage2/run_batches.sh https://xxx.trycloudflare.com/v1 B0
+CHUNK=2 TASK_TIMEOUT=60 BUDGET=450000 bash artifacts_plan/stage2/run_batches.sh https://xxx.trycloudflare.com/v1 B1,B2,B3
+CHUNK=2 TASK_TIMEOUT=60 bash artifacts_plan/stage2/run_batches.sh https://xxx.trycloudflare.com/v1 B4,B5,B6
+
+# B. 纯 gh 等价（一次一批）
+gh workflow run ple-kit.yml -R ijok86037-cyber/ple-harness --ref master \
+  -f command=eval -f tasks="<a,b>" -f trials=1 -f attempts=1 \
+  -f commit_artifacts=true -f target_branch=stage2-artifacts \
+  -f model_alias=gemma-4-26b -f upstream_model=gemma-4-26b \
+  -f upstream_url="https://xxx.trycloudflare.com/v1"
+```
+
+**批次表（29 题）**：B0 1 · B1 5 · B2 5 · B3 5 · B4 5 · B5 5 · B6 3。**建议执行序不是 B1..B6 字面序**，而是"先 rubric 后文件"：
+- 第一波（便宜、确定性高，14 题）：`fire-test-validation-memo, solar-supplemental-review, solar-witness-test-package, landscape-sheet-revision, fire-solve-convergence, les-mesh-resolution, fill-compaction-acceptance, shoring-design-verification, emergency-spillway-check, permission-to-operate-memo, backfeed-energization-reply, pre-application-capacity-response, engineers-estimate-check` + B0 的 footing。
+- 第二波（必须落文件，15 题）：`data-hall-mep-routing, data-hall-mep-routing-offset, data-center-site-model, frame-extension-method, lv-cable-sizing, mv-conveyance-study, data-hall-device-takeoff, division-26-specifications, heat-rejection-life-cycle-cost, cooling-water-flush-plan, wind-diaphragm-shear, seismic-diaphragm-shear, roof-deck-design, eor-review-corrections, foundation-strategy`。
+
+**中断/失败处理**
+- 隧道断（Kaggle 12 h 上限或重排队）：拿新 `UPSTREAM_URL`，从**未完成的题**继续，已提交的题不会重跑（v5 逐题 push）→ 未合 v5 时必须 `CHUNK=2` 以内，否则一个 run 的尾题全丢。
+- 单题 `rc=124`（timeout）：记 #4，题号留给第二遍；不要无限重试。
+- `verify_artifacts.sh` 的 usable 数每批都要记账（#4 表格），避免"跑了很多但 usable 没涨"。

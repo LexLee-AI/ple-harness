@@ -54,7 +54,7 @@ GGUF_FILE="${GGUF_FILE:-gemma-4-26B-A4B-it-UD-Q4_K_M.gguf}"   # 16.95 GB；更�
 CTX="${CTX:-262144}"                                # Gemma 4 上限；要装下 COMPACT_AT_TOKENS=200000 的 prompt
 NPREDICT="${NPREDICT:-16384}"                       # 单步默认输出上限（见下「为什么必须设 -n」）
 PORT="${PORT:-8000}"
-WORK=/kaggle/working
+WORK="${WORK:-/kaggle/working}"   # commit 模式可改 /tmp：/kaggle/working 每版本会被快照，17 GB GGUF 会拖慢保存
 SUDO=""; if [ "$(id -u)" != 0 ] && command -v sudo >/dev/null 2>&1; then SUDO="sudo"; fi
 
 echo "==== 0. GPU / disk"; nvidia-smi -L || { echo "NO GPU: set Settings → Accelerator = GPU T4 x2"; exit 1; }
@@ -89,6 +89,9 @@ fi
 df -h /kaggle/working | tail -1
 
 echo "==== 3. model files ($GGUF_FILE, 16.95 GB)"
+if [ -n "${GGUF:-}" ] && [ -f "$GGUF" ]; then
+  echo "using pre-mounted GGUF: $GGUF  ($(du -h "$GGUF" | cut -f1))"
+else
 pip install -q -U huggingface_hub >/dev/null 2>&1 || true
 python3 - "$GGUF_REPO" "$GGUF_FILE" "$WORK/models" <<'PY'
 import sys, os
@@ -101,6 +104,7 @@ p = os.path.join(dest, fn)
 print("gguf:", p, round(os.path.getsize(p) / 1e9, 2), "GB")
 PY
 GGUF="$WORK/models/$GGUF_FILE"
+fi
 ls -la "$GGUF"
 
 echo "==== 4. start llama-server on 0.0.0.0:$PORT (alias=$ALIAS, ctx=$CTX, KV q8_0, n_predict=$NPREDICT)"
@@ -200,6 +204,28 @@ print(f"completion_tokens={n} finish_reason={fin}")
 print("  若 n<=8 → 服务端真的认 max_completion_tokens（无需 -n 兜底）")
 print("  若 n>8  → 如预期被忽略；此时靠 -n=16384 兜底，单步上限 16k")
 PY
+
+# commit（Save & Run All）模式下没人能往里打字：把 URL 自动写成仓库 Actions 变量，
+# workflow 的 upstream_url 留空时回落到 vars.UPSTREAM_URL。只需 Kaggle Secret: GH_TOKEN（repo 权限 PAT）。
+if [ -n "${GH_TOKEN:-}" ]; then
+  python3 - "$TUNNEL/v1" "$GH_TOKEN" <<'PYURL'
+import json, sys, urllib.request, urllib.error
+url, tok = sys.argv[1], sys.argv[2]
+repo, name = "ijok86037-cyber/ple-harness", "UPSTREAM_URL"
+body = json.dumps({"name": name, "value": url}).encode()
+for method in ("PUT", "POST"):
+    path = f"/repos/{repo}/actions/variables" + (f"/{name}" if method == "PUT" else "")
+    req = urllib.request.Request("https://api.github.com" + path, data=body, method=method,
+                                 headers={"Authorization": f"Bearer {tok}",
+                                          "Accept": "application/vnd.github+json",
+                                          "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            print(f"GH var {method}: {r.status}"); break
+    except urllib.error.HTTPError as e:
+        print(f"GH var {method}: {e.code} {e.read()[:200]}")
+PYURL
+fi
 
 echo "=================================================================="
 echo "READY. 给 GitHub Actions workflow_dispatch 用（ple-kit-stage2.yml）："
