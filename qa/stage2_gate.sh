@@ -13,7 +13,7 @@
 set -uo pipefail
 
 DIR="${1:?usage: stage2_gate.sh <repo-dir> [expected_model_api]}"
-EXPECT="${2:-google-cloud/gemini-4-neon}"
+EXPECT="${2:-google-cloud/gemma-4-26b}"
 KIT_PY="${PLE_KIT_PY:-/home/user/Doubao/chats/38458675473057282/ple_hack/ple/.venv/bin/python}"
 KIT_DIR="${PLE_KIT_DIR:-/home/user/Doubao/chats/38458675473057282/ple_hack/ple}"
 

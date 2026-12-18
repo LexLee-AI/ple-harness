@@ -459,3 +459,37 @@ ${{ runner.temp }}/ple/runs/**/build.log
 其余 12 项全 PASS：`submission.yaml` 1,971 B ≤16 KiB、头部注释与声明一致、artifacts 无 symlink/LFS/密钥、5 文件 181,290 B ≤512 MiB、Writeup 三口径 1907/1895/1924 ≤2000、4 图 + cover 均 <1 MiB、代码与 workflow 无 SiliconFlow 引用。
 
 **注意 G7 的第四口径**：`hyphen-info = 2064`（连字符拆分 + 图片 alt 计入）。Stage 1 已提交版也是这个量级且 Kaggle 接受，说明 Kaggle 计数器接近前三口径；但 Stage 2 重写仍应把前三口径压到 ≤1950，别贴着 2000 走。
+
+---
+
+## 17. 路线 A 落地后暴露的两处"按 gemini 写的"残留（必须在 29 题导出前改）
+
+总指挥裁决路线 A：`model_api` 冻结 `google-cloud/gemma-4-26b`。QA 已把 `stage2_gate.sh` 默认期望改为 gemma 并复跑 `67aa57b` → **pass=13 / fail=4**，其中唯一"代码侧"FAIL 就是下面第 1 条；另外 artifact/writeup 两条属 G-F/G-G 未完成。
+
+### 17.1 `submission.yaml` 头部注释仍写 gemini（与冻结值矛盾）
+
+原文（`origin/master:submission.yaml`）：
+
+```
+# Declares one of the eleven google-cloud/<id> models: google-cloud/gemini-4-neon.
+#   gemini-4-neon   0.507  <- chosen (highest of the 11 sponsored models)
+# gemini-4-neon: 1,048,576-token context, 65,536 output tokens ..., $3 / $15 per M tokens
+```
+
+问题：① 声明值已是 gemma，注释却说 gemini 且标 `<- chosen`；② 1,048,576 上下文与 $3/$15 是 gemini 的参数，不是 gemma-4-26b 的；③ 路线 A 的全部价值就是"manifest 与 submission 逐字一致、零解释成本"，留着这段等于自己制造不一致，而且是**文件第一屏**。
+
+建议改法（数值按我们自托管的实际窗口）：把第一行改成 `google-cloud/gemma-4-26b`；把 `<- chosen` 移到 gemma 行，并注明"declared: the model we self-host, so artifacts, dev judge and the declared model are the same"；把 1M/$3/$15 那段改成"served locally by llama.cpp at 262,144 tokens; price list entry not used for the dev budget"（或直接删掉价格句）。
+
+### 17.2 env 是照 1M 窗口配的，在 262,144 下每个 compaction 边界必吃一次 400
+
+- 自托管 `llama-server -c 262144`；
+- `COMPACT_AT_TOKENS=200000`、`MAX_OUTPUT_TOKENS=65536`；
+- 相加 = **265,536 > 262,144**，也就是 compaction 阈值之上再要 65k 输出，必然超窗。
+
+`9d3af53` 的修复让这件事"可活"（学窗口 → 把 `max_completion_tokens` 收到 room ≈ 51k 重发），代价是**每次 compaction 边界多一次 400 往返**，且该轮输出被压到 ~51k 而非 65k。
+
+建议：`COMPACT_AT_TOKENS` 调到 **180000**（180000 + 65536 = 245,536，余 16.6k 给估算误差），或 `MAX_OUTPUT_TOKENS` 降到 50000。两者取其一即可，改一个数、跑一遍 `ctx400_smoke` 确认不回归。
+
+### 17.3 时序
+
+两处都必须在 **29 题批量导出之前**改完。导出之后再动 `submission.yaml`/env，`artifacts/manifest.json` 的 harness 摘要就会变成 `changed`，要么重跑、要么在终验里多一条解释。
