@@ -36,9 +36,25 @@ MODEL_RE = re.compile(r"^\s*model_api\s*:\s*[\"']?([^\s\"'#]+)", re.M)
 
 
 def main(argv: list[str]) -> int:
-  args = [a for a in argv[1:] if not a.startswith("--")]
-  flags = {a for a in argv[1:] if a.startswith("--")}
-  unknown = flags - {"--allow-model-mismatch"}
+  args: list[str] = []
+  flags: set[str] = set()
+  flags_map: dict[str, str] = {}
+  it = iter(argv[1:])
+  for a in it:
+    if a.startswith("--"):
+      if "=" in a:
+        k, v = a.split("=", 1)
+        flags.add(k)
+        flags_map[k] = v
+      elif a == "--expect-tasks":
+        # value follows
+        flags.add(a)
+        flags_map[a] = next(it, "29")
+      else:
+        flags.add(a)
+    else:
+      args.append(a)
+  unknown = set(flags) - {"--allow-model-mismatch", "--expect-tasks"}
   if unknown:
     print(f"unknown flag(s): {', '.join(sorted(unknown))}", file=sys.stderr)
     return 2
@@ -87,6 +103,10 @@ def main(argv: list[str]) -> int:
                  if not isinstance(e, dict) or e.get("tree") != top_tree)
   say(not stale, "C every task tree == manifest.harness.tree",
       f"stale: {', '.join(stale)}" if stale else f"{len(tasks)} task(s)")
+  expect = int(flags_map.get("--expect-tasks", 29))
+  covered = len(tasks)
+  say(covered >= expect, "C2 dev task coverage",
+      f"{covered} of {expect} dev task(s) in the manifest")
 
   # E: payload, with a per-task count that makes "29 of 29 usable" checkable
   root = entry / "artifacts"
@@ -103,7 +123,11 @@ def main(argv: list[str]) -> int:
             f"{', final_message' if has_fm else ''}")
     else:
       empty.append(t)
-  say(usable > 0, "E tasks with a payload", f"{usable} of {len(tasks)}")
+  # 1 of 29 is not a pass: every dev task listed in the manifest must carry a
+  # payload, otherwise the entry cannot claim a 29/29 dev run.
+  say(len(empty) == 0 and usable >= expect, "E every dev task has a payload",
+      f"{usable} of {max(len(tasks), expect)} usable"
+      + (f", empty: {', '.join(empty)}" if empty else ""))
   if empty:
     print(f"       no payload (grade as nothing to grade): {', '.join(empty)}")
 
