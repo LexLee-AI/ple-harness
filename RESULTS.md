@@ -15,6 +15,7 @@ judge (the competition `google-cloud/<id>` model ids are used only for the final
 | 6 | 50120664302 | v3.2 `fad1e3e` | fire-test-validation-memo | rubric | 0.216346 | 13/48 | 101 | 3233 | 2,349,848 | 2,146,176 | 69,033 | verifier burned 20 steps, no verdict -> fallback PASS |
 | 7 | 50132880475 | v3.2.2 `fba8a43` | les-mesh-resolution | rubric | 0.146341 | 4/14 | 82 | 2011 | 1,210,605 | 1,118,976 | 37,229 | verifier FAIL x2 with real recomputes (D* 3.76 vs 3.74231, site 4.9% vs 2.4%); worker still dx=0.5 m |
 | 8 | 50132921251 | v3.2.2 `fba8a43` | footing-settlement-verification | rubric | 0.241935 | 9/17 | 58 | 1041 | 1,102,661 | 1,035,648 | 19,521 | verifier PASS accepted (inspected=20, python=True, recomputed=True); worker now "cannot close / remain OPEN" + consolidation derivation |
+| 9 | 50210141168 | v3.2.2 `fba8a43` | engineers-estimate-check | rubric | 0.065217 | 3/10 | 160 | 5065 | 3,708,593 | 3,416,448 | 69,296 | verifier FAIL x2 (float nit 10,325.33 CY; a wrong subtotal accusation); worker bond $5,360,000 vs $5,384,000, subtotal $1,280,102.75 vs $1,303,717.70 |
 
 ## Harness version history
 
@@ -27,6 +28,7 @@ judge (the competition `google-cloud/<id>` model ids are used only for the final
 | v3.2 | `fad1e3e` | PASS must carry `recomputed` list (independent numeric recomputation); PASS-without-recompute re-ask; verifier must recompute numbers from raw inputs digit by digit |
 | v3.2.1 | `fb252b8` | verifier wrap-up prompt at step budget-4, 24-step budget, batching hint |
 | v3.2.2 | `fba8a43` | worker prompt: copy source numbers exactly (file+page); review/verification tasks must cross-check documents and name conflicts |
+| v3.3 | `635316c` | output contract: resolve relative `output/` against session workdir (e.g. /app/files/output, not /app/output); directory deliverables count when they hold a non-empty file; gate names the absolute path; worker prompt notes relative paths are relative to workdir |
 
 ## Key observations
 
