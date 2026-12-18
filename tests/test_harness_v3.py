@@ -318,6 +318,28 @@ def test_pass_without_recompute_is_reasked():
   print("pass-without-recompute re-ask ok")
 
 
+def test_output_contract_and_dir_gate():
+  assert serve.parse_output_contract("no contract here", "/w") == []
+  inst = "Do it.\n\n## Where to put your answer\n\nSave the files under `output/` in this workspace."
+  assert serve.parse_output_contract(inst, "/app/files") == ["/app/files/output"]
+  assert serve.parse_output_contract(inst, "/app/files/") == ["/app/files/output"]
+  tmp = tempfile.mkdtemp(prefix="ple_v3c_")
+  sess = FakeSession(tmp, inst, 3600)
+  agent = serve.Agent(sess)
+  assert agent.output_contract == [tmp.rstrip("/") + "/output"], agent.output_contract
+  assert agent.deliverables[0] == tmp.rstrip("/") + "/output", agent.deliverables
+  ok, detail = asyncio.run(agent.check_deliverables())
+  assert not ok, (ok, detail)
+  os.makedirs(os.path.join(tmp, "output"))
+  ok, detail = asyncio.run(agent.check_deliverables())
+  assert not ok, (ok, detail)  # empty dir is not a deliverable
+  with open(os.path.join(tmp, "output", "memo.txt"), "w") as f:
+    f.write("hello")
+  ok, detail = asyncio.run(agent.check_deliverables())
+  assert ok, detail
+  print("output-contract dir gate ok")
+
+
 if __name__ == "__main__":
   test_recomputed_ok()
   test_parse_verdict()
@@ -325,4 +347,5 @@ if __name__ == "__main__":
   test_scripted_loop()
   test_pass_without_inspection_is_reasked()
   test_pass_without_recompute_is_reasked()
+  test_output_contract_and_dir_gate()
   print("ALL TESTS PASSED")

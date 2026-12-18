@@ -181,7 +181,9 @@ How to work:
 - Work in small, verified steps. Compute numbers with code rather than by hand, and check units.
 - When the task says how the result is checked (a time limit, a format, a test), check it that way yourself.
 - Write each deliverable exactly where, under the name and in the format the task asks for. Write it early, then \
-improve it.
+improve it. Relative paths in the task are relative to the workspace directory {workdir}: `output/` or \
+`output/report.docx` means {workdir}/output/... . If the task has a 'Where to put your answer' section, put \
+every deliverable there -- never in a sibling directory such as /app/output when the workspace is /app/files.
 - Produce office and binary formats (docx, xlsx, pdf, ...) with code, such as python3 and the libraries in the \
 container, so they are real files of that format.
 - Before you finish, open every deliverable again and check that it is complete and readable.
@@ -441,6 +443,36 @@ def parse_deliverables(instruction: str) -> list[str]:
       found.append(t)
   # absolute paths first, then relative ones
   return sorted(found, key=lambda x: (not x.startswith("/"), x))
+
+
+def parse_output_contract(instruction: str, workdir: str) -> list[str]:
+  """Returns absolute output directories named by a relative `output/` contract.
+
+  Some instructions end with a "Where to put your answer" section that says to
+  save the answer files under `output/` in this workspace. That path is
+  relative to the session workdir, so the reviewed directory is
+  <workdir>/output (e.g. /app/files/output) -- not /app/output.
+  """
+  text = instruction or ""
+  wd = (workdir or "/").rstrip("/") or ""
+  if not text or not wd:
+    return []
+  found: list[str] = []
+  m = re.search(r"where to put your answer(.{0,900})", text, re.I | re.S)
+  scope = m.group(1) if m else text
+  for tok in re.findall(r"`([^`\n]{1,80})`", scope):
+    t = tok.strip().rstrip("/")
+    if not t or t.startswith("/") or " " in t or ".." in t:
+      continue
+    low = t.lower()
+    if not (low == "output" or low.startswith("output/")):
+      continue
+    q = wd + "/" + t
+    if q not in found:
+      found.append(q)
+  if not found and re.search(r"\bunder\s+`?output/?`?\b", scope, re.I):
+    found.append(wd + "/output")
+  return found
 
 
 def parse_verdict_obj(text: str) -> dict[str, Any] | None:
@@ -1124,6 +1156,13 @@ class Agent:
     self.total_tokens = 0
     self.tool_rounds = 0
     self.deliverables = parse_deliverables(session.instruction)
+    # v3.3: a relative `output/` contract is relative to the workspace
+    self.output_contract = parse_output_contract(
+        session.instruction, getattr(session, "workdir", "") or "/"
+    )
+    for _p in reversed(self.output_contract):
+      if _p not in self.deliverables:
+        self.deliverables.insert(0, _p)
     self.deliverable_nudges = 0
     self._deliverable_present: bool | None = None
     self.gate_attempts = 0
@@ -1226,13 +1265,23 @@ class Agent:
             note = ""
             if detail:
               note = " Current state: " + detail + "."
+            cnote = ""
+            if getattr(self, "output_contract", None):
+              wd = (getattr(self.session, "workdir", "") or "/").rstrip("/")
+              cnote = (
+                  " The instruction's 'Where to put your answer' section wants"
+                  " the answer under " + ", ".join(
+                      f"{p}/" for p in self.output_contract[:2]
+                  ) + " (absolute path: the relative `output/` is "
+                  + wd + "/output, NOT " + (wd.rsplit("/", 1)[0] or "") + "/output)."
+              )
             self.messages.append({
                 "role": "user",
                 "content": (
                     "[harness gate] You answered as if the task were done, "
                     "but there is no usable deliverable at any of: "
                     + ", ".join(self.deliverables[:4])
-                    + "." + note + " Without it the task scores 0. Do not"
+                    + "." + note + cnote + " Without it the task scores 0. Do not"
                     " summarize yet: use the tools to write a complete"
                     " working version now, verify it, then answer again.\n"
                     + self.state_line()
@@ -1334,6 +1383,15 @@ class Agent:
         "out = []\n"
         "for p in paths:\n"
         "    if os.path.exists(p):\n"
+        "        if os.path.isdir(p):\n"
+        "            n, b = 0, 0\n"
+        "            for root, _, files in os.walk(p):\n"
+        "                for fn in files:\n"
+        "                    try: sz = os.path.getsize(os.path.join(root, fn))\n"
+        "                    except OSError: continue\n"
+        "                    if sz > 0: n += 1; b += sz\n"
+        "            out.append({'path': p, 'dir': True, 'n_files': n, 'size': b})\n"
+        "            continue\n"
         "        d = {'path': p, 'size': os.path.getsize(p)}\n"
         "        if p.lower().endswith('.zip'):\n"
         "            try:\n"
@@ -1357,7 +1415,15 @@ class Agent:
     good, notes = False, []
     for d in info:
       size = int(d.get("size", 0))
-      name = os.path.basename(str(d.get("path", ""))) or str(d.get("path"))
+      name = os.path.basename(str(d.get("path", "")).rstrip("/")) or str(d.get("path"))
+      if d.get("dir"):
+        nf = int(d.get("n_files", 0))
+        if nf > 0:
+          good = True
+          notes.append(f"{name}/: {nf} file(s), {size} bytes")
+        else:
+          notes.append(f"{name}/: directory exists but holds no non-empty file")
+        continue
       if d.get("zip_error"):
         notes.append(f"{name}: {size} bytes, unreadable zip ({d['zip_error']})")
       elif d.get("bad"):
