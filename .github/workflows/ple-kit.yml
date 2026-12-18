@@ -117,10 +117,15 @@ jobs:
         if: ${{ inputs.command == 'check' || inputs.command == 'eval' }}
         run: |
           df -h / | tail -1
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
-            /usr/local/share/boost /usr/share/swift /usr/local/share/chromium /opt/microsoft 2>/dev/null || true
-          sudo apt-get clean
-          docker image prune -af 2>/dev/null || true
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache \
+            /usr/local/share/boost /usr/share/swift /usr/local/share/chromium /opt/microsoft \
+            /usr/local/.ghcup /opt/az /usr/lib/google-cloud-sdk /usr/local/lib/node_modules \
+            /usr/share/doc /usr/share/man /var/lib/apt/lists/* /var/cache/apt/archives/* 2>/dev/null || true
+          sudo rm -rf "${AGENT_TOOLSDIRECTORY:-/opt/hostedtoolcache}" 2>/dev/null || true
+          sudo apt-get clean 2>/dev/null || true
+          sudo swapoff -a 2>/dev/null || true
+          sudo rm -f /mnt/swapfile /swapfile 2>/dev/null || true
+          docker system prune -af --volumes 2>/dev/null || true
           df -h / | tail -1
 
       - name: Unit tests (offline, no model endpoint)
