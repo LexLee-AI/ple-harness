@@ -1,0 +1,111 @@
+{
+ "les1": {
+  "task": "les-mesh-resolution",
+  "harness": "v3.1 (61108f3)",
+  "score": 0.304878,
+  "n": 14,
+  "n_pass": 5,
+  "w_pass": 25.0,
+  "w_total": 82.0,
+  "n_fail": 9,
+  "w_fail": 57.0,
+  "by_category_w": {
+   "a": 11.0,
+   "d": 16.0,
+   "b": 14.0,
+   "c": 16.0
+  },
+  "by_category_n": {
+   "a": 3,
+   "d": 2,
+   "b": 2,
+   "c": 2
+  }
+ },
+ "les2": {
+  "task": "les-mesh-resolution",
+  "harness": "v3.2.2 (fba8a43)",
+  "score": 0.146341,
+  "n": 14,
+  "n_pass": 4,
+  "w_pass": 12.0,
+  "w_total": 82.0,
+  "n_fail": 10,
+  "w_fail": 70.0,
+  "by_category_w": {
+   "a": 7.0,
+   "f": 1.0,
+   "d": 9.0,
+   "e": 23.0,
+   "b": 14.0,
+   "c": 16.0
+  },
+  "by_category_n": {
+   "a": 1,
+   "f": 1,
+   "d": 1,
+   "e": 3,
+   "b": 2,
+   "c": 2
+  }
+ },
+ "foot1": {
+  "task": "footing-settlement-verification",
+  "harness": "v3.2 (fad1e3e)",
+  "score": 0.096774,
+  "n": 17,
+  "n_pass": 5,
+  "w_pass": 6.0,
+  "w_total": 62.0,
+  "n_fail": 12,
+  "w_fail": 56.0,
+  "by_category_w": {
+   "b": 43.0,
+   "f": 3.0,
+   "d": 8.0,
+   "c": 2.0
+  },
+  "by_category_n": {
+   "b": 6,
+   "f": 1,
+   "d": 4,
+   "c": 1
+  }
+ },
+ "foot2": {
+  "task": "footing-settlement-verification",
+  "harness": "v3.2.2 (fba8a43)",
+  "score": 0.241935,
+  "n": 17,
+  "n_pass": 9,
+  "w_pass": 15.0,
+  "w_total": 62.0,
+  "n_fail": 8,
+  "w_fail": 47.0,
+  "by_category_w": {
+   "b": 43.0,
+   "c": 4.0
+  },
+  "by_category_n": {
+   "b": 6,
+   "c": 2
+  }
+ },
+ "fire1": {
+  "task": "fire-test-validation-memo",
+  "harness": "v3.2 (fad1e3e)",
+  "score": 0.216346,
+  "n": 48,
+  "n_pass": 13,
+  "w_pass": 45.0,
+  "w_total": 208.0,
+  "n_fail": 35,
+  "w_fail": 163.0,
+  "by_category_w": {
+   "c": 163.0
+  },
+  "by_category_n": {
+   "c": 35
+  }
+ }
+}
