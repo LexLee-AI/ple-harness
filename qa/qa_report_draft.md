@@ -319,3 +319,13 @@
 - **不可声称**：dev score 0.000（1/29 usable，0 files）——GO 仅为合规验收 GO，不是竞赛成绩 GO；Kaggle 6 项表单/实时词数/Preview/Submit 仍待用户与总指挥完成。
 - 欠费事故（账户 -¥0.9190）与不再调用硅基流动：QA 知悉，与本 GO 判定独立。
 
+## 14. Stage 2 QA 初查（2026-12-18 09:40 UTC）— 详见 `qa/STAGE2_QA_CHECKLIST.md`
+
+- **现场变动**：只读 fetch 发现 `origin/master` 已由 `2e1fb7a` fast-forward 到 **`e5db1f1`**（父=`2e1fb7a`，09:37:04 UTC），截至最后 Issue #4 评论（7836490307）无总指挥合并公告；Stage 1 已提交 Writeup 首行仍 `2e1fb7a…`，请总指挥确认并在 Stage 2 重交时同步 SHA。
+- **审计对象**：`e5db1f1` clean archive / clean git worktree（`agent/stage2-fixes` 与现 `origin/master` 同 SHA）；官方 kit `5cf736f`；本地无 Docker。
+- **三块产出**：Minimum Requirements 4 条门槛清单（MR-1..MR-4）+ Stage 2 容器/构建/协议/运行时 12 条可测清单（S2-01..S2-12）+ 硬编码 SiliconFlow 端点/key 只读审计（§3），均写入 `qa/STAGE2_QA_CHECKLIST.md`。
+- **独立核验**：`kit validate` rc=0 `ok: lex-ple-harness, google-cloud/gemini-4-neon (Gemini 4 Neon); egress none`；`kit artifacts --json`（clean worktree）accepted=true、problems=[]、`ok=1 / empty=0 / refused=0 / missing=28`、warning 28 missing + harness changed（8+ 文件；manifest commit 269a4c1）；离线测试 `test_harness_v3` ALL PASS、`test_review_fixes` 9 项 PASS、`test_stage2_env` 6/6 PASS（0.0.0.0:PORT WS 1.46 s）、`stage2_smoke` OK（bind 1.51 s、4 model calls、model id `gemini-4-neon`、effort high、max_completion_tokens 65536、output/answer.txt 13 B）；本地 `uv` 模拟 install 15 packages，venv 26 MB + src 3.2 MB。
+- **硬编码审计结论**：`serve.py` 无 SiliconFlow/外部端点/key（唯一 URL 为 Apache 注释；只读 `MODEL_NAME`/`MODEL_BASE_URL` fallback `OPENAI_BASE_URL`/`MODEL_API_KEY` fallback `OPENAI_API_KEY`）；`taskbridge.py` 与官方 sample 字节一致（仅 127.0.0.1 本地回调，绑 `0.0.0.0:$PORT`）；`submission.yaml` 为 `google-cloud/gemini-4-neon`、无 `model_base_url`、1,973 B；workflow 无 SiliconFlow/in-job proxy/host_mode，在线 `check/eval` 缺 `MODEL_PROXY_URL` 即 exit 2；官方 `key_lines()` 全树 0 命中。历史文档仍提 SiliconFlow 不执行；旧 artifacts manifest/trajectory 的 `glm-5.2`（run 13）须替换。
+- **当前判定：Stage 2 NO-GO / 待补件**（局部 PASS 不等于总 GO）：① `kit check --rebuild --cancel-test` 未跑（QA 无 Docker；需合规 `MODEL_PROXY_URL/KEY`，不得硅基流动），未打印 `ready to submit`；② artifacts 仍 1/29 usable、0 交付文件、28 missing，旧 run 13 产物需用免费合规路线重跑替换；③ Stage 2 Writeup 未按 29 题跨模型/失败分解/score-vs-budget 重写重交；④ `harness.py` 不存在但 `serve.py` 为官方 kit 入口且 validate 通过，待总指挥确认是否需薄入口；⑤ `origin/master` 突变需确认。
+- **红线**：本轮未调用硅基流动、未 dispatch workflow/eval、未改 master/writeup/artifacts/他人分支、未点 Submit。
+

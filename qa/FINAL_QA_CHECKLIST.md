@@ -216,3 +216,13 @@ uv run python -m kit artifacts "$REPO_DIR"
 | D. Kaggle 6 项 + 图库 + Preview + Submit | **未实测（用户/总指挥）** | 本 QA 未登录 Kaggle 表单；需由总指挥/用户按 `KAGGLE_PACK` 粘贴、实时词数 ≤2000、上传 3 必填图 + run_table + cover、Save Draft 回读、Preview、最终 Submit。 |
 
 **提交前硬条件**：① 第一行 40 位 SHA = `2e1fb7aaf4b6973af81b75313ed226eac91b1be1`（取 `14307bb` pack）；② 接受并披露 `harness changed` warning；③ **不再向 master 提交任何 commit**（否则 SHA 变）。**成绩说明**：dev artifacts score 0.000（1/29 usable，0 交付文件）；本 GO 只表示合规与材料验收通过，不表示得分为正。欠费 ¥0.9190 由用户决定，与本验收独立。
+
+## I. Stage 2 门槛 / 约束清单与审计（2026-12-18 09:40 UTC，非 Stage 2 GO）
+
+**完整清单见 `qa/STAGE2_QA_CHECKLIST.md`**（MR-1..MR-4 Minimum Requirements、S2-01..S2-12 容器/构建/协议/运行时、硬编码 SiliconFlow 审计、独立证据）。要点：
+
+- **master 变动**：只读 fetch 发现 `origin/master` 已 FF 自 `2e1fb7a` 到 **`e5db1f1`**（= `agent/stage2-fixes`，09:37:04 UTC）；Stage 1 已提交 Writeup 首行仍是 `2e1fb7a…`，需总指挥确认并同步。
+- **`e5db1f1` 静态/离线证据**：`kit validate` rc=0 `ok: lex-ple-harness, google-cloud/gemini-4-neon (Gemini 4 Neon); egress none`；`kit artifacts`（clean worktree）accepted=true、problems=[]、`ok=1 / empty=0 / refused=0 / missing=28`、warning 28 missing + harness changed（8+ 文件）；`test_stage2_env` 6/6 PASS（0.0.0.0:$PORT WS 1.46 s）、`stage2_smoke` OK（1.51 s、4 calls、model `gemini-4-neon`）、`test_harness_v3` ALL PASS、`test_review_fixes` 9 项 PASS；`uv` 模拟 install 15 packages（venv 26 MB + src 3.2 MB）。
+- **硬编码审计**：`serve.py` 无 SiliconFlow/外部端点/key；`taskbridge.py` 与官方 sample 字节一致（仅 127.0.0.1 本地回调、绑 0.0.0.0:$PORT）；`submission.yaml` 1,973 B、`google-cloud/gemini-4-neon`、无 `model_base_url`；workflow 无 SiliconFlow/in-job proxy；官方 `key_lines()` 0 命中。旧 run 13 artifacts 的 `glm-5.2` 来源须替换。
+- **Stage 2 阻断/待办**：① `kit check --rebuild --cancel-test` 未运行（无 Docker；需合法 `MODEL_PROXY_URL/KEY`，不得硅基流动）→ `ready to submit` 未取得；② `artifacts/` 1/29 usable、0 文件、28 missing，需免费合规路线 29 题重跑替换；③ Writeup 需按 29 题跨模型/失败分解/score-vs-budget 重写并重交新 SHA；④ `harness.py` 缺（`serve.py` 为官方入口且 validate 通过，待确认是否要薄入口）。
+- **Stage 2 结论：NO-GO / 待补件**；红线未破（未调硅基流动、未 dispatch、未改 master/writeup/artifacts、未点 Submit）。

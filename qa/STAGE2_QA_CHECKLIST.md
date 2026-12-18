@@ -1,0 +1,209 @@
+# Stage 2 QA — Minimum Requirements 门槛核查、容器/构建/协议可测清单与硬编码审计
+
+- 编制：QA 会话 `38461066311196674`
+- 时间：2026-12-18 17:40（Asia/Shanghai）/ 09:40 UTC
+- 依据：Issue #4 总指挥 Stage 2 工单（comment 7836198631）、官方 kit `kit/README.md`、`docs/models.md`、`docs/protocol.md`、`docs/artifacts.md`、`kit/check.py`、`kit models`
+- 红线：本 QA 未调用硅基流动任何接口，未 dispatch 任何 workflow/eval，未代充值/补缴/重试支付；所有验证均为本地离线或只读 GitHub 操作。
+- 本 QA 机无 Docker（`command -v docker` = 无），因此 **`kit check` 及真实容器内 build/serve/egress/smoke 均未运行**，下文一律标为 `UNVERIFIED`，不伪造通过。
+
+> **⚠ 现场变动（09:40 UTC fetch 观测，需总指挥确认）**
+> `origin/master` 已从 `2e1fb7a` **fast-forward 到 `e5db1f1`**（`e5db1f1` 的父提交 = `2e1fb7a`，作者/提交者 `ijok86037-cyber`，提交时间 `2026-12-18T09:37:04Z`；`origin/agent/stage2-fixes` 与之同一 SHA）。截至最后一条 Issue #4 评论（7836490307，09:37:50Z）没有总指挥合并公告。
+> - QA 只读记录，不碰 master，不擅自回退。
+> - Stage 1 已提交的 Kaggle Writeup（comment 7835174473）首行仍为 `2e1fb7a…`；`2e1fb7a` 仍是 `e5db1f1` 的父提交、对象仍可访问，但 GitHub 默认分支 HEAD 已不是它。若评审检查“填写的 40 位 SHA = 仓库当前 HEAD”，存在**协调风险**；请在 Issue #4 确认是有意合入 Stage 2 候选，并在 Stage 2 最终重交 Writeup 时同步替换为首行 40 位 SHA。
+
+---
+
+## 0. 审核对象与快照
+
+| 对象 | SHA / 状态 | 备注 |
+|---|---|---|
+| `origin/master`（09:40 UTC） | `e5db1f1827f34b46671840e7e8089a44e8d9f943` | 刚观测到 FF 自 `2e1fb7a`；Stage 2 候选代码 |
+| Stage 1 已提交基线 | `2e1fb7aaf4b6973af81b75313ed226eac91b1be1` | Kaggle Writeup 已 Submitted（1911 词；首行此 SHA）；本轮只读基线 |
+| `origin/agent/stage2-fixes` | `e5db1f1`（同上） | fixes 工单交付；本审计对象 |
+| `origin/agent/artifacts-stage2` | `01e42c42bc6ee245491f9cd8d9a85120bfb2d9ac` | artifacts worker 方案分支（4 新文件 802 行，未合入 master；本 QA 未逐行复核其方案） |
+| `origin/agent/qa` | `4289b5e` + 本文档提交 | 仅写 `qa/` |
+| 官方 kit | `/home/user/Doubao/chats/38458675473057282/ple_hack/ple` @ `5cf736f`，Python 3.12.11 venv | `kit validate` / `kit artifacts` / `kit models` 可用；无 Docker |
+| 本地 clean export | `qa_stage2_e5db1f1`（`git archive origin/agent/stage2-fixes`） | 离线测试与静态审计对象；另有临时 git worktree 跑 `kit artifacts --json` |
+
+**一句话结论（对 `e5db1f1` 候选）**
+1. **硬编码外部 SiliconFlow 端点/key：无（PASS）**；模型环境变量读取与离线 smoke 通过（6/6 + smoke PASS；`kit validate` PASS）。
+2. **Stage 2 还不能报 GO**：`kit check` 全流程 `UNVERIFIED`（需 Docker + 合法 `MODEL_PROXY_URL/MODEL_PROXY_KEY`）；`artifacts/` 仍为 1/29 usable、**0 交付文件**、28 missing，且是旧 run 13（SiliconFlow 后端 `glm-5.2`）产物；Writeup 尚未按 Stage 2 rubric 更新重交；`harness.py` 不存在（见 MR-2 说明）。
+3. `origin/master` 已变为 `e5db1f1`，与 Stage 1 提交的 `2e1fb7a` 不再相同，需总指挥确认并同步 Writeup SHA。
+
+---
+
+## 1. Minimum Requirements 门槛核查清单（Stage 1 资格门槛，4 条全过）
+
+> 依据：assist 对竞赛 overview 的核对（comment 7836235921）及官方 kit 文档；每条给出“怎么测/当前状态/还差什么”。**Stage 1 当前已提交版本的通过记录只作基线，Stage 2 任何最终提交都必须按最终 commit 重测。**
+
+### MR-1 Kaggle Writeup（≤2000 词、5 项 rubric、3 张必填图 + cover、已 Submit）
+
+| 检查项 | 测试 / 证据 | 当前状态 |
+|---|---|---|
+| 词数 ≤2000 | 三个口径都算：A 空白分隔、B 表格展开、C 正则去 markdown 符号；保守含 H1、去 HTML 注释与末尾 `---`。Stage 1 终验 A/B = **1950/1950**，C = 1966；实际描述正文 1931（去 H1），+SHA 行 1932 | **Stage 1 基线 PASS**（`2e1fb7a` 提交版，comment 7835174473 / QA 4289b5e）；Stage 2 新稿需重算 |
+| 状态 Submitted | Kaggle Writeup 页面 `Submitted!`，可于截止前 edit/resubmit；草稿不计分 | **PASS（Stage 1）**：`https://www.kaggle.com/competitions/physical-engineerings-last-exam/writeups/new-writeup-1797570832692`；QA 本轮未登录 Kaggle 实测 |
+| 3 张必填图 | (1) architecture diagram；(2) score-vs-cost plot；(3) failure breakdown **on the 29 dev tasks**；另有 Media Gallery cover（560×280） | **Stage 1 基线 PASS**：4 正文图 + cover；但 Fig 2 `failure_decomposition.png` 是 **7 个 rubric run**口径，**不是 29 dev tasks**；Stage 2 必须重画 |
+| 5 项 rubric 内容 | ① Insight & Failure Analysis（25）：真实 dev 失败 + 受控消融 A→B + 失败想法；② Engineering Reasoning（25）：真实轨迹 vs 工程师工作流；③ Cross-Model Generalizability（15）：**29 道公开 dev 题至少 2 个模型**（含本地开源权重/个人 API，尽量跨家族）+ 对比表 + 哪些改动通用/只对一个有效 + 模型对准确率/token 成本影响；④ Efficiency & Scaling（20）：**29 题口径 dev 分 vs 算力预算**图（calls/tokens/runtime/并行验证次数，标平台/headroom）；⑤ Clarity & Visuals（15）：面向非土木/机械/电气背景 ML 研究者、发现前置、3 图、<2000 词 | **Stage 1 基线有覆盖但 Stage 2 必须重写**：缺 29 题跨模型（rubric 3）、29 题失败分解（Fig 2/rubric 1）、29 题 score-vs-budget（rubric 4）；现稿 1911 词 |
+| 模型/judge 披露 | 若 dev artifacts 用自托管开源权重或个人 API，须在 Writeup 写明模型与 judge；官方用官方 judge 重评 artifacts | **待写入**：Stage 1 终稿披露了 GLM-5.2/DeepSeek；Stage 2 免费路线重跑后须更新为实际本地模型 + 实际 judge + Kaggle T4×2 硬件等 |
+| 首行 40 位 SHA | Project Description 第一行必须是最终提交 commit 的 40 位 SHA | **待替换**：现提交版为 `2e1fb7a…`；Stage 2 新 commit 产生后必须换新 SHA；`KAGGLE_PACK.md` L24 仍 TODO（以 `agent/artifacts-sha@14307bb` 为 Stage 1 取向，但 Stage 2 需重新生成） |
+
+**操作检查**：每次改 Writeup 后必须重跑三口径词数、图件 sha256/像素/大小、正文图题与 Media Gallery 顺序（architecture → score_vs_cost → failure_decomposition，caption 按 Figure 1/3/2），并核对 Kaggle 表单 6 项、Preview、Submit 状态；QA 不代点 Submit。
+
+### MR-2 Project Links、仓库根文件与 unpacked `artifacts/`
+
+| 检查项 | 测试 / 命令 | `e5db1f1` 当前状态 |
+|---|---|---|
+| Project Links：GitHub 仓库链接 + 40 位 SHA 置顶 | 链接 `https://github.com/ijok86037-cyber/ple-harness`；正文首行 40 hex；`git rev-parse <sha>` 可解析 | **Stage 1 基线 PASS**（`2e1fb7a`）；**Stage 2 待最终 commit 后替换**；当前 master HEAD=`e5db1f1` 与已提交 Writeup 的 SHA 不一致（见顶部警告） |
+| 根目录 `submission.yaml` | `test -f submission.yaml`；`python -m kit validate <dir>` | **PASS**：`ok: lex-ple-harness, google-cloud/gemini-4-neon (Gemini 4 Neon); egress none`（rc=0） |
+| 根目录入口 `serve.py` / `harness.py` | 根目录有 `serve.py` 且 `submission.yaml` 的 `serve:` 指向它；官方 kit README 示例入口为 `serve.py`，`kit validate` 通过 | **PASS（serve.py）**：`serve: /opt/harness/venv/bin/python {src}/serve.py`。**无单独 `harness.py`**；官方 `docs/artifacts.md` 也写 `serve.py`，`/` 应为二选一。若竞赛页字面检查器/总指挥要求额外薄入口，请 fixes 增加并重跑测试；本项不单独列阻断，但需在 Issue #4 说明口径 |
+| LICENSE | 根目录 `LICENSE`；Apache-2.0 或 MIT | **PASS**：Apache License 2.0，11,357 B，`LICENSE` 首行 `Apache License Version 2.0, January 2004` |
+| `artifacts/` 为根目录 unpacked 目录，≤512 MiB、≤10,000 文件、无 LFS、无 symlink | `find artifacts -type l`；`du -sb artifacts`；`find artifacts -type f | wc -l`；`git grep -n 'filter=lfs'`；`git ls-tree -r -l <sha> artifacts` | **格式 PASS / 内容 FAIL**：`e5db1f1` 继承 run 13：5 files / **173,098 B** / 无 symlink / 无 LFS（`artifacts/.gitattributes` 为 kit 原样 `* -text -filter -ident -working-tree-encoding`，`.gitignore` 为 `!*`）/ 远低于 512 MiB 与 10,000 文件；但 **仅 1/29 usable、0 交付文件、28 missing** |
+| `kit artifacts` 通过 | `python -m kit artifacts --json <clean worktree>`；rc、`accepted`、`problems`、`counts` | **格式通过、覆盖不足**：rc=0，`accepted=true`，`problems=[]`，`counts={ok:1, empty:0, refused:0, missing:28}`；warning 2 条：28 missing；`the harness changed after these artifacts were made (changed since the run: .github/workflows/ple-kit.yml, README.md, RESULTS.md, fixes/stage2_changes.md, serve.py and 3 more)`；`provenance={manifest:"ok", dev_set:"same", harness:"changed", edited:[]}`。官方 `docs/artifacts.md` 归类为 warned 仍评分，非 refused；但 Stage 2 必须替换为合规新产物 |
+| 全部 committed & 仓库根 | `git status --porcelain` 空；入口在 repo 根；仓库 `.git` ≤1 GiB；无密钥/LFS | `e5db1f1` archive 51 files / 3.2 MiB / 无 symlink / 无 >1 MiB 文件；commit 对象 blob 总计 5.40 MiB（104 blobs；52 commits），远低于 1 GiB；`serve.py` 无 CRLF；官方 `kit.check.key_lines()` 扫描 0 命中；完整 `kit check files` 阶段因无 Docker **UNVERIFIED** |
+| `kit check` 通过（含 build/model/listen/smoke/mcp/cancel/artifacts，末尾 `ready to submit`） | 在带 Docker 的机器跑干净 `kit check --rebuild --cancel-test --env-file <外部 env>`；需本地 Docker daemon，不支持远程 `DOCKER_HOST` | **UNVERIFIED（阻断待办）**：QA 机无 Docker；且需要合法 `MODEL_PROXY_URL` + `MODEL_PROXY_KEY`（不得硅基流动）才能过 `model`/`smoke`。未打印 `ready to submit` 前不得报 Stage 2 GO |
+
+### MR-3 `model_api` 必须为 11 个官方 `google-cloud/<id>` 之一；dev artifacts 模型/judge 披露
+
+| 检查项 | 测试 / 证据 | 当前状态 |
+|---|---|---|
+| `model_api` 合法 | `python -m kit models` 列出 11 个：`google-cloud/gemini-4-argon`、`gemini-4-carbon`、`gemini-4-neon`、`gemini-4-hydrogen`、`gemini-3.8-flash`、`gemini-3.1-pro-preview`、`claude-opus-5-5`、`gpt-oss-120b`、`glm-5.2`、`gemma-4-26b`、`llama-4-maverick`；`grep '^model_api:' submission.yaml` | **PASS**：`model_api: google-cloud/gemini-4-neon` 在官方列表内；`kit validate` ok；非 `openai-compatible`/`model_base_url` 本地模型条目 |
+| 禁止自定义 key / `model_base_url` 绕过 | `submission.yaml` 无 `model_base_url`；无 key/token 字段；`kit validate` 只允许 google-cloud 11 个 | **PASS**：`submission.yaml` 1,973 B（≤16 KiB），无 `model_base_url`，无密钥；env 仅 `MAX_OUTPUT_TOKENS=65536`、`COMPACT_AT_TOKENS=200000`、`REASONING_EFFORT=high` |
+| dev artifacts 允许自托管开源权重/个人 API，不要求付费 judge | 须在 Writeup 写明生成 artifacts 的模型与 judge；官方会用官方 judge 重评 artifacts；**生成 artifacts 后把 submission.yaml 的 model_api 换成目标 google-cloud/<id> 再提交不取消资格** | **当前旧 artifacts 不合 Stage 2 新提交口径**：run 13 的 manifest `model_api=google-cloud/glm-5.2`，trajectory `model_name=glm-5.2`，且外部历史记录显示其 worker/judge 走 SiliconFlow（GLM-5.2 + DeepSeek-V3.2）。Stage 2 红线禁止再调硅基流动；必须用免费/本地合规路线重跑并在新 Writeup 披露模型、judge、硬件；不可把旧 run 13 的 1/29 当作 Stage 2 交付 |
+| 单一声明目标模型，跨模型实验不影响 `submission.yaml` | 最终 `submission.yaml` 只写一个 `google-cloud/<id>`；跨模型比较写进 Writeup；Stage 2 评测屏蔽自定义 key、外部模型服务器、联网搜索 | **PASS（静态）**：`submission.yaml` 单一 `google-cloud/gemini-4-neon`；`serve.py` 无 web 搜索工具、无外部 URL；`ple-kit.yml` 无第三方模型 endpoint（在线 `check/eval` 仅读 repo secrets `MODEL_PROXY_URL/KEY`，否则 exit 2） |
+
+### MR-4 `kit check` + `kit artifacts` 通过（资格门槛）
+
+- 官方说明：`kit check` 顺序为 `submission.yaml → model(settings) → files → build → model → listen → smoke → mcp → artifacts`（`--cancel-test` 加 `cancel`）；**仅当全部阶段通过、`artifacts/` 合法、`model_api` 属 google-cloud、入口为独立 repo 根且全部 committed 时打印 `ready to submit`**；退出码 0 仅表示已运行阶段通过，不等于 ready。
+- 本 QA 已独立运行的离线部分：
+  - `kit validate` rc=0（见 MR-2）。
+  - `kit artifacts` rc=0，`accepted=true`、`problems=[]`，但 1/29 usable、0 文件（见 MR-2）。
+  - 官方 `kit.check.key_lines()` 纯 Python 扫描 `e5db1f1` 全树：**0 命中**（未发现疑似 API key/PEM）。
+  - 离线测试：`tests/test_harness_v3.py` → `ALL TESTS PASSED`；`tests/test_review_fixes.py` → 9 项 ok；`tests/test_stage2_env.py` → 6/6 OK（含 0.0.0.0:$PORT WS 绑定 1.46 s）；`tests/stage2_smoke.py` → `stage2_smoke: OK`（详见 §4）。
+- **未运行（阻断）**：`kit check` 全流程无 Docker 未跑；`kit build/up` 未跑；真实模型网关/403 model scoping 未测。需总指挥/fixes 在带 Docker 的 runner 上以合规 `MODEL_PROXY_URL`/`MODEL_PROXY_KEY`（kit 自己的 Google Cloud proxy 或合法等价代理，**绝不可硅基流动**）执行并留存 `check.json`、`build.log`、`serve.log`、`egress.log`、`smoke`/`mcp`/`cancel` 日志与 `ready to submit` 输出。
+
+---
+
+## 2. Stage 2 容器 / 构建 / 协议 / 运行时约束可测清单
+
+> 约束来源：`kit/README.md`「Build / Serve / Task / Resource and protocol limits」、`docs/models.md`「What your server receives」、`docs/protocol.md`、`docs/artifacts.md`、`eval/dev_set.yaml`（`time_limit_min: 360`）、`docs/protocol.md`（`agent_timeout_sec: 21600`）。
+
+| ID | 约束（官方值） | 可测方法 / 验收标准 | `e5db1f1` 现状与证据 |
+|---|---|---|---|
+| S2-01 | `submission.yaml` ≤16 KiB；未知字段拒绝；`env` 不可覆盖 `PORT`/`HOME`/`USER`/代理变量（`HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY`/`NODE_USE_ENV_PROXY`）/模型变量；`model_api` 11 个 google-cloud 之一；`install` 在 `/opt/harness` 内，Python 用 `uv venv --python 3.12 /opt/harness/venv`（禁用 `python3 -m venv`） | `wc -c submission.yaml` ≤16384；`python -m kit validate` rc=0；逐项检查 `env` 键不在禁止列表；`grep -n 'python3 -m venv'` 必须无 | **PASS（静态）**：1,973 B；`kit validate` ok；env 仅 3 个合法旋钮；`install` 为 `uv venv --python 3.12 /opt/harness/venv && uv pip install --python /opt/harness/venv/bin/python -r {src}/requirements.txt`。真实 build 阶段 **UNVERIFIED** |
+| S2-02 | Build 容器：`debian:bookworm` + uv + Node 22；root + 联网；≤**30 分钟**；匿名 clone 含 `.git`；子模块须公开 `https://`；不跑 LFS、不带云凭据；system apt 包不带入 serve | `kit build --rebuild` 或 clean `kit check --rebuild`，记录 `time`、`build.log`；确认无 `apt-get` 依赖在 serve 阶段；`git ls-tree` 检查子模块/ LFS | **部分 PASS（本地模拟）**：`uv venv --python 3.12` + `uv pip install -r requirements.txt` 成功，15 packages，venv 26 MB + src 3.2 MB，Python 3.12.11 / openai 3.26.1 / websockets 15.0.1；**正式 Docker build 时长与镜像内路径 UNVERIFIED** |
+| S2-03 | `/opt/harness` bundle ≤**2 GiB packed**、≤**8 GiB unpacked**、单文件 ≤8 GiB、文件名/symlink 目标 ≤1024 字符；仓库含 `.git` ≤1 GiB | 在 builder 容器 `du -sb /opt/harness`、`find /opt/harness -type f -printf '%s %p\n' | sort -nr | head`、路径长度检查、`du -sh .git`；`kit build` 产出的 bundle 实测 | **静态远低于上限（PASS 预估）**：export 3.2 MiB / 51 files；本地 venv 26 MB，总 ~30 MB unpacked；git blob 5.40 MiB / 52 commits；无 symlink/大文件。正式 bundle 数字 **UNVERIFIED**（待 Docker `kit build`） |
+| S2-04 | Serve 容器：`linux/amd64`；非特权 **uid 1000**；只读根文件系统；**2 CPU / 4 GB RAM / 512 进程 / 1 GB `/tmp` / 1 GB `$HOME`**；出站仅经 egress proxy 到声明的模型 API host（TLS+SNI）；联网搜索、外部 API、Provider 工具禁止（可能 HTTP 400）；Docker 28+ 禁止访问宿主机服务 | `kit check` 启动 serve 容器并读取 `docker inspect`/`docker stats --no-stream` 或 cgroup `memory.peak`/`pids.peak`；在容器内测非模型外连应被拒/400；检查 `serve.py` 无 web search/provider tools、无外部 URL；`egress.log` 只允许模型 host；做长上下文（`COMPACT_AT_TOKENS=200000`、`MAX_OUTPUT_TOKENS=65536`）跑一轮测峰值 RSS <4 GB | **UNVERIFIED（无 Docker）**；静态 PASS：`serve.py` 仅 Apache 许可证 URL，无 web/search 工具，仅读注入模型环境变量；`taskbridge.py` 与官方 sample 字节一致，只走模型 API + 本地 task MCP 回调。**风险提示**：200k compact + 65k output 在 4 GB 内存下的峰值 RSS 必须实测，不要只凭静态判断 |
+| S2-05 | 启动 **120 秒内**在 **`0.0.0.0:$PORT`** 接受 WebSocket 连接 | `kit check` 的 `listen` 阶段计时；`tests/test_stage2_env.py::ServerStartupTest` 测绑定全接口 + 接受 WS；`stage2_smoke.py` 计时 | **本地 PASS；容器阶段 UNVERIFIED**：`taskbridge.py` 第 656/661-662 行 `_ws_serve(on_connect, "0.0.0.0", port, max_size=MAX_FRAME, ping_interval=None)`；`test_stage2_env` 6/6 OK，**0.0.0.0:51987 接受 WS 1.46 s**；`stage2_smoke` **bind + first listen 1.51 s**；正式 `kit check listen` 待 Docker |
+| S2-06 | 评测注入：`MODEL_API`（`model_api` 原文）、`MODEL_NAME=<id>`、`MODEL_BASE_URL`、`MODEL_API_KEY`；Claude 额外 `ANTHROPIC_BASE_URL/ANTHROPIC_API_KEY`；Gemini 额外 `GOOGLE_GEMINI_BASE_URL/GEMINI_API_KEY`；`OPENAI_BASE_URL/OPENAI_API_KEY` 始终等于 `MODEL_BASE_URL/MODEL_API_KEY`；只能调用声明模型，其他模型 403；代理空闲 30 min 关连接 | 静态检查 `serve.py` 只用注入变量；跑 `test_stage2_env.py` + `stage2_smoke.py`（只用 OpenAI 名称的 env 做 fallback 端到端）；真实网关测试 `kit check model`（发短 prompt）+ 非声明 model 应 403；观察 `egress.log` 只出现允许 host、无 refused；长流式请求保持活跃 | **离线 PASS；真实网关 UNVERIFIED**：`serve.py` `_first_env("MODEL_NAME")`、`MODEL_BASE_URL = _first_env("MODEL_BASE_URL","OPENAI_BASE_URL")`、`MODEL_API_KEY = _first_env("MODEL_API_KEY","OPENAI_API_KEY")`；`AsyncOpenAI(base_url=MODEL_BASE_URL or None, api_key=MODEL_API_KEY or "none", max_retries=0, timeout=900)`；`test_stage2_env` 6/6 PASS（OPENAI fallback、优先级、空值穿透、Gemini/Claude 默认、缺失变量）；`stage2_smoke` 线上传输 model id `gemini-4-neon`、`reasoning_effort=high`、`max_completion_tokens=65536`，4 次 model call 通过假 SSE gateway；**未调用任何真实模型/Google 网关**（红线） |
+| S2-07 | Protocol：1 task = 1 WS 连接；每帧 UTF-8 JSON ≤16 MiB；最多 8 个并发请求（第 9 个会阻塞读取，`done` 需注意）；`exec` 输出 100 KB 截断、`exec/http` 默认 120 s、上限 600 s；`read_file`/`write_file` ≤10 MB/次；`agent_timeout_sec=21600`（6 h，`eval/dev_set.yaml` `time_limit_min: 360`）；超时发 `cancel`，10 s 窗口内发 `done/error`；>20 malformed frames / >16 MiB frame / 服务崩溃=提前结束；egress proxy 空闲 30 min 关闭、256 MiB 内存上限 | `kit check --cancel-test` 必须通过（取消后仍发 `done`）；测试 16 MiB 大帧/10 MB 文件分块写；记录 smoke 是否 `/app/hello.txt` + `done`；查看 `serve.log` 的 `finish()`/verifier 行为；长任务留意 6 h 与 30 min idle；不在 evaluate 中制造 9 并发阻塞 `done` | **离线部分 PASS；容器/MCP/cancel UNVERIFIED**：`taskbridge.py` 与官方 sample 一致（`ping_interval=None`、`max_size=MAX_FRAME`）；`stage2_smoke.py` 4 次 model call、写入 `output/answer.txt` (`hello\nstage2\n` 13 B)、verifier PASS、发 final_message，本地端到端通过；`tests/test_harness_v3.py` 含 scripted loop/rate-limit retry 通过；`test_review_fixes.py` 9 项通过。**`kit check` smoke（`/app/hello.txt` + done）、mcp、cancel 未运行** |
+| S2-08 | `artifacts/`：根目录 unpacked、≤**512 MiB**、≤**10,000 文件**、无 LFS/symlink；`manifest.json` 不手改；`artifacts/.gitattributes` 保持 kit 原样；`kit artifacts` 通过；29 个 dev 任务目标 `ok=29, empty=0, refused=0, missing=0`，且 rubric 任务需非空 final_message、非 rubric 任务需至少 1 个非空 deliverable 文件 | clean worktree 跑 `python -m kit artifacts --json`；检查 `counts`/`provenance`/`warnings`；`find artifacts -type l`；`git grep 'filter=lfs'`；`git ls-tree -r -l <sha> artifacts`；用 `eval/run.py --artifacts` 官方 judge 重评（需 Docker+judge）；核对 Writeup 披露 | **格式 PASS / 覆盖 FAIL**：5 files / 173,098 B / 无 symlink / 无 LFS / 低于大小与数量上限；`kit artifacts` accepted=true、`problems=[]`、`counts ok=1 empty=0 refused=0 missing=28`；warning: 28 missing + harness changed（8+ 文件，因 e5db1f1 改了 serve/workflow/submission 等；manifest commit=269a4c1）；旧 manifest `model_api=google-cloud/glm-5.2` / trajectory `model_name=glm-5.2` 来自 run 13；**必须用合规免费路线重跑 29 题并替换旧 artifacts**（详见 §5） |
+| S2-09 | 评测规模与资格：56 隐藏题 × 3 次 = 168 次；每题 6 h；均分 ≥**0.138** 才进奖池；按均分–成本 Pareto 排名；judge = Claude Opus 5.5；Writeup 可 unsubmit/edit/resubmit；截止 **2027-01-05 23:59 UTC**（2027-01-06 07:59 GMT+8） | 在合法代理（非硅基流动）做 dev 试跑记录每题 wall time、tokens、峰值内存；确认单题能在 6 h 内 finish；最终提交后由总指挥记录 Stage 2 入口；剩余时间约 18 天；所有模型/token 成本披露进 Writeup | **UNVERIFIED（无真实网关/无 Docker，且本 QA 禁止 dispatch）**：历史 run 13 为 444 s（被临时 token guard 截停）；solar4 1590 s；均非 Stage 2 新配置真实测试；`submission.yaml` 注释声称 ple-bench 56 hidden 排名 `gemini-4-neon 0.507` 为 fixes 引用，本轮未独立核对排行榜 |
+| S2-10 | 仓库卫生/密钥：repo 为独立根、全 committed、harness 文件无 LFS、无 API key/PEM、脚本 LF；入口可匿名 clone；不提交任何密钥；COLLAB 约束单文件 ≤5 MB | `git status --porcelain` 空；`python -m kit check` files 阶段（Docker）；官方 `key_lines()` 扫全树；`git grep 'filter=lfs'`；`file`/CRLF 检查；`git rev-parse --show-toplevel`；`git ls-files -s` | **静态 PASS；`files` 阶段 UNVERIFIED**：`serve.py` 0 个 CRLF；无 LFS 属性；`key_lines()` 0 命中；测试中 `sk-smoke-not-a-secret` 等假字符串未触发官方生成密钥正则；本次 archive 51 files / 3.2 MiB，最大单文件 `serve.py` 98,627 B（≤5 MB）；`kit check files` 待 Docker |
+| S2-11 | CI/workflow 安全：默认离线 `validate`；在线 `check`/`eval` 需仓库 secrets `MODEL_PROXY_URL`+`MODEL_PROXY_KEY`，否则 exit 2；禁止 SiliconFlow/in-job proxy；`eval` 另需 `JUDGE_BASE_URL/JUDGE_MODEL/JUDGE_API_KEY`；不把密钥写进 repo；`commit_artifacts=true` 会把 artifacts 推回 master，只能由总指挥受控 dispatch | 读 `.github/workflows/ple-kit.yml`；`grep -Ei 'siliconflow|in-job|host_mode|litellm'`（应仅注释说明无）；核对 `if ! grep -q '^MODEL_PROXY_URL='` exit 2；检查 secrets 只在 `env:` 注入、不打印值；确认 QA 不 dispatch | **PASS（静态）**：workflow 无 SiliconFlow/host_mode/in-job proxy；默认 `validate`；`test` 跑 4 个离线测试；在线 `check/eval` 缺 `MODEL_PROXY_URL` 即 `exit 2`；`MODEL_PROXY_URL/KEY` 从 `secrets` 写入 `$RUNNER_TEMP/local.env`（`umask 077`），仅打印键名；`Commit artifacts` 步骤存在且 `git pull --rebase origin master` + `git push origin HEAD:master`，属**高影响操作，QA 不 dispatch，必须由总指挥确认后再跑**；工作流其他外部 URL 仅 `astral.sh/uv` 安装器与 clone `google-research/ple` |
+| S2-12 | submission 状态与协作：Stage 1 已 Submitted；Stage 2 改动必须新 commit + 新 SHA + Writeup 重交；QA 只写 `agent/qa` + `qa/`，不碰 master/writeup/artifacts/serve.py，不点 Kaggle Submit，不发 workflow | `git log origin/master`；`gh api` 只读；QA 提交只含 `qa/`；Issue #4 回报；Kaggle 由用户/总指挥操作 | **进行中**：master 已被 FF 到 `e5db1f1`（需确认）；`agent/qa` 新文档只写 `qa/`；Stage 2 新 Writeup/新 SHA 尚未产生 |
+
+---
+
+## 3. 只读审计：`e5db1f1` 是否硬编码外部 SiliconFlow 端点或 key
+
+### 3.1 方法与范围
+
+- 在 `/home/user/Doubao/chats/38461066311196674/qa_stage2_e5db1f1`（`git archive origin/agent/stage2-fixes` 的 clean export）上检查。
+- 搜索模式：`siliconflow|api\.siliconflow|SILICONFLOW|zai-org|glm-5\.2|DEEPSEEK|127\.0\.0\.1:4000|host\.docker\.internal|sk-[A-Za-z0-9]{8,}`，以及 `https?://`、`os.environ/getenv`、`api[_-]?key|secret|bearer`。
+- 运行官方 `kit.check.key_lines()` 对全树做疑似密钥扫描；只读比对 `taskbridge.py` 与官方 `sample_submissions/taskbridge.py`。
+
+### 3.2 逐文件结论
+
+| 文件 | 发现 | 判定 |
+|---|---|---|
+| `serve.py`（e5db1f1） | 全文件 `https?://` 仅第 7 行许可证注释 `http://www.apache.org/licenses/LICENSE-2.0`；无 `api.siliconflow.cn`、`zai-org`、`glm-5.2`、`DEEPSEEK`、`sk-`；无硬编码 key；模型配置只来自：`MODEL = _first_env("MODEL_NAME")`、`MODEL_BASE_URL = _first_env("MODEL_BASE_URL","OPENAI_BASE_URL")`、`MODEL_API_KEY = _first_env("MODEL_API_KEY","OPENAI_API_KEY")`（54-67 行）；client `openai.AsyncOpenAI(base_url=MODEL_BASE_URL or None, api_key=MODEL_API_KEY or "none", max_retries=0, timeout=900)`（约 197-203 行）；`__main__` 缺 `MODEL_NAME` 或 base URL 时 stderr 警告（约 2664 行起）；429 分支仅留一般性 TPM 注释 | **PASS**（无硬编码外部端点/key） |
+| `taskbridge.py` | 与官方 `sample_submissions/taskbridge.py` **字节一致**（`cmp` 相同）；唯一 URL 为 `http://127.0.0.1:{port}/{self.token}`（第 707 行，本地 task MCP 回调/内部协议）；`_ws_serve(on_connect, "0.0.0.0", port, ...)`（661-662 行）；port 取 `os.environ.get("PORT", 8765)`（656 行）；`ping_interval=None` | **PASS**（官方样例原样） |
+| `submission.yaml` | `model_api: google-cloud/gemini-4-neon`；无 `model_base_url`；env 仅 3 个 harness 旋钮；1,973 B；install/serve 符合 README；注释含 ple-bench 排名与模型价格，属说明文本 | **PASS** |
+| `.github/workflows/ple-kit.yml` | 无 `api.siliconflow.cn`/`SILICONFLOW_*`/`DEV_JUDGE_*`/`DEEPSEEK_API_KEY`/`host_mode`/in-job LiteLLM；默认 `validate` 离线；在线 `check/eval` 检查 `MODEL_PROXY_URL`，缺失 `exit 2`；只从 repo secrets 写 `$RUNNER_TEMP/local.env`（umask 077，不打印值）；`commit_artifacts` 可推 master（受控，见 S2-11）；工作流级 URL 仅 `astral.sh/uv` 安装器和 clone `google-research/ple` | **PASS**（无外部模型端点/key）；提醒：`commit_artifacts` 是高影响写 master 开关，QA 不 dispatch |
+| `requirements.txt` | `openai==3.26.1`、`websockets==15.0.1` | **PASS**（无代理/密钥包） |
+| `tests/` | `test_stage2_env.py`、`stage2_smoke.py` 等使用 `127.0.0.1` 本地假 gateway 与 `sk-smoke-not-a-secret`/`sk-openai-style` 等测试字面量；官方 `key_lines()` 0 命中；无外网请求（smoke 仅本机） | **PASS**（离线测试，无真实密钥） |
+| 文档/历史/artifacts（非运行时） | `RESULTS.md`、`COLLAB.md`、`analysis/`、`artifacts_plan/`、`fixes/stage2_changes.md` 等保留历史 SiliconFlow/GLM-5.2 说明；`artifacts/manifest.json` 记 `model_api=google-cloud/glm-5.2`，`trajectory.json` 记 `model_name=glm-5.2`（run 13） | **代码不执行这些文档**；但 `artifacts/` 是评分数据：旧 run 13 源自 SiliconFlow 链路，Stage 2 必须替换并在 Writeup 披露新模型/judge；文档保留只作历史记录，不影响运行时审计 |
+
+### 3.3 残余硬化建议（非阻断）
+
+- `serve.py` 在缺 `MODEL_BASE_URL/OPENAI_BASE_URL` 时 `AsyncOpenAI(base_url=None)` 会退回 SDK 默认 OpenAI 地址（实际 Stage 2 始终注入，且 egress 只允许声明模型 host）；建议可选地在 `__main__` 对缺失 base URL/key 直接 `exit(2)` 而不是只警告，避免本地误连；**不是硬编码端点，不阻断本轮**。
+- `MODEL_API_KEY or "none"` 在缺 key 时会发 401；同上可选 fail-fast。
+- 旧 `artifacts/` 的 `glm-5.2` 来源必须由 artifacts worker/总指挥用免费合规路线替换；仅保留历史文档文字不构成违规，但旧 manifest/trajectory 不应作为 Stage 2 最终交付。
+
+---
+
+## 4. 本轮 QA 独立核验记录（可复现）
+
+### 4.1 官方 kit 检查命令与输出
+
+在 clean export / clean git worktree 上运行：
+
+```bash
+# 1) kit models（节选，确认 11 个官方 id 含 gemini-4-neon）
+/home/user/Doubao/chats/38458675473057282/ple_hack/ple/.venv/bin/python -m kit models | grep 'gemini-4-neon'
+# google-cloud/gemini-4-neon           Gemini 4 Neon
+
+# 2) kit validate（clean export）
+/home/user/Doubao/chats/38458675473057282/ple_hack/ple/.venv/bin/python -m kit validate /home/user/Doubao/chats/38461066311196674/qa_stage2_e5db1f1
+# ok: lex-ple-harness, google-cloud/gemini-4-neon (Gemini 4 Neon); egress none
+# rc=0
+
+# 3) kit artifacts --json（clean git worktree @ e5db1f1）
+# accepted=true, problems=[], rc=0
+# counts: {'ok': 1, 'empty': 0, 'refused': 0, 'missing': 28}
+# provenance: {'manifest': 'ok', 'dev_set': 'same', 'harness': 'changed', 'edited': []}
+# warnings:
+#  - 28 of 29 dev tasks have no folder and count 0
+#  - the harness changed after these artifacts were made
+#    (changed since the run: .github/workflows/ple-kit.yml, README.md, RESULTS.md,
+#     fixes/stage2_changes.md, serve.py and 3 more)
+# 注：在非 git 的 git-archive export 上 provenance.harness='unknown'，不显示 harness changed；
+# 以 clean git worktree 的结果为准。
+```
+
+### 4.2 离线测试（本地 venv：Python 3.12.11 / openai 3.26.1 / websockets 15.0.1，无外网模型调用）
+
+| 测试 | 结果 |
+|---|---|
+| `tests/test_harness_v3.py` | 输出 `ALL TESTS PASSED`（含 recomputed_ok、parse_verdict、collapse_guard、scripted loop、pass-without-inspection/recompute re-ask、output-contract dir gate、rate-limit retry） |
+| `tests/test_review_fixes.py` | 9 项全部 ok（F1–F10 项；rc=0） |
+| `tests/test_stage2_env.py` | `Ran 6 tests in 8.999s` → `OK`；含 `serve.py bound 0.0.0.0:51987 and accepted a WebSocket in 1.46 s`；覆盖 OPENAI_* fallback、MODEL_* 优先、空值穿透、Gemini/Claude 默认、绑全接口+接受 WS |
+| `tests/stage2_smoke.py` | `stage2_smoke: OK`；`bind + first listen: 1.51 s`；`model calls: 4`；`model id on the wire: gemini-4-neon`；`reasoning_effort: high`；`max_completion_tokens: 65536`；交付 `output/answer.txt = 'hello\nstage2\n'`；final message 正常；`usage messages: 4`；verifier `PASS accepted (inspected=1, python=True, recomputed=True)` |
+
+### 4.3 构建链路本地模拟（非 Docker）
+
+```text
+uv venv --python 3.12 /tmp/qa_harness_build/venv
+uv pip install --python /tmp/qa_harness_build/venv/bin/python -r .../requirements.txt
+→ 15 packages installed: openai==3.26.1, websockets==15.0.1, pydantic 2.14.4,
+  pydantic-core 2.50.5, anyio 4.16.0, httpx2 2.18.1, httpcore2 2.18.1, ...
+→ venv 26 MB + src 3.2 MB；Python 3.12.11；openai 3.26.1；websockets 15.0.1
+```
+
+注：这是本地 `uv` 模拟，不等价于 `debian:bookworm` builder 容器；正式 `kit build`/`kit check` 需 Docker。
+
+### 4.4 元数据与卫生核对
+
+- `LICENSE`：Apache-2.0，11,357 B；`submission.yaml` 1,973 B（≤16 KiB）；`serve.py` 无 CRLF；`taskbridge.py` 与官方 sample 字节一致。
+- `e5db1f1` archive：51 files / 3.2 MiB；git blob 104 个 / 5.40 MiB；52 commits；无 symlink、无 >1 MiB 文件、无 `filter=lfs`。
+- `artifacts/`：5 files / 173,098 B（`.gitattributes`、`.gitignore`、`manifest.json` 4,311 B、`final_message.md` 2,022 B、`trajectory.json` 166,478 B）；`.` 无 symlink/LFS；`manifest.harness.commit=269a4c1`、`dirty=false`、`tree=0b21cbf…`；run 13 `footing-settlement-verification` `reward=0.0`、`files={}`。
+- 官方 key 扫描：`kit.check.key_lines()` 全树 0 命中。
+- `origin/master`：09:40 UTC API 实测 `e5db1f1827f34b46671840e7e8089a44e8d9f943`（fast-forward 自 `2e1fb7a`）；`origin/agent/stage2-fixes` 同 SHA；`origin/agent/artifacts-stage2=01e42c42bc6ee245491f9cd8d9a85120bfb2d9ac`；`origin/agent/qa=4289b5e`（本文档提交前）。
+
+### 4.5 本轮未验证（如实披露）
+
+- `docker` 不存在：`kit check`、`kit build`、`kit up`、Docker smoke/MCP/cancel 均未运行。
+- 未连接任何真实模型/官方 Google proxy；`model` 阶段真实连通性、403 模型隔离、egress `allowed/refused` 未实测（仅离线假 gateway）。
+- 未登录 Kaggle 页面；Writeup 词数/图/提交状态为引用已记录基线，本轮未重新实测。
+- 未调用任何 SiliconFlow API；未 dispatch 任何 GitHub Actions/eval；未改 master/writeup/artifacts/他人分支。
+
+---
+
+## 5. 待办与责任（Stage 2 想报 GO 前必须关闭）
+
+1. **总指挥确认 master 变动**：`origin/master` 已在 09:37 UTC 由 `2e1fb7a` FF 到 `e5db1f1`，无 Issue #4 公告；请确认是否为预期 Stage 2 合入，并决定 Stage 1 已提交 Writeup 首行 `2e1fb7a…` 是否需要在重交时更新（`2e1fb7a` 仍是有效父提交，但 HEAD 已变）。
+2. **fixes / 总指挥（Docker 必跑）**：在带 Docker 的 runner 用合法 `MODEL_PROXY_URL` + `MODEL_PROXY_KEY`（非硅基流动）运行 `kit check --rebuild --cancel-test`（干净 repo、全部 committed）；要求 `submission.yaml → model → files → build → model → listen → smoke（写 /app/hello.txt + done）→ mcp → cancel → artifacts` 全过并打印 `ready to submit`；留存 `check.json`、`build.log`、`serve.log`、`egress.log`、smoke/mcp/cancel 日志。若只有 `--no-smoke` 不打印 `ready to submit`，不算完成。
+3. **artifacts worker / 总指挥（最大内容缺口）**：用 Kaggle 免费 GPU + 开源权重（或合规 judge）重跑 29 个 dev 任务，产出 29/29 usable 且 rubric 任务非空 final_message / 非 rubric 任务至少 1 个非空 deliverable 文件；替换旧 run 13（1/29、0 文件、glm-5.2 外部链路）的 `artifacts/`；确保 ≤512 MiB、≤10,000 文件、无 LFS/symlink、manifest 正确、全部 committed，`kit artifacts --json` counts `ok=29, missing=0` 且无 `harness changed`（或按规则披露）。**禁止调用硅基流动**。
+4. **assist / 总指挥**：按 Stage 2 rubric 重写 Writeup（29 dev tasks 失败分解、29 题至少 2 个模型对比表及“哪些改动通用/只对一个有效”、29 题 score-vs-budget、受控消融 A→B、真实轨迹走查、模型/judge/硬件披露），重画 3 张必填图 + cover，正文 ≤2000 词三口径复算，首行 40 位新 SHA；在 Kaggle 重交（QA 不点 Submit）。
+5. **fixes / 总指挥（口径确认）**：根目录无 `harness.py`；官方 `kit validate` 与 kit README 只要求 `serve.py` 入口且当前通过。若竞赛页字面检查/人工审核要求 `harness.py` 存在，则由 fixes 加薄入口并重跑 4 个离线测试 + `kit validate`；否则在 Issue #4 留痕“serve.py 即入口，无需另建”。
+6. **QA 下一步**：等最终 Stage 2 commit + 新 artifacts + 新 Writeup 就绪后，按本文档 MR-1..MR-4 与 S2-01..S2-12 从头复验（含新的 `kit artifacts`、`git diff`、词数/图/SHA、最终 Issue #4 报告）；在 `kit check` 与 29 题 artifacts 补齐前，QA 结论保持 **Stage 2 NO-GO / 待补件**，不把局部 PASS 写成总 GO。
