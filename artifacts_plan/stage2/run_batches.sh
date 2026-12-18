@@ -22,7 +22,7 @@ RUNS_DIR="${RUNS_DIR:-/home/user/Doubao/chats/38460983693620994/runs}"
 WORKFLOW="${WORKFLOW:-ple-kit.yml}"
 TRIALS="${TRIALS:-1}"
 ATTEMPTS="${ATTEMPTS:-1}"
-CHUNK="${CHUNK:-3}"                 # 每次 dispatch 只放 3 题：job 上限 355 min，单题 ~40-60 min
+CHUNK="${CHUNK:-2}"                 # 每 run 题数：v5 未合入前用 2（master 的提交在 job 末尾，超时会丢整 run）
 TASK_TIMEOUT="${TASK_TIMEOUT:-60}"  # 单题硬超时（分钟）；workflow 逐题 timeout + 逐题提交
 BUDGET="${BUDGET:-0}"               # per-task TOKEN_BUDGET；0=不限。rubric 题用 450000 很划算
 
