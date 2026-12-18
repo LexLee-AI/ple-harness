@@ -21,7 +21,7 @@ Kaggle asks for the 40-character SHA of the submitted commit **at the top of the
 Put this line as the first line of the Project Description (before the team line):
 
 ```
-TODO: 40-char SHA of the FINAL submission commit (after the last artifacts run)
+2e1fb7aaf4b6973af81b75313ed226eac91b1be1
 ```
 
 Candidate as of this pack: `e18045c7854804bde446276cf9bfe76570197b3c` (= `e18045c`, v3.6).
