@@ -235,3 +235,4 @@ uv run python -m kit artifacts "$REPO_DIR"
 - **P1 门禁**：F1 头部注释仍 gemini-4-neon / 正文 gemma-4-26b（切回时四项同查）；F2 kit `docs/rules.md`(2026-11-09) 与竞赛页「本地模型生成后切目标模型不淘汰」冲突 → 需总指挥书面决策 + Writeup 披露 dev 模型/judge + 备选「最终仍声明 gemma-4-26b」。
 - **P2 前置**：`LOCAL_MODEL_KEY` 未设置 → `check`/`eval` 会 fast-fail；`target_branch` 无 master 守卫；离线 validate 会检出 target_branch 需注意同步；`MODEL_API_KEY`（SiliconFlow 时代）secret 建议删除。
 - **结论**：dev 运行态 PASS（可推进 B0），**最终提交态 NO-GO**。
+- **可执行门禁**：`bash qa/stage2_gate.sh <clean-checkout>`（默认期望 `google-cloud/gemini-4-neon`）。对 `aed1ad5` 快照 = 12 PASS / 5 FAIL（G2/G3 模型未切回、G4 1/29、G6 缺交付、G8 `writeup/make_figures.py:108` 仍写 SiliconFlow 旧链路）；人工合规树 = 16 PASS / 1 FAIL（仅官方 kit 的 G4 因伪造文件判 empty/edited）。

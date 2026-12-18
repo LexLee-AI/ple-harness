@@ -216,3 +216,35 @@ uv pip install --python /tmp/qa_harness_build/venv/bin/python -r .../requirement
 - **workflow 重写**：仅 `check`/`eval` 启动 in-job LiteLLM（`gemma-4-26b` + `gemma-4-26b-judge` → `openai/gemma-4-26b` @ `inputs.upstream_url`），secrets 仅 `HF_TOKEN` + `LOCAL_MODEL_KEY`；`Commit artifacts` 只推 `target_branch`（默认 `stage2-artifacts`）；无 SiliconFlow 引用。
 - **CI 证据**：run `50275846644`（aed1ad5，`validate`）success；Unit tests 步 success、proxy 步 skipped、Run 步 success；`ple_run.log` = `ok: lex-ple-harness, google-cloud/gemma-4-26b (Gemma 4 26B A4B); egress none`。→ S2-11 由「静态 PASS」升级为「CI 实测 PASS（离线路径）」。
 - **仍阻断**：S2-01/S2-02/S2-04/S2-05/S2-07 的容器阶段未跑（`kit check`）；S2-08 `artifacts` 仍 1/29、0 文件；`LOCAL_MODEL_KEY` 未设置（F6）；最终须切回 `google-cloud/gemini-4-neon`（F1）。明细见 `qa/qa_report_draft.md` §15 的 F1–F6。
+
+---
+
+## 7. 可执行最终门禁：`qa/stage2_gate.sh`
+
+只读脚本，不向被测仓库写入任何文件。用法：
+
+```bash
+# 在最终候选 commit 的 clean checkout 上
+bash qa/stage2_gate.sh /path/to/ple-harness            # 默认期望 google-cloud/gemini-4-neon
+PLE_KIT_PY=/path/to/ple/.venv/bin/python bash qa/stage2_gate.sh /path/to/ple-harness
+```
+
+检查项与失败含义：
+
+| 项 | 内容 | 失败含义 |
+|---|---|---|
+| G1 | 入口是独立 git 仓库根、worktree clean | 未提交改动 / 目录不是仓库根 → `kit check` 也不会 ready |
+| G2 | `model_api` = 期望值；头部注释同值；`submission.yaml` ≤16 KiB | dev 状态未切回，或注释与正文不一致（F1） |
+| G3 | `kit validate` rc=0 且输出含期望模型 id | 声明非法或仍是 dev 模型 |
+| G4 | `kit artifacts --json`：accepted、`ok=29`、`missing/empty/refused=0`、`provenance.edited` 为空、harness-changed ≤1 条 | artifacts 未达 29/29，或存在手工改动目录 |
+| G5 | `artifacts/` 无 symlink、≤10,000 文件、≤512 MiB、无 LFS、无 key 样式字符串 | 卫生不合规 |
+| G6 | 每个 dev 题：rubric 题有非空 `final_message.md`；非 rubric 题 `files/` 下至少 1 个非空文件 | 交付形态错误（G4 的宽松预览） |
+| G7 | Writeup 词数三口径 ≤2000、≥5 张 png、每张 <1 MiB；KAGGLE_PACK 40-hex 仅作提示 | 词数/图件不合规；pack 值不等于 HEAD 时**禁止直接粘贴** |
+| G8 | 代码/workflow 中无 `api.siliconflow.cn`/`SILICONFLOW_`/`zai-org` | 仍有硅基流动引用（最终树必须清除） |
+
+双向对照自测（2026-12-18 11:05 UTC）：
+
+- 对 `aed1ad5` 快照：**12 PASS / 5 FAIL** —— G2/G3（仍是 dev `gemma-4-26b`）、G4（1/29）、G6（28 题缺交付）、G8（`writeup/make_figures.py:108` 仍写 “v3.6 route ... SiliconFlow zai-org/GLM-5.2”，即架构图生成器仍描述旧链路，Stage 2 必须重画并改掉）。
+- 对人工构造的合规树（切 gemini-4-neon、29 个题目录按 grader 形态填好、删 SiliconFlow 行）：**16 PASS / 1 FAIL**，唯一失败是 G4 由官方 kit 判定 `empty=15`（假文件不在 declared deliverables 路径）且 `provenance.edited` 命中——证明 G4 用的是官方 kit 判定，脚本不会把手工伪造的 artifacts 判成通过。
+
+**注意**：G4 的 `provenance.edited` 非空表示某题目录与 `manifest.json` 记载不一致（手工改过），官方会按异常处理；29/29 必须全部由 `eval/run.py` 导出。
