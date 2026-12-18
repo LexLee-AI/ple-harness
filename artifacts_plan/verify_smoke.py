@@ -153,14 +153,20 @@ def main() -> int:
     else:
         print(f"      FAIL: results.json model != {EXPECTED_MODEL_ID}")
         ok = False
+    total_cny = 0.0
     for t in d.get("tasks", []):
         tok = t.get("tokens") or {}
+        inp, cache, out = tok.get("input") or 0, tok.get("cache") or 0, tok.get("output") or 0
+        cny = max(inp - cache, 0) * 8 / 1e6 + cache * 2 / 1e6 + out * 28 / 1e6
+        total_cny += cny
         print(f"      task {t.get('id')}: status={t.get('status')} score={t.get('score')} "
-              f"tokens={tok.get('input')}/{tok.get('cache')}/{tok.get('output')}")
+              f"tokens={inp}/{cache}/{out}  est_GLM-5.2=¥{cny:.2f} (x1.3 ¥{cny * 1.3:.2f})")
         if t.get("status") not in ("ok",):
             print(f"      WARN: task status {t.get('status')!r}")
-        if not (tok.get("output") or 0) > 0:
+        if not out > 0:
             print("      WARN: output tokens == 0 (did the worker actually run?)")
+    if total_cny:
+        print(f"      total worker est ¥{total_cny:.2f} (x1.3 ¥{total_cny * 1.3:.2f}); judge not included")
 
     print("VERDICT:", "PASS" if ok else "FAIL")
     return 0 if ok else 1
