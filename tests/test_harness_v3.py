@@ -391,6 +391,56 @@ def test_rate_limit_keeps_waiting():
   print("rate-limit retry ok")
 
 
+def test_degraded_400_keeps_waiting():
+  """v3.5: NVIDIA NIM 400 'DEGRADED function' is transient, not fatal."""
+
+  class FakeResponse:
+    status_code = 400
+    headers = {}
+    request = None
+
+  tmp = tempfile.mkdtemp(prefix="ple_v3e_")
+  sess = FakeSession(tmp, "hi", 3600)
+  agent = serve.Agent(sess)
+  agent.messages = [{"role": "user", "content": "hi"}]
+  calls = {"n": 0}
+
+  def make_degraded():
+    return serve.openai.APIStatusError(
+        "Error code: 400 - {'status': 400, 'title': 'Bad Request', 'detail':"
+        " \"Function id '0a213807-640b-43fb-bfbf-2919f9b666ad': DEGRADED"
+        " function cannot be invoked\"}",
+        response=FakeResponse(),
+        body=None,
+    )
+
+  async def fake_stream(self, messages, tool_choice, reserve, head):
+    calls["n"] += 1
+    if calls["n"] <= 3:
+      raise make_degraded()
+    return make_reply("recovered")
+
+  async def main():
+    orig_stream = serve.Agent.stream
+    orig_waits = serve.RETRY_WAITS
+    orig_wait = serve.RATE_LIMIT_WAIT_SEC
+    serve.Agent.stream = fake_stream
+    serve.RETRY_WAITS = (0, 0)
+    serve.RATE_LIMIT_WAIT_SEC = 0
+    try:
+      reply = await agent.complete(tool_choice="auto")
+    finally:
+      serve.Agent.stream = orig_stream
+      serve.RETRY_WAITS = orig_waits
+      serve.RATE_LIMIT_WAIT_SEC = orig_wait
+    return reply
+
+  reply = asyncio.run(main())
+  assert reply.text == "recovered", reply.text
+  assert calls["n"] == 4, calls["n"]
+  print("degraded-400 retry ok")
+
+
 if __name__ == "__main__":
   test_recomputed_ok()
   test_parse_verdict()
@@ -400,4 +450,5 @@ if __name__ == "__main__":
   test_pass_without_recompute_is_reasked()
   test_output_contract_and_dir_gate()
   test_rate_limit_keeps_waiting()
+  test_degraded_400_keeps_waiting()
   print("ALL TESTS PASSED")
