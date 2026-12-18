@@ -114,7 +114,7 @@ jobs:
         run: git clone --depth 1 https://github.com/google-research/ple.git "$RUNNER_TEMP/ple"
 
       - name: Free disk space (ubuntu-latest has ~14 GB; large task images filled it)
-        if: ${{ inputs.command == 'check' || inputs.command == 'eval' }}
+        if: ${{ (inputs.command == 'check' || inputs.command == 'eval') && steps.shard.outputs.skip != '1' }}
         run: |
           df -h / | tail -1
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache \
@@ -166,7 +166,9 @@ jobs:
       # After 29/29 the lead switches master submission.yaml back to google-cloud/gemini-4-neon
       # (one non-blocking harness-changed warning; disclosed in the writeup).
       - name: Start in-job model proxy (self-hosted open-weight upstream)
-        if: ${{ inputs.command == 'check' || inputs.command == 'eval' }}
+        # Only the real shard job starts the proxy: skipped matrix jobs used to run
+        # this too, burning 5x upstream smoke calls per run (NVIDIA 429 storms).
+        if: ${{ (inputs.command == 'check' || inputs.command == 'eval') && steps.shard.outputs.skip != '1' }}
         env:
           UPSTREAM_URL: ${{ inputs.upstream_url }}
           UPSTREAM_KEY: ${{ secrets.LOCAL_MODEL_KEY }}
@@ -215,11 +217,20 @@ jobs:
           echo "JUDGE_MODEL=$MODEL_ALIAS" >> "$RUNNER_TEMP/local.env"
           # smoke: alias -> upstream mapping works for both the agent alias and the judge alias
           for m in "$MODEL_ALIAS" "${MODEL_ALIAS}-judge"; do
-            body=$(curl -s -m 120 -H "Authorization: Bearer $PROXY_KEY" -H 'Content-Type: application/json' \
-              http://localhost:4000/v1/chat/completions \
-              -d "{\"model\":\"$m\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with the single word: pong\"}],\"max_tokens\":16,\"stream\":false}" || true)
+            body=""; smoke_ok=0
+            for attempt in 1 2 3 4 5 6; do
+              body=$(curl -s -m 120 -H "Authorization: Bearer $PROXY_KEY" -H 'Content-Type: application/json' \
+                http://localhost:4000/v1/chat/completions \
+                -d "{\"model\":\"$m\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with the single word: pong\"}],\"max_tokens\":16,\"stream\":false}" || true)
+              if echo "$body" | grep -q '"choices"'; then smoke_ok=1; break; fi
+              if echo "$body" | grep -qiE '429|rate.?limit|too many requests|ResourceExhausted'; then
+                d=$((attempt * 20)); echo "proxy smoke $m attempt $attempt rate-limited; sleep ${d}s"; sleep "$d"
+              else
+                break
+              fi
+            done
             echo "proxy smoke $m: $(echo "$body" | head -c 300)"
-            echo "$body" | grep -q '"choices"' || { echo "proxy smoke failed for $m"; tail -40 "$RUNNER_TEMP/proxy.log"; exit 1; }
+            [ "$smoke_ok" = 1 ] || { echo "proxy smoke failed for $m"; tail -40 "$RUNNER_TEMP/proxy.log"; exit 1; }
           done
           echo "model proxy ready on 0.0.0.0:4000 (${MODEL_ALIAS} + ${MODEL_ALIAS}-judge -> openai/${UPSTREAM_MODEL} @ ${UPSTREAM_URL})"
 
