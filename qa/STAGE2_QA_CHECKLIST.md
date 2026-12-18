@@ -493,3 +493,11 @@ ${{ runner.temp }}/ple/runs/**/build.log
 ### 17.3 时序
 
 两处都必须在 **29 题批量导出之前**改完。导出之后再动 `submission.yaml`/env，`artifacts/manifest.json` 的 harness 摘要就会变成 `changed`，要么重跑、要么在终验里多一条解释。
+
+### 17.4 同批建议：`REASONING_EFFORT: "high"` 在 gemma 上是"每任务一次 400"
+
+`submission.yaml` 的 env 现为 `MAX_OUTPUT_TOKENS 65536 / COMPACT_AT_TOKENS 200000 / REASONING_EFFORT high`。
+
+llama.cpp 的 Gemma 4 聊天模板不接受该参数，会回 `reasoning_effort "high" is not supported by the chat template`（`tests/llama400_smoke.py` 就是照这条写的，说明 dev 期真实遇到过）。`serve.py` 的 `drop_effort()` 能识别并去掉参数重发，所以不会死；但**每个任务的新 Agent 第一次调用都会白吃一次 400**，29 题就是 29 次，日志里还会留下一串 `BadRequestError`，容易被误读成故障率。
+
+建议：路线 A 下把 `REASONING_EFFORT` 从 env 删掉（gemma-4-26b 不是 reasoning 模型，harness 不传该参数时行为不变），或改成模板接受的级别。改完用 `tests/llama400_smoke.py` 验：期望"1 rejected, 0 after"而不是现在的"1 rejected, 4 after"。
