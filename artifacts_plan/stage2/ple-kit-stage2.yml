@@ -1,0 +1,218 @@
+# Stage 2 提案：`ple-kit.yml` 的修订稿（替换 `.github/workflows/ple-kit.yml`）。
+# 相对 master `2e1fb7a` 的改动（全部围绕「不调硅基流动 + 接自托管开源权重」）：
+#  1. inputs 新增 `model_name`（默认 gemma-4-26b）、`upstream_url`（Kaggle 隧道 https 基址，必填）、`target_branch`（默认 master）。
+#  2. `Write local.env`：只写 HF_TOKEN；**删除** SiliconFlow 的 DEV_JUDGE_*/JUDGE_* 与 secrets.MODEL_API_KEY 写入。
+#  3. `Start in-job model proxy`：不再硬编码 SiliconFlow/GLM-5.2。LiteLLM 同端口 0.0.0.0:4000，
+#     model_list = `<model_name>` 与 `<model_name>-judge` 两条别名，都指向 `openai/<model_name>` @ `upstream_url`，
+#     key 用新 secret `LOCAL_MODEL_KEY`；master_key=PROXY_KEY；写 MODEL_PROXY_URL / MODEL_PROXY_KEY / JUDGE_MODEL 进 local.env。
+#     （eval/run.py 在 MODEL_PROXY_URL 模式下给 judge 请求的模型名是 `<JUDGE_MODEL>-judge`，见 eval/run.py:506-520。）
+#  4. `Run` / `Verifier output` / `Upload logs`：不变。
+#  5. `Commit artifacts`：`target_branch` 不是 master 时推到该分支。
+#
+# 需要的 repo secret（Settings → Secrets）：`LOCAL_MODEL_KEY`（= Kaggle llama-server 的 --api-key 值）。
+# 旧的 `MODEL_API_KEY`（SiliconFlow）本 workflow 不再引用。
+name: ple-kit
+
+on:
+  workflow_dispatch:
+    inputs:
+      command:
+        description: "kit subcommand: check | validate | artifacts | eval"
+        default: "check"
+      tasks:
+        description: "dev task ids (comma separated) for eval; empty = all"
+        default: ""
+      extra:
+        description: "extra args appended to the command (e.g. --model-base-url http://localhost:4000/v1 for Plan B)"
+        default: ""
+      trials:
+        description: "parallel trials for eval"
+        default: "1"
+      attempts:
+        description: "attempts per task for eval"
+        default: "1"
+      commit_artifacts:
+        description: "commit & push artifacts/ after eval"
+        type: boolean
+        default: false
+      host_mode:
+        description: "serve the google-cloud/<id> model through the in-job LiteLLM proxy backed by the Kaggle tunnel (MODEL_PROXY_URL)"
+        type: boolean
+        default: true
+      model_name:
+        description: "model id served by the tunnel; must equal the google-cloud/<id> name in submission.yaml (e.g. gemma-4-26b)"
+        default: "gemma-4-26b"
+      upstream_url:
+        description: "https base URL of the Kaggle model server, with /v1 (cloudflared quick tunnel), e.g. https://abcd-ef.trycloudflare.com/v1"
+        default: ""
+      target_branch:
+        description: "branch that receives the artifacts commit (default master)"
+        default: "master"
+
+permissions:
+  contents: write
+
+jobs:
+  kit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install uv and Harbor
+        run: |
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
+          "$HOME/.local/bin/uv" tool install harbor==0.20.0 --with websockets
+
+      - name: Clone ple kit
+        run: git clone --depth 1 https://github.com/google-research/ple.git "$RUNNER_TEMP/ple"
+
+      - name: Free disk space (ubuntu-latest has ~14 GB; large task images filled it)
+        run: |
+          df -h / | tail -1
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost /usr/share/swift /usr/local/share/chromium /opt/microsoft 2>/dev/null || true
+          sudo apt-get clean
+          docker image prune -af 2>/dev/null || true
+          df -h / | tail -1
+
+      # Stage 2: no SiliconFlow judge here. The judge is the same local model via
+      # the in-job proxy (MODEL_PROXY_URL + JUDGE_MODEL=<model_name>), see below.
+      - name: Write local.env
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          umask 077
+          F="$RUNNER_TEMP/local.env"
+          : > "$F"
+          if [ -n "$HF_TOKEN" ]; then echo "HF_TOKEN=$HF_TOKEN" >> "$F"; fi
+          echo "local.env keys: $(cut -d= -f1 "$F" | tr '\n' ' ')"
+
+      # Self-hosted open-weight model on Kaggle (T4 x2) behind a cloudflared tunnel.
+      # LiteLLM serves the declared google-cloud/<id> name and its `<id>-judge`
+      # alias (eval/run.py:506-520 appends -judge when the judge is reached
+      # through MODEL_PROXY_URL). model_endpoint() rewrites localhost ->
+      # host.docker.internal:4000 for the serve container and puts it on the
+      # egress allowlist (kit/check.py:697-727); verifier containers reach the
+      # judge at the Docker bridge gateway:4000.
+      - name: Start in-job model proxy (self-hosted open-weight upstream)
+        if: ${{ inputs.host_mode }}
+        env:
+          UPSTREAM_URL: ${{ inputs.upstream_url }}
+          UPSTREAM_KEY: ${{ secrets.LOCAL_MODEL_KEY }}
+          MODEL_ALIAS: ${{ inputs.model_name }}
+        run: |
+          umask 077
+          if [ -z "$UPSTREAM_URL" ]; then echo "inputs.upstream_url is required"; exit 1; fi
+          if [ -z "$UPSTREAM_KEY" ]; then echo "secret LOCAL_MODEL_KEY is not set"; exit 1; fi
+          PROXY_KEY=$(openssl rand -hex 24)
+          cat > "$RUNNER_TEMP/proxy.yaml" <<YAML
+          model_list:
+            - model_name: ${MODEL_ALIAS}
+              litellm_params:
+                model: openai/${MODEL_ALIAS}
+                api_base: ${UPSTREAM_URL}
+                api_key: os.environ/UPSTREAM_KEY
+            - model_name: ${MODEL_ALIAS}-judge
+              litellm_params:
+                model: openai/${MODEL_ALIAS}
+                api_base: ${UPSTREAM_URL}
+                api_key: os.environ/UPSTREAM_KEY
+          litellm_settings:
+            drop_params: true
+            num_retries: 3
+            request_timeout: 3600
+          general_settings:
+            master_key: os.environ/PROXY_KEY
+          YAML
+          UPSTREAM_URL="$UPSTREAM_URL" UPSTREAM_KEY="$UPSTREAM_KEY" PROXY_KEY="$PROXY_KEY" nohup uv run --no-project --python 3.11 \
+            --with 'litellm[proxy]==1.90.0' litellm --config "$RUNNER_TEMP/proxy.yaml" \
+            --host 0.0.0.0 --port 4000 > "$RUNNER_TEMP/proxy.log" 2>&1 &
+          ok=0
+          for i in $(seq 1 90); do
+            if curl -sf -m 3 http://localhost:4000/health/liveliness >/dev/null; then ok=1; break; fi
+            sleep 2
+          done
+          if [ "$ok" != 1 ]; then echo "model proxy did not start"; tail -50 "$RUNNER_TEMP/proxy.log"; exit 1; fi
+          echo "MODEL_PROXY_URL=http://localhost:4000" >> "$RUNNER_TEMP/local.env"
+          echo "MODEL_PROXY_KEY=$PROXY_KEY" >> "$RUNNER_TEMP/local.env"
+          echo "JUDGE_MODEL=$MODEL_ALIAS" >> "$RUNNER_TEMP/local.env"
+          # fast fail if the tunnel/model server is not answering (auth: the proxy master key)
+          code=$(curl -s -o /dev/null -w '%{http_code}' -m 120 -H "Authorization: Bearer $PROXY_KEY" http://localhost:4000/v1/models || true)
+          echo "proxy -> upstream /v1/models via proxy: HTTP $code"
+          if [ "$code" != "200" ]; then echo "upstream model server is not answering through the proxy"; tail -30 "$RUNNER_TEMP/proxy.log"; exit 1; fi
+          echo "model proxy ready on 0.0.0.0:4000 (${MODEL_ALIAS} + ${MODEL_ALIAS}-judge -> ${UPSTREAM_URL})"
+
+      - name: Run
+        working-directory: ${{ runner.temp }}/ple
+        env:
+          INPUT_COMMAND: ${{ inputs.command }}
+          INPUT_TASKS: ${{ inputs.tasks }}
+          INPUT_EXTRA: ${{ inputs.extra }}
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          ENVFILE="$RUNNER_TEMP/local.env"
+          set -o pipefail
+          if [ "$INPUT_COMMAND" = "eval" ]; then
+            args=(eval/run.py "$GITHUB_WORKSPACE" --env-file "$ENVFILE" --trials "${{ inputs.trials }}" --attempts "${{ inputs.attempts }}")
+            if [ -n "$INPUT_TASKS" ]; then args+=(--tasks "$INPUT_TASKS"); fi
+            uv run python "${args[@]}" $INPUT_EXTRA 2>&1 | tee "$RUNNER_TEMP/ple_run.log"
+            rc=${PIPESTATUS[0]}
+          else
+            uv run python -m kit "$INPUT_COMMAND" "$GITHUB_WORKSPACE" --env-file "$ENVFILE" $INPUT_EXTRA 2>&1 | tee "$RUNNER_TEMP/ple_run.log"
+            rc=${PIPESTATUS[0]}
+          fi
+          echo "rc=$rc"; df -h / | tail -1
+          exit $rc
+
+      - name: Commit artifacts
+        if: ${{ inputs.command == 'eval' && inputs.commit_artifacts }}
+        env:
+          TARGET_BRANCH: ${{ inputs.target_branch }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A artifacts
+          if git diff --cached --quiet; then echo "no artifact changes"; else
+            git commit -m "stage2 dev artifacts: ${{ inputs.tasks }}"
+            if [ "$TARGET_BRANCH" = "master" ]; then
+              git pull --rebase origin master
+              git push origin HEAD:master
+            else
+              git fetch origin "$TARGET_BRANCH" && git pull --rebase origin "$TARGET_BRANCH" || true
+              git push origin HEAD:refs/heads/"$TARGET_BRANCH"
+            fi
+          fi
+
+      - name: Verifier output (first 4 KB of each file)
+        if: always()
+        run: |
+          find "$RUNNER_TEMP/ple/runs" -path '*/verifier/*' -type f 2>/dev/null | sort | while read -r f; do
+            echo "===== ${f#$RUNNER_TEMP/}"
+            head -c 4000 "$f" || true
+            echo
+          done
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ple-logs-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/ple_run.log
+            ${{ runner.temp }}/ple/runs/**/harbor.log
+            ${{ runner.temp }}/ple/runs/**/results.json
+            ${{ runner.temp }}/ple/runs/**/result.json
+            ${{ runner.temp }}/ple/runs/**/grade.json
+            ${{ runner.temp }}/ple/runs/**/grade.log
+            ${{ runner.temp }}/ple/runs/**/serve.log
+            ${{ runner.temp }}/ple/runs/**/trajectory.json
+            ${{ runner.temp }}/ple/runs/**/agent/**
+            ${{ runner.temp }}/ple/runs/**/verifier/**
+            ${{ runner.temp }}/ple/runs/**/deliverables/**
+          if-no-files-found: ignore
+          retention-days: 14

@@ -1,0 +1,401 @@
+# Stage 2 冲刺 — 29 dev artifacts 盘点 · Kaggle 免费 GPU 重跑方案 · 29/29 usable 最小交付清单
+
+Worker: session `38460983693620994`（artifacts）· 分支 `agent/artifacts-stage2`（基于 master `2e1fb7a`）· 2026-12-18 晚（UTC+8）
+配套文件：`artifacts_plan/stage2/checklist_29.md`、`artifacts_plan/stage2/ple-kit-stage2.yml`（workflow 提案）、`artifacts_plan/stage2/kaggle_gemma4_server.sh`（Kaggle cell 脚本）。
+核对来源：`google-research/ple` @ `5cf736f` 的 `docs/`、`kit/`、`eval/`；`ijok86037-cyber/ple-harness` @ `2e1fb7a`；竞赛页 overview（2026-12-18 抓取）；HF API（Gemma 4 26B A4B config / GGUF 清单，2026-12-18 查）。
+
+---
+
+## 0. 结论（TL;DR）
+
+1. **盘点**：master `2e1fb7a` 上 `kit artifacts` 实测 = **1/29 usable（28 missing → 记 0）**。唯一 usable 的 `footing-settlement-verification` 只有 `final_message.md`（2,022 B）+ `trajectory.json`（166,478 B），**0 个交付文件**；原因是 run 13 带临时 `TOKEN_BUDGET=420000` 守卫，21 步 / 444 s 时触发 `finish()`，在写 docx 前被截停（score 0.000）。
+2. 13 个历史 run 只跑过 **6/29 道题**（wind、les、footing、fire、eng、solar）；其中 5 题曾产出过真实交付文件（eng 未知），但都因 `commit_artifacts=false` / 旧 harness 没进 `artifacts/`。**23 题从未跑过**。15 个非-rubric 题（12 `checks` + 3 `checks-judge`，`final_message: false`）**即使有 final_message 也判 EMPTY → 0**，必须有 ≥1 个交付文件。
+3. **方案**：`eval/run.py` 必须 Docker + Harbor，而 **Kaggle Notebook 不支持 Docker**（官方论坛答复：Docker-in-Docker 不支持）。所以分工：
+   - **Kaggle Notebook（GPU T4×2，2×16 GB，4 vCPU，29 GB RAM，12 h/会话，30 h/周）只当模型服务器**：`llama.cpp llama-server` + `unsloth` 的 **Gemma 4 26B A4B GGUF UD-Q4_K_M（16.95 GB）**，别名 `gemma-4-26b`，`cloudflared` quick tunnel 出公网 https；
+   - **GitHub Actions `ubuntu-latest`（有 Docker；public repo 免费）跑 `eval/run.py`**：in-job LiteLLM 代理（`0.0.0.0:4000`）→ 隧道 → Kaggle；沿用 run 13 已验证的 `MODEL_PROXY_URL` → `host.docker.internal:4000` 路径（`kit/check.py:697-727`，egress 白名单例外）。
+   - **Plan A（推荐，与 assist 提议一致）**：`submission.yaml` 保持 `google-cloud/gemma-4-26b`，本地自托管**同名同权重**的开源 Gemma 4 26B A4B。manifest.model_api 与声明一致、submission.yaml 不用改、无 harness-changed 警告。judge 自动走同一个本地模型（`JUDGE_MODEL=gemma-4-26b` → eval/run.py 请求 `gemma-4-26b-judge`，见 `eval/run.py:506-520` → LiteLLM 里加 `<alias>-judge` 别名）。
+   - **Plan B（兜底）**：`openai-compatible/<alias>` + `model_base_url: https://llm.example.org/v1` + `--model-base-url http://localhost:4000/v1`；跑完把 submission.yaml 改回 `google-cloud/<id>`，会有 1 条非阻断警告（harness changed (submission.yaml)，与 `2e1fb7a` 现状同类）。
+4. **耗时**：本地 Gemma 4 26B A4B Q4（T4×2 单流）估 **25–45 min/题（中位 ~35）**；29 题 ≈ **18–26 GPU 墙钟小时**（decode ≈ 13.5 h + prefill ≈ 2.4 h + judge/容器/工具开销 ≈ 3–5 h + 冒烟/重试）。12 h/会话 → **2 个整会话 + 1 个短会话**，跨 1–2 周配额（30 h/周；若 T4×2 按 2×GPU-hour 计则 15 墙钟 h/周 → 2 周）。**¥0，全程不调硅基流动**（新 workflow 删掉了 SiliconFlow judge env 与 GLM-5.2 代理后端；新增 secret `LOCAL_MODEL_KEY`）。
+5. **最小交付**：14 道 `rubric` ≥ 非空 `final_message.md`；**15 道 `final_message: false` 必须有 ≥1 个非空文件**在 `files/<deliverable path>`（solution.py ×2、model.ifc ×1、submission.zip ×12）。分批 7 次 dispatch（B0 冒烟 + B1–B6，每批 ≤ ~3.5 h，低于 355 min job 上限），每次 `commit_artifacts=true`。
+
+---
+
+## 1. 盘点（工单①）
+
+### 1.1 master 实测（对 `origin/master`=`2e1fb7a` 的 clean 快照）
+
+```
+$ uv run python -m kit artifacts <snapshot of 2e1fb7a>
+artifacts/: 1 of 29 dev tasks usable, 28 missing
+  warning  28 of 29 dev tasks have no folder and count 0: …
+  ok       footing-settlement-verification  (0 file(s), 0.2 MiB)
+  …（其余 28 行 missing）
+  warning  the harness changed after these artifacts were made (changed since the run: RESULTS.md, submission.yaml)   ← 在 git 快照下才打印
+```
+
+- `artifacts/footing-settlement-verification/`：`final_message.md` 2,022 B + `trajectory.json` 166,478 B；**没有 `files/`**。
+- `artifacts/manifest.json`：`created 2026-12-18T07:17:53Z`，run `lex-ple-harness-20261218-064216`，trial `footing-settlement-verification__eGiusfE`，`ended ok`，`reward 0.0`，`files {}`，`final_message daed631…`，`harness.commit 269a4c1`，`dirty false`，`harness.model_api google-cloud/glm-5.2`，`tree 0b21cbf0…`。
+- `kit validate`（master）：`ok: lex-ple-harness, google-cloud/glm-5.2 (GLM 5.2); egress none`。
+
+### 1.2 29 题逐题表
+
+完整表（含每题最小交付路径、master 现状、历史 runs 交付文件）在 **`artifacts_plan/stage2/checklist_29.md`**。汇总：
+
+| grading | 题数 | usable 判定（`kit/artifacts.py:2075-2094`） | 其中 master 现状 |
+|---|---|---|---|
+| `rubric`（`final_message: true`） | 14 | 非空 `final_message.md` 即 OK（无文件也行，但拿分需 `files/`） | 1 OK（footing，0 文件）+ 13 missing |
+| `checks`（`final_message: false`） | 12 | **必须 ≥1 个非空文件**在 `files/<deliverable>`；只有 final_message → `EMPTY: nothing this task's grader reads` → 0 | 0 OK + 12 missing |
+| `checks-judge`（`final_message: false`） | 3 | 同上（还要过 judge，但 judge 失败只影响分数，不影响 usable） | 0 OK + 3 missing |
+| **合计** | **29** | | **1 usable / 28 missing（0 文件）** |
+
+### 1.3 历史 runs（r1–r13，RESULTS.md）覆盖与交付文件
+
+| 题 | run | steps | s | 交付文件（deliverables/） | score |
+|---|---|---|---|---|---|
+| wind-diaphragm-shear | r1 崩；r2；r3 | 25 / 69 / 97 | 1328 / 2760 / 2956 | r2: submission.zip 40,707 B；r3: submission.zip 41,386 B | 0 / 0 / 0 |
+| les-mesh-resolution | r4；r7 | 53 / 82 | 1730 / 2011 | r4: 8 files（docx 39,583 B 等）；r7: 2 files（docx 38,269 B） | 0.305 / 0.146 |
+| footing-settlement-verification | r5；r8；r13 | 61 / 58 / 21 | 1254 / 1041 / 444 | r5: 1 file docx 40,357 B；r8: 2 files（docx 41,059 B + py）；**r13: 0 files（→ master）** | 0.097 / 0.242 / 0.000 |
+| fire-test-validation-memo | r6；r10 | 101 / 46 | 3233 / 1415 | r6: 0 files（仅 final_message）；r10: 9 files（54,053 chars） | 0.216 / 0.236 |
+| engineers-estimate-check | r9 | 160 | 5065 | 未落盘本地（RESULTS 未记条数） | 0.065 |
+| solar-supplemental-review | r11；r12 | 4 / 75 | 252 / 1590 | r11: 0 files（429@req4）；r12: 3 files 0.3 MiB | 0.000 / 0.091 |
+
+- 共 **6/29 题跑过**；**23 题从未跑过**；曾产出 ≥1 交付文件的 **5 题确认 + 1 题未知**。
+- **没有一题的交付物在 master 的 `artifacts/` 里**（旧 runs 的 `commit_artifacts` 均为 false；`agent/artifacts-recover` 分支的 5 题旧 artifacts 是旧 harness+`openai-compatible/DeepSeek` 且当时被否，不入 master）。
+
+### 1.4 原因归类（为什么 usable=0 / 空）
+
+| 类别 | 题数 | 说明 |
+|---|---|---|
+| A. 从未跑过 | 23 | 13 次 run 每次只跑 1 题（成本/时间限制：单题 ~¥0.5–3，13 run 用掉一天）；且 SiliconFlow 429 TPM 再三中断（r10 46 步、r11 4 步崩） |
+| B. 跑过、有交付、没进 artifacts | 4–5 | `commit_artifacts=false`；r12 solar4 明确 `commit_artifacts skipped`；旧 run 的 harness 版本也早已不是 master |
+| C. 在 artifacts 里但 0 交付 | 1（footing） | r13 临时 `TOKEN_BUDGET=420000` 守卫在写 docx 之前触发（21 步 444 s），`finish()` 只写了 final_message；该 task 属 rubric（grader 读 final_message）所以 "usable" 但得 0 分 |
+
+---
+
+## 2. 规则核对（Stage 2 新规 vs kit 源码）
+
+### 2.1 竞赛页原文（kaggle.com/competitions/physical-engineerings-last-exam/overview，2026-12-18 抓取）
+
+- Minimum Requirements #3：*"Set `model_api` in `submission.yaml` to one of the … official `google-cloud/<id>` models when submitting for Stage 2 evaluation (no Google Cloud or Vertex AI billing account is required during local dev; **you can run local experiments and generate `artifacts/` with any self-hosted open-weight model or personal LLM subscription/API key**)."*
+- #4：*"Committed `artifacts/` must be an unpacked directory (≤512 MiB, ≤10,000 files, no LFS or symlinks) generated by `uv run python eval/run.py`. **Switching `model_api` in `submission.yaml` to your target `google-cloud/<id>` model before committing (after generating `artifacts/` on a local or personal API model) will not disqualify you**, and paid LLM-judge API calls are not required for local dev runs, **as long as you document which local model and judge setup you used in your Writeup. Organizers will re-score `artifacts/` using the official judge.**"*
+- Submission Requirements #3：*"If you use an open-weight or custom local judge (JUDGE_MODEL) instead of a frontier model when generating dev scores, you should state which judge model you used in your Writeup."*
+- Stage 2：56 隐藏题 ×3；每题 2 CPU / 4 GB RAM / 6 h；`model_api` 须为 11 个 `google-cloud/<id>` 之一；均分 ≥0.138 才进奖池；评测注入 key（`MODEL_BASE_URL`/`OPENAI_BASE_URL`…），屏蔽自定义 key、外部模型服务器与联网搜索。
+
+### 2.2 kit 源码事实（`ple` @ `5cf736f`）
+
+| 事实 | 位置 |
+|---|---|
+| 正式提交只认 `google-cloud/<id>`；`openai-compatible/<model>` 是 local-only，`kit check` 会标 `unready="own-model"`，永不 `ready to submit` | `docs/models.md`、`kit/check.py:990`、`kit/spec.py:352` |
+| `google-cloud` 条目本地只有一条路：`MODEL_PROXY_URL` + `MODEL_PROXY_KEY`（`--model-base-url` 对 google-cloud 直接拒绝）；`model_endpoint()` 把 `localhost`→`host.docker.internal` 并入 egress 例外；serve 容器拿到 `MODEL_API=google-cloud/<id>`、`MODEL_NAME=<id>`、`MODEL_BASE_URL=<proxy>/v1`、`MODEL_API_KEY=MODEL_PROXY_KEY` | `kit/check.py:744-768, 816-872`、`kit/models.py:360-392` |
+| `openai-compatible/<model>` + `model_base_url`（public https 占位，如 `https://llm.example.org/v1`）+ `--model-base-url http://localhost:PORT/v1`；`kit validate` 输出 `ok: …, openai-compatible/<model>; egress llm.example.org:443` + note（local only） | `docs/local-models.md`、`kit/check.py:758-759`（已实测 validate 输出） |
+| judge 解析：`JUDGE_BASE_URL` → 否则 `MODEL_PROXY_URL`（`from=MODEL_PROXY_URL`）→ 否则 own model；**当 `from=MODEL_PROXY_URL` 时给 judge 模型名追加 `-judge` 后缀**（`JUDGE_MODEL` 缺省 `claude-opus-5-5` → 请求 `claude-opus-5-5-judge`） | `eval/run.py:386-434, 506-520` |
+| judge 容器在 Linux 上把 `localhost` 改写成 Docker bridge gateway（`172.17.0.1` 等）；judge 端口须在该地址上可连（启动前会检查） | `eval/run.py:495-540` |
+| usable / 得 0：任务无文件夹→0；任务文件夹有 symlink/超 95 MiB 文件 / >2000 文件 / >256 MiB / 非法路径 / 大小写冲突 / LFS 指针 → 0；无交付且无 final_message → EMPTY；`final_message:false` 的题只有 final_message → `EMPTY: nothing this task's grader reads` → 0 | `docs/artifacts.md:120-145`、`kit/artifacts.py:2075-2094` |
+| 警告非阻断：缺题、harness 改过（`harness.tree` 不匹配）、manifest 不一致、文件夹外文件…… | `docs/artifacts.md:147-175` |
+| 限值：单文件 95 MiB；单任务 256 MiB & 2000 文件；`artifacts/` 总 512 MiB & 10000 文件；`final_message.md` 1 MiB；`trajectory.json` 32 MiB（超了导出器先丢 trajectory）；仓库 1 GiB（含历史，>512 MiB 会警告） | `docs/artifacts.md:101-118` |
+| 每道 dev 题的 `[agent] timeout_sec` 固定 6 h（`spec.AGENT_TIMEOUT_SEC = 6*3600`，不可配置）；harness 的 `session.time_left()` 即此期限 | `kit/spec.py:32`、`eval/run.py:1326-1356` |
+| `eval/run.py --tasks a,b,c` 只更新这些 task 的 artifact 文件夹，其他保持不动；`--trials N` 并行 N 题 | `docs/artifacts.md:68-78`、`eval/README.md` |
+
+### 2.3 两条合规路线
+
+| | **Plan A（推荐）** | **Plan B（兜底）** |
+|---|---|---|
+| `submission.yaml` | **不改**：`model_api: google-cloud/gemma-4-26b`（11 个之一，Open-Weight） | 临时 `model_api: openai-compatible/gemma-4-26b` + `model_base_url: https://llm.example.org/v1`；跑完改回 `google-cloud/<id>` |
+| 模型来源 | 自托管 **google/gemma-4-26B-A4B-it**（官方开源权重，Apache-2.0，HF ungated）→ 与声明的 `google-cloud/gemma-4-26b` 同名同权重 | 同一份自托管权重（名字随 `openai-compatible/<alias>`） |
+| 接入 kit | `MODEL_PROXY_URL` + `MODEL_PROXY_KEY`（google-cloud 唯一路径） | `--model-base-url http://localhost:4000/v1` + env `MODEL_API_KEY` |
+| judge | 自动 = 同一本地模型（`JUDGE_MODEL=gemma-4-26b` → 请求 `gemma-4-26b-judge`；LiteLLM 加别名） | `own_judge()` → JUDGE_MODEL=`<alias>`（无 `-judge` 后缀） |
+| `kit artifacts` | 干净（harness 未变，无警告） | 多 1 条非阻断 warning：`harness changed (submission.yaml)`（2e1fb7a 先例已被 QA 接受） |
+| `kit check` | 提交前 `submission.yaml` 仍是 `google-cloud/*` → 正常 `ready to submit` | 最终 commit 已改回 `google-cloud/<id>` → 同样可过 |
+| 合规依据 | 官方 #3/#4 原文（本地 dev 可用 self-hosted open-weight 模型）；同名同权重模型 → "running the model_api declared" 字面成立 | 官方 #4 明确写了「跑完把 model_api 换回 google-cloud/<id> 不取消资格」 |
+
+> 注意：Plan A 以「最终提交的目标模型就是 `google-cloud/gemma-4-26b`」（assist 的建议——它是 11 个里最便宜的开源权重，利于 Stage 2 performance-cost Pareto）为前提。若总指挥最终选别的 id（如 `claude-opus-5-5`/`gemini-4-argon`），收尾就等同 Plan B：改 `model_api` → 出现 1 条非阻断 `harness changed (submission.yaml)` 警告（另在 Writeup 披露本地模型/judge）。
+>
+> **两条路线都不走**：手写/编辑 `artifacts/`、改 manifest、拿别的 harness 的 run、或把 SiliconFlow 当后端（均已违反 fair play / 用户红线）。
+
+---
+
+## 3. 重跑方案（工单②）：Kaggle 免费 GPU 当模型服务器 + GitHub Actions 跑 eval
+
+### 3.1 为什么必须拆两边
+
+- `eval/run.py` 需要 Docker + Harbor 0.20.0 起 task 容器（serve 容器 + verifier 容器）与 judge —— 本 VM 无 Docker（2 vCPU / 3 GB），**Kaggle Notebook 也不支持 Docker-in-Docker**（Kaggle 官方论坛 product-feedback/522012：「Docker is not supported inside Kaggle Notebooks」）。
+- 我们已有现成的 Docker 环境 = GitHub Actions `ubuntu-latest`（4 vCPU / 16 GB / ~14GB 盘 → `Free disk space` 步骤腾盘；public repo，分钟数免费；单 job 上限 6 h，我们设 `timeout-minutes: 355`）。runs 1–13 全部跑在这里。
+- 所以：**Kaggle（T4×2）= 模型推理服务器；Actions = 跑 harness/eval/导出 artifacts 的 Docker 执行端**；中间用 in-job LiteLLM 代理 + 隧道连起来（run 13 已把「serve 容器 → host.docker.internal:4000 → in-job LiteLLM」这条链验证过，只是后端从 SiliconFlow 换成隧道）。
+
+### 3.2 拓扑
+
+```
+GitHub Actions runner (ubuntu-latest, Docker)                   Kaggle Notebook (GPU T4 x2)
+┌──────────────────────────────────────────────┐                ┌────────────────────────────────────┐
+│ eval/run.py  (--env-file local.env)          │                │ llama-server 0.0.0.0:8000          │
+│  ├ Harbor serve 容器 (serve.py) ──egress──▶ host.docker.internal:4000 │  --api-key $LOCAL_MODEL_KEY  │
+│  └ Harbor verifier 容器 (judge) ──bridge IP:4000 ─▶ │   │  -m gemma-4-26B-A4B-it-UD-Q4_K_M.gguf │
+│ in-job LiteLLM 0.0.0.0:4000  (master_key=PROXY_KEY) │   │  --alias gemma-4-26b                │
+│   model_list:                                       │   │  --jinja --chat-template-kwargs     │
+│     - gemma-4-26b        → openai/gemma-4-26b @ UPSTREAM_URL      │  '{"enable_thinking":false}'  │
+│     - gemma-4-26b-judge  → openai/gemma-4-26b @ UPSTREAM_URL      │  -c 65536 -fa on -ngl 99 -np 1  │
+│ outbound https ──▶ cloudflared quick tunnel https://<rand>.trycloudflare.com ──▶ llama-server    │
+└──────────────────────────────────────────────┘                └────────────────────────────────────┘
+```
+
+- `OUT=UPSTREAM_URL` 是 workflow_dispatch input（每次 Kaggle 会话换一次）；`LOCAL_MODEL_KEY` 是新 repo secret（= Kaggle llama-server 的 `--api-key`）；`PROXY_KEY` 每次 run 随机生成（同 run 13 的 `openssl rand -hex 24`，只写进 `$RUNNER_TEMP/local.env`）。
+- **不要再用 `secrets.MODEL_API_KEY`（SiliconFlow key）**；新 workflow 一次都不引用它。
+
+### 3.3 模型选型与显存算术（T4×2 = 2×16 GB，Turing sm_75，无 bf16）
+
+`google/gemma-4-26B-A4B-it`（HF 实查 config，2026-12-18）：
+- 25.8B 参数 BF16（51.6 GB 放不下）；30 层 = 25 个 `sliding_attention`（窗口 1024）+ 5 个 `full_attention`；KV heads 8（local）/ 2（global）；head_dim 256 / 512；`attention_k_eq_v=true`；`max_position_embeddings=262144`；vocab 262,144；Apache-2.0，HF ungated。
+- **KV cache 估算**：full 层 5 层 × 2 kv heads × 512 dim × 2 B ≈ 10 KB/token → 64k 上下文 ≈ 0.65–1.3 GB；sliding 层按 1024 窗口 ≈ 0.1 GB。→ **64k 上下文很轻松**（harness 要 48k compact + 16k output）。
+- 可用权重（HF 实查）：
+  - `unsloth/gemma-4-26B-A4B-it-GGUF`：`UD-Q4_K_M` **16.95 GB**、`UD-Q3_K_XL` 12.91 GB、`UD-Q3_K_M` 12.73 GB、`IQ4_XS` 13.60 GB、`UD-Q5_K_M` 21.15 GB；
+  - `cyankiwi/gemma-4-26B-A4B-it-AWQ-4bit`（compressed-tensors，vLLM 用）；官方 QAT q4_0 GGUF ≈16 GB。
+  - （`nvidia/Gemma-4-26B-A4B-NVFP4` 是 Blackwell 专用，T4 不用。）
+- **推荐：llama.cpp + `UD-Q4_K_M`（16.95 GB），2×T4 分层切分（`-ngl 99`，默认 split-mode=layer）**：权重 ~17 GB + KV(64k) ~1 GB + compute buffer ~2–4 GB ≈ **20–22 GB ≤ 30 GB**。社区实测 Q3_K_XL 在 24 GB 统一内存的 MacBook 上 49 tok/s、tool calling 正常（`--jinja`；需 `--chat-template-kwargs '{"enable_thinking":false}'`，否则 Gemma 4 的 thinking 会把 tool-call 推到 `reasoning_content`）。
+- 备选：**vLLM + AWQ 4bit**：`vllm serve cyankiwi/gemma-4-26B-A4B-it-AWQ-4bit --served-model-name gemma-4-26b --tensor-parallel-size 2 --dtype float16 --max-model-len 65536 --enable-auto-tool-choice --tool-call-parser gemma4 --reasoning-parser gemma4`（vLLM 官方文档有 `gemma4_tool_parser`；SGLang 亦有 `--tool-call-parser gemma4`）。**风险**：T4 是 sm_75，AWQ/GPTQ 内核在 Turing 上要冒烟实测；不行就回到 llama.cpp。
+- 放不下（结论：不做主模型）：`gpt-oss-120b`（MXFP4 ≈63 GB）、`llama-4-maverick`（≈400B）、`glm-5.2`（自托管不可行）、Gemma bf16（51.6 GB）。同理 `gpt-4…` 等非开源。Stage 2 的 11 个 id 里本地能自托管同权重 Open-Weight 的：`gemma-4-26b`（✔ 主选）、`gpt-oss-120b`（✘ 装不下；其小兄弟 gpt-oss-20b 可做跨模型对照，非 11 id 之一）。
+
+### 3.4 Kaggle 侧：启动脚本（`artifacts_plan/stage2/kaggle_gemma4_server.sh`）
+
+要点（脚本里有完整命令）：
+1. Kaggle Settings：Accelerator = **GPU T4 x2**；Internet = **On**；Persistence = Files only；账号须完成 **手机验证**（否则 GPU 不可用；2024 年起要求）。
+2. 生成 `LOCAL_MODEL_KEY`（`openssl rand -hex 24`），打印 → 填 GitHub repo secret `LOCAL_MODEL_KEY`（只需一次）。
+3. 下载 GGUF（`huggingface_hub.hf_hub_download`，16.95 GB；HF 上 ~1–3 分钟–10 分钟视带宽）。
+4. 构建 `llama-server`：`cmake -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=75 -DLLAMA_CURL=OFF` → 只编 sm_75，省时间（估计 5–15 min，4 vCPU）。**每会话一次**（可把二进制和 GGUF 存到 `/kaggle/working`，同一会话内复用；跨会话可用 Kaggle Dataset 挂载省下载——可选优化）。
+5. 启动 `llama-server --alias gemma-4-26b --host 0.0.0.0 --port 8000 --api-key $KEY --jinja --chat-template-kwargs '{"enable_thinking":false}' -c 65536 -fa on -ngl 99 -np 1`；轮询 `/v1/models` 到 200（加载 ~2–5 min）。
+6. `cloudflared tunnel --url http://127.0.0.1:8000 --no-autoupdate`（免账号）→ 解析 `https://<rand>.trycloudflare.com` → 打印 `UPSTREAM_URL=<tunnel>/v1`。
+7. 冒烟（`docs/local-models.md` §4 的两条 curl，model 换成 `gemma-4-26b`）：`/v1/models` 应回 200；流式 tool-call 应出现 `"name": "bash"`；再经隧道复测一次。
+8. 心跳循环（`while true; do echo alive; sleep 300; done`）保持 interactive session 不被 20 min idle 回收；**单会话 12 h 硬上限**；用完 interrupt kernel（省配额）。
+
+### 3.5 GitHub Actions 侧：workflow 修订提案（`artifacts_plan/stage2/ple-kit-stage2.yml`）
+
+> 只提案，不改 `.github/workflows/`（那是 fixes/总指挥 的目录）。**需合入 master 才能 `gh workflow run`**（`workflow_dispatch` 要求 workflow 文件在默认分支）。
+
+相对 master `ple-kit.yml` 的改动（已写成完整替换稿）：
+1. 新 inputs：`model_name`（默认 `gemma-4-26b`）、`upstream_url`（Kaggle 隧道 https 基址，必填）、`target_branch`（默认 `master`）。
+2. `Write local.env`：只写 `HF_TOKEN`。**删掉** SiliconFlow 的 `DEV_JUDGE_BASE_URL=https://api.siliconflow.cn/v1` / `JUDGE_*` / `secrets.MODEL_API_KEY` 写入。
+3. `Start in-job model proxy (glm-5.2)` → 改成 `… (self-hosted open-weight upstream)`：LiteLLM 配置
+   ```yaml
+   model_list:
+     - model_name: ${MODEL_ALIAS}          # gemma-4-26b
+       litellm_params: {model: openai/${MODEL_ALIAS}, api_base: ${UPSTREAM_URL}, api_key: os.environ/UPSTREAM_KEY}
+     - model_name: ${MODEL_ALIAS}-judge    # eval/run.py 的 judge 请求名（MODEL_PROXY_URL 路径固定加 -judge）
+       litellm_params: {model: openai/${MODEL_ALIAS}, api_base: ${UPSTREAM_URL}, api_key: os.environ/UPSTREAM_KEY}
+   litellm_settings: {drop_params: true, num_retries: 3, request_timeout: 3600}
+   general_settings: {master_key: os.environ/PROXY_KEY}
+   ```
+   `UPSTREAM_KEY=${{ secrets.LOCAL_MODEL_KEY }}`；启动后把 `MODEL_PROXY_URL=http://localhost:4000`、`MODEL_PROXY_KEY=$PROXY_KEY`、`JUDGE_MODEL=$MODEL_ALIAS` 写进 local.env；并用 `curl -H "Authorization: Bearer $PROXY_KEY" http://localhost:4000/v1/models` 做 **fast-fail**（上游隧道不通就别白跑 eval）。
+4. `Run`：不变（`eval/run.py "$GITHUB_WORKSPACE" --env-file $ENVFILE --trials … --attempts … --tasks … $extra`）。Plan A 不需要额外参数；Plan B 在 `extra` 里传 `--model-base-url http://localhost:4000/v1`。
+5. `Commit artifacts`：`git add -A artifacts` → commit →（`target_branch=master`）`git pull --rebase origin master && git push origin HEAD:master`；否则推 `target_branch`（用 `--ref <branch>` dispatch 时）。
+6. `Upload logs`：不变（可留 `proxy.log` 给 fixes 加）。
+
+**dispatch 模板**（每批一条，串行，不并发）：
+
+```bash
+gh workflow run ple-kit.yml -R ijok86037-cyber/ple-harness --ref master \
+  -f command=eval -f tasks="<task ids 逗号分隔>" -f trials=1 -f attempts=1 \
+  -f commit_artifacts=true -f host_mode=true \
+  -f model_name=gemma-4-26b -f upstream_url="https://<rand>.trycloudflare.com/v1"
+gh run list -R ijok86037-cyber/ple-harness --workflow ple-kit.yml -L 3
+gh run watch <run-id> -R ijok86037-cyber/ple-harness   # 或等 Issue 通知
+gh run download <run-id> -R ijok86037-cyber/ple-harness -n ple-logs-<run-id> -D runs/<name>   # 留档
+```
+
+**为什么 `JUDGE_MODEL=gemma-4-26b` 会在 LiteLLM 那变成 `gemma-4-26b-judge`**：`judge_env()` 从 `MODEL_PROXY_URL` 得到 judge URL 并把 `from`=`MODEL_PROXY_URL`（`eval/run.py:407-432`）；`judge_in_containers()` 见 `proxied and not JUDGE_MODEL.endswith("-judge")` → 追加 `-judge`（`eval/run.py:506-520`）。LiteLLM 里必须有这个 `model_name`，否则 judge 全 400/404（rubric/checks-judge 的 grading 会失败）。**这是 Plan A 最容易漏的一步。**
+
+### 3.6 端到端步骤（建议顺序）
+
+| 阶段 | 做什么 | 谁 | 预估 | 判据 |
+|---|---|---|---|---|
+| S0 | 代码/配置落盘：fixes 把 `ple-kit-stage2.yml` 合入 `.github/workflows/ple-kit.yml`（+ serve.py 的 `OPENAI_BASE_URL` 优先、`harness.py` 若 rubric 要）；总指挥建 secret `LOCAL_MODEL_KEY`；确认 `submission.yaml` 最终形态（model_api + env） | fixes/总指挥 | — | master 上有新 workflow；`kit validate` ok |
+| S1 | Kaggle 会话 #1：跑 `kaggle_gemma4_server.sh` → 得 `UPSTREAM_URL` + `LOCAL_MODEL_KEY` | 用户/我（浏览器） | 20–30 min | `/v1/models` 200；流式 tool-call 出现 `"bash"` |
+| S2 | Actions 端到端冒烟：`command=check`（Docker 构建 harness + smoke）→ 再 `command=artifacts` 看当前 1/29 → 再单题 `command=eval tasks=footing-settlement-verification commit_artifacts=true` | 我/总指挥 | ~1 h | r13 的 footing 被新 artifacts 覆盖；`kit artifacts` 仍 1/29 但 footing 有新文件（docx） |
+| S3 | 分批跑 29 题（B0–B6，§6），每批 `commit_artifacts=true`；每批后 `gh run download` 留 logs + 记 RESULTS | 我 | 18–26 h（跨 2–3 个 Kaggle 会话） | 每批 commit 进 master `artifacts/`；`kit artifacts` usable 计数递增 |
+| S4 | 收尾：`kit artifacts` 期望 `29 of 29 dev tasks usable, 0 missing`；`kit check`（Docker）→ `ready to submit`；确认 submission.yaml 为最终 `google-cloud/<id>`；assist 更新 Writeup（披露本地模型/judge + 新 SHA + 图）；QA 复核；总指挥定稿 SHA → Kaggle 重新提交 | 总指挥/QA/assist | — | 29/29；kit check 过；Writeup 重提交 |
+
+### 3.7 冒烟必查项（避免白烧配额）
+
+| # | 检查 | 期望 | 失败时 |
+|---|---|---|---|
+| V1 | `curl /v1/models`（带 key，经隧道） | `{"id":"gemma-4-26b"}`（或 alias） | 查 `--api-key`、隧道 |
+| V2 | 流式 tool-call curl（`docs/local-models.md` §4） | 流里出现 `delta.tool_calls[0].function.name="bash"` | `enable_thinking:false` 是否生效；换 vLLM `--tool-call-parser gemma4 --reasoning-parser gemma4` |
+| V3 | 经 in-job LiteLLM：`curl -H "Authorization: Bearer $PROXY_KEY" -d '{"model":"gemma-4-26b",...}' http://localhost:4000/v1/chat/completions`；以及 `"model":"gemma-4-26b-judge"` | 两条都 200 并出内容 | LiteLLM model_list 别名/端口/`master_key` |
+| V4 | serve.py 会发 `reasoning_effort: "high"`（`serve.py:1224`）；llama.cpp / vLLM 是否 400 | 400 之前先观察 | 400 的话：fixes 在 serve.py 对不支持端点省略该字段，或 LiteLLM `drop_params` 无效时在 proxy 侧剥字段 |
+| V5 | 前缀缓存生效：同一长 prompt 第二遍是否快（llama-server 默认 prompt cache / vLLM APC） | 第二遍 prompt eval 接近 0 | 没有复用 → prefill 会 ×10；改 vLLM APC 或查 llama.cpp `--prompt-cache`/slot 设置 |
+| V6 | `kit check`（S2） | 全 stages pass → `ready to submit` | 按 log 修 |
+
+---
+
+## 4. 耗时估算（工单②）
+
+### 4.1 历史基线（runs 4–13，DeepSeek-V3.2 / GLM-5.2 API，单题）
+
+| run | task | steps | s | out tok | out/step | s/step | 新增 prefix tok（in−cached） |
+|---|---|---|---|---|---|---|---|
+| r4 les1 | les-mesh-resolution | 53 | 1730 | 29,708 | 561 | 32.6 | 105,170 |
+| r5 foot1 | footing-settlement-verification | 61 | 1254 | 25,125 | 412 | 20.6 | 56,813 |
+| r6 fire1 | fire-test-validation-memo | 101 | 3233 | 69,033 | 683 | 32.0 | 203,672 |
+| r7 les2 | les-mesh-resolution | 82 | 2011 | 37,229 | 454 | 24.5 | 91,629 |
+| r8 foot2 | footing-settlement-verification | 58 | 1041 | 19,521 | 337 | 17.9 | 67,013 |
+| r9 eng1 | engineers-estimate-check | 160 | 5065 | 69,296 | 433 | 31.7 | 292,145 |
+| r10 fire2 | fire-test-validation-memo | 46 | 1415 | 19,331 | 420 | 30.8 | 50,636 |
+| r12 solar4 | solar-supplemental-review | 75 | 1590 | 25,462 | 339 | 21.2 | 69,623 |
+| r13 glm | footing（含守卫） | 21 | 444 | 31,906 | 1519 | 21.1 | 158,023 |
+| **均值（8 次完成）** | | | | **36,838** | **455** | **26.4 s** | **117,088** |
+
+### 4.2 本地速度假设（llama.cpp，Gemma 4 26B A4B UD-Q4_K_M，2×T4 单流）
+
+- decode：MoE 4B 活跃 → 估 **20–25 tok/s**（T4×2 640 GB/s 理论带宽；社区在 24GB 统一内存 MacBook Q3_K_XL 实测 49 tok/s，T4 算力/带宽更低，取保守）。
+- 新 token prefill：估 **300–500 tok/s**；依赖 prompt-cache 复用（V5）。
+- Rubric/checks-judge 的 judge：每任务 1–2 次请求，输出 ~1–3k tok、输入 20–60k tok（缓存后增量小）→ ~1–3 min。
+
+### 4.3 单题与总量
+
+| 项 | 计算 | 时间 |
+|---|---|---|
+| decode | 36.8k tok ÷ 22 tok/s | ~1,670 s（28 min） |
+| prefill（增量） | 117k tok ÷ 400 tok/s | ~290 s（5 min） |
+| 工具执行 + HTTP + 解析（~79 步 ×1.5 s） | | ~2 min |
+| 容器起/构建摊销 + judge（17 道有 judge 的题） | | ~3–4 min |
+| **单题合计** | | **~35–40 min（区间 25–70）** |
+| **29 题** | 29 × 37 min | **~18 h** |
+| + 每 Kaggle 会话启动（下载/构建/加载/隧道） | 2–3 会话 × 15–25 min | +0.5–1 h |
+| + S1–S2 冒烟 | | +1–1.5 h |
+| + 慢题/重试余量（~30%） | | +5 h |
+| **总计** | | **20–26 GPU 墙钟小时** |
+
+- **配额**：Kaggle 30 GPU-h/周（T4×2）。若按墙钟计 → 1 周内可完成；若按 2×GPU-hour 计（30 h → 15 墙钟 h/周）→ 需跨 2 周（本周 + 下周，12-21 起新配额）。两种情况在 1-5 截止前都充裕（还有 2.5 周）。
+- **会话**：12 h/会话上限 → 2 个整会话（12+12）或 12+12+6；每次新会话重跑 S1（新 tunnel URL → 新 dispatch 参数）。
+- **提速/降配杠杆**（如配额吃紧或冒烟太慢；需总指挥决定，改动要在跑 artifacts **之前**定稿，跑中别改 harness）：
+  - `--trials 2` + llama-server `-np 2`（vLLM `--max-num-seqs 2`）：两题并发，墙钟 ×0.65–0.8；代价：runner 4 vCPU 分给两个 Harbor 任务（偏紧），KV 翻倍（仍 ≤ 30GB）。
+  - `UD-Q3_K_XL`（12.9 GB）替代 Q4_K_M：更快一点（+20–30%），质量略降。
+  - 缩 harness token 预算（`COMPACT_AT_TOKENS` 48k→32k、`MAX_OUTPUT_TOKENS` 16k→8k、`VERIFY_ROUNDS` 2→1）：token −25–40%，但可能降分，且 Stage 2 也用这套 env → 总指挥/assist 权衡。
+  - 配额不够的退路：`gemma-4-26b` 全 29 题第一优先；对照模型（gpt-oss-20b / Qwen 家族）只在 rubric 子集做（Writeup rubric 3 允许如实说明样本）。
+
+---
+
+## 5. 分批计划（每批一条 workflow_dispatch，串行）
+
+> 每批估时按「35 min/题均值」算；**第一批实测后按实际速率调整后面的批**。任何一批若逼近 355 min（job timeout）→ 下次拆小。job 超时被杀时**该批尚未导出的 artifacts 不落盘**（已有批次的 commit 不受影响），代价只是白烧 GPU 时间。
+
+| 批 | tasks | 题数 | 估时 | 备注 |
+|---|---|---|---|---|
+| **B0** | `footing-settlement-verification` | 1 | ~35 min | 冒烟+校准（r13 的 footing 被新结果覆盖：应出现 `files/` docx） |
+| **B1** | `fire-test-validation-memo`, `solar-supplemental-review`, `landscape-sheet-revision`, `solar-witness-test-package`, `fire-solve-convergence` | 5 | ~3 h | 全是 rubric（历史有 3 题的分数可对比） |
+| **B2** | `les-mesh-resolution`, `fill-compaction-acceptance`, `shoring-design-verification`, `emergency-spillway-check`, `permission-to-operate-memo` | 5 | ~3 h | rubric |
+| **B3** | `backfeed-energization-reply`, `pre-application-capacity-response`, `engineers-estimate-check`, `eor-review-corrections`, `foundation-strategy` | 5 | ~3.2 h | 3 rubric + 2 checks-judge（后者要文件） |
+| **B4** | `data-hall-mep-routing`, `data-hall-mep-routing-offset`, `data-center-site-model`, `frame-extension-method`, `lv-cable-sizing` | 5 | ~3.3 h | checks/checks-judge：solution.py ×2、model.ifc、submission.zip ×2 |
+| **B5** | `mv-conveyance-study`, `data-hall-device-takeoff`, `division-26-specifications`, `heat-rejection-life-cycle-cost`, `cooling-water-flush-plan` | 5 | ~3.3 h | checks：submission.zip ×5 |
+| **B6** | `wind-diaphragm-shear`, `seismic-diaphragm-shear`, `roof-deck-design` | 3 | ~2 h | checks：submission.zip ×3（wind 有 r2/r3 可对比） |
+
+（合计 1+5+5+5+5+5+3 = 29 ✓；若能开 `--trials 2`，把 B1–B6 各合并两批。）
+
+**每批结束后**（我或总指挥）：
+- `gh run download <run-id> -n ple-logs-<run-id> -D runs/<name>` 留 logs（看 verifier `grade.json`、`deliverables/capture.json` 确认交付文件）；
+- 在 Issue #4 记一行：batch / run id / tasks / 结果（artifacts commit SHA、`kit artifacts` 的 usable 计数、异常题）；
+- 更新 `RESULTS.md` 的 run 表（谁改由总指挥定；我可以写草稿）。
+
+---
+
+## 6. 29/29 usable 最小交付清单（工单③）
+
+### 6.1 判定规则（`kit/artifacts.py:2075-2094`，`review_task()`）
+
+- `status = OK`（= usable）当且仅当：`files/` 非空，**或**（`final_message.md` 非空 **且** 该题 `final_message: true`）。
+- `files/` 为空 且 `final_message` 非空 但 `final_message: false` → `EMPTY: nothing this task's grader reads` → **0 分**。
+- 文件夹 missing → 0；symlink / LFS 指针 / 单文件 >95 MiB / >2000 文件 / >256 MiB / 非法路径 / 大小写冲突 → 该题 0。
+- `final_message: true` 的题若 `final_message.md` 缺或空 → warning（不进 usable 判定，因为没文件时已 EMPTY）。
+
+### 6.2 最小清单（逐题路径见 `artifacts_plan/stage2/checklist_29.md`）
+
+**G1 — rubric 14 题（usable = 非空 `final_message.md`；要拿分需 `files/` 里有真交付物）**
+
+`fire-test-validation-memo`, `landscape-sheet-revision`, `engineers-estimate-check`, `footing-settlement-verification`, `solar-supplemental-review`, `solar-witness-test-package`, `fire-solve-convergence`, `les-mesh-resolution`, `fill-compaction-acceptance`, `shoring-design-verification`, `emergency-spillway-check`, `pre-application-capacity-response`, `permission-to-operate-memo`, `backfeed-energization-reply`
+
+- 最小：`artifacts/<task>/final_message.md` 非空（run 13 的 footing 已示范：2 KB 即可 usable）。
+- 目标（拿分）：`artifacts/<task>/files/...`（docx/xlsx 等，写在 `/filesystem/`、`/app/output/`、`/app/files/` 下——导出器按 `deliverables` 自动收）。
+- harness 的 deliverable gate（`DELIVERABLE_GATE_ATTEMPTS=2`）会在模型交白卷时逼它写文件 → 冒烟时确认该 gate 对 gemma-4-26b 生效。
+
+**G2 — `checks` 12 题 + `checks-judge` 3 题 = 15 题（usable = `files/` 里至少 1 个非空文件；必须落在 deliverable 路径）**
+
+| 最小文件 | 题 |
+|---|---|
+| `files/app/files/dc_model__hall_seed000_d000__mep_routing/output/solution.py` | data-hall-mep-routing |
+| `files/app/files/dc_model__hall_seed005_d100__mep_routing/output/solution.py` | data-hall-mep-routing-offset |
+| `files/app/files/frontier__DCBim__p6_002/submission/model.ifc` | data-center-site-model |
+| `files/filesystem/field_eng__constructability_4d__blind/output/submission.zip`（或 `…/filesystem/filesystem/…` 备选路径） | frame-extension-method |
+| `files/filesystem/final_batch4__electrical_task12_conveyance_study__blind/output/submission.zip` | mv-conveyance-study |
+| `files/filesystem/final_batch4__electrical_task17_ec_0205_d100__blind/output/submission.zip` | data-hall-device-takeoff |
+| `files/filesystem/final_batch4__electrical_task8_electrical_specs__blind/output/submission.zip` | division-26-specifications |
+| `files/filesystem/final_batch4__mechanical_task3_ct_heat_lcc__blind/output/submission.zip` | heat-rejection-life-cycle-cost |
+| `files/filesystem/final_batch4__mechanical_task5_pcw_flush_mop__blind/output/submission.zip` | cooling-water-flush-plan |
+| `files/filesystem/final_batch4__structural_task5_wind_diaphragm_shear__blind/output/submission.zip` | wind-diaphragm-shear |
+| `files/filesystem/final_batch4__structural_task6_seismic_diaphragm_shear__blind/output/submission.zip` | seismic-diaphragm-shear |
+| `files/filesystem/final_batch4__structural_task7_roof_deck_design__blind/output/submission.zip` | roof-deck-design |
+| `files/filesystem/dc_structural__eor_revision__blind/output/submission.zip`（或备选路径） | eor-review-corrections |
+| `files/filesystem/dc_structural__foundation_strategy__blind/output/submission.zip`（或备选路径） | foundation-strategy |
+| `files/filesystem/electrical__lv_cable_sizing__blind/output/submission.zip`（或备选路径） | lv-cable-sizing |
+
+- 这些文件由 harness 在容器里写（任务指令本身就要求写 `output/submission.zip` 或 `solution.py`/`model.ifc`），导出器自动收进 `files/…`；**不要**手造空文件/占位文件（fair play：artifacts 必须由 `eval/run.py` 导出；且 grader 只认真文件 → 占位拿 0 分还留把柄）。
+- 若某题跑完 `files/` 仍为空（模型没写出来）→ 该题 unusable：重跑（必要时单独重试 + 提醒 gate），并在 #4 标黄。
+
+### 6.3 全局合规清单（过 `kit artifacts` / `kit check`）
+
+- [ ] `artifacts/` 布局：`manifest.json`（导出器写，**不要手改**）、`.gitattributes`、`.gitignore`、29 个 `<task-id>/` 文件夹；每文件夹 `final_message.md` + `files/…`（+ 可选 `trajectory.json` / `deleted.txt`）。
+- [ ] 没有 symlink、没有 LFS 指针、没有大小写冲突、路径合法（≤64 层 / ≤1024 B / 文件名 ≤255 B）。
+- [ ] 限值：单文件 ≤95 MiB；单任务 ≤256 MiB & ≤2000 文件；`artifacts/` ≤512 MiB & ≤10000 文件；`final_message.md` ≤1 MiB；`trajectory.json` ≤32 MiB（超了导出器会先丢它）；仓库（含 `.git` 历史）≤1 GiB。
+  - 体积预估：final_message 29×2–4 KB ≈ 0.1 MB；files 每题 docx/zip 40 KB–2 MB → 10–30 MB；trajectory 29×0.15–1 MB → 5–25 MB；**单次快照 ~15–60 MB**；7 次 commit 的增量累加 < 150 MB（git 压缩后更小）→ 远低于 512 MiB/1 GiB。
+- [ ] **harness 一致性**：所有批次期间 `submission.yaml` / `serve.py` / 其他 harness 文件不要动（否则 `harness changed after these artifacts were made` 警告——非阻断，但干净更好）。要改 harness 就在 S0 一次性定稿。
+- [ ] 每次 `commit_artifacts=true` 的 commit 是 `artifacts/` 的增量（workflow 里 `git add -A artifacts`）；`manifest.json` 由导出器按 task 合并更新。
+- [ ] 收尾验收（docker 侧由总指挥/QA 在 Actions 上跑 `command=artifacts` 与 `command=check`）：
+  - `uv run python -m kit artifacts <entry>` → `artifacts/: 29 of 29 dev tasks usable, 0 missing`（accepted）
+  - `uv run python -m kit check <entry>` → `ready to submit`
+  - `uv run python -m kit validate <entry>` → `ok: lex-ple-harness, google-cloud/gemma-4-26b (…); egress none`
+- [ ] Writeup（assist）：写明本地模型与 judge 设置——*worker & judge = 自托管 Gemma 4 26B A4B（GGUF UD-Q4_K_M, llama.cpp llama-server, Kaggle T4×2, `--jinja`, thinking off）；judge = 同一模型（`JUDGE_MODEL=gemma-4-26b`）；无付费 API/无 SiliconFlow；官方会用官方 judge 重评 artifacts*——并更新 40 位 SHA。
+
+---
+
+## 7. 风险与缓解
+
+| 风险 | 影响 | 缓解 |
+|---|---|---|
+| Kaggle 无 Docker | 不能在 Kaggle 内跑 eval | 已拆两边（§3）；Actions 有 Docker（历史 13 runs 证明） |
+| T4 sm_75 无 bf16；vLLM AWQ 内核可能不支持 Turing | vLLM 起不来 | 主选 llama.cpp+GGUF（不依赖 AWQ）；vLLM 只作冒烟备选（V2） |
+| `reasoning_effort` 字段被 llama.cpp/vLLM 拒（400） | 每步 400 | V4：冒烟先测；fixes 改 serve.py/代理剥掉该字段 |
+| judge 请求带 `-judge` 后缀 → LiteLLM 无此 model_name | rubric/checks-judge 判分全挂（artifacts 仍导出） | model_list 加 `<alias>-judge` 别名（§3.5）；V3 专测 |
+| Cloudflare quick tunnel：125 s 首字节上限（`docs/local-models.md`）；URL 每次变；偶发 502 | 长 prefill 请求 524；会话切换要改 dispatch 参数 | 先预热（V1）；模型加载后才 dispatch；`COMPACT_AT_TOKENS` 若 32k → prefill 更短；备选 ngrok/localhost.run；URL 作为 input 每次传 |
+| 单题跑到 6 h deadline（`AGENT_TIMEOUT_SEC` 固定）→ 超过 355 min job 上限 | 该 dispatch 被杀、本批未导出 → 白烧配额 | 小批起步（B0 单题）实测；慢题单独 dispatch；必要时给 `submission.yaml` env 临时加 `TOKEN_BUDGET`（如 2.5M tokens）并接受跑完后再改回（=1 条 warning，2e1fb7a 先例） |
+| llama.cpp 前缀缓存不生效 | prefill ×10，单题 >2 h | V5 专测；改 vLLM（APC 默认开）或调 llama.cpp slot cache 参数 |
+| 12 h 会话上限 + 30 h/周配额 | 跑不完 | 2 会话 24 h；跨周重置；`--trials 2` 或换 Q3_K_XL 提速；优先保 29/29 usable 再谈质量 |
+| Kaggle 账号未手机验证 / 登录过期 | 开不了 GPU | S1 前请用户确认 Kaggle 账号已手机验证；登录态需用户接管（已有先例） |
+| gemma-4-26b 质量弱 → 某题 loop 不写文件 | 该题空 → unusable | gate 会逼交文件；仍空则单题重试；记录在 #4 |
+| 规则理解偏差（自托管模型 vs "declared model_api"） | 资格风险 | 以官方原文（§2.1）为依据 + Writeup 显式披露；Plan A 同名同权重；Plan B 走官方写明的「跑完改回」路径；两份都在 #4 留档 |
+| 并发 dispatch 抢同一模型（单流） | 双方变慢/超时 | **串行**：一次只 dispatch 一条；等它 finish 再下一条 |
+
+---
+
+## 8. 需要总指挥 / 其他会话配合（need）
+
+1. **总指挥**：
+   - 裁决 **Plan A（保持 `google-cloud/gemma-4-26b`，推荐）还是其它目标 id**（若选别的 id → 收尾改 `model_api` 出现 1 条非阻断 warning，流程同 Plan B 收尾）；并拍板 `submission.yaml` 的 env（`MAX_OUTPUT_TOKENS`/`COMPACT_AT_TOKENS`/`VERIFY_ROUNDS`）最终值——**跑 artifacts 前一次性定稿，跑中不动 harness**。
+   - 授权把 `artifacts_plan/stage2/ple-kit-stage2.yml` 合入 `.github/workflows/ple-kit.yml`（或让 fixes 合）；建 repo secret **`LOCAL_MODEL_KEY`**；决定 `commit_artifacts` 推 **master** 还是 `stage2-artifacts` 分支（workflow 已有 `target_branch` input）。
+2. **fixes**：`serve.py` 的 `OPENAI_BASE_URL`/`OPENAI_API_KEY` 优先（可选）+ `harness.py`；若 V4 发现 `reasoning_effort` 400 → 在 serve.py（或代理）省略该字段；确认 workflow 提案与其改动无冲突。
+3. **用户**：确认 Kaggle 账号已手机验证、Windows/云电脑浏览器 Kaggle 登录态可用（S1 要在 Kaggle 网页建 notebook 并开 GPU）；如登录过期需要接管一次。
+4. **assist**：S4 拿到 29 题结果后更新 Writeup（本地模型/judge 披露 + 跨模型表 + 新 SHA + 3 图重画）。
+5. **QA**：对照 §6.3 清单复核；在 runner 上跑 `kit check`（Docker）确认 `ready to submit`；核对新 commit 的 `kit artifacts` 输出。
+
+---
+
+## 9. 关键源码/文档位置（复核用）
+
+- `docs/artifacts.md:33-175`（layout、得 0 条件、警告、fallback、limits、manifest）
+- `kit/artifacts.py:2075-2094`（OK/EMPTY 判定）、`kit/artifacts.py:1520-1530`（counts）
+- `kit/check.py:744-768`（`--model-base-url` 对 google-cloud 拒绝）、`816-872`（`runtime()`：proxy 分支、exceptions）、`697-727`（`model_endpoint()` localhost→host.docker.internal）、`990`（local_only → unready own-model）
+- `kit/models.py:360-392`（环境变量：`MODEL_API`/`MODEL_NAME`/`MODEL_BASE_URL`/`MODEL_API_KEY`/`OPENAI_*`）
+- `eval/run.py:386-434`（`judge_env`）、`495-540`（`judge_in_containers`：`-judge` 后缀 + bridge IP 改写）、`1917-1945`（`own_judge`）、`3300-3400`（CLI 参数）
+- `kit/spec.py:32`（`AGENT_TIMEOUT_SEC = 6*3600`）
+- `docs/local-models.md`（llama.cpp/vLLM/Ollama、Caddy gate、cloudflared、Cloudflare 125 s 提示、§4 冒烟 curl）
+- `docs/rules.md:62-72`（fair play）、`docs/models.md`（11 个 id、openai-compatible local-only）
+- `sample_submissions/local-model/{submission.yaml,local.env.example,host/Caddyfile,host/cloudflared.yml,README.md}`
+- 竞赛页：<https://www.kaggle.com/competitions/physical-engineerings-last-exam/overview>（Minimum Requirements #3/#4、Stage 2 描述、Submission Requirements #3）
+- HF：`google/gemma-4-26B-A4B-it`（config.json：30 层、25 sliding/5 full、kv 8/2、head_dim 256/512、max_pos 262144、25.8B BF16 51.6 GB）；`unsloth/gemma-4-26B-A4B-it-GGUF`（UD-Q4_K_M 16.95 GB、UD-Q3_K_XL 12.91 GB、IQ4_XS 13.60 GB）；`cyankiwi/gemma-4-26B-A4B-it-AWQ-4bit`；vLLM `gemma4_tool_parser`（`--tool-call-parser gemma4`，还需 `--reasoning-parser gemma4`）
+- Kaggle：Notebooks 文档（T4×2：2 GPU/4 CPU/29 GB RAM/12 h；30 h/周，手机验证）；Kaggle 论坛 522012（Docker 不支持）；P100 退役（2026-09-15，第三方博客 fastero.com）
