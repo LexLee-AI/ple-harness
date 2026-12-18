@@ -12,6 +12,7 @@ so the writeup owner or Main can merge it with one copy.
 | `KAGGLE_PACK.md` | Kaggle form text pack: Title (78 chars), Subtitle (125), 3 gallery captions, paragraph-ordered description (auto-copied from `WRITEUP.md`), SHA placeholder, pre-submit checklist |
 | `make_figures.py` | updated copy of `writeup/make_figures.py` (same CLI, same output filenames) |
 | `sync_pack.py` | after editing `WRITEUP.md`: re-copies its body into `KAGGLE_PACK.md` §4 and refreshes the word count (`python3 assist/writeup_v35/sync_pack.py`) |
+| `WRITEUP_strict.md` | contingency if Kaggle's live counter counts table cells as words (pipe→space count): 1999 strict / 1915 naive. Table 1 drops the `grading` column (runs 1–3 checks, 4–10 rubric noted in the caption), criteria written `5/14·25/82`, ~80 words of prose trimmed. NOT the primary draft — only swap in if the form counter reads >2000 |
 | `figures/architecture.png` | **v3.6** ladder (11 versions: + v3.3 output contract, v3.4 429 ladder, v3.5 review fixes, v3.6 `google-cloud/glm-5.2` via in-job LiteLLM proxy); task box shows the v3.6 model route |
 | `figures/score_vs_cost.png` | 9 runs with token records: adds `eng1` (3.78 M tok, 84 min, 0.065) and `fire2` (1.00 M tok, 24 min, 0.236) |
 | `figures/failure_decomposition.png` | 7 rubric runs, **103 of 168 criteria failed, 595 of 750 weight points lost** (was 74/110, 393/496); adds `fire2` (155 MISSING + 4 OVERCLAIM) and `eng1` (23 MISSING + 20 HARD) |
