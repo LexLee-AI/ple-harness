@@ -55,6 +55,12 @@ on:
       target_branch:
         description: "branch to check out and to receive the artifacts commit"
         default: "stage2-artifacts"
+      token_budget:
+        description: "per-task prompt+output token budget (0 = unlimited); serve.py wraps up and answers when hit"
+        default: "0"
+      per_task_timeout_min:
+        description: "hard wall-clock cap per task in minutes (a hung task must not eat the whole job; AGENT_TIMEOUT_SEC is 6h)"
+        default: "75"
 
 permissions:
   contents: write
@@ -181,9 +187,16 @@ jobs:
           INPUT_COMMAND: ${{ inputs.command }}
           INPUT_TASKS: ${{ inputs.tasks }}
           INPUT_EXTRA: ${{ inputs.extra }}
+          INPUT_TOKEN_BUDGET: ${{ inputs.token_budget }}
+          TARGET_BRANCH: ${{ inputs.target_branch }}
+          COMMIT_ARTIFACTS: ${{ inputs.commit_artifacts }}
+          PER_TASK_TIMEOUT_MIN: ${{ inputs.per_task_timeout_min }}
         run: |
           export PATH="$HOME/.local/bin:$PATH"
           ENVFILE="$RUNNER_TEMP/local.env"
+          if [ -n "$INPUT_TOKEN_BUDGET" ] && [ "$INPUT_TOKEN_BUDGET" != "0" ]; then
+            export TOKEN_BUDGET="$INPUT_TOKEN_BUDGET"; echo "TOKEN_BUDGET=$TOKEN_BUDGET"
+          fi
           set -o pipefail
           if [ "$INPUT_COMMAND" = "test" ]; then
             echo "unit tests ran in the previous step"; exit 0
@@ -197,10 +210,35 @@ jobs:
               exit 2
             fi
             if [ "$INPUT_COMMAND" = "eval" ]; then
-              args=(eval/run.py "$GITHUB_WORKSPACE" --env-file "$ENVFILE" --trials "${{ inputs.trials }}" --attempts "${{ inputs.attempts }}")
-              if [ -n "$INPUT_TASKS" ]; then args+=(--tasks "$INPUT_TASKS"); fi
-              uv run python "${args[@]}" $INPUT_EXTRA 2>&1 | tee "$RUNNER_TEMP/ple_run.log"
-              rc=${PIPESTATUS[0]}
+              # One task per invocation, committing right after each: the job cap is 355 min
+              # and a single task may take >1 h, so a late hang must not wipe earlier artifacts.
+              git config --global user.name "github-actions[bot]"
+              git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              IFS=',' read -ra TASK_ARR <<< "$INPUT_TASKS"
+              eval_rc=0
+              for t in "${TASK_ARR[@]}"; do
+                t="$(printf '%s' "$t" | tr -d '[:space:]')"
+                [ -z "$t" ] && continue
+                echo "::group::task $t"
+                args=(eval/run.py "$GITHUB_WORKSPACE" --env-file "$ENVFILE" --trials "${{ inputs.trials }}" --attempts "${{ inputs.attempts }}" --tasks "$t")
+                set +e
+                timeout "${PER_TASK_TIMEOUT_MIN}m" uv run python "${args[@]}" $INPUT_EXTRA 2>&1 | tee -a "$RUNNER_TEMP/ple_run.log"
+                trc=${PIPESTATUS[0]}
+                set -e
+                echo "task=$t rc=$trc"; echo "::endgroup::"
+                if [ "$trc" -ne 0 ]; then eval_rc=$trc; fi
+                if [ "$COMMIT_ARTIFACTS" = "true" ]; then
+                  git -C "$GITHUB_WORKSPACE" add -A artifacts
+                  if git -C "$GITHUB_WORKSPACE" diff --cached --quiet; then
+                    echo "no artifact changes for $t"
+                  else
+                    git -C "$GITHUB_WORKSPACE" commit -q -m "stage2 dev artifacts: $t"
+                    git -C "$GITHUB_WORKSPACE" pull --rebase -q origin "$TARGET_BRANCH" >/dev/null 2>&1 || true
+                    git -C "$GITHUB_WORKSPACE" push origin "HEAD:refs/heads/$TARGET_BRANCH"
+                  fi
+                fi
+              done
+              rc=$eval_rc
             else
               uv run python -m kit check "$GITHUB_WORKSPACE" --env-file "$ENVFILE" $INPUT_EXTRA 2>&1 | tee "$RUNNER_TEMP/ple_run.log"
               rc=${PIPESTATUS[0]}

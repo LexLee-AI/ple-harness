@@ -495,3 +495,23 @@ gh workflow run ple-kit.yml -R ijok86037-cyber/ple-harness --ref master \
 - **不需要改 workflow / serve.py**：`-n` 是纯 dev 侧兜底；Stage 2 正式跑的是 google-cloud 网关，`max_completion_tokens` 在那边是正确键。
 
 **对总指挥的影响**：已贴 v2 脚本的 notebook **需要重跑一次该 cell**（脚本幂等：`llama-server` 已构建、GGUF 已在 `/kaggle/working` 时只花 ~2–3 min 重启；隧道 URL 会变，重新贴即可）。若不想重跑，本轮 B0 也能跑，但每步没有输出上限，风险自负。
+
+---
+
+## 13. v5（2026-12-18）：把一锅端改成「逐题跑 + 逐题提交」，因为 6h 单题超时会吞掉整批
+
+**问题**
+- `AGENT_TIMEOUT_SEC = 6*3600`（`kit/spec.py:32`）：**单题**允许跑 6 h，而 job 上限 `timeout-minutes: 355`。一题卡住就能吃掉整个 job。
+- 原 Run 步骤一次 `--tasks a,b,c,d,e` 全塞给 `eval/run.py`，`Commit artifacts` 在 job 末尾才跑 → **一旦超时，已经产出的 artifacts 全部蒸发**。
+- 5 题 × 40–60 min = 200–300 min，贴着 355 min 上限，失败概率不低。
+
+**改法（`artifacts_plan/stage2/ple-kit-stage2.yml` = 待合 master 的 v5）**
+1. Run 步骤按逗号**逐题**调 `eval/run.py --tasks <one>`，每题包 `timeout ${per_task_timeout_min}m`（默认 75，本机派发用 60）。
+2. 每题结束**立刻** `git add -A artifacts` → commit → `pull --rebase origin $TARGET_BRANCH` → push。进度以题粒度落盘，超时/崩溃最多损失当前一题。
+3. 单题非零退出不中断整批（`eval_rc` 记最后失败码），`::group::` 便于在日志里按题折叠。
+4. 新 input `token_budget`（→ `TOKEN_BUDGET` 环境变量）：`serve.py:1330` 命中后走 `finish("The token budget for this task is used up.")`，**`final_message` 非空** → 14 个 rubric 题靠它保 usable，属"花小钱买确定性"。
+5. `run_batches.sh` 同步：`CHUNK=3`（每 run 最多 3 题）、`TASK_TIMEOUT=60`、`BUDGET=0|450000`。
+
+**本地实测**（`bash -e -o pipefail` + 假 `uv` + 临时裸仓）：`a` 正常 → 提交推送；`hang` 被 `timeout` 杀掉 rc=124，**循环继续**；`fail` rc=3 仍提交已有文件、不吞后续；`b` 正常。远端得到 3 个独立 commit，`eval_rc=3` 正确带出。YAML `safe_load` + 每个 `run:` 段 `bash -n` 全绿。
+
+**为什么值得多合一次 master**：29 题按 40–60 min 计是 19–29 h 墙钟；不改的话任何一次卡题都要重跑整批（3–5 题白烧 = 6–10 GPU-h，约一周配额的 1/3）。

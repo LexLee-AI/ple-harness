@@ -7,6 +7,7 @@
 #   ./run_batches.sh <upstream_url> B0 --no-watch # 只派发，打印 run id 后退出
 #   ./run_batches.sh <upstream_url> all           # 串行 B0..B6（约 20-26 h，建议 nohup 后台）
 #   ./run_batches.sh <upstream_url> B4,B5         # 只跑指定批
+#   CHUNK=2 BUDGET=450000 ./run_batches.sh <url> B1   # rubric 批：小预算、3 题一 run
 #
 # 依赖：gh（已登录）、ple-harness 仓库在 $REPO_DIR。
 # 行为：deps → gh workflow run(--ref master) → 抓 run id → gh run watch --exit-status
@@ -21,6 +22,9 @@ RUNS_DIR="${RUNS_DIR:-/home/user/Doubao/chats/38460983693620994/runs}"
 WORKFLOW="${WORKFLOW:-ple-kit.yml}"
 TRIALS="${TRIALS:-1}"
 ATTEMPTS="${ATTEMPTS:-1}"
+CHUNK="${CHUNK:-3}"                 # 每次 dispatch 只放 3 题：job 上限 355 min，单题 ~40-60 min
+TASK_TIMEOUT="${TASK_TIMEOUT:-60}"  # 单题硬超时（分钟）；workflow 逐题 timeout + 逐题提交
+BUDGET="${BUDGET:-0}"               # per-task TOKEN_BUDGET；0=不限。rubric 题用 450000 很划算
 
 UPSTREAM="${1:-}"; shift || true
 BATCHES="${1:-B0}"; shift || true
@@ -59,33 +63,40 @@ for B in "${LIST[@]}"; do
   T="$(tasks_for "$B")"
   if [ -z "$T" ]; then echo "!! unknown batch: $B" >&2; overall=1; continue; fi
   echo "=================================================================="
-  echo "[$B] tasks: $T"
+  echo "[$B] tasks: $T   (chunk=$CHUNK, task_timeout=${TASK_TIMEOUT}m, budget=$BUDGET)"
   echo "  upstream: $UPSTREAM"
-  before="$(gh run list -R "$REPO" --workflow "$WORKFLOW" -L 1 --json databaseId --jq '.[0].databaseId' 2>/dev/null || echo 0)"
-  gh workflow run "$WORKFLOW" -R "$REPO" --ref master \
-    -f command=eval -f tasks="$T" -f trials="$TRIALS" -f attempts="$ATTEMPTS" \
-    -f commit_artifacts=true \
-    -f model_alias=gemma-4-26b -f upstream_model=gemma-4-26b \
-    -f upstream_url="$UPSTREAM" -f target_branch=stage2-artifacts || { overall=1; continue; }
+  IFS=',' read -ra ALLT <<< "$T"
+  n=${#ALLT[@]}; i=0
+  while [ "$i" -lt "$n" ]; do
+    SLICE="$(printf '%s,' "${ALLT[@]:$i:$CHUNK}")"; SLICE="${SLICE%,}"
+    i=$((i+CHUNK))
+    echo "-- [$B] dispatching: $SLICE"
+    before="$(gh run list -R "$REPO" --workflow "$WORKFLOW" -L 1 --json databaseId --jq '.[0].databaseId' 2>/dev/null || echo 0)"
+    gh workflow run "$WORKFLOW" -R "$REPO" --ref master \
+      -f command=eval -f tasks="$SLICE" -f trials="$TRIALS" -f attempts="$ATTEMPTS" \
+      -f commit_artifacts=true -f per_task_timeout_min="$TASK_TIMEOUT" -f token_budget="$BUDGET" \
+      -f model_alias=gemma-4-26b -f upstream_model=gemma-4-26b \
+      -f upstream_url="$UPSTREAM" -f target_branch=stage2-artifacts || { overall=1; continue; }
 
-  RID=""
-  for i in $(seq 1 30); do
-    sleep 4
-    RID="$(gh run list -R "$REPO" --workflow "$WORKFLOW" -L 1 --json databaseId --jq '.[0].databaseId' 2>/dev/null || true)"
-    [ -n "$RID" ] && [ "$RID" != "$before" ] && break
+    RID=""
+    for _ in $(seq 1 30); do
+      sleep 4
+      RID="$(gh run list -R "$REPO" --workflow "$WORKFLOW" -L 1 --json databaseId --jq '.[0].databaseId' 2>/dev/null || true)"
+      [ -n "$RID" ] && [ "$RID" != "$before" ] && break
+    done
+    if [ -z "$RID" ] || [ "$RID" = "$before" ]; then echo "!! [$B] 没抓到新 run id" >&2; overall=1; continue; fi
+    echo "-- [$B] run id = $RID  -> https://github.com/$REPO/actions/runs/$RID"
+
+    if [ "$WATCH" = "1" ]; then
+      gh run watch "$RID" -R "$REPO" --exit-status --interval 60 >/dev/null 2>&1
+      rc=$?
+      concl="$(gh run view "$RID" -R "$REPO" --json conclusion --jq '.conclusion' 2>/dev/null || echo unknown)"
+      echo "-- [$B] watch rc=$rc conclusion=$concl"
+      [ "$rc" != "0" ] && overall=1
+      mkdir -p "$RUNS_DIR"
+      gh run download "$RID" -R "$REPO" -n "ple-logs-$RID" -D "$RUNS_DIR/${B,,}_$RID" 2>&1 | tail -1 || true
+    fi
   done
-  if [ -z "$RID" ] || [ "$RID" = "$before" ]; then echo "!! [$B] 没抓到新 run id" >&2; overall=1; continue; fi
-  echo "[$B] run id = $RID  -> https://github.com/$REPO/actions/runs/$RID"
-
-  if [ "$WATCH" = "1" ]; then
-    gh run watch "$RID" -R "$REPO" --exit-status --interval 60 >/dev/null 2>&1
-    rc=$?
-    concl="$(gh run view "$RID" -R "$REPO" --json conclusion --jq '.conclusion' 2>/dev/null || echo unknown)"
-    echo "[$B] watch rc=$rc conclusion=$concl"
-    [ "$rc" != "0" ] && overall=1
-    mkdir -p "$RUNS_DIR"
-    gh run download "$RID" -R "$REPO" -n "ple-logs-$RID" -D "$RUNS_DIR/${B,,}_$RID" 2>&1 | tail -1 || true
-  fi
 done
 
 if [ "$WATCH" = "1" ]; then
