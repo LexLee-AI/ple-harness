@@ -251,9 +251,27 @@ PLE_KIT_PY=/path/to/ple/.venv/bin/python bash qa/stage2_gate.sh /path/to/ple-har
 
 ---
 
-## 8. B0 前置风险：GitHub Actions 上 Docker 29 + 宿主机模型代理可达性（未实测，需一次小步验证）
+## 8. B0 前置风险：GitHub Actions 上 Docker 29 + 宿主机模型代理可达性 —— **VERIFIED-ON-RUNNER（run `50277671015`）**
 
-**事实**：ubuntu-latest 的 Docker 版本 = **29.4.2**（证据：workflow run `50034275726` smoke 日志 `docker version` 段，2026-12-17）。kit `README.md:84-86` 写「On Docker 28+, the serve container is also blocked from reaching host services on your machine」，而本 workflow 把 LiteLLM 跑在 **runner 宿主机** `0.0.0.0:4000`，由 serve 容器经 `host.docker.internal` 访问（`kit/check.py:model_endpoint()` 改写，`kit/stack.py:891` 加 `host.docker.internal:host-gateway`）；`eval/run.py:518-527` 的 **judge 容器**则经 Docker 默认 bridge 网关 IP 访问同一代理。两条路径在 Docker 29 上都没有历史运行证据（run 1–13 的 judge 走的是外网 SiliconFlow，从未用过本地 judge）。
+> **状态：已关闭（VERIFIED-ON-RUNNER）。** 证据：Actions run [`50277671015`](https://github.com/ijok86037-cyber/ple-harness/actions/runs/50277671015)，head `269011d`，`ple-check-local`，`success`，Docker **29.4.2**，`kit check` 四条核心阶段全 PASS 并打印 `ready to submit`：
+>
+> ```
+> [PASS] submission.yaml: lex-ple-harness: google-cloud/gemma-4-26b, egress none
+> [PASS] files: 48 files
+> [PASS] build: bundle 117 MiB, built in 25 s
+> [PASS] model: Gemma 4 26B A4B answered in 0.5 s through the egress proxy
+> [PASS] listen: websocket accepted 2 s after start
+> [PASS] smoke: hello.txt written, done in 38 s, 2 request(s), 2109 in / 31 out tokens
+> [WARN] mcp: ... /app/mcp.txt holds 'apps__secret_word'
+> [WARN] artifacts: 1 of 29 dev tasks usable, 28 missing
+> ready to submit
+> ```
+>
+> 读法（勿过头）：① 该 run 的上游是 `ple-check-local.yml` 里 alias 成 `gemma-4-26b` 的 `qwen2.5:3b`，证明的是**链路**（serve 容器 → egress proxy → 宿主 `0.0.0.0:4000` LiteLLM）与 Docker 29 不再拦宿主，**不等于真 Gemma 已验证**；② `mcp` 的 WARN 是 3B 替身把工具键名 `apps__secret_word` 当答案写进文件，`taskbridge.py` 与官方 sample 字节一致、协议层无误，属模型侧，非阻断；③ `artifacts 1/29` 属 G-F 未完成，与本风险无关。
+>
+> 仍需在**真 Gemma** 上复测的只有一条：judge 容器经 `bridge_gateway()`（`eval/run.py:523-527`）访问宿主代理——check 的 `model` 阶段走 `host.docker.internal`，与 judge 路径不同，B0 第 3 步（rubric 题）才是它的证据。
+
+**原始风险描述（保留作背景）**：ubuntu-latest 的 Docker 版本 = **29.4.2**（证据：workflow run `50034275726` smoke 日志 `docker version` 段，2026-12-17）。kit `README.md:84-86` 写「On Docker 28+, the serve container is also blocked from reaching host services on your machine」，而本 workflow 把 LiteLLM 跑在 **runner 宿主机** `0.0.0.0:4000`，由 serve 容器经 `host.docker.internal` 访问（`kit/check.py:model_endpoint()` 改写，`kit/stack.py:891` 加 `host.docker.internal:host-gateway`）；`eval/run.py:518-527` 的 **judge 容器**则经 Docker 默认 bridge 网关 IP 访问同一代理。两条路径在 Docker 29 上都没有历史运行证据（run 1–13 的 judge 走的是外网 SiliconFlow，从未用过本地 judge）。
 
 **风险**：若 Docker 29 拦截「容器 → 宿主 0.0.0.0:4000」，则 ① `kit check` 的 `model` 阶段失败；② rubric/checks-judge 题的 judge 调用失败（14 个 rubric + 3 个 checks-judge 受影响），而 checks 题（12 个）不受影响。
 
@@ -501,3 +519,33 @@ ${{ runner.temp }}/ple/runs/**/build.log
 llama.cpp 的 Gemma 4 聊天模板不接受该参数，会回 `reasoning_effort "high" is not supported by the chat template`（`tests/llama400_smoke.py` 就是照这条写的，说明 dev 期真实遇到过）。`serve.py` 的 `drop_effort()` 能识别并去掉参数重发，所以不会死；但**每个任务的新 Agent 第一次调用都会白吃一次 400**，29 题就是 29 次，日志里还会留下一串 `BadRequestError`，容易被误读成故障率。
 
 建议：路线 A 下把 `REASONING_EFFORT` 从 env 删掉（gemma-4-26b 不是 reasoning 模型，harness 不传该参数时行为不变），或改成模板接受的级别。改完用 `tests/llama400_smoke.py` 验：期望"1 rejected, 0 after"而不是现在的"1 rejected, 4 after"。
+
+---
+
+## 18. 复跑：`41aaaaa`（含 `ple-check-local.yml` + `verify_artifacts` 修复）不破坏任何测试
+
+**对象**：`origin/master` = `41aaaaa`（父 `67aa57b`；`ple-check-local.yml` 已存在，`tools/verify_artifacts.py` 已按 §10 修：1/29 不再 PASS）。干净导出 `/tmp/qa_41aaaaa`（`git archive`），`kit` 3.12.11 venv。
+
+**A. 4 个单测脚本，26 条用例全过**
+
+| 脚本 | 用例数 | 结果 |
+|---|---|---|
+| `tests/test_harness_v3.py` | 7（parse_verdict / collapse_guard / scripted loop / pass-without-inspection / pass-without-recompute / output-contract / rate-limit） | ALL TESTS PASSED |
+| `tests/test_review_fixes.py` | 6（F3 / F4 / F4b / F5 / F6 / F10） | 全 ok |
+| `tests/test_stage2_env.py` | 6 | `Ran 6 tests … OK` |
+| `tests/test_llama_compat.py` | 7（context_full / drop_effort×2 / hosted / learn_context / remedy / unrelated） | `PASSED` |
+
+**B. 3 个端到端 smoke 全过**（离线假服务端，127.0.0.1）
+
+- `tests/stage2_smoke.py` → `verifier round 1/2: PASS`
+- `tests/llama400_smoke.py` → `LLAMA400 SMOKE OK: 400 -> drop_effort -> task finished`
+- `tests/ctx400_smoke.py` → `CTX400 SMOKE OK: window/prompt learned, output clamped`
+
+合计 **7 个脚本 / 26 条单测用例 + 3 条端到端**，全部 rc=0。
+
+**C. kit 与门禁（17 项 `stage2_gate.sh`）**
+
+- `kit validate` → `ok: lex-ple-harness, google-cloud/gemma-4-26b (Gemma 4 26B A4B); egress none`
+- `kit artifacts --json` → `accepted True / problems [] / {ok:1, missing:28}`（未变，属 G-F）
+- `stage2_gate.sh` → **pass=13 / fail=4**：`G2 头部注释仍写 gemini`、`G4 artifacts 1/29`、`G6 交付形态 28 题`，以及 `G1 entry is not a git repository root`（`git archive` 导出无 `.git` 的方法性假阳性，真仓库 check-out 上不出现）。
+- **无回归**：`ple-check-local.yml` 与 `verify_artifacts` 改动未影响 `kit validate`/`artifacts`/任何测试；`G8 no SiliconFlow` 仍 PASS（新 workflow 只引用 Ollama/LiteLLM）。
