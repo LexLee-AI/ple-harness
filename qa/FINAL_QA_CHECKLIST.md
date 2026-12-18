@@ -81,17 +81,37 @@ uv run python -m kit artifacts "$REPO_DIR"
   grep -RInE 'TODO|e18045c|PLACEHOLDER|FINAL_SHA' writeup assist/writeup_v35 2>/dev/null | head -n 40
   ```
   交付给 Kaggle 的 Project Description 中不得含 `TODO`、`e18045c` 或任何旧短 SHA；team line 与 §8 的短 SHA 必须是 `$FINAL_SHA` 的前 7 位；描述第一行是完整 `$FINAL_SHA`。
-- [ ] **C2 — 字数（硬限 2000）**：把最终 Project Description 粘进 Kaggle 编辑器，**以实时计数器为准** ≤2000，并留至少 5–10 词余量；本地复算：
+- [ ] **C2 — 字数（硬限 2000；总指挥 13:48 决策：按最严口径执行）**：
+
+  **三种口径（都先去掉 `<!-- 合并说明 -->` 注释和末尾 `---`；本地脚本保守地保留 H1，比真正 Project Description 多约 19 词）**
+  - **A — 空白分隔**：`len(body.split())`。来源：Kaggle staff 讨论帖（“standard word count assessments (words separated by a space)”）。最宽松。
+  - **B — 表格展开（`|`→空格）**：`len(body.replace('|', ' ').split())`。模拟富文本把 Table 1 渲染成真表格后每个单元格算词。**这是团队的本地硬 gate**（总指挥 13:48）。
+  - **C — 正则字母数字词**：`re.findall(r"[A-Za-z0-9]+(?:['’\-./][A-Za-z0-9]+)*", body)`。只做参考，不单独作 gate。
+
+  **取舍 / 判定规则**
+  1. 本地 gate：**B ≤ 2000**，目标 **≤ 1950** 留余量；B > 2000 直接 FAIL（A 再低也不算过）。
+  2. 最终事实：**Kaggle Project Description 编辑器实时计数器**。粘贴后实时计数必须 ≤ 2000，且目标留 10+ 词；实时计数 > 2000 即 FAIL，即使 A/B 都低。记录实时计数截图/数值。
+  3. 若总指挥批准改 Table 1 为图片（不占词数），则 B 应显著降低；同时检查图库是否允许 4 图并记录批准。
+  4. 任何新增（40 位 SHA 行、solar4/GLM 第 11 行、caption）后都重跑本项。
+
   ```bash
+  cd "$REPO_DIR"
   python3 - <<'PY'
   import re
-  s=open('writeup/WRITEUP.md',encoding='utf-8').read()
-  b=re.sub(r'<!--.*?-->','',s,flags=re.S).strip()
-  body='\n'.join(b.splitlines()[1:]).strip()  # drop H1
-  print('body whitespace words:', len(body.split()))
+  for path in ['writeup/WRITEUP.md', 'assist/writeup_v35/WRITEUP_strict.md']:
+      try:
+          s=open(path,encoding='utf-8').read()
+      except FileNotFoundError:
+          continue
+      b=re.sub(r'<!--.*?-->','',s,flags=re.S).strip()
+      b=re.sub(r'\n---\s*$','',b).strip()  # drop trailing hr, keep H1 conservatively
+      A=len(b.split())
+      B=len(b.replace('|',' ').split())
+      C=len(re.findall(r"[A-Za-z0-9]+(?:['’\-./][A-Za-z0-9]+)*", b))
+      print(path, 'A(whitespace)=',A, 'B(pipe->space, GATE)=',B, 'C(regex, ref)=',C)
   PY
   ```
-  注意：final 稿若加过 1 行 40 位 SHA、第 11 个 run 行或新 caption，词数会上升；`KAGGLE_PACK` 的本地词数须与 Kaggle 计数器一致后再定稿。
+  参考：`agent/assist` `bf74819` 时主稿 `WRITEUP.md` = A 1997 / **B 2093（FAIL）**；备用 `WRITEUP_strict.md` = A 1915 / **B 1999（PASS 但仅余 1 词，未达 ~1950 目标）**。最终稿不得直接沿用主稿，必须用严格版或继续压缩后再测。
 - [ ] **C3 — Title / Subtitle**：Title ≤80（当前 78）；Subtitle ≤140（当前 125）；与 `KAGGLE_PACK` 最终版一致且没有换行/截断。
 - [ ] **C4 — 三张必填图**（architecture / score-vs-cost / failure decomposition）全部在正文以 `figures/...` 引用，合并后文件存在且为**最新 v3.6 版**（非 master 旧图）；figures ≤1 MB；上传到 Kaggle 的三张图与正文相对路径指向的三份文件字节一致（可 `sha256sum` 比对）。
   ```bash
