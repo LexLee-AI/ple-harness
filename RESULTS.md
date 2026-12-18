@@ -18,6 +18,7 @@ judge (the competition `google-cloud/<id>` model ids are used only for the final
 | 9 | 50210141168 | v3.2.2 `fba8a43` | engineers-estimate-check | rubric | 0.065217 | 3/10 | 160 | 5065 | 3,708,593 | 3,416,448 | 69,296 | verifier FAIL x2 (float nit 10,325.33 CY; a wrong subtotal accusation); worker bond $5,360,000 vs $5,384,000, subtotal $1,280,102.75 vs $1,303,717.70 |
 | 10 | 50224144294 | v3.3 `635316c` | fire-test-validation-memo | rubric | 0.235577 | 26/48 (49/208) | 46 | 1415 | 976,332 | 925,696 | 19,331 | output-contract fix confirmed: 9 files collected from /app/files/output (candidate 54,053 chars); worker crashed on SiliconFlow 429 TPM limit at step 46 (after deliverables existed, before verifier); concurrent with solar3 |
 | 11 | 50222525839 | v3.2.2 `fba8a43`+disk | solar-supplemental-review | rubric | 0.000 | — | 4 | 252 | 10,943 | 5,120 | 161 | crashed on 429 TPM limit at request 4 (concurrent with fire2) — disk fix worked, no disk error; 0 deliverables |
+| 12 | 50228665200 | v3.4 `b22c8ed` | solar-supplemental-review | rubric | 0.090909 | 4/22 (7/77) | 75 | 1590 | 1,157,239 | 1,087,616 | 25,462 | v3.4 429 ladder worked (no crash); 3 files 0.3 MiB; commit_artifacts skipped |
 
 ## Harness version history
 
@@ -31,9 +32,9 @@ judge (the competition `google-cloud/<id>` model ids are used only for the final
 | v3.2.1 | `fb252b8` | verifier wrap-up prompt at step budget-4, 24-step budget, batching hint |
 | v3.2.2 | `fba8a43` | worker prompt: copy source numbers exactly (file+page); review/verification tasks must cross-check documents and name conflicts |
 | v3.3 | `635316c` | output contract: resolve relative `output/` against session workdir (e.g. /app/files/output, not /app/output); directory deliverables count when they hold a non-empty file; gate names the absolute path; worker prompt notes relative paths are relative to workdir |
-| v3.4 | (this commit) | 429 rate-limit ladder: after (5,15,30,60,120) s the retry keeps backing off every RATE_LIMIT_WAIT_SEC=120 s while task time remains (was: crash the run); other errors still fail |
-| v3.5 | (this commit) | apply T2 review fixes F1–F10 + F4b: verifier tool-dispatch errors no longer crash the round; nested verdict can't override; unparsable verdict re-asked once; `parse_deliverables` reads 29/29 dev instructions (was 18/29); `recomputed_ok` requires substance; `./output/` contract; fresh time_left after complete(); verifier saves/restores bits; wrap-now as tool msg; FACT_SPLIT on `=` + suffix dedupe |
-| v3.6 | (this commit) | submission.yaml -> `google-cloud/glm-5.2` (no model_base_url); ple-kit.yml starts an in-job LiteLLM proxy (0.0.0.0:4000, random key) serving `glm-5.2` from SiliconFlow `zai-org/GLM-5.2` when host_mode=true; dev judge (DeepSeek-V3.2) always written; Commit artifacts now `git pull --rebase origin master` before push. `kit validate` -> ok: lex-ple-harness, google-cloud/glm-5.2 (GLM 5.2) |
+| v3.4 | `b22c8ed` | 429 rate-limit ladder: after (5,15,30,60,120) s the retry keeps backing off every RATE_LIMIT_WAIT_SEC=120 s while task time remains (was: crash the run); other errors still fail |
+| v3.5 | `d7d8d71` | apply T2 review fixes F1–F10 + F4b: verifier tool-dispatch errors no longer crash the round; nested verdict can't override; unparsable verdict re-asked once; `parse_deliverables` reads 29/29 dev instructions (was 18/29); `recomputed_ok` requires substance; `./output/` contract; fresh time_left after complete(); verifier saves/restores bits; wrap-now as tool msg; FACT_SPLIT on `=` + suffix dedupe |
+| v3.6 | `e18045c` | submission.yaml -> `google-cloud/glm-5.2` (no model_base_url); ple-kit.yml starts an in-job LiteLLM proxy (0.0.0.0:4000, random key) serving `glm-5.2` from SiliconFlow `zai-org/GLM-5.2` when host_mode=true; dev judge (DeepSeek-V3.2) always written; Commit artifacts now `git pull --rebase origin master` before push. `kit validate` -> ok: lex-ple-harness, google-cloud/glm-5.2 (GLM 5.2) |
 
 ## Key observations
 
@@ -70,3 +71,10 @@ judge (the competition `google-cloud/<id>` model ids are used only for the final
    (displacement common to both criteria, lag on field-mean path, corrective
    scope limits, non-conservative inherited bias, Phase 1 restrictions, peer
    review checklist) — content depth, not path errors.
+
+7. **The v3.4 wait ladder turns a TPM crash into a completed run.** solar3 (run 11)
+   died at request 4 on the 429 TPM limit; the same task with v3.4 (run 12)
+   waited out the 429s and reached 75 steps, scoring 0.0909 (4/22 criteria,
+   7/77 weight) with 3 deliverables (0.3 MiB). It is still a rubric-low task
+   (score 0.09) and its run had `commit_artifacts=false`, so it added no
+   `artifacts/`.
