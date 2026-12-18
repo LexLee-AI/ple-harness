@@ -138,6 +138,12 @@ RETRY_WAITS = (5, 15, 30, 60, 120)
 # off by this many seconds until the task's own time budget runs out (v3.4).
 # Other errors still fail immediately once the ladder is exhausted.
 RATE_LIMIT_WAIT_SEC = float(os.environ.get("RATE_LIMIT_WAIT_SEC", "120"))
+# NVIDIA NIM answers HTTP 400 when its upstream function instance is in the
+# DEGRADED state ("Function id '<uuid>': DEGRADED function cannot be invoked").
+# The request is fine, so it is transient: retry it like a 429 instead of
+# giving the task up (v3.5; runs 50367816078 / 50367845444 lost 2 tasks to it).
+UPSTREAM_DEGRADED = re.compile(r"DEGRADED function|function[^.]{0,80}DEGRADED",
+                               re.I)
 # How endpoints word an error saying the conversation no longer fits (xAI's:
 # "maximum prompt length is N but the request contains M tokens"). OpenAI's
 # error for too many tools ("'tools': array too long") does not match.
@@ -2053,9 +2059,13 @@ class Agent:
       except openai.APIStatusError as exc:
         if exc.status_code == 400 and await self.remedy(str(exc)):
           continue
-        if not (exc.status_code in (408, 409, 429) or exc.status_code >= 500):
+        if exc.status_code == 400 and UPSTREAM_DEGRADED.search(str(exc)):
+          # The upstream function is degraded (NVIDIA NIM): transient, retry.
+          failure = exc
+        elif not (exc.status_code in (408, 409, 429) or exc.status_code >= 500):
           raise
-        failure = exc
+        else:
+          failure = exc
       except StreamBadRequest as exc:
         if await self.remedy(str(exc)):
           continue
@@ -2065,10 +2075,12 @@ class Agent:
         failure = exc
       wait = next(waits, None)
       if wait is None:
-        if getattr(failure, "status_code", None) == 429:
-          # Rate limited (e.g. a TPM/quota window): the window resets in a
-          # minute, so keep waiting instead of crashing the run after the
-          # short ladder. OutOfTime below still bounds this.
+        if (getattr(failure, "status_code", None) == 429
+            or UPSTREAM_DEGRADED.search(str(failure))):
+          # Rate limited (e.g. a TPM/quota window) or the upstream function is
+          # degraded: both reset on their own, so keep waiting instead of
+          # crashing the run after the short ladder. OutOfTime below still
+          # bounds this.
           wait = RATE_LIMIT_WAIT_SEC
         else:
           raise failure
