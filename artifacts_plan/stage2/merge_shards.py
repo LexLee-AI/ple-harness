@@ -67,6 +67,8 @@ def main() -> int:
     ap.add_argument("--expect", type=int, default=0, help="expected number of tasks")
     ap.add_argument("--tasks", default="", help="comma separated expected task ids")
     ap.add_argument("--on-conflict", choices=("fail", "first"), default="fail")
+    ap.add_argument("--allow-harness-mismatch", action="store_true",
+                    help="proceed when shards disagree on manifest.harness (default: exit 3)")
     args = ap.parse_args()
 
     out = Path(args.out)
@@ -126,8 +128,12 @@ def main() -> int:
         print("!! shards disagree on manifest.harness (different code/model ran):", file=sys.stderr)
         for d, m in manifests:
             h = m.get("harness") or {}
-            print(f"   {d}: model_api={h.get('model_api')} tree={str(h.get('tree'))[:12]}", file=sys.stderr)
-        return 3
+            print(f"   {d}: model_api={h.get('model_api')} tree={str(h.get('tree'))[:12]}"
+                  f" commit={str(h.get('commit'))[:10]}", file=sys.stderr)
+        if not args.allow_harness_mismatch:
+            return 3
+        print("!! --allow-harness-mismatch: keeping the harness of the newest manifest;"
+              " tasks from older trees will show as stale in verify_artifacts.py", file=sys.stderr)
     if len(dev_sets) > 1:
         print(f"!! shards disagree on dev_set: {sorted(dev_sets)}", file=sys.stderr)
         return 3
@@ -142,7 +148,10 @@ def main() -> int:
         shutil.copy2(p, dst)
 
     if manifests:
-        base = json.loads(json.dumps(manifests[0][1]))
+        # the harness block is taken from the newest manifest (all equal unless overridden)
+        import datetime as _dt
+        newest = max(manifests, key=lambda dm: dm[1].get("created") or "")
+        base = json.loads(json.dumps(newest[1]))
         base["tasks"] = dict(sorted(tasks.items()))
         base["created"] = max((m.get("created") or "") for _, m in manifests) or base.get("created")
         base["merged_from"] = [str(d) for d, _ in manifests]

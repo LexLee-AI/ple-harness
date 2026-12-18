@@ -633,3 +633,84 @@ bash artifacts_plan/stage2/verify_artifacts.sh stage2-artifacts   # 或先就地
 git add -A artifacts && git commit -m "stage2 artifacts: merged shards <run_id>" && git push origin HEAD:stage2-artifacts
 ```
 `shards>1` 时必须 `-f commit_artifacts=false`，直到 `b708783` 合入。
+
+---
+
+## 16. 本轮三问（2026-12-18 22:00 CST / 14:00 UTC）：shards=5 撞不撞 355 min + 29 题合并的可执行命令
+
+状态快照：run `50301704972`（28 题 / shards=5 / commit_artifacts=false）5 个 job 全部 `in_progress` 于 `Run` 步骤（13:08Z 起；13:56Z 查 steps=9/15）。以下只做静态复核，**没有 dispatch 任何 run**。
+
+### 16.1 355 min 评估：算「整 job 墙钟」，最大变量不是模型，是 per-task 镜像 build
+
+先纠正口径：12:06 的告警按「GPU 上 agent 吞吐」估；远端 serverless 的瓶颈**不是**模型（NVIDIA 端点 5 并发实测 2.64 s 全 200），而是**每个任务自己的 docker build**。
+
+**结构（读 ple `eval/run.py`）**
+- `stage_for_run → stage_tasks`（`eval/run.py:2816`）在 **任何 attempt 开跑之前**先把本次收到的全部任务过一遍；凡 `task.toml` 里 `verifier_image == "task"` 的，逐个 `docker build -q`（`task_image()`→`_built()`；单题上限 `max(build_timeout_sec, LOCAL_BUILD_SEC=3600)`，"up to 60 min" 即此）。
+- 所以 6 题 shard 的墙钟 = **Σ6 次 build（串行、前置）** + Σ6 次 attempt（agent+verifier）+ 固定开销（checkout/uv/下载 2298 个 task 文件 1.7 min/proxy ~1 min/上传）≈ +2.5 min。
+- 单题 `AGENT_TIMEOUT_SEC = 6h` 远大于 job 的 `timeout-minutes: 355` → **天花板是 job 的 355 min，不是 agent 超时**。
+
+**实测标定（13 次单题 run；job 墙钟 = gh run `createdAt→updatedAt`，attempt = `result.json` `started_at→finished_at`）**
+
+| 任务 | grading | run | job 墙钟(min) | attempt(min)〔agent s + verifier s〕 | 反推 build(min) |
+|---|---|---|---|---|---|
+| footing | rubric | 50300299707 (nemotron) | 42.7 | 17.6〔594 + 401〕 | **21.5（日志直接量到：13:03:03→13:24:34）** |
+| footing | rubric | 50241293502 (glm-5.2) | 41.9 | 8.7〔444 + 16〕 | ~30 |
+| footing | rubric | 50120703522 | 46.5 | 23.7〔1254 + 103〕 | ~20 |
+| footing | rubric | 50132921251 | 50.7 | 20.2〔1041 + 98〕 | ~28 |
+| solar-supplemental-review | rubric | 50228665200 | 85.2 | 32.3〔1590 + 135〕 | ~50 |
+| solar-supplemental-review | rubric | 50222525839 | 46.9 | 7.3〔252 + 16〕 | ~37 |
+| engineers-estimate-check | rubric | 50210141168 | 110.1 | 86.2〔5065 + 58〕 | ~21 |
+| fire-test-validation-memo | rubric | 50224144294 | 31.4 | 27.7〔1415 + 224〕 | ~1 |
+| fire-test-validation-memo | rubric | 50120664302 | 59.5 | 57.1〔3233 + 171〕 | ~0–1 |
+| les-mesh-resolution | rubric | 50107075662 | 44.7 | 31.2〔1730 + 87〕 | ~11 |
+| les-mesh-resolution | rubric | 50132880475 | 52.4 | 35.9〔2011 + 80〕 | ~14 |
+| wind-diaphragm-shear | checks | 50075617872 | 49.7 | 47.9〔2760 + 26〕 | 0（日志无 task 镜像 build 行） |
+| wind-diaphragm-shear | checks | 50088246066 | 53.1 | 51.3〔2956 + 27〕 | 0 |
+
+（build 列 = 墙钟 − attempt − ~2.5 min 固定开销。29 题 grading 分布：rubric 14 / checks 12 / checks-judge 3；`time_limit_min` 全 360。）
+
+**结论**
+1. 旧模型下**单题均值 56.9 min / 中位 50.7**；build 均值 ~18、中位 ~20，**0（wind 这类）到 50（solar）**，方差极大。
+2. nemotron 只省 attempt：footing agent 594 s（比最老 1254 s 快 ~2×，与 glm-5.2 的 444 s 同档）。按 attempt×0.55 折算 13 次观测 → **单题 ≈ 40 min**（含 build）。
+3. 28 题 / 5 shard = **6/6/6/5/5**（k%5）。**6 题 shard ≈ 240 min、5 题 ≈ 200 min**，余量 90–125 min → **大概率不撞 355**，预计 ~16:50–17:10 UTC（00:50–01:10 CST）陆续出。
+4. 尾部风险：单题 sd≈17 → 6 题和 sd≈41 → 单 shard >355 约 0.3%（5 shard ≈1.5%）；**若 nemotron 并不比旧模型快（attempt 只打 0.8 折）→ 均值 ~48 min/题 → 6 题 ~290 min，撞线 ~8%/shard（5 shard ~30%）**；最坏组合（solar 50 + engineers 63 + 几个 45）可到 300–330。
+5. **撞线代价 = 整 shard 颗粒无收**：`export_artifacts()` 只在 `run_attempts()` 全部结束后调一次（`eval/run.py:3551`），355 被杀 → 没 export → `Upload artifacts tree`（`if: always()`）传的是 checkout 里的**旧 artifacts/**（旧 footing）。v5 的逐题 export 未合入。→ 超时 = 白跑；合并会以 rc=2 missing 暴露。
+6. 不能靠 shards=8 摊薄：matrix `shard: [0,1,2,3,4]` 硬编码，n>5 时 k%n∈{5,6,7} 的题静默没人跑。
+7. 若总指挥传的 INPUT_TASKS 是 checklist 顺序去 footing（我唯一能假设的排序，实际以派单为准）：s2 = `data-hall-mep-routing-offset, engineers-estimate-check, les-mesh-resolution, cooling-water-flush-plan, shoring-design-verification, lv-cable-sizing`（最重），s3 = `eor-review-corrections, solar-supplemental-review, mv-conveyance-study, wind-diaphragm-shear, emergency-spillway-check`（次重），估 ~250 min 量级，仍 < 355。
+
+**监控点（不派新 run）**：`gh run view 50301704972`，job 一 completed 就 `gh run download <run> -n ple-artifacts-<run>-s<i>`；job 到 19:05 UTC（13:10+355）还没完 = 撞线，下载 `ple-logs-<run>` 看 `ple_run.log` 的 `missing` 名单，只补那几题（拆小批）。
+
+### 16.2 29 题合并：一条命令（可直接执行）
+
+前提：`ple-artifacts-50301704972-s0..s4` + footing `50300299707`（success）。
+
+```bash
+cd /home/user/Doubao/chats/38460983693620994/ple-harness
+bash artifacts_plan/stage2/merge_29_and_push.sh 50301704972
+```
+
+按序做 6 件事：
+1. `gh run download 50301704972 -p 'ple-artifacts-*' -D /tmp/stage2-merge-50301704972/shards`；`gh run download 50300299707 -n ple-artifacts-50300299707-s0 -D .../footing`。
+2. **`prune_stale.py --keep-from .../footing <5 shard>`（本轮新补丁，关键）**：每个 shard 从 `stage2-artifacts`(9d3af53) checkout，其 `artifacts/` 本来就有一份**旧 footing**（glm-5.2、tree `0b21cbf…`、reward 0.0）；`kit` 的 `export.into_entry` 会「保留其它任务文件夹」（`kit/export.py:690`）→ 不剔掉，合并时 `footing/final_message.md`、`trajectory.json` 与新 footing（tree `0b139397…`、0.387）同路径不同内容 → **必报 rc=1 conflict + manifest task conflict**。prune 只删「与新 footing 同名」的旧条目和旧目录。
+3. `merge_shards.py --out .../merged --expect 29 --tasks "$ALL29" <footing> <s0..s4>`：按 task key 并 manifest、同路径不同字节报冲突、harness/dev_set 不一致退出 3。**rc=1 conflict / rc=2 漏题（列 missing）/ rc=3 harness 不一致（如 shard 没 checkout stage2-artifacts）→ 不提交直接退**。
+4. 在 `git worktree`（`origin/stage2-artifacts` 游离头）里 `rm -rf artifacts && cp -a merged artifacts`（缺 `.gitattributes`/`.gitignore` 时从旧版补），commit + `git push origin HEAD:refs/heads/stage2-artifacts`（非 fast-forward 则 `pull --rebase` 重试一次）。
+5. `bash artifacts_plan/stage2/verify_artifacts.sh stage2-artifacts` → 官方 `uv run python -m kit artifacts <snap>`，期望 `29 of 29 dev tasks usable`。
+6. `git show origin/master:tools/verify_artifacts.py` → `--expect-tasks 29`，期望 `VERDICT: PASS`（A `google-cloud/gemma-4-26b` / B manifest 一致 / C 29 task `tree==harness.tree` / C2 29 of 29 / D dirty False / E 29 of 29 usable）。**坑：stage2-artifacts 分支自带的 `tools/verify_artifacts.py` 是旧版，不认 `--expect-tasks`（打印 `unknown flag(s)` exit 2），必须用 master 的版本。**
+
+**干跑/本地测试**：加 `--no-push`（只合并不推，worktree 留 `/tmp/stage2-merge-<RUN>/wt`）；`FROM_DIR=/tmp/x` 跳过 gh 下载。本轮已实测：① 只有 footing → rc=2、列 28 个 missing、不提交；② 合成 29 题（**带旧 footing 的 5 shard** + 新 footing）→ prune 5 行 → `RESULT: clean`、`manifest tasks: 29`、commit 成功（`--no-push`）→ 用 master 版 verify 得 `VERDICT: PASS`。
+
+**手工等价**（不用脚本时）：
+```bash
+RUN=50301704972; W=/tmp/s2merge; rm -rf $W; mkdir -p $W/shards
+gh run download $RUN -R ijok86037-cyber/ple-harness -p 'ple-artifacts-*' -D $W/shards
+gh run download 50300299707 -R ijok86037-cyber/ple-harness -n ple-artifacts-50300299707-s0 -D $W/footing
+python3 artifacts_plan/stage2/prune_stale.py --keep-from $W/footing $W/shards/ple-artifacts-*
+python3 artifacts_plan/stage2/merge_shards.py --out $W/merged --expect 29 --tasks "<29 ids>" $W/footing $W/shards/ple-artifacts-*
+git fetch origin stage2-artifacts && git worktree add --detach $W/wt origin/stage2-artifacts
+rm -rf $W/wt/artifacts && cp -a $W/merged $W/wt/artifacts
+( cd $W/wt && git add -A artifacts && git commit -m "stage2 artifacts: 29/29" && git push origin HEAD:refs/heads/stage2-artifacts )
+bash artifacts_plan/stage2/verify_artifacts.sh stage2-artifacts
+git show origin/master:tools/verify_artifacts.py > /tmp/va_master.py && python3 /tmp/va_master.py /tmp/stage2-verify-stage2-artifacts --expect-tasks 29
+```
+
+**合并后 manifest 形态**：`harness.model_api=google-cloud/gemma-4-26b`、`harness.tree=0b139397…`、`harness.commit=9d3af53…`、`tasks` 29 key、`created`=最大者、`merged_from`=6 个目录。之后由总指挥合 master 再切 `submission.yaml`→`google-cloud/gemini-4-neon`（那时 verify 需 `--allow-model-mismatch`，B 变 WARN）。
