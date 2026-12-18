@@ -74,7 +74,7 @@ The task asks for a validation memo: did the E119 companion CFD simulation (S = 
 ## 6. Insights
 
 1. **Force the verifier to conclude and recompute.** Left alone it inspects until the budget ends and falls back to PASS; the wrap-up prompt plus a non-empty `recomputed` rule made the same model catch real arithmetic errors.
-2. **The deliverable contract beats reasoning.** 41% of lost weight in the 5-run view was one wrong output root; resolved against the workdir, 9 files landed and 35 criteria became answerable.
+2. **The deliverable contract beats reasoning.** 27% of lost weight (163 of 595 points) was one wrong output root; resolved against the workdir, 9 files landed and 35 criteria became answerable.
 3. **Workers default to agreeable conclusions.** Both `footing` runs returned "satisfactory" or "open" while missing 6/6 conflicts; the v3.2.2 prompt improved the disposition, not the discovery rate.
 4. **Harnesses fail the way agents fail — audit your own parser.** The review found a nested verdict that turns FAIL into PASS, a recompute gate satisfiable by `["x"]`, a deliverable parser blind to 11 of 29 tasks.
 5. **Scope.** Seven rubric runs, three checks runs, one model family, one trial per cell; judge noise (±0.05–0.15) exceeds several ablations; dev judge model `deepseek-ai/DeepSeek-V3.2` (SiliconFlow).
