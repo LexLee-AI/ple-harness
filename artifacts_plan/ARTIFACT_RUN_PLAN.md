@@ -131,6 +131,8 @@ Why this works: `172.17.0.1` is not `this_machine()` → `model_endpoint()` retu
 
 ## 4. The pick — 1–2 tasks to run first with the remaining ~¥10
 
+> **UPDATE 14:25 +0800 — the actual coupon balance is ¥2.8625, not ~¥10 (Main, #4).** With that, only **one** run is affordable, and even the cheapest pick (footing: raw ¥2.58 on the v3.2 run, ¥3.15 on v3.2.2) has < ¥0.3 headroom → a run that behaves like foot2 (¥3.15) runs out mid-way (credit exhausted ⇒ upstream 4xx ⇒ `Run` rc≠0 ⇒ `Commit artifacts` skipped because it has no `always()`). Decide with the balance in hand: top up first, or accept the risk for one footing run. Do **not** plan two tasks anymore. (§2's per-run ¥ table stands.)
+
 | priority | task | why | expected ¥ (with 1.3×) | score evidence |
 |---|---|---|---|---|
 | **1** | `footing-settlement-verification` | cheapest rubric task; score already 0.242 on v3.2.2 (9/17 criteria) after verifier fixes; 17 criteria | **¥3.4–4.1** | 0.097 (v3.2) → 0.242 (v3.2.2) |
@@ -198,3 +200,50 @@ Without it, items 1–5 above already prove proxy hits; `proxy.log` only adds th
 - `artifacts_plan/patches/*.new` and `glm52-unblock.patch` were the pre-merge drafts. **`origin/master` `e18045c` is authoritative now**; the only drift is the `host_mode` description line (master kept the old wording) and the `Commit artifacts` step (master added `git pull --rebase origin master`). Do **not** re-apply the patch on master.
 - After the smoke, we should read the actual SiliconFlow bill (token usage) once to recalibrate the ×1.3 margin before deciding on the second task.
 - This worker's next steps if asked: (a) re-run the checklist on the downloaded smoke logs, (b) if §1.3 row 2 fires, prepare the gateway fallback patch on `agent/artifacts`.
+---
+
+## 7. Runbook (added 14:25 +0800): after solar4 `50228665200` finishes — artifacts acceptance & master merge
+
+State at write time: `origin/master` = **`8cd2b7e`** (PR #7 writeup merged; `writeup/` present), **no `artifacts/` on master** (`git ls-tree origin/master artifacts` → nothing; `uv run python -m kit artifacts <master snapshot>` → `rc=1`, `no artifacts folder: 0 of 29 dev tasks usable, 29 missing`, `REFUSED`). solar4 was dispatched at 04:58Z from `b22c8ed` (v3.4): its `submission.yaml` was `openai-compatible/deepseek-ai/DeepSeek-V3.2`, task `solar-supplemental-review`. Every earlier run's `Commit artifacts` step ended `skipped` (commit_artifacts defaults to false) → solar4 is expected to push **nothing** to master.
+
+### 7.1 The moment solar4 completes (any duty session)
+
+1. `gh run view 50228665200 -R ijok86037-cyber/ple-harness --json status,conclusion,updatedAt` → `completed`.
+2. **Did it touch master?** `git fetch origin && git log origin/master --oneline -5 | grep "dev artifacts"`:
+   - expected: **no match** → nothing to merge from solar4; go to 7.1.3.
+   - if a commit `dev artifacts: solar-supplemental-review` (github-actions[bot]) appears: **reject it** — it was made by the v3.4 harness (`b22c8ed`) with `model_api: openai-compatible/deepseek-ai/DeepSeek-V3.2`, not the declared `google-cloud/glm-5.2` (same reason `agent/artifacts-recover` fb80ff8 cannot merge — `fixes/v36_compliance_review.md` §4; `docs/rules.md` fair play). Main: `git revert --no-edit <sha> && git push origin master`, and record it in #4.
+3. Download + read (update `RESULTS.md` row and report score + token spend in #4, per the 13:55 duty rules):
+   ```bash
+   gh run download 50228665200 -R ijok86037-cyber/ple-harness -n ple-logs-50228665200 -D runs/solar4
+   R=$(ls runs/solar4/ple-logs-50228665200/ple/runs/*/results.json)
+   python3 -c "import json;d=json.load(open('$R'));print(d['score'],d['complete']);[print(t['id'],t['status'],t['score'],t['tokens']) for t in d['tasks']]"
+   ```
+   plus `.../attempt1/jobs/dev/solar-supplemental-review__*/verifier/grade.log` / `grade.json` (criteria + weighted points).
+4. **solar4 artifacts verdict: NOT usable.** Do not try to recover or merge them into `artifacts/` (wrong harness + wrong model_api). solar4's only outputs are the RESULTS row, the writeup material and the logs.
+
+### 7.2 What can actually put `artifacts/` on master — the glm-5.2 smoke
+
+Only a run on current master (≥ `e18045c`; `submission.yaml: google-cloud/glm-5.2`) with `-f commit_artifacts=true` may commit `artifacts/` (the workflow pushes it itself, §5/§4 command). Before dispatch:
+- balance: ¥2.8625 (14:25) → see the §4 UPDATE: one footing run, may run dry; serial (`gh run list ... -L 3` must show nothing `in_progress`).
+- **freeze master from dispatch until the `dev artifacts:` commit lands.** `harness` provenance is the working tree at run start (`eval/run.py:3201` → `export.provenance`), so any commit in between — even `RESULTS.md` / `writeup/*.md` — makes `kit artifacts` warn `the harness changed after these artifacts were made` (`kit/artifacts.py:2924`; only `README/LICENSE/CHANGELOG` count as docs-only). `artifacts/` itself is excluded from the digest (`bundle_excluded`), so the workflow's own `dev artifacts:` commit does not invalidate it.
+
+### 7.3 Accepting the smoke run's artifacts (after `gh run view <id>` says completed)
+
+1. `gh run download <id> -R ijok86037-cyber/ple-harness -n ple-logs-<id> -D runs/glm-footing` then `python3 artifacts_plan/verify_smoke.py runs/glm-footing` → must print `VERDICT: PASS` (+ `est_GLM-5.2=¥…`). *(verify_smoke.py is on `agent/artifacts` (4e2b085) only; if master has not merged that branch yet, use `git show origin/agent/artifacts:artifacts_plan/verify_smoke.py > /tmp/verify_smoke.py`.)*
+2. The workflow pushed the artifacts itself: `git fetch origin && git log origin/master --oneline -4` → expect `dev artifacts: footing-settlement-verification` by `github-actions[bot]`; `git show --stat HEAD`.
+   - Missing? Read the `Commit artifacts` step log: `no artifact changes`, or `Run` failed → step skipped (it has no `always()`), or push rejected. Do not hand-write artifacts — fix the cause and re-dispatch.
+3. Validate on a **clean snapshot of origin/master** (do not validate on your working branch):
+   ```bash
+   mkdir -p /tmp/ple-verify && git archive origin/master | tar -x -C /tmp/ple-verify
+   cd ple && uv run python -m kit artifacts /tmp/ple-verify      # expect rc=0, "1 of 29 dev tasks usable" (was: rc=1, 0 of 29, REFUSED)
+   uv run python -m kit validate /tmp/ple-verify                 # expect: ok: lex-ple-harness, google-cloud/glm-5.2 (GLM 5.2); egress none
+   python3 ../ple-harness/fixes/verify_artifacts.py /tmp/ple-verify   # fixes worker's A–E (model_api match, tree == manifest.harness.tree, dirty=false, payload) — on agent/fixes e2b2ac6 (not yet on master)
+   ```
+   - Expect **no** `the harness changed after these artifacts were made` warning (master was frozen). If present → the run's tree differs from current master; record it in #4 (warning, not refusal) and decide whether to re-run (cost) or accept.
+   - `artifacts/manifest.json`: `harness.model_api == "google-cloud/glm-5.2"` and `harness.tree` equals the current worktree digest (`verify_artifacts.py` checks C/D).
+4. **Merge = the workflow's own push.** Nothing manual: confirm `git merge-base --is-ancestor <dev-artifacts-sha> origin/master` (exit 0) and that its parent is the master at dispatch.
+5. Close-out: report in #4 (run id, score, tokens→¥, `verify_smoke` VERDICT, `kit artifacts` / `kit validate` output, artifact commit sha); ping assist to add the run row, QA to run `qa/FINAL_QA_CHECKLIST.md`. **After that master is frozen** (any later commit → "harness changed" warning); per QA ② the final 40-char SHA goes in the Kaggle Project Description only.
+
+### 7.4 If the smoke fails before it can export artifacts (e.g. credit runs out mid-run)
+- `Run` rc≠0 → `Commit artifacts` is skipped (no `always()`, workflow L149) → master unchanged, nothing to accept, no partial artifacts committed.
+- `Upload logs` has `if: always()` (L172) → the ple-logs still download; run `verify_smoke.py` for the diagnosis (egress.log / serve.log separate a proxy-path failure from an upstream 4xx/429).
