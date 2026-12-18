@@ -1,0 +1,30 @@
+CFDME-2025-041 E119 VALIDATION MEMO
+===================================
+
+EXECUTIVE SUMMARY
+The E119 companion simulation (131 min) fails validation against the certified
+test (118 min). Error E = +13 min exceeds acceptance criterion (11.8 min) and
+validation uncertainty (±9 min). Assembly mismatch and model-form error identified.
+
+KEY RESULTS (times to nearest minute):
+Test single-point: 118 min
+Simulation single-point: 131 min
+Error E = S - D = +13 min
+Acceptance criterion (10% of D): 11.8 min
+Validation uncertainty u_val: ±8.8 min
+Largest S that clears criterion: 129.8 min
+
+TIME SEPARATION BETWEEN CRITERIA:
+Test: 45 min (163 - 118)
+Simulation: 45 min (176 - 131)
+
+TEMPERATURE Δ AT GOVERNANCE (max - avg):
+Test: 85°C
+Simulation: 91°C
+
+DISPOSITION:
+- Validation FAILED
+- Section 7 cannot be completed as 'validated'
+- Launch materials cannot claim E119 validation
+- Certified 1-hour rating stands
+- Rework required: conjugate thermal modeling

@@ -1,0 +1,116 @@
+{
+  "format": 1,
+  "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+  "created": "2026-12-18T05:20:53Z",
+  "harness": {
+    "name": "lex-ple-harness",
+    "model_api": "openai-compatible/deepseek-ai/DeepSeek-V3.2",
+    "tree": "65e26e2e43ce7eb65de00b3376d204835b46c89956611b0228bb472239c91084",
+    "files": {
+      ".github/workflows/mtest.yml": "100644 56a60caf9c0ca556ba96539e0df1f05b8e6ac621",
+      ".github/workflows/ple-kit.yml": "100644 ee5df9d7b16c92630b92d5854c4d20783c5f7d6a",
+      ".github/workflows/smoke.yml": "100644 e76bc15a95ace5683c6ae107a99fde07cfe02ee3",
+      ".gitignore": "100644 77ac75498fba8af48ba35bda27fca8ff915cdff3",
+      "COLLAB.md": "100644 f4764f0fb2e2a721dc1a9c826568b74c20f99608",
+      "LICENSE": "100644 261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64",
+      "README.md": "100644 6989a319d808c02ccce8c789fb150a3934b242a0",
+      "RESULTS.md": "100644 73105baeca869801ed1aca247ba5cb7274ebf6a6",
+      "TASKS.md": "100644 b9cda89b24aa0d442835f54607abbbd2adfe5211",
+      "requirements.txt": "100644 13ba6dbe5a230d71da63dd42ee49e86f580056dc",
+      "serve.py": "100644 a8d45861d801511a63867cc5ebee446aa4818c93",
+      "submission.yaml": "100644 1002d2b9097a7c227fedf60fd5c8f5f16875c17a",
+      "taskbridge.py": "100644 26cc3d6cf8dbcaed859731ce9a6881f4ca8bfe40",
+      "tests/test_harness_v3.py": "100644 1f6f437a673ce7f8a3dff86d8ddf2110177f0dab",
+      "writeup/WRITEUP.md": "100644 b5376980994a84afb50a0557796814407db37fb9",
+      "writeup/figures/architecture.png": "100644 bf6ee90ede8625dfcf12c6a80be1720f796763e8",
+      "writeup/figures/failure_decomposition.png": "100644 226514872036a8c6db6e1de39b073c98515c3255",
+      "writeup/figures/score_vs_cost.png": "100644 c74881df50936dcd0b58a75263ee38db24acb39b",
+      "writeup/make_figures.py": "100644 2880a44000a2575aedae572e06474f79f5e605b5"
+    },
+    "commit": "635316c9b17cd179f8a07905f8dbc573a9f6931d",
+    "dirty": false
+  },
+  "tasks": {
+    "wind-diaphragm-shear": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "run": "lex-ple-harness-20261217-152756",
+      "trial": "wind-diaphragm-shear__Hbcqvhi",
+      "ended": "ok",
+      "reward": 0.0,
+      "tree": "72a26a43a708dfefcabca97e84a4c5592f55907d5287598ecc0846b0aa6eb16c",
+      "files": {
+        "filesystem/final_batch4__structural_task5_wind_diaphragm_shear__blind/output/submission.zip": "4e3fe92d1c027a3d11d686828776a0011c6ff495"
+      },
+      "final_message": "58609e08df79b71e79a8315b68b6ca3a1bfa7604",
+      "deleted": [],
+      "skipped": []
+    },
+    "les-mesh-resolution": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "run": "lex-ple-harness-20261217-165747",
+      "trial": "les-mesh-resolution__KXPGUy3",
+      "ended": "ok",
+      "reward": 0.304878,
+      "tree": "11067908bab826f10be9c49c02f0a5603f026a0f1076a830611ad63dc08d54fc",
+      "files": {
+        "filesystem/CFDME-2025-041_resolution_note_revA.docx": "da8df828f94b0b1e4714b5e4402b0a3a1234919e",
+        "filesystem/create_doc.py": "7582aa06e03bfb9c486c29a34ef5d30da887e492",
+        "filesystem/full_doc.py": "2a067a09872ef3fcb5ab415c988c16a9039e9f0a",
+        "filesystem/resolution_note_content.txt": "34feb25f8a1b222b908550159f68b959e5ff4171",
+        "filesystem/word_content.json": "9e2882dbc52f381607ff4ed65615dada00ae6af3",
+        "filesystem/word_content_full.json": "0288c161ea7e06cdb915f60833a8e50f4b470324"
+      },
+      "final_message": "9ed97c290e535a0dc69a1e15413d9e80590d1166",
+      "deleted": [],
+      "skipped": []
+    },
+    "footing-settlement-verification": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "run": "lex-ple-harness-20261217-190500",
+      "trial": "footing-settlement-verification__4ozTtdh",
+      "ended": "ok",
+      "reward": 0.241935,
+      "tree": "de513247f0ec5c15c4fd04e33cdbf8f24ea0b2f9ed2bcd70aba00deba7fa6cae",
+      "files": {
+        "filesystem/Thelbridge_Verification_Memo_Item051_BlockC.docx": "e87b53983ca39e06bfcfca7a7fa5580c34217935",
+        "filesystem/check_verification_memo.py": "eb850d58c4ec6d367490595bb34008f2bfe036db"
+      },
+      "final_message": "8da365f941ca8ba60008b56914d2d564432ae53d",
+      "deleted": [],
+      "skipped": []
+    },
+    "solar-supplemental-review": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "run": "lex-ple-harness-20261218-041447",
+      "trial": "solar-supplemental-review__jk5mxE4",
+      "ended": "ok",
+      "reward": 0.0,
+      "tree": "425bf461ced43fa9a680fe41892a7b0c5abe03a77159e65c64e377869356335a",
+      "files": {},
+      "final_message": "08983a4d0f7099a9048fc09e6f517a5ccabad733",
+      "deleted": [],
+      "skipped": []
+    },
+    "fire-test-validation-memo": {
+      "run": "lex-ple-harness-20261218-042453",
+      "trial": "fire-test-validation-memo__4mKU8jc",
+      "ended": "ok",
+      "reward": 0.235577,
+      "tree": "65e26e2e43ce7eb65de00b3376d204835b46c89956611b0228bb472239c91084",
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {
+        "app/files/analysis.py": "e9e13d1c2a4a8936b67055d28ceb52f40aef90fd",
+        "app/files/output/CFDME-2025-041_E119_validation_memo.py": "ec3ec6649d03cb4fbb503552477e0fe7cfcd2b5f",
+        "app/files/output/CFDME-2025-041_E119_validation_memo.txt": "ea235fba9051f99274c58ae3ba2ef457a8297511",
+        "app/files/output/CFDME-2025-041_E119_validation_memo_final.docx": "e99102034840df85eec0489f3066af889b7d72f3",
+        "app/files/output/check_deliverables.py": "2b94c4a221494dc163e1e9f0f2cd41633a9035fe",
+        "app/files/output/create_memo.py": "7f1da4dd3aa678b1ef5978d51c03cad92f63d46e",
+        "app/files/output/final_memo.py": "39e3ee25a64e1edfd8a0a35727afbbe966f2024f",
+        "app/files/output/validation_key_results.txt": "75053bbf8a84e87bd5de2eaab461fa6ff270d3de"
+      },
+      "final_message": "8ecb4d49e19dbdc68239f60ae91a2e7f580453af",
+      "deleted": [],
+      "skipped": []
+    }
+  }
+}

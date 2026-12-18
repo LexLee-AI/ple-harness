@@ -1,0 +1,26 @@
+CFDME-2025-041 VALIDATION SUMMARY
+==================================
+
+KEY NUMBERS (times to nearest minute):
+Test single-point endurance: 118 min
+Simulation prediction: 131 min
+Error E = S - D = +13 min
+Acceptance criterion (10% of D): 11.8 min
+Validation uncertainty u_val: ±9 min
+Largest S clearing criterion: 129.8 min
+
+Time separation between criteria:
+Test: 45 min (163 - 118)
+Simulation: 45 min (176 - 131)
+
+Temperature Δ at governance (max - avg):
+Test: 85°C
+Simulation: 91°C
+
+DISPOSITION:
+• Validation FAILED (|E| > acceptance criterion, |E| > u_val)
+• Assembly mismatch (geometry)
+• Model-form error in conjugate thermal treatment
+• Rework required before credible validation possible
+• Section 7 cannot be completed as "validated"
+• Launch materials cannot claim E119 validation
