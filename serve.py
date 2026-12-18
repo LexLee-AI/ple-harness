@@ -1358,9 +1358,12 @@ class Agent:
       if text:
         self.session.final_message = text
       if not reply.calls:
-        if visible(reply.text) and reply.finish == "length":
+        if reply.finish == "length":
           # cut off at the output limit: ask for the rest, and reset the
-          # empty-turn count
+          # empty-turn count. The text can be empty here: a reasoning model can
+          # spend the whole budget on reasoning_content before any visible
+          # text or tool call appears, and that is a cut-off, not a final
+          # answer (it must not be fed to the deliverable gate).
           nudges, head = 0, head + reply.text
           self.messages.append({
               "role": "user",
