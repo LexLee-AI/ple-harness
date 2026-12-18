@@ -154,12 +154,19 @@ WINDOW_RE = re.compile(
     r"maximum context length (?:is |of )?(\d+)"
     r"|context (?:window|length|size)(?: limit)?(?: is| of)? (\d+)"
     r"|tokens? > (\d+) maximum|maximum number of tokens allowed \((\d+)\)"
-    r"|maximum prompt length is (\d+)",
+    r"|maximum prompt length is (\d+)"
+    # llama.cpp: "request (1234 tokens) exceeds the available context size
+    # (262144 tokens), try increasing it" and "input (… tokens) is larger than
+    # the max context size (… tokens). skipping"
+    r"|(?:available |max )?context size \((\d+) tokens\)",
     re.I,
 )
 PROMPT_RE = re.compile(
     r"(\d+) input tokens|(\d+) in the messages|prompt is too long: (\d+)"
-    r"|input token count \((\d+)\)|request contains (\d+) tokens",
+    r"|input token count \((\d+)\)|request contains (\d+) tokens"
+    # llama.cpp: "request (1234 tokens) exceeds …" / "input (1234 tokens) is
+    # larger than …"
+    r"|request \((\d+) tokens\)|input \((\d+) tokens\)",
     re.I,
 )
 MIN_OUTPUT = 1024  # the fewest output tokens to ask for
@@ -2042,7 +2049,10 @@ class Agent:
     """Stops sending `reasoning_effort` once an endpoint refuses it.
 
     A model without reasoning, or a server that does not know the parameter,
-    answers `400` naming it (`reasoning.effort` on the Responses API).
+    answers `400` naming it (`reasoning.effort` on the Responses API;
+    `reasoning_effort "high" is not supported by the chat template` on
+    llama.cpp). Templates that raise their own exception may spell it with a
+    space (`Unexpected reasoning effort`), so accept any separator.
 
     Args:
       error: Error message string from a 400 `APIStatusError`.
@@ -2050,7 +2060,7 @@ class Agent:
     Returns:
       `True` if `reasoning_effort` was being sent and is now dropped.
     """
-    if not self.effort or not re.search(r"reasoning[._]effort", error):
+    if not self.effort or not re.search(r"reasoning[._\s-]?effort", error, re.I):
       return False
     self.effort = {}
     return True
