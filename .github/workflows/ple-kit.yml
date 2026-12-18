@@ -136,6 +136,9 @@ jobs:
           "$RUNNER_TEMP/testvenv/bin/python" tests/stage2_smoke.py
           "$RUNNER_TEMP/testvenv/bin/python" tests/llama400_smoke.py
           "$RUNNER_TEMP/testvenv/bin/python" tests/ctx400_smoke.py
+          "$RUNNER_TEMP/testvenv/bin/python" tests/test_mcp_prompt.py
+          "$RUNNER_TEMP/testvenv/bin/python" tests/test_merge_shards.py
+          "$RUNNER_TEMP/testvenv/bin/python" tests/deliverable_fallback_smoke.py
 
       - name: Write local.env
         env:

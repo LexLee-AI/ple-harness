@@ -243,15 +243,27 @@ close" when the record contains an unresolved conflict.
 When the work is done, answer without calling a tool: a short summary of what you delivered (the path of each file) \
 and the key results. That answer is graded together with your files."""
 
+MCP_USE = """Some tasks exist only to check that you use these tools. The rule is the same for every one of them:
+- A name such as <server>__<tool> (for example apps__secret_word) is the *name* of a function, never a value. \
+Call the function and use what it returns.
+- When the task asks for a value that only a task tool can supply (a word, an id, a reading, a record), call the \
+tool first, then write the returned text into the deliverable exactly as it came back.
+- Never write a tool name, a function signature, a JSON schema, an example value, or a placeholder into a \
+deliverable. Never guess the value.
+- After writing, read the file back (read_file, or bash such as `cat`) and confirm it holds the returned value, not \
+the tool's name. If it does not match, fix it before you answer."""
+
 MCP_DIRECT = """
 
-The task also offers its own tools (the functions named <server>__<tool>)."""
+The task also offers its own tools (the functions named <server>__<tool>).
+""" + MCP_USE
 
 MCP_CATALOG = """
 
 The task also offers its own tools, listed below by server. Call mcp_find to see a tool's parameters, then mcp_call \
 to run it.
-{catalog}"""
+{catalog}
+""" + MCP_USE
 
 SUMMARY_PROMPT = """The conversation is getting long, so the earlier turns will be removed. Write notes that let you \
 continue without them: what the task requires, what you found in the files, every file you created or changed (with \
@@ -1400,6 +1412,11 @@ class Agent:
             nudges, head = 0, ""
             continue
           self.bits |= BIT_DELIVERABLE
+        elif self.deliverables and self.gate_attempts >= DELIVERABLE_GATE_ATTEMPTS:
+          # The gate is used up and the model still answers with no file: store
+          # what it did produce so the task is not a guaranteed zero.
+          if await self.ensure_deliverable(text):
+            self.bits |= BIT_DELIVERABLE
         # Verifier self-check (plan-verify port): a final answer is not
         # accepted until an independent read-only verifier passes it, or the
         # round budget is used up.
@@ -1543,6 +1560,89 @@ class Agent:
           note += f", {len(d['files'])} entries: " + ", ".join(d["files"][:12])
         notes.append(note)
     return good, "; ".join(notes)
+
+  def fallback_target(self) -> str | None:
+    """Picks the path the fallback deliverable is written to.
+
+    Prefers a concrete file path from the instruction (one that has an
+    extension and does not end in a slash); otherwise puts `answer.md` inside
+    the first directory the instruction names.
+
+    Returns:
+      An absolute or workdir-relative path, or None when the instruction names
+      no deliverable at all.
+    """
+    dirs = []
+    for p in self.deliverables:
+      q = p.rstrip("/")
+      if not q:
+        continue
+      if re.search(r"\.[A-Za-z0-9]{1,8}$", q) and not p.endswith("/"):
+        return p
+      dirs.append(q)
+    if dirs:
+      return dirs[0] + "/answer.md"
+    return None
+
+  async def ensure_deliverable(self, text: str = "") -> bool:
+    """Writes one best-effort deliverable when the task requires files and none exists.
+
+    A run that answers well but leaves the requested file missing scores zero,
+    so before the run ends this writes whatever the model did produce (its final
+    summary, or a short note plus the last visible answer) to the most likely
+    deliverable path, then reads the file back to confirm it is non-empty.
+
+    Args:
+      text: Text to store, usually the model's final summary.
+
+    Returns:
+      True when a usable deliverable exists afterwards, False when there is
+      nothing to write to or the write did not verify.
+    """
+    if getattr(self, "_fallback_done", False) or not self.deliverables:
+      return False
+    try:
+      ok, _ = await self.check_deliverables()
+    except Exception:  # pylint: disable=broad-except
+      ok = True
+    if ok:
+      return True
+    self._fallback_done = True
+    target = self.fallback_target()
+    if not target:
+      return False
+    body = visible(text or "") or visible(self.session.final_message or "")
+    body = body.strip()
+    if not body:
+      body = (
+          "The task asked for this file. The run ended before the working"
+          " notes could be written up, and no result was recorded."
+      )
+    header = (
+        "# Answer written by the harness fallback\n\n"
+        "The task requires a deliverable file and none had been written when"
+        " the run was about to end, so the harness stored the agent's last"
+        " answer here. Treat the numbers in it as unverified.\n\n"
+    )
+    payload = header + body + "\n"
+    try:
+      if target.startswith("/"):
+        parent = target.rsplit("/", 1)[0] or "/"
+        await self.session.exec(f"mkdir -p {shlex.quote(parent)}")
+      size = await self.session.write_file(target, payload)
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.session.log(f"deliverable fallback: write to {target} failed: {exc}")
+      return False
+    try:
+      back = await self.session.read_file(target)
+    except Exception:  # pylint: disable=broad-except
+      back = b""
+    good = bool(back) and len(back) >= min(len(payload), 64)
+    await self.session.log(
+        f"deliverable fallback: wrote {size} bytes to {target}"
+        f" ({'verified' if good else 'NOT verified on read-back'})"
+    )
+    return good
 
   async def nudge_deliverable(self) -> None:
     """Reminds the model when a deliverable file still does not exist.
@@ -1802,7 +1902,11 @@ class Agent:
       )
     except (CutOff, openai.OpenAIError, OutOfTime):
       text = ""
-    return text or self.session.final_message
+    text = text or self.session.final_message
+    # Time ran out with no file written: store the summary so the task is not a
+    # guaranteed zero, and say so in the log.
+    await self.ensure_deliverable(text)
+    return text
 
   async def connect_mcp(self) -> str:
     """Connects to the task's MCP servers and registers their tools.
