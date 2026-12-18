@@ -13,17 +13,19 @@
 #   6. 冒烟：/v1/models + 一条流式 tool-call 请求（docs/local-models.md §4）
 #   7. 心跳循环保持 interactive session 存活（12 h 硬上限；interrupt 停）
 #
-# 命名约定（2026-12-18 总指挥裁决，Plan A 变体）：
-#   - 本脚本的 llama-server 只认上游名 `gemma-4-26b`（--alias）。
-#   - GitHub Actions job 里的 LiteLLM 代理把公开别名 `gemini-4-neon` 与
-#     `gemini-4-neon-judge`（= submission.yaml 的 google-cloud/gemini-4-neon 及
-#     eval/run.py 给 judge 追加的 -judge）映射到 `openai/gemma-4-26b` @ 本隧道。
-#   - 所以 harness 看到/记录的是 gemini-4-neon；真正算的是本地 Gemma 4。
+# 命名约定（2026-12-18 总指挥裁决 v3：不搞别名冒充）：
+#   - 本脚本的 llama-server 用上游名 `gemma-4-26b`（--alias）。
+#   - dev 阶段 submission.yaml 的 model_api = `google-cloud/gemma-4-26b`；GitHub
+#     Actions job 里的 LiteLLM 代理把公开名 `gemma-4-26b` 与 `gemma-4-26b-judge`
+#     （= eval/run.py 给 judge 追加的 -judge）都映射到 `openai/gemma-4-26b` @ 本隧道。
+#   - 所以 manifest 如实记 gemma-4-26b；29/29 跑完后由总指挥在 master 把
+#     submission.yaml 切回 `google-cloud/gemini-4-neon`（规则允许，至多 1 条非阻断
+#     harness-changed 警告；Writeup 如实披露本地 Gemma 4 26B 自托管 + 本地 judge）。
 #
 # 上下文为什么是 262144：
-#   master submission.yaml env: MAX_OUTPUT_TOKENS=65536, COMPACT_AT_TOKENS=200000,
-#   REASONING_EFFORT=high（为 1M 窗口的 gemini-4-neon 调的）。本地必须能装下
-#   ~200k 的 prompt，否则 serve.py 会频繁走 context-full 强制压缩。
+#   dev 阶段 submission.yaml 的 env（沿用 master e5db1f1 的 env 块）:
+#   MAX_OUTPUT_TOKENS=65536, COMPACT_AT_TOKENS=200000, REASONING_EFFORT=high。
+#   本地必须能装下 ~200k 的 prompt，否则 serve.py 会频繁走 context-full 强制压缩。
 #   Gemma 4 max_position=262144；KV 缓存 q8_0 量化后 ~5.6 GB（fp16 要 11.2 GB），
 #   16.95 GB 权重 + 5.6 GB KV ≈ 22.5 GB < 2×T4 = 32 GB。
 #   llama-server 默认复用前缀 KV（prompt cache），追加步只 prefill 新增后缀。
@@ -176,7 +178,7 @@ echo "=================================================================="
 echo "READY. 给 GitHub Actions workflow_dispatch 用（ple-kit-stage2.yml）："
 echo "  command        = eval"
 echo "  upstream_url   = $TUNNEL/v1        <-- 每次新会话都会变"
-echo "  model_alias    = gemini-4-neon     （默认值，不用改）"
+echo "  model_alias    = gemma-4-26b       （默认值，不用改）"
 echo "  upstream_model = gemma-4-26b       （默认值，不用改）"
 echo "  target_branch  = stage2-artifacts  （默认值，不用改）"
 echo "  secret LOCAL_MODEL_KEY = $KEY   （用 %env LOCAL_MODEL_KEY=<key> 预置则跨会话不变，secret 只需设一次）"

@@ -444,3 +444,36 @@ gh workflow run ple-kit.yml -R ijok86037-cyber/ple-harness --ref master \
 - `REASONING_EFFORT=high`：serve.py 会带 `reasoning_effort: "high"` 发给 OpenAI 兼容端；llama.cpp 若 400 点名该字段 → serve.py `drop_effort()` 自动去掉重试（`ple-harness/serve.py:2041-2056`）；LiteLLM `drop_params: true` 也会兜底。
 - 官方 Gemma 4 chat template（`google/gemma-4-26B-A4B-it/chat_template.jinja`，2026-07-09 版）第 186 行：`{%- set enable_thinking = enable_thinking | default(false) -%}` —— 默认就是关；脚本仍显式传 `--chat-template-kwargs '{"enable_thinking":false}'` 双保险。
 - 前缀缓存：llama-server 默认复用槽位 KV 前缀（会话 append-only），长上下文下每步只 prefill 新增后缀（历史均值 ~2k–5k tok/步）。
+
+---
+
+## 11. 裁决修正（v3，2026-12-18）— 不搞别名冒充；dev 阶段 `model_api = google-cloud/gemma-4-26b`
+
+**总指挥修正第 (2) 条**：不对 harness/judge 冒充 `gemini-4-neon` ——
+- **dev 阶段** `submission.yaml` 的 `model_api` = **`google-cloud/gemma-4-26b`**（11 个受赞助 id 之一，`kit/models.py:37` 有登记；也是 e5db1f1 之前 master 用过的条目，`7c34e25:submission.yaml`）。于是 `MODEL_NAME=gemma-4-26b`，**manifest 如实记 `gemma-4-26b`**。
+- LiteLLM 的公开别名 = **`gemma-4-26b`** 与 **`gemma-4-26b-judge`**（`eval/run.py:506-520` 在 `MODEL_PROXY_URL` 路径给 `JUDGE_MODEL=gemma-4-26b` 追加 `-judge`），两条都指向 `openai/gemma-4-26b` @ `upstream_url`。`ple-kit-stage2.yml` 的 `model_alias` 默认值已改回 `gemma-4-26b`。
+- **29/29 跑完后**：由总指挥在 master 把 `submission.yaml` 改回 `model_api: google-cloud/gemini-4-neon`（Stage 2 规则明确允许「先生成 artifacts 再切 model_api」不取消资格）；`kit artifacts` 会多出 **1 条非阻断** `harness changed after these artifacts were made (changed since the run: submission.yaml)`；Writeup 如实披露「本地 Gemma 4 26B 自托管 + 本地 judge（gemma-4-26b）」。
+- 其余不变：master 仍 `e5db1f1`；`submission.yaml` 的 env 保持 `MAX_OUTPUT_TOKENS=65536 / COMPACT_AT_TOKENS=200000 / REASONING_EFFORT=high`；secret `LOCAL_MODEL_KEY`；`commit_artifacts` → `stage2-artifacts`；Kaggle 脚本 `-c 262144 -ctk q8_0 -ctv q8_0`（262144 上下文同时兼容 200000 与旧的 48000 两种 `COMPACT_AT_TOKENS`）。
+
+**dev 阶段 master 上要打的一行补丁**（`artifacts_plan/stage2/submission.dev.diff`，`git apply --check` 已过）：
+```diff
+-model_api: google-cloud/gemini-4-neon
++model_api: google-cloud/gemma-4-26b
+```
+总指挥应用（submission.yaml 归 MainAgent 所有，我不直接改）：
+```bash
+git checkout master && git pull
+git apply artifacts_plan/stage2/submission.dev.diff   # 或手改这一行
+git commit -am "stage2 dev: submission.yaml model_api -> google-cloud/gemma-4-26b (dev artifacts; flip back to gemini-4-neon after 29/29)"
+git push origin master
+git push origin master:stage2-artifacts               # 同步 dev 分支（stage2-artifacts 现在 == e5db1f1，可快进）
+```
+（若总指挥先合了 `ple-kit-stage2.yml` 的 workflow commit 到 master，上面 `git push origin master:stage2-artifacts` 同样把 workflow + submission.yaml 一起快进过去。）
+
+**dispatch 模板（v3，默认值）**：
+```bash
+gh workflow run ple-kit.yml -R ijok86037-cyber/ple-harness --ref master \
+  -f command=eval -f tasks="<task ids>" -f trials=1 -f attempts=1 -f commit_artifacts=true \
+  -f upstream_url="https://<rand>.trycloudflare.com/v1"
+# 默认：model_alias=gemma-4-26b, upstream_model=gemma-4-26b, target_branch=stage2-artifacts
+```

@@ -1,8 +1,10 @@
 # Stage 2 修订稿：替换 `.github/workflows/ple-kit.yml`（基于 master `e5db1f1` 的 ple-kit.yml）。
 # 相对 master e5db1f1 的 diff（只加「自托管开源权重上游」这一段；其余步骤逐字保留）：
 #  1. inputs 新增：
-#     - `model_alias`   LiteLLM 对外暴露的 model id，默认 `gemini-4-neon`（= submission.yaml 的 google-cloud/<id>，
-#                       总指挥裁决：agent 用 `gemini-4-neon`，judge（eval 追加 `-judge`）用 `gemini-4-neon-judge`）；
+#     - `model_alias`   LiteLLM 对外暴露的 model id，默认 `gemma-4-26b`（= dev 阶段 submission.yaml 的
+#                       `model_api: google-cloud/gemma-4-26b` 的 <id>。裁决 v3（2026-12-18）：**不搞别名冒充**，
+#                       manifest 如实记 gemma-4-26b；judge（eval 追加 `-judge`）用 `gemma-4-26b-judge`；
+#                       29/29 跑完后由总指挥在 master 把 submission.yaml 切回 google-cloud/gemini-4-neon）；
 #     - `upstream_model` Kaggle llama-server 的 `--alias`，默认 `gemma-4-26b`（LiteLLM 里写 `openai/<upstream_model>`）；
 #     - `upstream_url`  cloudflared 隧道的 https 基址（带 /v1），如 https://xxxx.trycloudflare.com/v1；
 #     - `target_branch` checkout 且接收 artifacts commit 的分支，默认 `stage2-artifacts`（总指挥：29/29 后再合 master）。
@@ -42,8 +44,8 @@ on:
         type: boolean
         default: false
       model_alias:
-        description: "model id LiteLLM serves to the harness/judge; must equal the google-cloud/<id> in submission.yaml"
-        default: "gemini-4-neon"
+        description: "model id LiteLLM serves to the harness/judge; must equal the google-cloud/<id> in submission.yaml (dev: gemma-4-26b)"
+        default: "gemma-4-26b"
       upstream_model:
         description: "model alias of the Kaggle llama-server (llama-server --alias ...)"
         default: "gemma-4-26b"
@@ -109,12 +111,12 @@ jobs:
           echo "local.env keys: $(cut -d= -f1 "$F" | tr '\n' ' ')"
 
       # Self-hosted open-weight model on Kaggle (GPU T4 x2) behind a cloudflared tunnel.
-      # LiteLLM serves the declared google-cloud/<id> name and its `<id>-judge`
-      # alias (eval/run.py:506-520 appends -judge when the judge is reached
-      # through MODEL_PROXY_URL). model_endpoint() rewrites localhost ->
-      # host.docker.internal:4000 for the serve container and puts it on the
-      # egress allowlist (kit/check.py:697-727); verifier containers reach the
-      # judge at the Docker bridge gateway:4000.
+      # Dev submission.yaml = google-cloud/gemma-4-26b (truthful, no alias impersonation):
+      # LiteLLM serves `gemma-4-26b` (the declared id) and its `gemma-4-26b-judge` alias
+      # (eval/run.py:506-520 appends -judge when the judge is reached through
+      # MODEL_PROXY_URL), both -> openai/gemma-4-26b @ the tunnel.
+      # After 29/29 the lead switches master submission.yaml back to google-cloud/gemini-4-neon
+      # (one non-blocking harness-changed warning; disclosed in the writeup).
       - name: Start in-job model proxy (self-hosted open-weight upstream)
         if: ${{ inputs.command == 'check' || inputs.command == 'eval' }}
         env:
