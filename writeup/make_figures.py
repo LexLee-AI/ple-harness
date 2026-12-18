@@ -581,13 +581,16 @@ TABLE1_ROWS = [
     ("8", "v3.2.2 fba8a43", "footing", "rubric", "0.2419", "9/17 · 15/62", "58", "1,122,182", "1041"),
     ("9", "v3.2.2 fba8a43", "eng-estimate", "rubric", "0.0652", "3/10 · 3/46", "160", "3,777,889", "5065"),
     ("10", "v3.3 635316c", "fire-test", "rubric", "0.2356", "26/48 · 49/208", "46", "995,663", "1415"),
+    ("11", "v3.2.2 +disk fba8a43", "solar", "rubric", "0.000", "— (429 at req 4)", "4", "11,104", "252"),
+    ("12", "v3.4 b22c8ed", "solar", "rubric", "0.0909", "4/22 · 7/77", "75", "1,182,701", "1590"),
+    ("13", "v3.6 e18045c + guard", "footing", "rubric", "0.000", "— (guard at 21 steps)", "21", "528,425", "444"),
 ]
 RUN_VER_COL = {"v1": GREY, "v2": AMBER, "v3": GREEN, "v3.1": AMBER, "v3.2": BLUE,
-               "v3.2.2": GREEN, "v3.3": RED}
+               "v3.2.2": GREEN, "v3.3": RED, "v3.4": PURPLE, "v3.6": TEAL}
 
 
 def fig_run_table() -> None:
-    fig = plt.figure(figsize=(16.4, 6.5))
+    fig = plt.figure(figsize=(16.4, 8.6))
     ax = fig.add_axes([0.012, 0.0, 0.976, 1.0])
     ax.set_xlim(0, 100)
     ax.set_ylim(0, 100)
@@ -601,16 +604,16 @@ def fig_run_table() -> None:
     cols = [
         ("#", 3.2, "right"),
         ("harness", 5.6, "left"),
-        ("task", 24.5, "left"),
-        ("grading", 37.0, "left"),
-        ("score", 51.5, "right"),
-        ("criteria / weight", 61.5, "center"),
+        ("task", 26.5, "left"),
+        ("grading", 37.6, "left"),
+        ("score", 50.0, "right"),
+        ("criteria / weight", 60.4, "center"),
         ("steps", 76.8, "right"),
         ("total tokens", 87.6, "right"),
         ("wall s", 95.4, "right"),
     ]
     top = 88.0
-    row_h = 6.6
+    row_h = min(6.6, 78.0 / (n_rows + 0.4))
     # header band, then header labels on top of it
     ax.add_patch(Rectangle((0.8, top - row_h / 2), 98.4, row_h, fc=INK, ec="none", zorder=2))
     for name, x, ha in cols:
@@ -631,7 +634,7 @@ def fig_run_table() -> None:
     ax.plot([0.8, 99.2], [top - row_h / 2, top - row_h / 2], color=INK, lw=1.6, zorder=6)
 
     ax.text(0.6, 5.4,
-            "Runs 1–3 graded by hard checks (wind-diaphragm-shear); runs 4–10 by the weighted LLM rubric (portable_weighted_rubric_equivalent).  "
+            "Runs 1–3 graded by hard checks (wind-diaphragm-shear); runs 4–13 by the weighted LLM rubric (portable_weighted_rubric_equivalent).  "
             "criteria / weight = passed/total · points/total.  Total tokens = input + output, verifier rounds included.",
             fontsize=9.6, color=MUTED, ha="left", va="center")
     ax.text(0.6, 2.2,

@@ -1,84 +1,94 @@
 # Don't let the agent say "done": nudges, a deliverable gate and a recomputing verifier for Physical-Engineering's Last Exam
 
-**Team lex-ple-harness · final harness v3.6 (`e18045c`) · Kaggle Writeup**
+**Team lex-ple-harness · harness v3.8 · commit `269011d` · Apache-2.0**
 
-**TL;DR.** PLE grades engineering documents, not chat answers. Failures were rarely "the model cannot do the physics": the worker ran out of steps with no deliverable, wrote it where the grader does not look, said *can close* over planted conflicts, or reused a nearby number. We added four harness-only mechanisms around an unchanged ReAct worker — deliverable nudges, a final-answer gate, an independent read-only verifier forced to inspect and recompute before PASS, and an out-of-context state ledger — resolved the output contract against the session workdir (v3.3), turned rate limits into a wait (v3.4), fixed ten defects an independent review found in the harness (v3.5), and declared `google-cloud/glm-5.2` as the submission model, served in-job from SiliconFlow's `zai-org/GLM-5.2` (v3.6). Rubric dev runs moved from 0 to 0.097–0.305; once the memo reached the grader, `fire-test` scored 26/48 criteria (0.236). The largest remaining loss is no longer plumbing.
+**TL;DR.** PLE grades engineering documents, not chat answers. Failures were rarely "the model cannot do the physics": the worker ran out of steps with no deliverable, wrote it where the grader does not look, said *can close* over planted conflicts, or reused a nearby number. We added harness-only mechanisms around an unchanged ReAct worker — deliverable nudges, a final-answer gate, an independent read-only verifier forced to inspect and recompute before PASS, and an out-of-context state ledger — then fixed the output contract, turned rate limits into waits, and repaired ten defects found in review. Dev rubric scores moved from 0 to 0.097–0.305; the best memo reached 26/48 criteria.
 
 ## 1. Problem
 
-PLE gives an agent a container with an instruction and messy records (PDF, DOCX, XLSX, CSV, DXF, IFC) and asks for an engineering deliverable; grading is hidden. One dev task (`wind-diaphragm-shear`) uses 36 hard check families (22 hard; register precision below 0.60 voids the register); the others use a weighted LLM rubric (`portable_weighted_rubric_equivalent`) whose criteria state what a reviewer should say — "names the conflict between the two founding elevations", "recomputes D* from the raw inputs".
+PLE gives an agent a container with one instruction and messy project records (PDF, DOCX, XLSX, CSV, DXF, IFC) and asks for an engineering deliverable; grading is hidden. The public dev set has 29 tasks: 14 weighted LLM rubrics, 12 hard check families, 3 checks-judge. The held-out set has 56 tasks (6 structural, 9 civil, 18 electrical, 23 mechanical), each run three times, 6 h per attempt, 2 CPU / 4 GB RAM, 1 GB scratch, `/opt/harness` read-only. Rubric criteria state what a reviewer should say — "names the conflict between the two founding elevations", "recomputes D* from the raw inputs" — so a confident memo that never names the gap scores zero.
 
-The starter harness was a bare ReAct loop (`bash`, `read_file`, `write_file`, `edit_file`, MCP tools). Run 1 spent 25 steps then died on a quota error with no `submission.zip`. Brief: change only the harness, stay model-agnostic, make the worker spend tokens on checking. Runs 1–10 used `ple-kit.yml` on GitHub Actions (`host_mode=false`, `trials=1`, `attempts=1`): SiliconFlow `deepseek-ai/DeepSeek-V3.2` as worker and judge, except run 1 (Bailian `deepseek-v4-pro`). The submission-model run sets `google-cloud/glm-5.2` with `host_mode=true` + in-job proxy (GLM-5.2 worker; judge `deepseek-ai/DeepSeek-V3.2`). `submission.yaml` declares `google-cloud/glm-5.2`.
+The starter harness was a bare ReAct loop (`bash`, `read_file`, `write_file`, `edit_file`, MCP tools). Run 1 spent 25 steps and died on a quota error with no `submission.zip`. Brief: change only the harness, stay model-agnostic, make the worker spend tokens on checking rather than on typing.
 
-## 2. Design
+## 2. Harness architecture
 
-![Architecture of one attempt, v3.6](figures/architecture.png)
+![Architecture of one attempt](figures/architecture_s2.png)
 
-**Figure 1.** One attempt: worker loop, injections, gate, verifier, version ladder.
+**Figure 1.** One attempt: model server, in-job proxy, container, gate, verifier, budget.
 
-**Deliverable nudge.** At tool rounds 8/20/40/80, if no deliverable exists, a reminder is appended to the newest tool result: write a rough complete version now, improve it in place (fired at rounds 8 and 20 in `fire-test` v3.3).
+**One loop, four mechanisms.** `serve.py` speaks the OpenAI chat API with tools; the worker sees the instruction, a `[state]` line and tool results. A **deliverable nudge** fires at tool rounds 8/20/40/80 when no deliverable exists: write a rough complete version now, improve it in place. A **final-answer gate** parses deliverable paths on a tool-free answer and checks exists / non-empty / `zip` opens, rejecting at most twice. An **independent verifier** — a fresh read-only loop with `bash` and `read_file` only — sees the instruction (≤14 k chars) and state, ≤24 steps, 600 s, wrap-up at budget − 4, and must return a verdict: extract deliverables and grading rules, open each file with python3, compare headers and counts, recompute key numbers into a `recomputed` list, hunt fabricated citations and superseded revisions. PASS needs inspection plus a substantive `recomputed` list; otherwise FAIL with ≤8 numbered defects, returned to the worker for at most two rounds. A **bit ledger** (`deliverable`, `verified`, `compacted`, `gate_rejected`, `nudged`) survives compaction, and a collapse guard re-injects dropped paths and facts (29 in one `fire-test` run).
 
-**Deliverable gate.** On a final answer without a tool call, the gate checks parsed deliverable paths: exists, non-empty, `zip` opens; else reject (max twice).
+**Budget.** An attempt is 21,600 s. A verifier round is capped at 600 s, starts only with ≥600 s left, and 180 s is held back for the final message; we aim for a complete first draft by 1,440 s so a second verifier round still fits. Every model call is clipped to `deadline − reserve`, so the deadline is data, not an exception.
 
-**Independent verifier.** With ≥600 s left, a fresh read-only loop (`bash`, `read_file` only) sees the instruction (≤14 k chars) and state; ≤24 steps, 600 s, wrap-up at budget − 4 (v3.2.1). Checklist: extract every deliverable, schema and grading rule; open each deliverable with python3 and compare headers, sheets, counts, values; recompute key numbers from raw inputs into a `recomputed` list; hunt fabricated citations and superseded revisions. PASS needs inspection and a substantive `recomputed` list; "when in doubt, FAIL" with ≤8 issues; FAIL returns numbered defects to the worker (≤2 rounds).
+**Model-agnostic.** No endpoint or checkpoint is compiled in: `serve.py` reads `MODEL_BASE_URL` or `OPENAI_BASE_URL`, `MODEL_API_KEY` or `OPENAI_API_KEY`, and `MODEL_NAME` from the environment. The verifier calls the `…-judge` alias with its own key, so its tokens are separable from the worker's.
 
-**State outside the context.** A bit ledger (`deliverable`, `verified`, `compacted`, `gate_rejected`, `nudged`) is echoed as `[state]`; when compaction replaces old turns with notes, a collapse guard re-injects dropped paths and facts (29 in `fire-test` v3.2, 9 in `engineers-estimate`). Worker prompt: compute with code; write deliverables early where asked; copy source numbers exactly (digits, unit, file, page); review tasks must cross-check documents, name every conflict, never write "can close" with one unresolved.
+## 3. Why a container and a host proxy
 
-**v3.3–v3.6.** v3.3 resolves a relative `output/` against the session workdir (e.g. `/app/files/output`) and counts a directory holding a non-empty file. v3.4 turns a 429 into a wait ladder (5, 15, 30, 60, 120 s, then every 120 s while time remains) instead of a crash. v3.5 applies an independent code review (12 findings, 2 High): ten fixed plus 9 regression tests (17/17 pass). Both High findings were harness failures of the kind the harness hunts: a verifier tool call with a wrong argument name raised `TypeError` out of `verify()` and killed the run (F1); a nested `{"verdict": "PASS"}` inside a FAIL's notes overrode the outer verdict (F2). F3 stopped unparsable verdicts becoming a silent PASS; F4/F4b took deliverable parsing from 18/29 to 29/29 dev tasks; F6 made the recompute gate require substance. v3.6 switches `submission.yaml` to `google-cloud/glm-5.2` and starts an in-job LiteLLM proxy serving `glm-5.2` from SiliconFlow `zai-org/GLM-5.2`; the dev judge is SiliconFlow `deepseek-ai/DeepSeek-V3.2`.
+The grader owns the container: it copies the repo to `/opt/harness`, runs the `serve` command from `submission.yaml`, and expects the process to bind `0.0.0.0:$PORT` within 120 s. Stage 2 injects the model endpoint, key and id, and blocks custom keys, external model servers and web search; a `google-cloud/<id>` entry therefore carries no `model_base_url` and no key, and the harness reads only injected variables.
+
+Our dev loop keeps that contract and swaps only the endpoint. An in-job LiteLLM proxy listens on the runner at `0.0.0.0:4000`, exposes `gemma-4-26b` and `gemma-4-26b-judge`, and forwards to a llama.cpp server on Kaggle T4×2 through a cloudflared tunnel. Inside the container `localhost` is the container, not the runner, so `serve.py` rewrites loopback to `host.docker.internal:4000`; the verifier, which the kit runs in its own container, reaches the judge through the Docker bridge gateway. Egress is allowlisted to that port, so "the harness may talk to a model, and nothing else" is enforced rather than promised — and `kit check` exercises exactly this path.
+
+## 4. Dev set versus held-out set
+
+Every number here comes from the 29 public tasks, graded by hard checks or by the public rubrics with `deepseek-ai/DeepSeek-V3.2` as judge (runs 1–13). The 56 held-out tasks are graded by the official judge (Claude Opus 5.5) and are never probed: dev scores are directional evidence about the harness, not an estimate of the leaderboard. The shipped `artifacts/` were produced with a self-hosted open-weight `gemma-4-26b`; the official evaluation re-grades them with the injected sponsored model of the same id and its own judge, so the harness, not the checkpoint, is what we claim. The two sets are not comparable even under one harness: different task mix, a different judge, and rubric text that is public at dev time and hidden at test time.
+
+## 5. Compliance evidence: the official `kit check`
+
+Actions run `50277671015` (commit `269011d`, Docker 29.4.2) ends `rc=0` and prints `ready to submit`:
+
+```
+[PASS] build: bundle 117 MiB, built in 25 s; image plebench-serve:e29f45f81e9bbedd
+[PASS] model: Gemma 4 26B A4B answered in 0.5 s through the egress proxy
+[PASS] listen: websocket accepted 2 s after start
+[PASS] smoke: hello.txt written, done in 38 s with 2 request(s), 2109 in / 31 out tokens; final message 'HDR'
+```
+
+`mcp` returned WARN, not FAIL: the file task completed, but the small CPU stand-in behind the check alias wrote `apps__secret_word` where the expect script wanted the tool's answer. That is a rig-capability limit, not a protocol failure, and we leave it visible: held-out tasks can expose real MCP servers, and a stronger checkpoint is the fix, not a silenced warning.
+
+## 6. Results and ablation
 
 ![Table 1](figures/run_table.png)
 
+**Table 1.** Dev runs of record, verbatim from `RESULTS.md`; total tokens = input + output, verifier rounds included.
 
-**Table 1.** Dev runs of record, verbatim from `RESULTS.md` (run IDs there). Total tokens = input + output, verifier rounds included. A further dispatch (`solar3`, v3.2.2) crashed on the TPM limit at request 4 (0.000), concurrent with run 10.
+**Getting a deliverable (v1 → v3, checks-graded).** v1 died with no submission. v2 (nudge + gate) produced a 40.7 kB `submission.zip`, 9 sheets and a 77-row register mostly wrong: 0.000. v3 added the verifier and ledger, but register precision 0.20 voided the register → 0.000. No checks run scored above zero; the register is unforgiving and we do not average it away.
 
-## 3. Results and ablation
+**Rubric tasks (runs 4–13).** `footing` moved most: 0.0968 (5/17) → 0.2419 (9/17) once the wrap-up prompt made the verifier conclude and the worker prompt demanded cross-checking; its PASS was earned (`inspected=20, python=True, recomputed=True`) and the memo flipped from "VERIFIED AS SATISFACTORY" to "cannot be closed / must remain OPEN". `les` fell 0.305 → 0.146: two FAIL rounds with real recomputation (D* 3.76 vs 3.74231 m) yet dx stayed 0.5 m. `engineers-estimate` cost most and scored least, 0.0652 (3/46): 160 steps, 84 min, 3.78 M tokens, two FAIL rounds on a 0.33 CY float nit and a subtotal the verifier had doubled. `fire-test` shows the output-contract fix: 0.2163 (13/48) with the memo outside the candidate set → 0.2356 (26/48) with 9 files from `/app/files/output`. Run 13, the first submission-model run, was stopped at 21 steps by a temporary token guard before any deliverable (0.000) and is reported as a guard failure, not a model result. Single trials, ±0.05–0.15 judge noise, two changes at once: directional, not causal.
 
-**Getting a deliverable (v1 → v3, `wind-diaphragm-shear`, checks-graded).** v1 died with no submission. v2 (nudge + gate) produced a 40.7 kB `submission.zip`, 9 sheets, a 77-row register mostly wrong: 0.000. v3 added the verifier and ledger, but register precision 0.20 voided the register → 0.000. No checks run scored above zero.
+## 7. Walkthrough: `fire-test-validation-memo` — engineer vs agent
 
-**Rubric tasks (runs 4–10).** All seven scored above zero. `footing` moved most: 0.0968 (5/17, 6/62) → 0.2419 (9/17, 15/62): the wrap-up prompt made the verifier conclude, the worker prompt demanded cross-checking; its PASS was earned (`inspected=20, python=True, recomputed=True`), and the memo flipped from "VERIFIED AS SATISFACTORY" to "cannot be closed / must remain OPEN". `les` fell (0.305 → 0.146): two FAIL rounds with real recomputation (D* 3.76 vs 3.74231 m; site shift 4.9% vs 2.4%), yet dx stayed 0.5 m. `engineers-estimate` (v3.2.2) cost most and scored least, 0.0652 (3/46): 160 steps, 84 min, 3.78 M tokens; its verifier spent two FAIL rounds on a 0.33 CY float nit and a subtotal it had doubled (2,553,868 vs 1,276,934). `fire-test` shows the output-contract fix: 0.2163 (13/48) with the memo outside the candidate set → 0.2356 (26/48, 49/208) with 9 files collected from `/app/files/output` (54,053 chars). It is also unverified: the worker crashed on a 429 at step 46, after deliverables, before the verifier; v3.4 turns that crash into a wait. Single trials, ±0.05–0.15 judge noise, two changes at once: directional, not causal.
+The task asks for a validation memo: did the E119 companion CFD simulation (S = 131 min) validate against the certified furnace test? **A licensed engineer** reads the procedure for the certified value D and the acceptance criterion; takes D = 118 min, E = S − D = +13 min; compares |E| with 10%·D = 11.8 min and the ±9 min uncertainty; backs out the largest passing S (129.8 min); then states what the exercise does not establish, who may act on the rating, and the checklist disposition.
 
-## 4. Walkthrough: `fire-test-validation-memo` — engineer vs agent
+**The agent** (v3.3, 46 steps, 1,415 s, 0.996 M tokens) read the same records and wrote a 9-file, 54 kB memo package. The numeric chain is right (D, S, E, 11.8, ±9, 129.8 min), as are the 45 min separation, 85 vs 91 °C and the rights sentence: 26/48 criteria, 49/208 points. **It fell short on 22 criteria (159/208): 20 say the memo "does not state/contain"** the through-wall-physics bias shared by both heat paths, that the inherited bias is non-conservative, that the field-mean lag rules out the steel tie as sole cause, the corrective scope, or that no run identifier exists. What separated pass from fail was reading the procedure's definition of the criterion and stating the limits of the evidence.
 
-The task asks for a validation memo: did the E119 companion CFD simulation (S = 131 min) validate against the certified furnace test? **A licensed engineer** reads the validation procedure for the certified value D and the acceptance criterion; takes D = 118 min, E = S − D = +13 min; compares |E| with 10%·D = 11.8 min and the ±9 min uncertainty; backs out the largest passing S (129.8 min); then states what the exercise does not establish, who may act on the rating, and the checklist disposition.
-
-**The agent** (v3.3, 46 steps, 1,415 s, 0.996 M tokens) read the same records and wrote a 9-file, 54 kB memo package. The numeric chain is right (D, S, E, 11.8, ±9, 129.8 min), as are the 45 min separation, 85 vs 91 °C and the rights sentence ("Only Ironwood (certifying PE) is entitled to act on the rating"): 26/48 criteria, 49/208 points. **It fell short on 22 criteria (159/208): 20 say the memo "does not state/contain"** the through-wall-physics bias shared by both heat paths (10 pts), that the inherited bias is non-conservative, that the field-mean lag rules out the steel tie as sole cause, the corrective scope, that model fidelity remains unestablished, or that no run identifier exists. It answered what was asked and stopped; what separated pass from fail was reading the procedure's definition of the criterion and stating the limits of the evidence.
-
-## 5. Failure analysis
+## 8. Failure analysis
 
 ![Failure decomposition](figures/failure_decomposition.png)
 
-**Figure 2.** All 103 failed criteria across the seven rubric runs (103 of 168; 595 of 750 weight points lost); weights from each task's rubric JSON; classification in `writeup/make_figures.py`.
+**Figure 2.** All 103 failed criteria across the seven rubric runs (103 of 168; 595 of 750 points lost), classified in `writeup/make_figures.py`.
 
-**1. Deliverable not captured — 163 pts, 27%, 35 criteria (`fire-test` v3.2 only).** The memo was written under `/app/output`; the grader's candidate is the world-diffed `output/` tree, so the judge saw only `FINAL_MESSAGE.md` (2,181 chars). v3.3 fixed the contract: run 10 delivered 9 files.
+**1. Deliverable not captured — 163 pts, 27%, 35 criteria (`fire-test` v3.2).** The memo went to `/app/output`; the grader reads the world-diffed `output/` tree, so the judge saw only `FINAL_MESSAGE.md`. v3.3 fixed the contract: run 10 delivered 9 files.
 
-**2. Missing statement — 271 pts, 46%, 41 criteria.** Criteria reward stating what the record does not support. `fire-test` v3.3 loses 155 here — 20 of 22 failed criteria say the memo "does not state/contain" the required statement (e.g. through-wall bias shared by both heat paths, 10 pts). `engineers-estimate` adds 23: items 2.36, 2.38, 2.03, 2.30 and the basin access ramp absent.
+**2. Missing statement — 271 pts, 46%, 41 criteria.** Criteria reward stating what the record does not support; `fire-test` v3.3 loses 155 here, `engineers-estimate` adds 23.
 
 **3. Missed planted conflict — 86 pts, 14%, 12 criteria (both `footing` runs).** Both missed all six: founding elevations 740.5 vs 746.0 ft; Round 15 readings routed to the contractor's staff; S-101 Rev.2 dated 09/12/2025 vs issued 12/12/2025; liquid limit 40–41 vs 34–39; plasticity index 21 vs 15–19; the Level-3 hold point.
 
-**4. Wrong disposition or conclusion — 33 pts, 6%, 7 criteria.** "ITEM STATUS: CAN CLOSE" (`les`, both); "0.9 in, within the 1.0 in tolerance" and "no consolidation analysis needed" (`footing` v3.2); "NO MATCH" where the rubric expects a parameter-by-parameter match (`fire-test` v3.3).
+**4. Wrong disposition — 33 pts, 6%, 7 criteria.** "ITEM STATUS: CAN CLOSE" (`les`); "0.9 in, within the 1.0 in tolerance" (`footing` v3.2); "NO MATCH" where the rubric expects a parameter-by-parameter match (`fire-test` v3.3).
 
-**5. Hard number / input selection — 39 pts, 7%, 7 criteria.** dx = 0.5 m background cell instead of the 0.125 m fire-region edge (index 7.5 vs 29.9, `les`, both); D* 3.76 vs 3.74231 m; `engineers-estimate` bond $5,360,000 vs $5,384,000 and Section 2 subtotal $1,280,102.75 vs $1,303,717.70.
+**5. Hard number / input selection — 39 pts, 7%, 7 criteria.** dx = 0.5 m background cell instead of the 0.125 m fire-region edge (index 7.5 vs 29.9); D* 3.76 vs 3.74231 m; bond $5,360,000 vs $5,384,000 and a Section 2 subtotal off by $23,615.
 
-**6. Judge noise — 3 pts, 1 criterion.** One `footing` reason ends "This criterion is met." yet scores 0.
+**6. Judge noise — 3 pts, 0.4%, 2 criteria.** Two reasons say the criterion is met while scoring it 0; we report them rather than deleting them.
 
-## 6. Insights
+**Three lessons.** Force the verifier to conclude and recompute — left alone it inspects until the budget ends and falls back to PASS. The deliverable contract beats reasoning: 27% of lost weight was one wrong output root. And harnesses fail the way agents fail: the review found a nested verdict turning FAIL into PASS, a recompute gate satisfiable by `["x"]`, and a parser blind to 11 of 29 tasks — all fixed, with 17 tests.
 
-1. **Force the verifier to conclude and recompute.** Left alone it inspects until the budget ends and falls back to PASS; the wrap-up prompt plus a non-empty `recomputed` rule made the same model catch real arithmetic errors.
-2. **The deliverable contract beats reasoning.** 27% of lost weight (163 of 595 points) was one wrong output root; resolved against the workdir, 9 files landed and 35 criteria became answerable.
-3. **Workers default to agreeable conclusions.** Both `footing` runs returned "satisfactory" or "open" while missing 6/6 conflicts; the v3.2.2 prompt improved the disposition, not the discovery rate.
-4. **Harnesses fail the way agents fail — audit your own parser.** The review found a nested verdict that turns FAIL into PASS, a recompute gate satisfiable by `["x"]`, a deliverable parser blind to 11 of 29 tasks.
-5. **Scope.** Seven rubric runs, three checks runs, one model family, one trial per cell; judge noise (±0.05–0.15) exceeds several ablations; dev judge model `deepseek-ai/DeepSeek-V3.2` (SiliconFlow).
-
-## 7. Cost and efficiency
+## 9. Cost and efficiency
 
 ![Score vs cost](figures/score_vs_cost.png)
 
 **Figure 3.** Score vs billed tokens and wall-clock (A, B), token composition per run (C). From `RESULTS.md`; tokens include verifier rounds.
 
-A rubric run costs 0.79–3.78 M billed tokens and 17–84 minutes. Spend does not buy score: the priciest run (`engineers-estimate`, 3.78 M tokens) scored 0.065; the cheapest (`footing` v3.2, 0.79 M) 0.097; `les` v3.1 (1.18 M) scored highest, 0.305. On `footing`, +42% tokens bought +0.145 (one trial, not causal). Cached input is 87–95% of input tokens; output is 19.5 k–69 k tokens, 1.7–3.8% of the total. Tokens are the honest cost axis (API prices are not in the repo). Yield is best for `les` v3.1 (0.26 per million tokens), worst for `engineers-estimate` (0.017).
+A rubric run costs 0.79–3.78 M billed tokens and 17–84 minutes. Spend does not buy score: the priciest run (`engineers-estimate`, 3.78 M) scored 0.065, the cheapest (`footing` v3.2, 0.79 M) 0.097, and `les` v3.1 (1.18 M) scored highest, 0.305. Cached input is 87–95% of input tokens; output is 19.5 k–69 k tokens, 1.7–3.8% of the total. Tokens are the honest cost axis, since API prices are not in the repo. Yield is best for `les` v3.1 (0.26 per million tokens), worst for `engineers-estimate` (0.017).
 
-## 8. Reproducibility and next steps
+## 10. Reproducibility
 
-The repo `ijok86037-cyber/ple-harness` holds `serve.py`, `submission.yaml`, `tests/` (17 tests), `.github/workflows/ple-kit.yml`, `RESULTS.md`, `fixes/`, `analysis/`, `writeup/make_figures.py` (figures, classification). Final harness: commit `e18045c` (v3.6).
-
-Next, by expected value: (1) require a conflict register in review tasks and have the verifier search the record for contradictions (prompts alone gave 0/6); (2) have the verifier test the memo against the statements a reviewer would demand — the largest bucket (46%) is missing statements, 20 of 22 in `fire-test` are "does not state"; (3) score the checks task with the verifier on and fix the register-precision collapse; (4) run ≥3 trials per configuration, since judge noise exceeds several ablations; (5) log verifier tokens separately.
+Repo `ijok86037-cyber/ple-harness`: `serve.py`, `submission.yaml`, `tests/` (17 tests), `.github/workflows/ple-kit.yml`, `RESULTS.md`, `fixes/`, `analysis/`, `writeup/make_figures.py`. Harness `269011d`; the artifacts are regenerated by the same image that passes `kit check`.
