@@ -1,25 +1,31 @@
+# Stage 2 修订稿：替换 `.github/workflows/ple-kit.yml`（基于 master `e5db1f1` 的 ple-kit.yml）。
+# 相对 master e5db1f1 的 diff（只加「自托管开源权重上游」这一段；其余步骤逐字保留）：
+#  1. inputs 新增：
+#     - `model_alias`   LiteLLM 对外暴露的 model id，默认 `gemma-4-26b`（= dev 阶段 submission.yaml 的
+#                       `model_api: google-cloud/gemma-4-26b` 的 <id>。裁决 v3（2026-12-18）：**不搞别名冒充**，
+#                       manifest 如实记 gemma-4-26b；judge（eval 追加 `-judge`）用 `gemma-4-26b-judge`；
+#                       29/29 跑完后由总指挥在 master 把 submission.yaml 切回 google-cloud/gemini-4-neon）；
+#     - `upstream_model` Kaggle llama-server 的 `--alias`，默认 `gemma-4-26b`（LiteLLM 里写 `openai/<upstream_model>`）；
+#     - `upstream_url`  cloudflared 隧道的 https 基址（带 /v1），如 https://xxxx.trycloudflare.com/v1；
+#     - `target_branch` checkout 且接收 artifacts commit 的分支，默认 `stage2-artifacts`（总指挥：29/29 后再合 master）。
+#  2. `Start in-job model proxy`（仅 check / eval）：LiteLLM 0.0.0.0:4000，model_list 两条别名
+#     `<model_alias>` 与 `<model_alias>-judge` 都指向 `openai/<upstream_model>` @ `upstream_url`；
+#     master_key 与上游 api_key 均用 repo secret `LOCAL_MODEL_KEY`；
+#     写 local.env：MODEL_PROXY_URL=http://localhost:4000、MODEL_PROXY_KEY=<key>、JUDGE_MODEL=<model_alias>
+#     （eval/run.py:506-520 在 judge 走 MODEL_PROXY_URL 时把 JUDGE_MODEL 追加 `-judge`；kit/check.py:697-727 把
+#      localhost 改写成 host.docker.internal:4000 并放进 egress allowlist，verifier 容器经 Docker bridge gateway:4000 到达）。
+#  3. `Write local.env` 仍只写 HF_TOKEN；不再引用 secrets.MODEL_PROXY_* / JUDGE_* / MODEL_API_KEY（无 SiliconFlow）。
+#  4. `Run` / `Verifier output` / `Upload logs`：沿用 master（Upload logs 多收 proxy.log）。
+#  5. `Commit artifacts`：`git add -A artifacts` → commit → `git pull --rebase origin $TARGET_BRANCH` → `git push origin HEAD:$TARGET_BRANCH`。
+#
+# 需要的 repo secret：`LOCAL_MODEL_KEY`（= Kaggle 脚本打印的 KEY；由总指挥 `gh secret set LOCAL_MODEL_KEY`）。
 name: ple-kit
-
-# Offline checks by default; optional online runs only through the kit's own
-# google-cloud proxy contract.
-#
-# The harness takes its model id, endpoint and key from the evaluation
-# environment (MODEL_NAME, MODEL_BASE_URL / OPENAI_BASE_URL, MODEL_API_KEY /
-# OPENAI_API_KEY; docs/models.md "What your server receives"). Nothing in this
-# workflow supplies a third-party model endpoint, a judge endpoint or an
-# in-job LiteLLM proxy.
-#
-# Online commands (`check`, `eval`) need repository secrets MODEL_PROXY_URL and
-# MODEL_PROXY_KEY pointing at a proxy that serves the google-cloud/<id> names
-# (kit/model_proxy against a Google Cloud project of your own, docs/models.md).
-# `eval` also needs JUDGE_BASE_URL, JUDGE_MODEL and JUDGE_API_KEY, because a
-# google-cloud entry brings no judge of its own (eval/run.py own_judge -> None).
 
 on:
   workflow_dispatch:
     inputs:
       command:
-        description: "validate | test | artifacts (offline) | check | eval (need MODEL_PROXY_* secrets)"
+        description: "validate | test | artifacts (offline) | check | eval (need in-job proxy: upstream_url + LOCAL_MODEL_KEY)"
         default: "validate"
       tasks:
         description: "dev task ids (comma separated) for eval; empty = all"
@@ -37,6 +43,18 @@ on:
         description: "commit & push artifacts/ after eval"
         type: boolean
         default: false
+      model_alias:
+        description: "model id LiteLLM serves to the harness/judge; must equal the google-cloud/<id> in submission.yaml (dev: gemma-4-26b)"
+        default: "gemma-4-26b"
+      upstream_model:
+        description: "model alias of the Kaggle llama-server (llama-server --alias ...)"
+        default: "gemma-4-26b"
+      upstream_url:
+        description: "https base URL of the Kaggle model server, with /v1 (cloudflared quick tunnel), e.g. https://abcd-ef.trycloudflare.com/v1"
+        default: ""
+      target_branch:
+        description: "branch to check out and to receive the artifacts commit"
+        default: "stage2-artifacts"
 
 permissions:
   contents: write
@@ -49,6 +67,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: ${{ inputs.target_branch }}
 
       - name: Install uv and Harbor
         run: |
@@ -84,20 +103,77 @@ jobs:
       - name: Write local.env
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          MODEL_PROXY_URL: ${{ secrets.MODEL_PROXY_URL }}
-          MODEL_PROXY_KEY: ${{ secrets.MODEL_PROXY_KEY }}
-          JUDGE_BASE_URL: ${{ secrets.JUDGE_BASE_URL }}
-          JUDGE_API_KEY: ${{ secrets.JUDGE_API_KEY }}
-          JUDGE_MODEL: ${{ secrets.JUDGE_MODEL }}
         run: |
           umask 077
           F="$RUNNER_TEMP/local.env"
           : > "$F"
-          for k in HF_TOKEN MODEL_PROXY_URL MODEL_PROXY_KEY JUDGE_BASE_URL JUDGE_API_KEY JUDGE_MODEL; do
-            v="${!k}"
-            if [ -n "$v" ]; then echo "$k=$v" >> "$F"; fi
-          done
+          if [ -n "$HF_TOKEN" ]; then echo "HF_TOKEN=$HF_TOKEN" >> "$F"; fi
           echo "local.env keys: $(cut -d= -f1 "$F" | tr '\n' ' ')"
+
+      # Self-hosted open-weight model on Kaggle (GPU T4 x2) behind a cloudflared tunnel.
+      # Dev submission.yaml = google-cloud/gemma-4-26b (truthful, no alias impersonation):
+      # LiteLLM serves `gemma-4-26b` (the declared id) and its `gemma-4-26b-judge` alias
+      # (eval/run.py:506-520 appends -judge when the judge is reached through
+      # MODEL_PROXY_URL), both -> openai/gemma-4-26b @ the tunnel.
+      # After 29/29 the lead switches master submission.yaml back to google-cloud/gemini-4-neon
+      # (one non-blocking harness-changed warning; disclosed in the writeup).
+      - name: Start in-job model proxy (self-hosted open-weight upstream)
+        if: ${{ inputs.command == 'check' || inputs.command == 'eval' }}
+        env:
+          UPSTREAM_URL: ${{ inputs.upstream_url }}
+          UPSTREAM_KEY: ${{ secrets.LOCAL_MODEL_KEY }}
+          MODEL_ALIAS: ${{ inputs.model_alias }}
+          UPSTREAM_MODEL: ${{ inputs.upstream_model }}
+        run: |
+          umask 077
+          if [ -z "$UPSTREAM_URL" ]; then echo "inputs.upstream_url is required for ${{ inputs.command }}"; exit 1; fi
+          if [ -z "$UPSTREAM_KEY" ]; then echo "secret LOCAL_MODEL_KEY is not set"; exit 1; fi
+          UPSTREAM_URL="${UPSTREAM_URL%/}"
+          PROXY_KEY=$(openssl rand -hex 24)
+          cat > "$RUNNER_TEMP/proxy.yaml" <<YAML
+          model_list:
+            - model_name: ${MODEL_ALIAS}
+              litellm_params:
+                model: openai/${UPSTREAM_MODEL}
+                api_base: ${UPSTREAM_URL}
+                api_key: os.environ/UPSTREAM_KEY
+            - model_name: ${MODEL_ALIAS}-judge
+              litellm_params:
+                model: openai/${UPSTREAM_MODEL}
+                api_base: ${UPSTREAM_URL}
+                api_key: os.environ/UPSTREAM_KEY
+          litellm_settings:
+            drop_params: true
+            num_retries: 3
+            request_timeout: 3600
+          general_settings:
+            master_key: os.environ/PROXY_KEY
+          YAML
+          # fast fail: upstream tunnel + llama-server auth first (before starting LiteLLM)
+          code=$(curl -s -o /dev/null -w '%{http_code}' -m 60 -H "Authorization: Bearer $UPSTREAM_KEY" "$UPSTREAM_URL/models" || true)
+          echo "upstream $UPSTREAM_URL/models -> HTTP $code"
+          if [ "$code" != "200" ]; then echo "Kaggle tunnel/model server is not answering (check the notebook + upstream_url)"; exit 1; fi
+          UPSTREAM_URL="$UPSTREAM_URL" UPSTREAM_KEY="$UPSTREAM_KEY" PROXY_KEY="$PROXY_KEY" nohup uv run --no-project --python 3.11 \
+            --with 'litellm[proxy]==1.90.0' litellm --config "$RUNNER_TEMP/proxy.yaml" \
+            --host 0.0.0.0 --port 4000 > "$RUNNER_TEMP/proxy.log" 2>&1 &
+          ok=0
+          for i in $(seq 1 90); do
+            if curl -sf -m 3 http://localhost:4000/health/liveliness >/dev/null; then ok=1; break; fi
+            sleep 2
+          done
+          if [ "$ok" != 1 ]; then echo "model proxy did not start"; tail -50 "$RUNNER_TEMP/proxy.log"; exit 1; fi
+          echo "MODEL_PROXY_URL=http://localhost:4000" >> "$RUNNER_TEMP/local.env"
+          echo "MODEL_PROXY_KEY=$PROXY_KEY" >> "$RUNNER_TEMP/local.env"
+          echo "JUDGE_MODEL=$MODEL_ALIAS" >> "$RUNNER_TEMP/local.env"
+          # smoke: alias -> upstream mapping works for both the agent alias and the judge alias
+          for m in "$MODEL_ALIAS" "${MODEL_ALIAS}-judge"; do
+            body=$(curl -s -m 120 -H "Authorization: Bearer $PROXY_KEY" -H 'Content-Type: application/json' \
+              http://localhost:4000/v1/chat/completions \
+              -d "{\"model\":\"$m\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with the single word: pong\"}],\"max_tokens\":16,\"stream\":false}" || true)
+            echo "proxy smoke $m: $(echo "$body" | head -c 300)"
+            echo "$body" | grep -q '"choices"' || { echo "proxy smoke failed for $m"; tail -40 "$RUNNER_TEMP/proxy.log"; exit 1; }
+          done
+          echo "model proxy ready on 0.0.0.0:4000 (${MODEL_ALIAS} + ${MODEL_ALIAS}-judge -> openai/${UPSTREAM_MODEL} @ ${UPSTREAM_URL})"
 
       - name: Run
         working-directory: ${{ runner.temp }}/ple
@@ -117,7 +193,7 @@ jobs:
             rc=${PIPESTATUS[0]}
           elif [ "$INPUT_COMMAND" = "check" ] || [ "$INPUT_COMMAND" = "eval" ]; then
             if ! grep -q '^MODEL_PROXY_URL=' "$ENVFILE"; then
-              echo "command=$INPUT_COMMAND needs the kit's google-cloud proxy: set repository secrets MODEL_PROXY_URL and MODEL_PROXY_KEY (docs/models.md). This workflow configures no third-party model endpoint." >&2
+              echo "command=$INPUT_COMMAND needs the in-job model proxy: set inputs.upstream_url and secret LOCAL_MODEL_KEY." >&2
               exit 2
             fi
             if [ "$INPUT_COMMAND" = "eval" ]; then
@@ -138,16 +214,18 @@ jobs:
 
       - name: Commit artifacts
         if: ${{ inputs.command == 'eval' && inputs.commit_artifacts }}
+        env:
+          TARGET_BRANCH: ${{ inputs.target_branch }}
         run: |
           cd "$GITHUB_WORKSPACE"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A artifacts
           if git diff --cached --quiet; then echo "no artifact changes"; else
-            git commit -m "dev artifacts: ${{ inputs.tasks }}"
-            # master may have moved while the eval ran: rebase before pushing
-            git pull --rebase origin master
-            git push origin HEAD:master
+            git commit -m "stage2 dev artifacts: ${{ inputs.tasks }}"
+            # target branch may have moved while the eval ran (another batch): rebase before pushing
+            git pull --rebase origin "$TARGET_BRANCH"
+            git push origin "HEAD:refs/heads/$TARGET_BRANCH"
           fi
 
       - name: Verifier output (first 4 KB of each file)
@@ -166,6 +244,7 @@ jobs:
           name: ple-logs-${{ github.run_id }}
           path: |
             ${{ runner.temp }}/ple_run.log
+            ${{ runner.temp }}/proxy.log
             ${{ runner.temp }}/ple/runs/**/harbor.log
             ${{ runner.temp }}/ple/runs/**/results.json
             ${{ runner.temp }}/ple/runs/**/result.json
