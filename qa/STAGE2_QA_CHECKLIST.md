@@ -441,3 +441,21 @@ ${{ runner.temp }}/ple/runs/**/build.log
 **建议**：批量阶段一律 `--tasks` 只放 1–2 题（`run_batches` 的 CHUNK=2 方向正确）；单题 dispatch 时把 `timeout-minutes` 提到 360（GitHub 上限），并心里清楚"超过 5h45m 的题注定拿不到结果"。
 
 **另**：`eval/run.py` 没有 `--time-limit` 之类的覆盖参数（`grep` 无匹配），所以不能靠 CLI 把 smoke 的时限压到 30 min 来快速失败——想快只能选题（优先单文件交付的 checks 题）。
+
+---
+
+## 16. 增量复核：候选 `67aa57b`（= `9d3af53` + `ple-check-local` 的 eval 分支）
+
+`bash qa/stage2_gate.sh /tmp/qa_gate_67aa57b`（clean 导出，kit 3.12.11）→ **pass=12 / fail=5**，5 条 FAIL 全部是已登记的 Stage 2 缺口，无新增回归：
+
+| FAIL | 说明 | 归属 |
+|---|---|---|
+| G2 `model_api=gemma-4-26b`（期望 gemini-4-neon） | dev 期如此；头部注释已是 gemini | 待最终切换 |
+| G3 `kit validate` 点名 gemma | 同上 | 待最终切换 |
+| G4 artifacts `ok=1 / missing=28` | 旧 run 13 产物 | G-F |
+| G6 28 题交付形态缺失 | 同 G4 | G-F |
+| （G6 明细）rubric 题缺 `final_message`、非 rubric 题缺交付文件 | 28 题全缺 | G-F |
+
+其余 12 项全 PASS：`submission.yaml` 1,971 B ≤16 KiB、头部注释与声明一致、artifacts 无 symlink/LFS/密钥、5 文件 181,290 B ≤512 MiB、Writeup 三口径 1907/1895/1924 ≤2000、4 图 + cover 均 <1 MiB、代码与 workflow 无 SiliconFlow 引用。
+
+**注意 G7 的第四口径**：`hyphen-info = 2064`（连字符拆分 + 图片 alt 计入）。Stage 1 已提交版也是这个量级且 Kaggle 接受，说明 Kaggle 计数器接近前三口径；但 Stage 2 重写仍应把前三口径压到 ≤1950，别贴着 2000 走。
