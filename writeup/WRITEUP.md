@@ -18,9 +18,9 @@ The starter harness was a bare ReAct loop (`bash`, `read_file`, `write_file`, `e
 
 **One loop, four mechanisms.** `serve.py` speaks the OpenAI chat API with tools; the worker sees the instruction, a `[state]` line and tool results. A **deliverable nudge** fires at tool rounds 8/20/40/80 when no deliverable exists: write a rough complete version now, improve it in place. A **final-answer gate** parses deliverable paths on a tool-free answer and checks exists / non-empty / `zip` opens, rejecting at most twice. An **independent verifier** — a fresh read-only loop with `bash` and `read_file` only — sees the instruction (≤14 k chars) and state, ≤24 steps, 600 s, wrap-up at budget − 4, and must return a verdict: extract deliverables and grading rules, open each file with python3, compare headers and counts, recompute key numbers into a `recomputed` list, hunt fabricated citations and superseded revisions. PASS needs inspection plus a substantive `recomputed` list; otherwise FAIL with ≤8 numbered defects, returned to the worker for at most two rounds. A **bit ledger** (`deliverable`, `verified`, `compacted`, `gate_rejected`, `nudged`) survives compaction, and a collapse guard re-injects dropped paths and facts (29 in one `fire-test` run).
 
-**Budget.** An attempt is 21,600 s. A verifier round is capped at 600 s, starts only with ≥600 s left, and 180 s is held back for the final message; we aim for a complete first draft by 1,440 s so a second verifier round still fits. Every model call is clipped to `deadline − reserve`, so the deadline is data, not an exception.
+**Budget.** An attempt is 21,600 s; a verifier round is capped at 600 s and starts only with ≥600 s left; 180 s is held back for the final message; we aim for a complete first draft by 1,440 s so a second round still fits. Every call is clipped to `deadline − reserve`.
 
-**Model-agnostic.** No endpoint or checkpoint is compiled in: `serve.py` reads `MODEL_BASE_URL` or `OPENAI_BASE_URL`, `MODEL_API_KEY` or `OPENAI_API_KEY`, and `MODEL_NAME` from the environment. The verifier calls the `…-judge` alias with its own key, so its tokens are separable from the worker's.
+**Model-agnostic.** Nothing is compiled in: `serve.py` reads `MODEL_BASE_URL` or `OPENAI_BASE_URL`, `MODEL_API_KEY` or `OPENAI_API_KEY`, and `MODEL_NAME` from the environment. The verifier calls the `…-judge` alias with its own key, so its tokens are separable from the worker's.
 
 ## 3. Why a container and a host proxy
 
@@ -30,7 +30,7 @@ Our dev loop keeps that contract and swaps only the endpoint. An in-job LiteLLM 
 
 ## 4. Dev set versus held-out set
 
-Every number here comes from the 29 public tasks, graded by hard checks or by the public rubrics with `deepseek-ai/DeepSeek-V3.2` as judge (runs 1–13). The 56 held-out tasks are graded by the official judge (Claude Opus 5.5) and are never probed: dev scores are directional evidence about the harness, not an estimate of the leaderboard. The shipped `artifacts/` were produced with a self-hosted open-weight `gemma-4-26b`; the official evaluation re-grades them with the injected sponsored model of the same id and its own judge, so the harness, not the checkpoint, is what we claim. The two sets are not comparable even under one harness: different task mix, a different judge, and rubric text that is public at dev time and hidden at test time.
+All numbers come from the 29 public tasks, graded by hard checks or by the public rubrics with `deepseek-ai/DeepSeek-V3.2` as judge (runs 1–13). The 56 held-out tasks are graded by the official judge (Claude Opus 5.5) and are never probed: dev scores are directional evidence about the harness, not an estimate of the leaderboard. The shipped `artifacts/` were produced with a self-hosted open-weight `gemma-4-26b`; the official evaluation re-grades them with the injected sponsored model of the same id and its own judge, so the harness, not the checkpoint, is what we claim. The sets are not comparable: different task mix, a different judge, and rubric text public at dev time but hidden at test time.
 
 ## 5. Compliance evidence: the official `kit check`
 
@@ -45,15 +45,17 @@ Actions run `50277671015` (commit `269011d`, Docker 29.4.2) ends `rc=0` and prin
 
 `mcp` returned WARN, not FAIL: the file task completed, but the small CPU stand-in behind the check alias wrote `apps__secret_word` where the expect script wanted the tool's answer. That is a rig-capability limit, not a protocol failure, and we leave it visible: held-out tasks can expose real MCP servers, and a stronger checkpoint is the fix, not a silenced warning.
 
+The same container then ran a dev task end to end (`50279656136`) with that CPU stand-in. Its egress log opens `allow: []`, `exceptions: ["host.docker.internal:4000"]`, and records **25 allowed / 25 closed, 0 blocked** connections — all to that host and port, 655,145 B up and 841,985 B down — while the proxy saw every request from the bridge address `172.19.0.2`, under both `gemma-4-26b` and `gemma-4-26b-judge`. Nothing else was reachable.
+
 ## 6. Results and ablation
 
 ![Table 1](figures/run_table.png)
 
 **Table 1.** Dev runs of record, verbatim from `RESULTS.md`; total tokens = input + output, verifier rounds included.
 
-**Getting a deliverable (v1 → v3, checks-graded).** v1 died with no submission. v2 (nudge + gate) produced a 40.7 kB `submission.zip`, 9 sheets and a 77-row register mostly wrong: 0.000. v3 added the verifier and ledger, but register precision 0.20 voided the register → 0.000. No checks run scored above zero; the register is unforgiving and we do not average it away.
+**Getting a deliverable (v1 → v3, checks-graded).** v1 died with no submission. v2 (nudge + gate) produced a 40.7 kB `submission.zip`, 9 sheets and a 77-row register mostly wrong: 0.000. v3 added the verifier and ledger, but register precision 0.20 voided the register → 0.000. No checks run scored above zero; the register is unforgiving.
 
-**Rubric tasks (runs 4–13).** `footing` moved most: 0.0968 (5/17) → 0.2419 (9/17) once the wrap-up prompt made the verifier conclude and the worker prompt demanded cross-checking; its PASS was earned (`inspected=20, python=True, recomputed=True`) and the memo flipped from "VERIFIED AS SATISFACTORY" to "cannot be closed / must remain OPEN". `les` fell 0.305 → 0.146: two FAIL rounds with real recomputation (D* 3.76 vs 3.74231 m) yet dx stayed 0.5 m. `engineers-estimate` cost most and scored least, 0.0652 (3/46): 160 steps, 84 min, 3.78 M tokens, two FAIL rounds on a 0.33 CY float nit and a subtotal the verifier had doubled. `fire-test` shows the output-contract fix: 0.2163 (13/48) with the memo outside the candidate set → 0.2356 (26/48) with 9 files from `/app/files/output`. Run 13, the first submission-model run, was stopped at 21 steps by a temporary token guard before any deliverable (0.000) and is reported as a guard failure, not a model result. Single trials, ±0.05–0.15 judge noise, two changes at once: directional, not causal.
+**Rubric tasks (runs 4–13).** `footing` moved most: 0.0968 (5/17) → 0.2419 (9/17) once the wrap-up prompt made the verifier conclude and the worker prompt demanded cross-checking; its PASS was earned (`inspected=20, python=True, recomputed=True`) and the memo flipped from "VERIFIED AS SATISFACTORY" to "cannot be closed / must remain OPEN". `les` fell 0.305 → 0.146: two FAIL rounds with real recomputation (D* 3.76 vs 3.74231 m) yet dx stayed 0.5 m. `engineers-estimate` cost most and scored least, 0.0652 (3/46): 160 steps, 84 min, 3.78 M tokens, two FAIL rounds on a 0.33 CY float nit and a subtotal the verifier had doubled. `fire-test` shows the output-contract fix: 0.2163 (13/48) with the memo outside the candidate set → 0.2356 (26/48) with 9 files from `/app/files/output`. Run 13 was stopped at 21 steps by a temporary token guard before any deliverable (0.000): a guard failure, not a model result. Single trials, ±0.05–0.15 judge noise, two changes at once: directional, not causal.
 
 ## 7. Walkthrough: `fire-test-validation-memo` — engineer vs agent
 
@@ -67,7 +69,7 @@ The task asks for a validation memo: did the E119 companion CFD simulation (S = 
 
 **Figure 2.** All 103 failed criteria across the seven rubric runs (103 of 168; 595 of 750 points lost), classified in `writeup/make_figures.py`.
 
-**1. Deliverable not captured — 163 pts, 27%, 35 criteria (`fire-test` v3.2).** The memo went to `/app/output`; the grader reads the world-diffed `output/` tree, so the judge saw only `FINAL_MESSAGE.md`. v3.3 fixed the contract: run 10 delivered 9 files.
+**1. Deliverable not captured — 163 pts, 27%, 35 criteria (`fire-test` v3.2).** The memo went to `/app/output`; the grader reads the world-diffed `output/` tree, so the judge saw only `FINAL_MESSAGE.md`. v3.3 fixed it: run 10 delivered 9 files.
 
 **2. Missing statement — 271 pts, 46%, 41 criteria.** Criteria reward stating what the record does not support; `fire-test` v3.3 loses 155 here, `engineers-estimate` adds 23.
 
@@ -79,7 +81,7 @@ The task asks for a validation memo: did the E119 companion CFD simulation (S = 
 
 **6. Judge noise — 3 pts, 0.4%, 2 criteria.** Two reasons say the criterion is met while scoring it 0; we report them rather than deleting them.
 
-**Three lessons.** Force the verifier to conclude and recompute — left alone it inspects until the budget ends and falls back to PASS. The deliverable contract beats reasoning: 27% of lost weight was one wrong output root. And harnesses fail the way agents fail: the review found a nested verdict turning FAIL into PASS, a recompute gate satisfiable by `["x"]`, and a parser blind to 11 of 29 tasks — all fixed, with 17 tests.
+**Three lessons.** Force the verifier to conclude and recompute — left alone it inspects until the budget ends and falls back to PASS. The deliverable contract beats reasoning: 27% of lost weight was one wrong output root. And harnesses fail the way agents fail: a nested verdict turning FAIL into PASS, a recompute gate satisfiable by `["x"]`, a parser blind to 11 of 29 tasks — all fixed, 17 tests.
 
 ## 9. Cost and efficiency
 
@@ -87,8 +89,8 @@ The task asks for a validation memo: did the E119 companion CFD simulation (S = 
 
 **Figure 3.** Score vs billed tokens and wall-clock (A, B), token composition per run (C). From `RESULTS.md`; tokens include verifier rounds.
 
-A rubric run costs 0.79–3.78 M billed tokens and 17–84 minutes. Spend does not buy score: the priciest run (`engineers-estimate`, 3.78 M) scored 0.065, the cheapest (`footing` v3.2, 0.79 M) 0.097, and `les` v3.1 (1.18 M) scored highest, 0.305. Cached input is 87–95% of input tokens; output is 19.5 k–69 k tokens, 1.7–3.8% of the total. Tokens are the honest cost axis, since API prices are not in the repo. Yield is best for `les` v3.1 (0.26 per million tokens), worst for `engineers-estimate` (0.017).
+A rubric run costs 0.79–3.78 M tokens and 17–84 minutes. Spend does not buy score: the priciest (`engineers-estimate`, 3.78 M) scored 0.065, the cheapest (`footing` v3.2, 0.79 M) 0.097, and `les` v3.1 (1.18 M) scored highest, 0.305. Cached input is 87–95% of input tokens; output is 19.5 k–69 k tokens, 1.7–3.8% of the total. Tokens are the honest cost axis, since API prices are not in the repo. Yield: best `les` v3.1 (0.26/token-M), worst `engineers-estimate` (0.017).
 
 ## 10. Reproducibility
 
-Repo `ijok86037-cyber/ple-harness`: `serve.py`, `submission.yaml`, `tests/` (17 tests), `.github/workflows/ple-kit.yml`, `RESULTS.md`, `fixes/`, `analysis/`, `writeup/make_figures.py`. Harness `269011d`; the artifacts are regenerated by the same image that passes `kit check`.
+Repo `ijok86037-cyber/ple-harness`: `serve.py`, `submission.yaml`, `tests/` (17 tests), `.github/workflows/ple-kit.yml`, `RESULTS.md`, `fixes/`, `analysis/`, `writeup/make_figures.py`. Harness `269011d`; artifacts are regenerated by the image that passes `kit check`.

@@ -87,6 +87,10 @@ def main() -> None:
     label(ax, 40.6, 50.6, "0.0.0.0:4000 · MODEL_PROXY_KEY", 8.2, MUTED)
     label(ax, 40.6, 48.6, "aliases: gemma-4-26b / …-judge", 8.2, MUTED)
     label(ax, 40.6, 46.6, "worker and verifier never share a key", 8.0, MUTED)
+    rounded(ax, 39.6, 37.0, 65.6, 43.6, AMBER_L, AMBER, lw=1.3, r=0.8)
+    label(ax, 40.6, 42.2, "egress allowlist: one exception, nothing else", 8.4, AMBER, "bold")
+    label(ax, 40.6, 40.4, "allow [] · exceptions [host.docker.internal:4000]", 7.6, INK)
+    label(ax, 40.6, 38.6, "25 allowed / 25 closed, 0 blocked (run 50279656136)", 7.4, MUTED)
     label(ax, 67.4, 50.4,
           "why a proxy: the kit container and the\n"
           "grader's judge must reach one allowlisted\n"
