@@ -1,0 +1,296 @@
+diff --git a/serve.py b/serve.py
+index c49a7d4..e8b2d15 100644
+--- a/serve.py
++++ b/serve.py
+@@ -282,6 +282,10 @@ accepted without a `recomputed` list. Use bash with python3 to read the source i
+ deliverable states, and then give the verdict again. If a number does not match, return FAIL with that issue. \
+ If the deliverable truly has no quantitative claim, put one entry saying so in `recomputed`."""
+ 
++VERIFY_FORMAT_NOW = """Your reply did not contain a parsable verdict. Reply now with a single JSON \
++line and nothing else - double-quoted JSON only: {"verdict": "PASS", "checked": [...], "recomputed": [...]} \
++or {"verdict": "FAIL", "issues": [...]}."""
++
+ VERIFY_FEEDBACK = """[harness verifier round {round}/{total}] An independent verifier inspected your \
+ deliverable and returned FAIL with these defects:
+ {issues}
+@@ -430,6 +434,8 @@ def parse_deliverables(instruction: str) -> list[str]:
+     low = t.lower()
+     if not ("output" in low or "deliverable" in low or "submission" in low):
+       continue
++    if "/" not in t and not re.search(r"\.[A-Za-z0-9]{1,8}$", t):
++      continue  # e.g. `max_output_tokens`, `output_format` are not paths
+     if any(ch in t for ch in "*?<>|"):
+       continue
+     if t not in found:
+@@ -438,7 +444,29 @@ def parse_deliverables(instruction: str) -> list[str]:
+   # they are not backticked (rubric-style memos often write them plain)
+   for m in re.finditer(
+       r"(?:saved|save|written|write|stored|store|delivered|deliver|placed|place)"
+-      r"\s+(?:as|to|at|in)\s+`?(/[\w./-]{3,200})`?",
++      r"(?:\s+[\w'\-]+){0,3}\s+(?:as|to|at|in)\s+`?"
++      r"(/[\w./-]{3,200}|[\w./-]*[\w-]\.(?:docx|xlsx|pptx|pdf|zip|csv|tsv"
++      r"|md|txt|json|py|dxf|ifc|dwg|png|jpg|svg|html))`?",
++      instruction or "",
++      re.I,
++  ):
++    t = m.group(1).rstrip(".,;:)")
++    if t not in found:
++      found.append(t)
++  # "Return your work as a single Word document named Memo_X.docx"
++  for m in re.finditer(
++      r"(?:named|called)\s+`?(/[\w./-]{3,200}|[\w./-]*[\w-]\.(?:docx|xlsx"
++      r"|pptx|pdf|zip|csv|tsv|md|txt|json|py|dxf|ifc|dwg|png|jpg|svg|html))`?",
++      instruction or "",
++      re.I,
++  ):
++    t = m.group(1).rstrip(".,;:)")
++    if t not in found:
++      found.append(t)
++  # a relative `output/<file>.<ext>` named in prose ("at output/solution.py")
++  for m in re.finditer(
++      r"(?<![\w/])(output/[\w./-]{2,200}\.(?:docx|xlsx|pptx|pdf|zip|csv|tsv"
++      r"|md|txt|json|py|dxf|ifc|dwg|png|jpg|svg|html))\b",
+       instruction or "",
+       re.I,
+   ):
+@@ -462,10 +490,12 @@ def parse_output_contract(instruction: str, workdir: str) -> list[str]:
+   if not text or not wd:
+     return []
+   found: list[str] = []
+-  m = re.search(r"where to put your answer(.{0,900})", text, re.I | re.S)
++  m = re.search(r"where to put your answer(.{0,1600})", text, re.I | re.S)
+   scope = m.group(1) if m else text
+   for tok in re.findall(r"`([^`\n]{1,80})`", scope):
+     t = tok.strip().rstrip("/")
++    if t.startswith("./"):
++      t = t[2:]
+     if not t or t.startswith("/") or " " in t or ".." in t:
+       continue
+     low = t.lower()
+@@ -479,19 +509,53 @@ def parse_output_contract(instruction: str, workdir: str) -> list[str]:
+   return found
+ 
+ 
++def _nested_verdict(obj: Any) -> dict[str, Any] | None:
++  """First `verdict` object inside a decoded wrapper object (or None)."""
++  if isinstance(obj, dict):
++    if "verdict" in obj:
++      return obj
++    for v in obj.values():
++      got = _nested_verdict(v)
++      if got is not None:
++        return got
++  elif isinstance(obj, list):
++    for v in obj:
++      got = _nested_verdict(v)
++      if got is not None:
++        return got
++  return None
++
++
+ def parse_verdict_obj(text: str) -> dict[str, Any] | None:
+-  """Returns the last decodable JSON object that has a `verdict` key."""
++  """Returns the last decodable JSON object that has a `verdict` key.
++
++  Top-level objects are scanned left to right and a decoded object is skipped
++  as a whole, so a nested `{"verdict": ...}` inside another verdict object
++  (e.g. a per-round note) cannot override the outer verdict. A decoded object
++  without a verdict key of its own is searched recursively for a wrapper shape
++  like `{"result": {"verdict": "PASS"}}`.
++  """
+   decoder = json.JSONDecoder()
++  s = text or ""
+   found: dict[str, Any] | None = None
+-  for i, ch in enumerate(text or ""):
+-    if ch != "{":
+-      continue
++  i = 0
++  while i < len(s):
++    j = s.find("{", i)
++    if j < 0:
++      break
+     try:
+-      obj, _ = decoder.raw_decode(text[i:])
++      obj, end = decoder.raw_decode(s, j)
+     except ValueError:
++      i = j + 1
+       continue
+-    if isinstance(obj, dict) and "verdict" in obj:
+-      found = obj
++    if isinstance(obj, dict):
++      if "verdict" in obj:
++        found = obj
++      else:
++        nested = _nested_verdict(obj)
++        if nested is not None:
++          found = nested
++    i = end
+   return found
+ 
+ 
+@@ -506,9 +570,10 @@ def recomputed_ok(obj: dict[str, Any] | None) -> bool:
+     return False
+   for item in rec:
+     if isinstance(item, dict):
+-      if any(str(v).strip() for v in item.values()):
++      filled = [str(v).strip() for v in item.values() if str(v).strip()]
++      if len(filled) >= 2 and sum(len(v) for v in filled) >= 20:
+         return True
+-    elif str(item).strip():
++    elif len(str(item).strip()) >= 20:
+       return True
+   return False
+ 
+@@ -545,7 +610,7 @@ FACT_PATH_RE = re.compile(
+     r"|yaml|yml|log|png|jpg|jpeg|svg|html|xml|dxf|ifc|dwg)$",
+     re.I,
+ )
+-FACT_SPLIT_RE = re.compile(r"[\s`'\"(),;:\[\]{}<>|]+")
++FACT_SPLIT_RE = re.compile(r"[\s`'\"(),;:\[\]{}<>|=]+")
+ 
+ 
+ def extract_fact_terms(
+@@ -609,6 +674,9 @@ def collapse_guard(
+   """
+   low = (notes or "").lower()
+   missing = [t for t in extract_fact_terms(removed, deliverables) if t.lower() not in low]
++  missing = [
++      t for t in missing if not any(o != t and o.endswith(t) for o in missing)
++  ]
+   if not missing:
+     return ""
+   return COLLAPSE_GUARD.format(items="\n".join(f"- {t}" for t in missing[:40]))
+@@ -1232,6 +1300,7 @@ class Agent:
+       # what it streamed is the answer if the summary call fails too
+       except CutOff:
+         return await self.finish("Time is almost up.")
++      left = self.session.time_left()  # a long completion can use up minutes
+       if TOKEN_BUDGET and self.total_tokens >= TOKEN_BUDGET:
+         return await self.finish("The token budget for this task is used up.")
+       arguments = [parse_arguments(call) for call in reply.calls.values()]
+@@ -1505,6 +1574,7 @@ class Agent:
+       state = "no deliverable path was parsed from the instruction."
+     instruction = (self.session.instruction or "")[:VERIFY_INSTRUCTION_CHARS]
+     saved = (self.messages, self.tools, self.prompt_tokens)
++    saved_bits, saved_compactions = self.bits, self.compactions
+     self.tools = [
+         t for t in TOOLS if t["function"]["name"] in ("bash", "read_file")
+     ]
+@@ -1537,14 +1607,18 @@ class Agent:
+     passed, issues = True, []
+     inspected, forced = 0, False
+     forced_recompute, py_ran, forced_wrap = False, False, False
++    forced_format = False
+     try:
+       for step_i in range(VERIFY_MAX_STEPS):
+         if step_i == VERIFY_MAX_STEPS - 4 and not forced_wrap:
+           forced_wrap = True
+-          self.messages.append({
+-              "role": "user",
+-              "content": VERIFY_WRAP_NOW,
+-          })
++          if self.messages and self.messages[-1].get("role") == "tool":
++            self.messages[-1]["content"] += "\n\n" + VERIFY_WRAP_NOW
++          else:
++            self.messages.append({
++                "role": "user",
++                "content": VERIFY_WRAP_NOW,
++            })
+         left = self.session.time_left()
+         if left is not None and (
+             left < stop_below
+@@ -1575,6 +1649,16 @@ class Agent:
+           vobj = parse_verdict_obj(reply.text)
+           verdict = parse_verdict(reply.text)
+           if verdict is None:
++            if not forced_format:
++              forced_format = True
++              await self.session.log(
++                  "verifier: no parsable verdict; re-asked for the JSON line"
++              )
++              self.messages.append({
++                  "role": "user",
++                  "content": VERIFY_FORMAT_NOW,
++              })
++              continue
+             await self.session.log(
+                 "verifier: no JSON verdict found; verdict = PASS"
+             )
+@@ -1613,21 +1697,34 @@ class Agent:
+           break
+         for call, a in zip(calls, args):
+           name = call["name"]
+-          if isinstance(a, dict) and name == "bash":
+-            if "python" in str(a.get("command", "")):
+-              py_ran = True
+-            out = clip(await self.bash(**a))
+-            inspected += 1
+-          elif isinstance(a, dict) and name == "read_file":
+-            out = clip(await self.read_file(**a))
++          inspected_call = False
++          try:
++            if isinstance(a, dict) and name == "bash":
++              if "python" in str(a.get("command", "")):
++                py_ran = True
++              out = clip(await self.bash(**a))
++              inspected_call = True
++            elif isinstance(a, dict) and name == "read_file":
++              out = clip(await self.read_file(**a))
++              inspected_call = True
++            elif isinstance(a, str):
++              out = a
++            else:
++              out = (
++                  "error: the verifier is read-only; call bash(command=...) or"
++                  " read_file(path=...) only"
++              )
++          except (
++              taskbridge.TaskError,
++              AttributeError,
++              KeyError,
++              TypeError,
++              ValueError,
++              RuntimeError,
++          ) as exc:
++            out = f"error: {type(exc).__name__}: {exc}"
++          if inspected_call:
+             inspected += 1
+-          elif isinstance(a, str):
+-            out = a
+-          else:
+-            out = (
+-                "error: the verifier is read-only; call bash(command=...) or"
+-                " read_file(path=...) only"
+-            )
+           self.messages.append({
+               "role": "tool",
+               "tool_call_id": call["id"],
+@@ -1639,6 +1736,7 @@ class Agent:
+         )
+     finally:
+       self.messages, self.tools, self.prompt_tokens = saved
++      self.bits, self.compactions = saved_bits, saved_compactions
+     return passed, issues, detail
+ 
+   async def finish(self, why: str) -> str:
+diff --git a/tests/test_harness_v3.py b/tests/test_harness_v3.py
+index 43d6467..edde501 100644
+--- a/tests/test_harness_v3.py
++++ b/tests/test_harness_v3.py
+@@ -96,10 +96,14 @@ def test_recomputed_ok():
+   assert not serve.recomputed_ok({"verdict": "PASS", "recomputed": []})
+   assert not serve.recomputed_ok({"verdict": "PASS", "recomputed": [""]})
+   assert not serve.recomputed_ok({"verdict": "PASS", "recomputed": [{}]})
+-  assert serve.recomputed_ok({"verdict": "PASS", "recomputed": ["x"]})
+-  assert serve.recomputed_ok(
++  assert not serve.recomputed_ok({"verdict": "PASS", "recomputed": ["x"]})
++  assert not serve.recomputed_ok(
+       {"verdict": "PASS", "recomputed": [{"claim": "dx", "recomputed_value": "0.125"}]}
+   )
++  assert serve.recomputed_ok(
++      {"verdict": "PASS",
++       "recomputed": [{"claim": "diaphragm drift", "recomputed_value": "0.125 in"}]}
++  )
+   obj = serve.parse_verdict_obj(
+       'junk {"verdict": "FAIL"} tail {"verdict": "PASS", "recomputed": ["a"]}'
+   )
