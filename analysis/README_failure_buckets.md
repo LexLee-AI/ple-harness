@@ -41,3 +41,25 @@ grade file does not carry).
   their failure mode lives in the check families, not here.
 - Smoke test on the two downloaded runs: solar-supplemental-review 4/22
   criteria, 7/77 weight, class c 60 / d 10 — consistent with the hand table.
+## The 29-task sweep table
+
+`analysis/dev29_table.py` reads any number of shard trees and writes one row per
+dev task — score, criteria/points, steps, tokens in/cached/out, requests, wall
+time, verifier time, deliverable files:
+
+    python3 analysis/dev29_table.py ../runs/B0_* ../runs/B1_* ... \
+        --out analysis/dev29 --md analysis/dev29/report.md --figure analysis/dev29/bars.png
+
+It dedupes by `finished_at` (a retry supersedes an earlier attempt), reports
+`tasks seen / 29`, and classifies tasks from the published dev table (14 rubric,
+12 checks, 3 checks-judge), so a rubric task that produced no grades still reads
+as rubric rather than checks.
+
+## Paired cross-model check
+
+    python3 analysis/cross_model.py A/dev29_tasks.csv B/dev29_tasks.csv \
+        --labels "gemma-4-26b" "gpt-oss-20b" --out analysis/xmodel --md ... --figure ...
+
+Intersects the two sweeps, prints mean delta and win/loss/ties, excludes
+unpaired tasks from the delta, and draws the paired dot plot. This is the
+evidence rubric item 3 needs: same harness, same tasks, only the weights differ.
