@@ -358,3 +358,25 @@
 
 - **dev 运行态**：静态 + 离线 + CI validate **PASS**；在 F6 关闭后可跑 `command=check`，但 `kit check` 的 build / serve / smoke / mcp / cancel 属**首次真实执行**，QA 仍需 `check.json`、`build.log`、`serve.log`、`egress.log` 与 `ready to submit` 输出才算过。
 - **最终提交态**：**NO-GO**（F1 未切回、artifacts 仍 1/29 且 0 交付文件、Writeup 未按 Stage 2 重写、最终 SHA 未产生）。
+
+## §16 master `9d3af53` 复核 + B0 三步前的交付物体量风险
+
+**master 现状（12-18 18:35 CST）**：`origin/master` = `origin/stage2-artifacts` = `9d3af53a8ac69a0633f35bc8ed702c79dab6cac5`，即 ff 合入 `agent/stage2-llama-compat` 后的树。QA 已在本地对该树跑过 7 个离线测试全绿、`kit validate` ok、`kit artifacts` accepted（missing=28 未变）。
+
+**P0 两条已被合入消化**：P0-1（llama.cpp 上下文 400 致死）与 P0-2（`command=test` 因 `working-directory` 指向未克隆目录而必失败）都随 `9d3af53` 消失；QA 的 A/B 证据保留在 §9.1 作为回归基线——以后若 `serve.py` 的 `WINDOW_RE`/`PROMPT_RE` 再被改动，用 `tests/ctx400_smoke.py` 对 master 直接跑即可判定。
+
+**B0 三步的任务 id 已核对**（`eval/dev_set.yaml`）：
+
+| 步 | 任务 | grading | 交付物 | final_message |
+|---|---|---|---|---|
+| 2 | `data-hall-mep-routing` | checks | 单文件 `/app/files/…/output/solution.py` | false |
+| 3 | `footing-settlement-verification` | rubric | `/filesystem/`、`/app/output/`、`/app/tools/.apps_data/` | true |
+
+**风险（P2，但第 3 步就可能踩）**：13 个 rubric 题的 `deliverables` 里带 `/filesystem/`（另有 `/app/output/`、`/app/tools/.apps_data/`），而 `docs/artifacts.md` 的硬上限是 **单题 256 MiB / 2,000 个交付文件**，全量 **512 MiB / 10,000 文件**（单文件 95 MiB）。导出器只收"harness 创建或修改过的文件"，但工程类工具（`dc_structural` 一类）常在 `.apps_data/` 里写缓存，很容易把单题文件数顶穿。
+
+**建议**：
+1. 第 3 步 `commit_artifacts` 保持 **false**，只验 judge 连通；真正导出放到 29 题批量时。
+2. 批量期间每完成一题就量一次：`du -sh artifacts/<task>` 与 `find artifacts/<task> -type f | wc -l`，对照 256 MiB / 2,000。
+3. 若某题超限，**不要**事后从 `artifacts/` 里删文件（会改 folder digest，`provenance.edited` 变非空，官方按异常处理）；正确做法是在 harness 侧把缓存/临时目录指到非交付路径（`/tmp` 或 `$HOME`）。
+
+（本条不改变 Stage 2 的 NO-GO：`kit check` 仍未跑、artifacts 仍 1/29、Writeup 未重写、未切回 `gemini-4-neon`。）
