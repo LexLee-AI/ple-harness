@@ -124,7 +124,7 @@ jobs:
           df -h / | tail -1
 
       - name: Unit tests (offline, no model endpoint)
-        if: ${{ inputs.command == 'test' || inputs.command == 'validate' }}
+        if: ${{ (inputs.command == 'test' || inputs.command == 'validate') && steps.shard.outputs.skip != '1' }}
         run: |
           export PATH="$HOME/.local/bin:$PATH"
           uv venv --python 3.12 "$RUNNER_TEMP/testvenv"
@@ -138,6 +138,7 @@ jobs:
           "$RUNNER_TEMP/testvenv/bin/python" tests/ctx400_smoke.py
 
       - name: Write local.env
+        if: ${{ steps.shard.outputs.skip != '1' }}
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
@@ -155,7 +156,7 @@ jobs:
       # After 29/29 the lead switches master submission.yaml back to google-cloud/gemini-4-neon
       # (one non-blocking harness-changed warning; disclosed in the writeup).
       - name: Start in-job model proxy (self-hosted open-weight upstream)
-        if: ${{ inputs.command == 'check' || inputs.command == 'eval' }}
+        if: ${{ (inputs.command == 'check' || inputs.command == 'eval') && steps.shard.outputs.skip != '1' }}
         env:
           UPSTREAM_URL: ${{ inputs.upstream_url }}
           UPSTREAM_KEY: ${{ secrets.LOCAL_MODEL_KEY }}
@@ -252,8 +253,12 @@ jobs:
           echo "rc=$rc"; df -h / | tail -1
           exit $rc
 
+      # Sharded eval never pushes: five jobs would race on artifacts/manifest.json
+      # and lose shards' task entries. Sharded runs upload each shard's tree
+      # (`Upload artifacts tree`) and are merged once with
+      # `tools/merge_shard_artifacts.py`, then committed by hand.
       - name: Commit artifacts
-        if: ${{ inputs.command == 'eval' && inputs.commit_artifacts && steps.shard.outputs.skip != '1' }}
+        if: ${{ inputs.command == 'eval' && inputs.commit_artifacts && inputs.shards == '1' && steps.shard.outputs.skip != '1' }}
         env:
           TARGET_BRANCH: ${{ inputs.target_branch }}
         run: |
@@ -269,7 +274,7 @@ jobs:
           fi
 
       - name: Verifier output (first 4 KB of each file)
-        if: always()
+        if: ${{ always() && steps.shard.outputs.skip != '1' }}
         run: |
           find "$RUNNER_TEMP/ple/runs" -path '*/verifier/*' -type f 2>/dev/null | sort | while read -r f; do
             echo "===== ${f#$RUNNER_TEMP/}"
@@ -287,7 +292,7 @@ jobs:
           retention-days: 14
 
       - name: Upload logs
-        if: always()
+        if: ${{ always() && steps.shard.outputs.skip != '1' }}
         uses: actions/upload-artifact@v4
         with:
           name: ple-logs-${{ github.run_id }}
