@@ -4,7 +4,7 @@
 - **触发条件**: 总指挥在 issue #4 宣布 **final commit**（最后一次 `commit_artifacts=true` 的 run 已完成、`RESULTS.md` / `writeup/` 已合并、仓库冻结）之后
 - **原则**: 本清单只读验证；不改 `master`、`writeup/`、`artifacts/`、`serve.py`、`RESULTS.md`、workflow。发现问题立刻在 #4 报，不自行修
 - **禁止**: QA 不点最终 **Submit**（由总指挥点）；不派 workflow；不跑评测
-- **当前状态（2026-12-18 06:32 UTC，非终验）**: `origin/master` = **`8cd2b7e`**（PR #7 已合并；`writeup/` 已按 §11 合并后复核 PASS）；**尚无合规 `google-cloud/glm-5.2` artifacts run，master 无 `artifacts/`**；solar4（50228665200）已 success 但为 v3.4/DeepSeek 非合规运行且 Commit artifacts skipped。详见本文件 §G 与 `qa/qa_report_draft.md` §11–§12
+- **当前状态（2026-12-18 07:28 UTC，终验完成）**: `origin/master` = **`2e1fb7aaf4b6973af81b75313ed226eac91b1be1`**（final，clean worktree）；run 13 `50241293502` 合规 artifacts 已提交为 `951bb6c`（父 `269a4c1`），final `2e1fb7a` 仅回退 dev guard + 更新 RESULTS。**QA 结论：GO（0 阻断，1 条非阻断 warning `harness changed after artifacts`；`kit check` 因本机无 Docker 未跑，已披露）**。详见 §H 与 `qa/qa_report_draft.md` §13。
 
 约定变量（按实际路径替换）：
 
@@ -200,3 +200,19 @@ uv run python -m kit artifacts "$REPO_DIR"
 4. **Kaggle 表单实测**：6 项、实时词数、图库 3+1 图、Preview、Save Draft 后回读均待 final 稿。
 
 **触发终验**：总指挥在 Issue #4 宣布 final commit（合规 artifacts run 完成且 master 冻结）后，QA 按 A→B→C→D 顺序从头执行；此前不改清单结论为 PASS。
+
+## H. 终验结果 — `2e1fb7aaf4b6973af81b75313ed226eac91b1be1`（2026-12-18 07:28 UTC）
+
+**最终判定：GO（可提交）— 0 阻断，1 条非阻断 warning；Kaggle 表单尚未实测。** 逐项见 `qa/qa_report_draft.md` §13；证据摘要：
+
+| 区块 | 结果 | 证据 |
+|---|---|---|
+| A. Final commit & freeze | **PASS** | `FINAL_SHA=2e1fb7aaf4b6973af81b75313ed226eac91b1be1`（40 hex）= origin/master；clean checkout；commit 链 `269a4c1 → 951bb6c (dev artifacts) → 2e1fb7a`；final 仅改 `RESULTS.md` + `submission.yaml`，`writeup/` 零改动；`submission.yaml` model `google-cloud/glm-5.2`，无 model_base_url；无旧 DeepSeek artifacts 混入。A2 例外：final tree ≠ run tree（见 B2 warning），经评估为非阻断。 |
+| B. `kit validate` / `kit check` / `kit artifacts` / `verify_smoke` / tests | **PASS（`kit check` 未运行）** | `kit validate` rc=0 `ok: lex-ple-harness, google-cloud/glm-5.2 (GLM 5.2); egress none`；`kit artifacts` rc=0 `accepted=true, problems=[]`，`1 of 29 usable, 28 missing`，`provenance: manifest=ok, dev_set=same, harness=changed, edited=[]`；`verify_artifacts.py` 5/5 PASS；`verify_smoke.py` 5/5 PASS（egress 17 allowed / 0 refused，serve model glm-5.2，results model google-cloud/glm-5.2）；17/17 单测 PASS。**`kit check` 未运行**：QA 云电脑无 Docker（`docker: command not found`），已披露，不声称通过。 |
+| B. artifacts 卫生 | **PASS** | 5 files / 181,290 B / 无 symlink / 无 LFS / 无 >5 MiB；`artifacts/.gitignore`=`!*`、`.gitattributes` 为 kit 原样；manifest 未被手改；final_message/trajectory 与 run 13 日志逐字节一致，blob hash 匹配；无密钥。 |
+| B2. warning | **非阻断（需接受）** | `the harness changed after these artifacts were made (changed since the run: RESULTS.md, submission.yaml)` → 官方 docs 分类为 “Warned about, then graded as it is”，非 refused；run 13 manifest 对应 `269a4c1`（含临时 dev guard），final 回退 guard。 |
+| C. Writeup static | **PASS** | A 1950 / B 1950 / C 1966（含 H1）；去 H1 1931，+SHA 行 1932；Title 78/80，Subtitle 125/140；4 正文图 + cover 560×280（5/5 sha256 不变，均 <1 MB）；无 markdown 表格；pack 正文与 WRITEUP `equal_body=True`；图库顺序 architecture → score_vs_cost → failure_decomposition，Figure 1/3/2 对应正确。 |
+| C1. SHA 填写 | **PASS（按 14307bb 分支）** | master `2e1fb7a:KAGGLE_PACK.md` L24 仍 TODO（总指挥决定不合分支；L27/L56/L135 保留旧短 SHA）；`agent/artifacts-sha` = `14307bb9db8414dd1e5a79dfc1eab0abc3afe04e`（基于 2e1fb7a，仅 1 行改动）把 L24 替换为 **`2e1fb7aaf4b6973af81b75313ed226eac91b1be1`**，核验 40 hex 且 == FINAL_SHA。粘贴 Kaggle 第一行必须取该分支行，不得用 master TODO 或候选 e18045c。 |
+| D. Kaggle 6 项 + 图库 + Preview + Submit | **未实测（用户/总指挥）** | 本 QA 未登录 Kaggle 表单；需由总指挥/用户按 `KAGGLE_PACK` 粘贴、实时词数 ≤2000、上传 3 必填图 + run_table + cover、Save Draft 回读、Preview、最终 Submit。 |
+
+**提交前硬条件**：① 第一行 40 位 SHA = `2e1fb7aaf4b6973af81b75313ed226eac91b1be1`（取 `14307bb` pack）；② 接受并披露 `harness changed` warning；③ **不再向 master 提交任何 commit**（否则 SHA 变）。**成绩说明**：dev artifacts score 0.000（1/29 usable，0 交付文件）；本 GO 只表示合规与材料验收通过，不表示得分为正。欠费 ¥0.9190 由用户决定，与本验收独立。

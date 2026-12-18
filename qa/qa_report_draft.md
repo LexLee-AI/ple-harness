@@ -1,7 +1,7 @@
 # 独立 QA 报告 — T5 Writeup 草稿（v3.6）
 
 - **QA session**: `38461066311196674`（分支 `agent/qa`，目录 `qa/`）
-- **审计时间**: 2026-12-18 05:45 UTC（13:45 CST）；**增补 05:52 UTC**；**复审 06:05 UTC（agent/assist = `91408db`，3 个 must-fix 全部 PASS）**；**增补 06:32 UTC：PR #7 合并后复核（master `8cd2b7e`）+ solar4（run 50228665200）独立核对（§11–§12）**
+- **审计时间**: 2026-12-18 05:45 UTC（13:45 CST）；**增补 05:52 UTC**；**复审 06:05 UTC（agent/assist = `91408db`，3 个 must-fix 全部 PASS）**；**增补 06:32 UTC：PR #7 合并后复核（master `8cd2b7e`）+ solar4（run 50228665200）独立核对（§11–§12）**；**最终验收 07:28 UTC：master `2e1fb7a`（§13）→ GO（带 1 条非阻断 warning）**
 - **审计对象状态**: `b57cd7a` → `d3cc8c0` → `3f05548`（B2 已修）→ `bf74819`（新增 `WRITEUP_strict.md` 备用稿，主稿仍为原稿）
 - **基线**: `origin/master` = `e733078`；数字口径 = `RESULTS.md`（master）
 - **被审对象**: `agent/assist` `b57cd7a`（总指挥指定的审计对象），并追踪到审计期间 tip `d3cc8c0` → `3f05548` → `bf74819`；本报告标注各版本差异
@@ -242,4 +242,80 @@
 - PR #7 合并后 writeup 静态复核：**PASS**（内容层，`8cd2b7e`）。
 - solar4 独立核对：**数据与 assist 汇报一致，PASS；合规性 = 不可用于最终 artifacts，且确认未污染 master**。
 - 最终提交 QA：**尚未开始/不能给 PASS**；等合规 GLM-5.2 artifacts run 完成、master 冻结、总指挥给出最终 40 位 SHA 后按 `qa/FINAL_QA_CHECKLIST.md` 执行。
+
+
+## 13. 最终验收 — master `2e1fb7aaf4b6973af81b75313ed226eac91b1be1`（07:28 UTC，对应 #4 评论 7833389892 / 7833457097）
+
+**结论：GO（可提交）— 0 个阻断项，1 条非阻断 warning，外加 2 条复制/表单操作前条件。** GO 是合规/验收 GO，不代表分数：dev artifacts score **0.000**，1/29 tasks usable，0 deliverable files。
+
+### 13.1 验收对象与提交链
+
+- `FINAL_SHA = 2e1fb7aaf4b6973af81b75313ed226eac91b1be1`；`git rev-parse origin/master` 相同；clone 后 detached checkout 工作区 clean（`git status --porcelain` 空）。
+- 提交链：`a99ed6a`（solar4 + v3.4–v3.6 hashes）→ `269a4c1`（temporary dev spend guard：`TOKEN_BUDGET=420000`、`DELIVERABLE_NUDGE_AT=6,10,16,24,34`、`VERIFY_ROUNDS=0`）→ **`951bb6c`**（github-actions[bot] `dev artifacts: footing-settlement-verification`，父 `269a4c1`）→ **`2e1fb7a`**（父 `951bb6c`，MainAgent，只改 `RESULTS.md` + `submission.yaml`）。
+- `git diff 951bb6c..2e1fb7a`：仅 `RESULTS.md`（26 行改动：run 13 行 L26、头部说明、观察 8）和 `submission.yaml`（10 行改动：删除 dev guard 3 行 env，回到 v3.6 a99ed6a 版），总 +23/−13；`writeup/` 零改动（`git diff 8cd2b7e..2e1fb7a -- writeup/` 为空）；无 `artifacts/` 改动；无 `local.env`/大日志/脏改动。
+- `submission.yaml`：`name: lex-ple-harness`；`model_api: google-cloud/glm-5.2`；无 `model_base_url`；env 只剩 `MAX_OUTPUT_TOKENS: "16000"`、`COMPACT_AT_TOKENS: "48000"`、`REASONING_EFFORT: "high"`；`LICENSE` = Apache-2.0；根目录 `submission.yaml`、`serve.py`、`LICENSE`、`artifacts/manifest.json` 齐全。
+
+### 13.2 run 13（`50241293502`）合规性核对
+
+- `gh run view 50241293502`：`headSha = 269a4c1cc153e15c50076e0eb952547b7b397104`，conclusion **success**，created `06:36:07Z`，updated `07:18:01Z`；步骤 6 Write local.env、7 Start in-job model proxy (glm-5.2)、8 Run、9 Commit artifacts、10 Verifier output、11 Upload logs 均 **success**。
+- 下载 `ple-logs-50241293502` 到 `/tmp/qa_run13`，独立运行 `agent/artifacts` 分支的 `verify_smoke.py`：**VERDICT: PASS**（rc=0）——
+  - egress start：`allow=[]`, `exceptions=['host.docker.internal:4000']`, `forward=serve:8765`；
+  - **17** 条 `allowed`（host=host.docker.internal, port=4000, reason="the evaluator's model server"）；0 refused/failed；**17** 条 closed（up 1,713,003 / down 6,735,571 bytes）；
+  - `serve.log`：`listening on 8765` / `task: workdir /filesystem, model glm-5.2, 1 MCP server(s)`；
+  - `results.json`：model **`google-cloud/glm-5.2`**，judge `deepseek-ai/DeepSeek-V3.2`，score **0.0**，complete true，unmeasured []，date `2026-12-18T07:17:53Z`；task `footing-settlement-verification` status ok，kind ok，measured true，seconds **444**，tokens in **496,519** / cache **338,496** / out **31,906**（合计 528,425；worker GLM 估算 ¥2.83，与 RESULTS 观察 8 的 ¥2.83 一致）。
+- `grade.json`：reward 0.0，candidate `"NOT DELIVERED -- no rendering of Thelbridge_Verification_Memo_Item051_BlockC.pdf.txt"`；`capture.json` files `{}`；trajectory **21 steps**（20 agent + 1 user），`notes="serve stop condition: done"`，final_metrics 与 results tokens 一致；final_message 明说 token budget 在写 docx 前耗尽、docx 不存在。
+- **manifest/提交链合规**：`artifacts/manifest.json` `format=1`，`dev_set=85ad6d96…`，`harness.model_api=google-cloud/glm-5.2`，`harness.commit=269a4c1…`，`harness.dirty=false`，`harness.tree=0b21cbf0…`，`tasks.footing-settlement-verification.tree` 与顶层 tree 相同；`manifest.created=2026-12-18T07:17:53Z`；manifest 文件记录 40 个 harness 文件（blob id）；任务 `files={}`、`final_message` blob `daed6312c50cd2ae9c2ada21bbb8fffab3ab92a0` 与最终 `final_message.md` 的 `git hash-object` **一致**；`artifacts/footing-settlement-verification/{final_message.md,trajectory.json}` 与 run 13 日志包内文件 `cmp` **逐字节一致**。
+- **不是旧 DeepSeek artifacts**：模型为 `google-cloud/glm-5.2`，run 13 为当前提交链的 parent 的 artifacts；未使用 `agent/artifacts-recover`。
+
+### 13.3 官方工具链（在 clean checkout 的 `2e1fb7a` 上）
+
+| 检查 | 结果 | 证据 |
+|---|---|---|
+| `kit validate`（官方 google-research/ple kit `5cf736f` 的 `.venv`） | **PASS**（rc=0） | `ok: lex-ple-harness, google-cloud/glm-5.2 (GLM 5.2); egress none` |
+| `kit artifacts`（同上；非 Docker） | **PASS / accepted，rc=0** | `artifacts/: 1 of 29 dev tasks usable, 28 missing`；`ok footing-settlement-verification (0 file(s), 0.2 MiB)`；`accepted=true`，`problems=[]`，`counts={ok:1, empty:0, refused:0, missing:28}`；`provenance={manifest:"ok", dev_set:"same", harness:"changed", edited:[]}`；`claimed=0.0` |
+| `fixes/verify_artifacts.py`（只读调用 `agent/fixes` 分支版本） | **PASS**（rc=0，5/5） | A `google-cloud/glm-5.2`；B manifest model_api 一致；D dirty False；C 1 task tree == harness tree；E 1 of 1 tasks has payload |
+| `kit check`（需 Docker 构建 + smoke） | **未运行（环境限制）** | 本 QA 云电脑无 Docker（`docker: command not found`），且官方文档要求本地 Docker daemon + 模型代理；不能伪造输出。替代证据：run 13 的真实 workflow 已 `success` 走完 build/proxy/Run/Commit artifacts/Upload logs，`verify_smoke.py` 5/5 PASS；留给有 Docker 的环境/总指挥如需可补跑 |
+| `tests/test_harness_v3.py` | **8/8 PASSED**（rc=0） | 在含 `openai 3.26.1`/`websockets 15.0.1` 的 venv 运行 |
+| `fixes/test_review_fixes.py` | **9/9 PASSED**（rc=0） | F1/F2/F3×2/F4/F4b/F5/F6/F10 ok；合计 **17/17** |
+
+**`kit artifacts` 的 2 条 warnings**：
+1. `28 of 29 dev tasks have no folder and count 0: …` — 预期（只跑了 1 个 dev task；28 个任务按规则计 0）。
+2. **`the harness changed after these artifacts were made (changed since the run: RESULTS.md, submission.yaml): the reproduction run checks whether this harness gets similar scores`** — 关键 warning，见 §13.5。
+
+### 13.4 artifacts 卫生 / 仓库卫生
+
+- `artifacts/` 共 **5** 个文件、Git 跟踪 5 个、总 **181,290 B**（约 0.17 MiB；远小于 512 MiB/10,000 files 上限）：`.gitattributes` 194 B、`.gitignore` 93 B、`manifest.json` 4,311 B、`footing-settlement-verification/final_message.md` 2,022 B、`trajectory.json` 166,478 B。
+- 无 symlink（`find artifacts -type l` 空）；无 LFS 指针；无文件 >5 MiB（全仓库也无 >1 MiB 文件）；`writeup/figures/*.png` 均 <1 MiB。
+- `artifacts/.gitignore` 内容 = kit 写入的 `!*`（确保 artifacts 被跟踪）；`.gitattributes` = kit 写入的 `* -text -filter -ident -working-tree-encoding`（逐字节）；manifest 未被手改（`edited=[]`，`manifest=ok`）。
+- 密钥扫描：`sk-…`/`gho_…`/`github_pat_…`/`AKIA…`/`PRIVATE KEY`/`hf_…`/本地 `.env`/`local.env`/cookie 文件均无命中；workflow 仅引用 `${{ secrets.* }}`；`submission.yaml`、`serve.py` 无硬编码 key；artifacts 内也无 key 样式文本。
+
+### 13.5 唯一非阻断 warning：`harness changed after artifacts`
+
+- 事实：manifest 记录的是运行时的 `269a4c1` 树（含临时 dev guard）；最终 `2e1fb7a` 回退了 `submission.yaml` 的 3 个 dev env 并加了 `RESULTS.md` 观察 8，所以 `harness.tree` 不匹配；`kit artifacts` 明确列出 changed files = **`RESULTS.md`, `submission.yaml`**，`provenance.harness="changed"`。
+- 官方定性（`docs/artifacts.md` 的 "Warned about, then graded as it is"；而 "Refused" 列表无此项）：**不是 refused，不是 0 files 的 refused，`accepted=true`、`problems=[]`，仍照常评分**；`kit artifacts` rc=0。`verify_smoke.py` 与 run 13 日志证明 artifacts 确实由声明模型 `google-cloud/glm-5.2` 在同一 `serve.py` 的 v3.6 上用 `eval/run.py` 导出，无手改。
+- 风险披露：`docs/rules.md` fair-play 要求 artifacts 来自所提交 harness；严格审核者可能把 env 差异视为“harness 不同”，但官方工具只给 warning 并说 “the reproduction run checks whether this harness gets similar scores”。**QA 判定：非阻断，GO 基于总指挥已知情并决定回退 dev guard 的前提；该风险应由总指挥在提交记录中保留说明（不隐藏 warning）。** 若要求 0 warning，唯一办法是 final 保留 guard（不可取）或重跑，而当前账户已透支，不能重跑。
+
+### 13.6 Writeup / 图件 / 封面 / SHA 填写
+
+- **writeup 状态**：`writeup/WRITEUP.md` 与 8cd2b7e 完全相同（最终 commit 未改 writeup/）；冻结 v3.6（1950 词口径）。
+- **词数（clean checkout 重算，去 HTML 注释/去尾部 `---`，保守含 H1）**：A 空白 **1950** / B 表格展开 **1950** / C 正则 **1966**；H1 19 词 → 去 H1 实际正文 **1931**，+1 行 40 位 SHA = **1932**；`KAGGLE_PACK` 描述正文 1931，与 WRITEUP 去 H1 `equal_body=True`（12,824 chars 逐字一致）。Title **78/80**，Subtitle **125/140**。
+- **图件**（4 正文图 + cover 全部存在、≤1 MB、sha256 与 91408db 相同）：
+  - `writeup/figures/architecture.png` 3200×2520，877,291 B，`f6b19075…98c8c8`，正文 `![Architecture…](figures/architecture.png)` L15；
+  - `writeup/figures/run_table.png` 3279×1300，364,610 B，`c7e774b3…fff915`，正文 `![Table 1](figures/run_table.png)` L29；
+  - `writeup/figures/failure_decomposition.png` 3300×1600，473,855 B，`a114f602…e21eb0`，正文 L48（Figure 2）；
+  - `writeup/figures/score_vs_cost.png` 3300×1240，367,832 B，`2ae0dc1e…a3c221`，正文 L74（Figure 3）；
+  - `writeup/cover_560x280.png` **560×280**，72,816 B，`66219acc…4501d0`（Card/Thumbnail 槽位用）。
+- 格式：无 markdown 表格行（`^\s*\|` 0 命中；正文只有 `|E|` 的 2 个非表格竖线）；四张图按正文位置引用；Table 1 = 图片，Figure 1/3/2 编号与 pack §3 图库顺序（architecture → score_vs_cost → failure_decomposition）一致。
+- **SHA 填写位置（按总指挥 15:35 决定）**：
+  - 定稿最终 40 位 SHA = **`2e1fb7aaf4b6973af81b75313ed226eac91b1be1`**，只写 Kaggle Project Description **第一行**；
+  - master `2e1fb7a:writeup/KAGGLE_PACK.md` L24 **仍是 `TODO: 40-char SHA …`**（总指挥决定不合分支、不改 master，避免 HEAD 变化），L27 仍是候选 `e18045c7854804bde446276cf9bfe76570197b3c`、L56/L135 仍是 `e18045c`（v3.6 版本号）；
+  - **以 `agent/artifacts-sha` 分支 `14307bb9db8414dd1e5a79dfc1eab0abc3afe04e` 为复制指引**：该分支基于 `2e1fb7a`，`git diff 2e1fb7a..14307bb` 仅 1 文件 1 行——`KAGGLE_PACK.md` L24 `TODO…` → **`2e1fb7aaf4b6973af81b75313ed226eac91b1be1`**（40 位、等于 final SHA）。**粘贴 Kaggle 时必须用该行；绝不能贴 master 的 TODO 或 L27 候选 `e18045c…`**；分支其余旧短 SHA 按总指挥决定保留，只作 v3.6 harness 版本号。
+- **scope 备注（非阻断）**：writeup 冻结在 runs 1–10 的消融口径（§1 明写 Runs 1–10；§3 rubric runs 4–10；§6.5 “seven rubric runs, three checks runs, one model family” 指 runs 1–10）；最终 `RESULTS.md` 新增的 run 12 solar4 (v3.4 DeepSeek 0.090909) 与 run 13 (GLM-5.2 0.000) 未并入 Table 1/Figure 2，系总指挥 15:22 “writeup 不动”决定；writeup 没有虚构 run 13 数据，失败分解 595/103 六桶仍与 runs 4–10 一致。注意者：Table 1 表注 “verbatim from RESULTS.md” 仅指所列表行；如组织方要求“所有 runs 必须列全”，这是唯一可能的表述争议点，但非工具/事实错误。
+
+### 13.7 最终判定（go/no-go）
+
+- **GO（可提交 `2e1fb7aaf4b6973af81b75313ed226eac91b1be1`）**：A 冻结/提交链 PASS（A2 以“已知情接受 harness-changed warning”通过）、B 工具链 PASS（`validate`、`artifacts accepted`、`verify_artifacts` 5/5、17/17 tests、`verify_smoke` 5/5；`kit check` 因无 Docker 未运行，已披露）、C writeup 全 PASS（1950/1950、4 图 + 560×280 封面、字数/标题/副标题/格式/图序均过）、D Kaggle 表单尚未由 QA 实测（由总指挥/用户操作）。
+- **提交流程的 2 条硬条件**（不是 repo 阻断）：① Kaggle 描述第一行只填 `2e1fb7aaf4b6973af81b75313ed226eac91b1be1`（取 `14307bb` 的分支 pack 行；不复制 master TODO 或候选 e18045c）；② 接受并记录 `harness changed after artifacts` warning，不再改 master/writeup（任何新 commit 都会改 SHA）。
+- **不可声称**：dev score 0.000（1/29 usable，0 files）——GO 仅为合规验收 GO，不是竞赛成绩 GO；Kaggle 6 项表单/实时词数/Preview/Submit 仍待用户与总指挥完成。
+- 欠费事故（账户 -¥0.9190）与不再调用硅基流动：QA 知悉，与本 GO 判定独立。
 
