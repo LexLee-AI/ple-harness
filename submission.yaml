@@ -13,11 +13,3 @@ env:
   MAX_OUTPUT_TOKENS: "16000"
   COMPACT_AT_TOKENS: "48000"
   REASONING_EFFORT: "high"
-  # DEV-RUN SPEND GUARD (temporary, for the google-cloud/glm-5.2 artifact run on
-  # the remaining SiliconFlow coupon): stop the worker at 420k cumulative
-  # tokens (finish() then returns a summary), nudge the deliverable earlier,
-  # and skip verifier rounds so the run cannot exhaust the voucher before the
-  # judge grades and exports. Reverted after the run.
-  TOKEN_BUDGET: "420000"
-  DELIVERABLE_NUDGE_AT: "6,10,16,24,34"
-  VERIFY_ROUNDS: "0"

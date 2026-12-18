@@ -1,9 +1,13 @@
 # Dev-set evaluation runs (ablation log)
 
-All runs: GitHub Actions `ple-kit.yml`, `host_mode=false`, `trials=1`, `attempts=1`.
-Models on the dev runs: SiliconFlow `deepseek-ai/DeepSeek-V3.2` as both worker and
-judge (the competition `google-cloud/<id>` model ids are used only for the final
-`submission.yaml`; see README).
+All runs: GitHub Actions `ple-kit.yml`, `trials=1`, `attempts=1`; `host_mode=false` except run 13.
+Models on runs 1-12: SiliconFlow `deepseek-ai/DeepSeek-V3.2` as both worker and
+judge (run 1: Bailian `deepseek-v4-pro`). Run 13 is the first submission-model
+run: `host_mode=true` + in-job LiteLLM proxy (GLM-5.2 worker from SiliconFlow
+`zai-org/GLM-5.2`, judge still `deepseek-ai/DeepSeek-V3.2`); it was stopped at 21
+steps by a temporary `TOKEN_BUDGET=420000` dev guard before writing any
+deliverable (0 files, score 0), and its exported `artifacts/` (`dev artifacts`
+commit 951bb6c) is the `artifacts/` now in the repository.
 
 | # | run | harness | task | grading | score | criteria | steps | s | in tok | cached | out tok | notes |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -19,6 +23,7 @@ judge (the competition `google-cloud/<id>` model ids are used only for the final
 | 10 | 50224144294 | v3.3 `635316c` | fire-test-validation-memo | rubric | 0.235577 | 26/48 (49/208) | 46 | 1415 | 976,332 | 925,696 | 19,331 | output-contract fix confirmed: 9 files collected from /app/files/output (candidate 54,053 chars); worker crashed on SiliconFlow 429 TPM limit at step 46 (after deliverables existed, before verifier); concurrent with solar3 |
 | 11 | 50222525839 | v3.2.2 `fba8a43`+disk | solar-supplemental-review | rubric | 0.000 | — | 4 | 252 | 10,943 | 5,120 | 161 | crashed on 429 TPM limit at request 4 (concurrent with fire2) — disk fix worked, no disk error; 0 deliverables |
 | 12 | 50228665200 | v3.4 `b22c8ed` | solar-supplemental-review | rubric | 0.090909 | 4/22 (7/77) | 75 | 1590 | 1,157,239 | 1,087,616 | 25,462 | v3.4 429 ladder worked (no crash); 3 files 0.3 MiB; commit_artifacts skipped |
+| 13 | 50241293502 | v3.6 `e18045c` + dev guard | footing-settlement-verification | rubric | 0.000 | — | 21 | 444 | 496,519 | 338,496 | 31,906 | first `google-cloud/glm-5.2` run (host_mode=true in-job proxy; GLM-5.2 worker, DeepSeek-V3.2 judge); stopped by TOKEN_BUDGET=420000 before writing the deliverable (0 files); exported artifacts -> dev artifacts commit 951bb6c |
 
 ## Harness version history
 
@@ -78,3 +83,16 @@ judge (the competition `google-cloud/<id>` model ids are used only for the final
    7/77 weight) with 3 deliverables (0.3 MiB). It is still a rubric-low task
    (score 0.09) and its run had `commit_artifacts=false`, so it added no
    `artifacts/`.
+
+8. **The first `google-cloud/glm-5.2` run (13) was cut short by a dev spend guard.**
+   With the SiliconFlow coupon down to ~¥1.9, run 13 carried a temporary
+   `TOKEN_BUDGET=420000` (+ earlier deliverable nudges, verifier off) set in the
+   `submission.yaml` env block. GLM-5.2 reasons on every call (completion tokens
+   include `reasoning_tokens`) and cost ¥2.83 for 528k billed tokens (496,519 in /
+   338,496 cached / 31,906 out): the guard fired at step 21 while the worker was
+   still reading the record, before it wrote the docx. `finish()` returned an
+   honest "deliverable not created" summary; the run was still graded (0.000,
+   measured) and its exported `artifacts/` (final_message.md only, 0 files) was
+   pushed by `commit_artifacts=true` as commit 951bb6c. Lesson: a token budget
+   must leave room for the finish call and for the deliverable to exist first;
+   GLM-5.2's reasoning tokens make per-step output cost the dominant term.
