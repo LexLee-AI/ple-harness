@@ -73,3 +73,26 @@ unions the task directories, and unions `manifest.json`'s `tasks` map (a naive
 `cp -r` lets the last shard win and drops the other shards' entries). Prints
 coverage `n/29`, the missing ids and any task two shards both wrote. It never
 pushes: review, then run `kit artifacts` / `tools/verify_artifacts.py`.
+
+## After a 5-shard sweep lands: one command
+
+`analysis/after_sweep_buckets.py` is the whole pipeline from a run id to the
+filled six-bucket table (template: `analysis/FAILURE_BUCKETS_TEMPLATE.md`):
+
+    python3 analysis/after_sweep_buckets.py --run-id 50301704972 --label nemotron-lightning-30b \
+        --extra-dir <ple-logs-50300299707 tree> --dev-set <kit>/eval/dev_set.yaml \
+        --out analysis/out/nemotron-30b
+
+- Downloads **every** artifact named `ple-logs-<run_id>` by artifact id: a
+  5-shard matrix uploads five artifacts sharing that one name (verified on run
+  `50300299707`, which has five), so `gh run download -n` refuses; this does not.
+- Runs `failure_buckets.py --first-wins` over the shard trees first, then the
+  `--extra-dir` trees (so the single-task smoke run only fills a task the sweep
+  did not grade).
+- Prints coverage `n/29` + missing ids, and writes `failure_buckets.{csv,json,md,png}`,
+  `six_bucket_table.md` (class x weight x share x criteria x tasks) and
+  `coverage.json`.
+- `--skip-download --extra-dir TREE` runs it offline on a tree already on disk.
+
+Landing test (smoke run `50300299707`, 1 task): footing 0.387, 10/17 criteria,
+24/62 weight, failed weight b 33 (86.8%) / c 5 (13.2%), zero-deliverable 0.

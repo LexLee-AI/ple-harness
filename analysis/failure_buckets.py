@@ -185,13 +185,20 @@ def main():
     ap.add_argument("--figure", default="")
     ap.add_argument("--label", default="")
     ap.add_argument("--overrides", default="analysis/overrides.csv")
+    ap.add_argument("--first-wins", action="store_true",
+                    help="when a task is graded in several of the given trees, keep only "
+                         "the first root that has it (order of the positional arguments)")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     overrides = load_overrides(a.overrides)
 
-    rows, per_task = [], []
+    rows, per_task, seen_tasks = [], [], set()
     for root in a.runs:
         for run_name, split, task, task_dir, gp in sorted(find_grades(root)):
+            if a.first_wins and task in seen_tasks:
+                print(f"skip duplicate task {task} under {root}")
+                continue
+            seen_tasks.add(task)
             try:
                 g = json.load(open(gp, encoding="utf-8"))
             except Exception as e:
