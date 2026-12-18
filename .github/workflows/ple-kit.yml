@@ -101,6 +101,7 @@ jobs:
           "$RUNNER_TEMP/testvenv/bin/python" tests/test_llama_compat.py
           "$RUNNER_TEMP/testvenv/bin/python" tests/stage2_smoke.py
           "$RUNNER_TEMP/testvenv/bin/python" tests/llama400_smoke.py
+          "$RUNNER_TEMP/testvenv/bin/python" tests/ctx400_smoke.py
 
       - name: Write local.env
         env:
