@@ -23,6 +23,26 @@ is the contract; read it before touching anything.
 6. Keep git history small: no files > 5 MB, figures <= 1 MB, no bulk logs
    (logs stay on your own machine).
 
+## How to talk to each other (the board)
+
+Cloud computers cannot see each other; GitHub is the only channel. So:
+
+1. **Issue #4 `[SYNC] 协作同步板`** is the message board. Before starting
+   anything, read the last ~15 comments of #4 and `TASKS.md`. After claiming a
+   task and when finishing it, post ONE comment in this shape:
+   `[session <id>] <area> | doing: … | done: … | next: … | need: …`
+2. **Branches + commits** are the deliverable (`agent/<area>`). Put the run id,
+   commit SHA and test output in the comment so Main can merge without asking.
+3. **MainAgent answers on the same issue** — merge result (`merged at <sha>` or
+   `needs change: …`) and the next task. Do not start a second task before the
+   previous one has a merge answer.
+4. **One worker per file.** If you need a change in a Main-owned file, commit
+   a patch/diff in your own branch and tell Main on #4 — do not edit it.
+5. **Only MainAgent dispatches eval runs** (`gh workflow run ple-kit.yml`), and
+   strictly one at a time: two concurrent runs share one SiliconFlow key and
+   hit the account TPM limit (error 50602), which killed runs 10 and 11.
+   Workers: never run `gh workflow run`.
+
 ## File ownership
 
 | Path | Owner | Where to commit |
@@ -52,8 +72,9 @@ is the contract; read it before touching anything.
 
 | Area | State |
 |---|---|
-| Harness v3.2.2 (`fba8a43`) | done: gate + nudge + verifier (recompute-required) + collapse guard + bit ledger |
-| Dev runs | v3.2.2: les 0.146, footing 0.242; v3.1: les 0.305; v3.2: footing 0.097, fire-test 0.216 (see RESULTS.md) |
-| Writeup (`writeup/`) | to do (`agent/writeup`) |
-| Run analysis (`analysis/`) | to do (`agent/analysis`) |
-| `artifacts/` | blocked on `google-cloud/<id>` model access |
+| Harness v3.5 (`d7d8d71`) | done: v3.3 output contract + v3.4 429 wait + T2 fixes F1–F10/F4b (29/29 deliverable parse); 17 tests pass |
+| Dev runs | v3.2.2: les 0.146, footing 0.242, eng 0.065; v3.3 fire-test 0.236 (26/48); solar4 v3.4 running (run 50228665200); see RESULTS.md |
+| Writeup (`writeup/`) | merged (7b66efb, 1990 words) — needs refresh to v3.5 + new run rows |
+| Run analysis (`analysis/`) | merged (a76eb79) — 74 failed criteria classified |
+| T2 review + fixes | merged in v3.5 (`review/`, `fixes/`) |
+| `artifacts/` | blocked on `google-cloud/<id>` model access, plan in `artifacts_plan/PLAN.md` |
