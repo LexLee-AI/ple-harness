@@ -87,7 +87,7 @@ jobs:
         id: shard
         env:
           INPUT_COMMAND: ${{ inputs.command }}
-          INPUT_TASKS: ${{ steps.shard.outputs.tasks }}
+          INPUT_TASKS: ${{ inputs.tasks }}
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ inputs.shards }}
         run: |
@@ -213,12 +213,13 @@ jobs:
           echo "model proxy ready on 0.0.0.0:4000 (${MODEL_ALIAS} + ${MODEL_ALIAS}-judge -> openai/${UPSTREAM_MODEL} @ ${UPSTREAM_URL})"
 
       - name: Run
+        if: ${{ steps.shard.outputs.skip != '1' }}
         # Not `working-directory: ${{ runner.temp }}/ple`: `Clone ple kit` is
         # skipped for command=test, and a missing working directory fails the
         # step before its first line runs. cd only where the kit lives.
         env:
           INPUT_COMMAND: ${{ inputs.command }}
-          INPUT_TASKS: ${{ inputs.tasks }}
+          INPUT_TASKS: ${{ steps.shard.outputs.tasks }}
           INPUT_EXTRA: ${{ inputs.extra }}
         run: |
           export PATH="$HOME/.local/bin:$PATH"
