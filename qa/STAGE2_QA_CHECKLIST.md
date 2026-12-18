@@ -248,3 +248,21 @@ PLE_KIT_PY=/path/to/ple/.venv/bin/python bash qa/stage2_gate.sh /path/to/ple-har
 - 对人工构造的合规树（切 gemini-4-neon、29 个题目录按 grader 形态填好、删 SiliconFlow 行）：**16 PASS / 1 FAIL**，唯一失败是 G4 由官方 kit 判定 `empty=15`（假文件不在 declared deliverables 路径）且 `provenance.edited` 命中——证明 G4 用的是官方 kit 判定，脚本不会把手工伪造的 artifacts 判成通过。
 
 **注意**：G4 的 `provenance.edited` 非空表示某题目录与 `manifest.json` 记载不一致（手工改过），官方会按异常处理；29/29 必须全部由 `eval/run.py` 导出。
+
+---
+
+## 8. B0 前置风险：GitHub Actions 上 Docker 29 + 宿主机模型代理可达性（未实测，需一次小步验证）
+
+**事实**：ubuntu-latest 的 Docker 版本 = **29.4.2**（证据：workflow run `50034275726` smoke 日志 `docker version` 段，2026-12-17）。kit `README.md:84-86` 写「On Docker 28+, the serve container is also blocked from reaching host services on your machine」，而本 workflow 把 LiteLLM 跑在 **runner 宿主机** `0.0.0.0:4000`，由 serve 容器经 `host.docker.internal` 访问（`kit/check.py:model_endpoint()` 改写，`kit/stack.py:891` 加 `host.docker.internal:host-gateway`）；`eval/run.py:518-527` 的 **judge 容器**则经 Docker 默认 bridge 网关 IP 访问同一代理。两条路径在 Docker 29 上都没有历史运行证据（run 1–13 的 judge 走的是外网 SiliconFlow，从未用过本地 judge）。
+
+**风险**：若 Docker 29 拦截「容器 → 宿主 0.0.0.0:4000」，则 ① `kit check` 的 `model` 阶段失败；② rubric/checks-judge 题的 judge 调用失败（14 个 rubric + 3 个 checks-judge 受影响），而 checks 题（12 个）不受影响。
+
+**建议的 B0 三步小步验证（每步失败即停，不连跑 29 题）**：
+
+1. `command=check`（含 kit 的 `model` 探测 + listen + smoke + mcp）——验证 serve 容器 → 宿主代理这条路径。
+2. `command=eval`，`tasks=<一个 checks 题>`（无 judge）——验证 harness 在 eval 链路里正常产出交付物。
+3. `command=eval`，`tasks=footing-settlement-verification`（rubric）——验证 judge 容器 → 宿主代理这条路径；只有这步通过，rubric 类任务才有意义。
+
+**每步必须留证**：`docker version`（建议加进 workflow 的 Free disk space 步）、`proxy.log`、`egress.log`、`check.json`、`results.json` 的 `judge` 字段。
+
+**若第 1/3 步因宿主不可达失败**，备选（供 lead/fixes 评估，QA 不实现）：① 把 LiteLLM 放进容器并加入 kit 栈同一 Docker 网络，按 `kit model_proxy` 的官方容器化方式跑；② 用 `--model-base-url` + 容器化代理走 `openai-compatible/<model>` 路线（仅本地；最终提交仍须 `google-cloud/<id>`）；③ 将 judge 改为容器内可达的同一网络别名。**不要**为此改成外网第三方 API（红线）。
