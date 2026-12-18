@@ -220,6 +220,10 @@ jobs:
         # step before its first line runs. cd only where the kit lives.
         env:
           INPUT_COMMAND: ${{ inputs.command }}
+          # This shard's slice (the Shard selection step echoes inputs.tasks
+          # unchanged for unsharded runs), never the whole list: with
+          # `inputs.shards > 1` the full list would make all five jobs run all
+          # 29 tasks.
           INPUT_TASKS: ${{ steps.shard.outputs.tasks }}
           INPUT_EXTRA: ${{ inputs.extra }}
         run: |
