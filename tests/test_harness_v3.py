@@ -96,9 +96,13 @@ def test_recomputed_ok():
   assert not serve.recomputed_ok({"verdict": "PASS", "recomputed": []})
   assert not serve.recomputed_ok({"verdict": "PASS", "recomputed": [""]})
   assert not serve.recomputed_ok({"verdict": "PASS", "recomputed": [{}]})
-  assert serve.recomputed_ok({"verdict": "PASS", "recomputed": ["x"]})
-  assert serve.recomputed_ok(
+  assert not serve.recomputed_ok({"verdict": "PASS", "recomputed": ["x"]})
+  assert not serve.recomputed_ok(
       {"verdict": "PASS", "recomputed": [{"claim": "dx", "recomputed_value": "0.125"}]}
+  )
+  assert serve.recomputed_ok(
+      {"verdict": "PASS",
+       "recomputed": [{"claim": "diaphragm drift", "recomputed_value": "0.125 in"}]}
   )
   obj = serve.parse_verdict_obj(
       'junk {"verdict": "FAIL"} tail {"verdict": "PASS", "recomputed": ["a"]}'

@@ -32,6 +32,7 @@ judge (the competition `google-cloud/<id>` model ids are used only for the final
 | v3.2.2 | `fba8a43` | worker prompt: copy source numbers exactly (file+page); review/verification tasks must cross-check documents and name conflicts |
 | v3.3 | `635316c` | output contract: resolve relative `output/` against session workdir (e.g. /app/files/output, not /app/output); directory deliverables count when they hold a non-empty file; gate names the absolute path; worker prompt notes relative paths are relative to workdir |
 | v3.4 | (this commit) | 429 rate-limit ladder: after (5,15,30,60,120) s the retry keeps backing off every RATE_LIMIT_WAIT_SEC=120 s while task time remains (was: crash the run); other errors still fail |
+| v3.5 | (this commit) | apply T2 review fixes F1–F10 + F4b: verifier tool-dispatch errors no longer crash the round; nested verdict can't override; unparsable verdict re-asked once; `parse_deliverables` reads 29/29 dev instructions (was 18/29); `recomputed_ok` requires substance; `./output/` contract; fresh time_left after complete(); verifier saves/restores bits; wrap-now as tool msg; FACT_SPLIT on `=` + suffix dedupe |
 
 ## Key observations
 
