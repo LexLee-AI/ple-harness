@@ -4,6 +4,7 @@
 - **触发条件**: 总指挥在 issue #4 宣布 **final commit**（最后一次 `commit_artifacts=true` 的 run 已完成、`RESULTS.md` / `writeup/` 已合并、仓库冻结）之后
 - **原则**: 本清单只读验证；不改 `master`、`writeup/`、`artifacts/`、`serve.py`、`RESULTS.md`、workflow。发现问题立刻在 #4 报，不自行修
 - **禁止**: QA 不点最终 **Submit**（由总指挥点）；不派 workflow；不跑评测
+- **当前状态（2026-12-18 06:32 UTC，非终验）**: `origin/master` = **`8cd2b7e`**（PR #7 已合并；`writeup/` 已按 §11 合并后复核 PASS）；**尚无合规 `google-cloud/glm-5.2` artifacts run，master 无 `artifacts/`**；solar4（50228665200）已 success 但为 v3.4/DeepSeek 非合规运行且 Commit artifacts skipped。详见本文件 §G 与 `qa/qa_report_draft.md` §11–§12
 
 约定变量（按实际路径替换）：
 
@@ -80,9 +81,9 @@ uv run python -m kit artifacts "$REPO_DIR"
   cd "$REPO_DIR"
   grep -RInE 'TODO|e18045c|PLACEHOLDER|FINAL_SHA' writeup assist/writeup_v35 2>/dev/null | head -n 40
   ```
-  交付给 Kaggle 的 Project Description 中不得含 `TODO`、`e18045c` 或任何旧短 SHA；描述第一行是完整 `$FINAL_SHA`；若 repo 文本仍保留短 SHA，须与总指挥确认其指向（见下）。
+  交付给 Kaggle 的 Project Description 中不得含 `TODO`、`e18045c` 或任何旧短 SHA；描述第一行是完整 `$FINAL_SHA`。
 
-  **冻结顺序/自引用 SHA 风险（先问总指挥）**：若 final commit 是 workflow `commit_artifacts=true` 自动生成的提交 D，之后为了在 repo 内回填 D 的 SHA 再提交 E，会使 `manifest.harness.tree` 相对 HEAD 变旧（review 警告 `harness changed after…`），且最终 SHA 变成 E。建议：最终 40 位 SHA **只写入 Kaggle Project Description 第一行**（repo 文本在 artifact run 前定稿、run 后不再改仓）；或由总指挥明确接受 post-run 回填警告。QA 不自行改 repo 回填。
+  **总指挥 14:15 已定口径（不再需要“先问总指挥”）**：最终 40 位 SHA **只写入 Kaggle Project Description 第一行**；repo 文本在 artifact run（`commit_artifacts=true`）之前定稿，run 后**不再回填 repo**，避免 `manifest.harness.tree` 变旧（`harness changed after…`）和 SHA 自引用。因此 repo 内 `writeup/WRITEUP.md` L3/L82 的 `e18045c` 是 v3.6 harness 版本号、可保留；但 `writeup/KAGGLE_PACK.md` L24 的 `TODO` 与 L27 的候选 `e18045c7854804bde446276cf9bfe76570197b3c` **必须在粘贴前替换为最终 40 位 SHA**（由总指挥/assist 在操作时处理），严禁把 TODO 或候选值贴进 Kaggle。QA 终验核对：repo 无回填动作、描述第一行是 `$FINAL_SHA`、粘贴文本无 `TODO`/`e18045c`。
 - [ ] **C2 — 字数（硬限 2000；总指挥 13:48 决策：按最严口径执行）**：
 
   **三种口径（都先去掉 `<!-- 合并说明 -->` 注释和末尾 `---`；本地脚本保守地保留 H1，比真正 Project Description 多约 19 词）**
@@ -130,7 +131,7 @@ uv run python -m kit artifacts "$REPO_DIR"
 - [ ] **C8 — 失败分解口径一致**：若最终仍是 runs 4–10 的 7-run 口径，确认 §5 六桶仍为 `163+271+86+39+33+3=595`、`35+41+12+7+7+1=103`、百分比 27/46/14/7/6/1 与图一致，§6 洞察 2 已改为 **27%（163/595）**；若加了第 11 个 rubric run，必须重新生成 Figure 2 / §5 / §6 scope，不能保留“all / seven runs”的旧表述。
 - [ ] **C9 — fair-play 披露**：TL;DR / §1 / §2 / §6.5 写明 `submission.yaml` 声明的 `google-cloud/glm-5.2`、in-job proxy 实际调用 SiliconFlow `zai-org/GLM-5.2`、dev judge 为 SiliconFlow `deepseek-ai/DeepSeek-V3.2`；若新增了 GLM-5.2 实际 run，worker/judge/host_mode/模型族数（“one model family”）随之更新，且不出现“worker and judge are DeepSeek-V3.2”覆盖 GLM worker 的句子。
 - [ ] **C10 — 正文与 pack 一致**：最终把 `KAGGLE_PACK.md` 的 Project Description 与 `writeup/WRITEUP.md` 去 H1/去 HTML 注释/去尾部 `---` 后逐字比对；禁止正文未同步只改 pack；合并不带 `<!-- 合并说明 -->` 注释。
-- [ ] **C11 — 拼写/格式抽查**：markdown 标题层级正常；无乱码/截断；**正文无 markdown 表格行**（Table 1 已是图片）；`![Table 1](figures/run_table.png)` 等四张图在 Kaggle 编辑器正常显示；无嵌套 HTML 注释或未渲染的 `![...](...)` 文本残留；`KAGGLE_PACK` 操作说明与最终图片版一致（91408db 的 pack §4 pre-paste 说明仍写旧表工具，提交前须由 author 更新）。
+- [ ] **C11 — 拼写/格式抽查**：markdown 标题层级正常；无乱码/截断；**正文无 markdown 表格行**（Table 1 已是图片）；`![Table 1](figures/run_table.png)` 等四张图在 Kaggle 编辑器正常显示；无嵌套 HTML 注释或未渲染的 `![...](...)` 文本残留；`KAGGLE_PACK` 操作说明与最终图片版一致（旧表工具说明已在 master `8cd2b7e` / `6013754` 修掉，复核通过；最终稿若再改 pack 须重查）。
 
 ## D. Kaggle 表单 6 项 checklist（编辑器实际检查）
 
@@ -169,3 +170,33 @@ uv run python -m kit artifacts "$REPO_DIR"
 1. 只改文字/图片但不动 `artifacts/` 或仓库树：先确认 `manifest.harness.tree` 是否因整树哈希变化触发 `harness changed after...` 警告（警告不拒，但应向总指挥报告并决定是否重跑/冻结）。
 2. 若必须重跑 `commit_artifacts=true`：先确认余额 ≥ 单题预估花费；串行只跑 1 个任务；期间不推 `artifacts/` 或 `RESULTS.md`（避免 `git pull --rebase` 冲突）；跑完重新从 A 开始全清单。
 3. 任何最终 SHA 变化后：重做 A1/A3、C1（所有 SHA 占位）、D5（描述第一行 + team line + §8）。
+
+## G. 阶段性状态快照（2026-12-18 06:32 UTC，非终验结论）
+
+### G.1 已完成的 QA 复核（只作基线，最终稿若变须重跑）
+
+- **master = `8cd2b7e`**（PR #7 合并，父 `e733078`）：只改 `writeup/`；`WRITEUP.md` 与 `agent/assist@91408db` 正文一致（仅删末尾 `---` + `<!-- 合并说明 -->`）；无 `assist/` 路径、无合并说明残留；无 markdown 表格行。
+- **词数（保守含 H1、去注释、去尾部 `---`）**：A 空白 **1950** / B 表格展开 **1950** / C 正则 1966；去 H1 实际描述正文 **1931**（H1 19 词），+1 行 SHA = **1932**；`KAGGLE_PACK` 描述正文 1931，`equal_body=True`。Title 78/80，Subtitle 125/140。
+- **图件（sha256 与 `91408db` 5/5 相同，全部 <1 MB）**：
+  - `architecture.png` `f6b19075c139c6e904e977450fb0ea7e616ab351477c0a6acf4811d67098c8c8` 3200×2520 / 877,291 B
+  - `failure_decomposition.png` `a114f602c953d9028c290db83a112c94c3c782e935f6bd397fd699fdb5e21eb0` 3300×1600 / 473,855 B
+  - `run_table.png` `c7e774b3c0c9ff9386f158e0b58ac625141832b18221d31759fb6190bbfff915` 3279×1300 / 364,610 B
+  - `score_vs_cost.png` `2ae0dc1e3fa2c7bfe581a157945042d4a210446ddf9756ec93aac03a92a3c221` 3300×1240 / 367,832 B
+  - `cover_560x280.png` `66219accd8fae32021f827b42f55abe2ab15779644c43f648dc32e89894501d0` 560×280 / 72,816 B
+- **pack 状态**：旧“table tool / 8 columns / 11 rows”说明已删；§3 图库顺序 `architecture → score_vs_cost → failure_decomposition`；Table 1 为 `run_table.png` 图片、必要时第 4 张图库图；**仍含 L24 `TODO: 40-char SHA…` 与 L27 候选 `e18045c…`，粘贴前必须替换**。
+- **master `artifacts/`**：空（`git ls-tree -d origin/master artifacts` 无输出；无 `dev artifacts` 提交）。
+
+### G.2 solar4（`50228665200`）核对结果
+
+- `success`；head `b22c8ed9d00daf2d7f8b3a85501ae71a78543836`（v3.4）；worker `openai-compatible/deepseek-ai/DeepSeek-V3.2`、judge `deepseek-ai/DeepSeek-V3.2`；`host_mode=false`；task `solar-supplemental-review`；score **0.090909**；**4/22 criteria、7.0/77.0 weighted**；**75 steps**；1590 s；tokens in **1,157,239** / cached **1,087,616** / out **25,462** = **1,182,701**；3 files（docx 39,258 B + 2 py）。
+- **步骤 9 `Commit artifacts: completed skipped`**；master 仍 `8cd2b7e`，无污染、无需 revert。
+- **合规判定**：v3.4 + DeepSeek + host_mode=false → **不是合规 artifacts run，不得恢复/合入 `artifacts/`**；仅可作为 `RESULTS.md` 第 12 行与 writeup 素材。若纳入 writeup 的 Table 1/§5/Figure 2，必须扩为 8 个 rubric run 重算六桶（或显式限定 runs 4–10）+ 重测词数。
+
+### G.3 终验开始前必须解决（blockers / 待总指挥）
+
+1. **合规 artifacts run 缺失**：需 `google-cloud/glm-5.2` + `host_mode=true` + `commit_artifacts=true`（建议 `footing-settlement-verification`）在 master 冻结期间串行跑完，workflow 自动推 `dev artifacts: …` commit；否则 A/B 终验无法开始。**余额风险**：总指挥 13:55 记录 ¥2.8625，assist 06:26 转述 14:15 巡检 ¥2.0684；fixes 估算相近 footing 配置需 ¥2.58–3.15 → 余额可能不足，且中途耗尽会导致 Run 失败、artifacts 不提交。QA 不派 workflow；由总指挥确认充值/硬 token cap/是否仍派。
+2. **最终 40 位 SHA**：artifact run + master 冻结后由总指挥给出；只写 Kaggle Project Description 第一行；`KAGGLE_PACK` 的 TODO/候选值不得直接粘贴。
+3. **solar4/GLM 是否入 writeup**：主会话未决；如入表须同步 §3/§5/§6.5/Figure 2/run_table/pack 并重测最严词数与图件哈希。
+4. **Kaggle 表单实测**：6 项、实时词数、图库 3+1 图、Preview、Save Draft 后回读均待 final 稿。
+
+**触发终验**：总指挥在 Issue #4 宣布 final commit（合规 artifacts run 完成且 master 冻结）后，QA 按 A→B→C→D 顺序从头执行；此前不改清单结论为 PASS。

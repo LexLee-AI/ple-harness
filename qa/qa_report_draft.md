@@ -1,7 +1,7 @@
 # 独立 QA 报告 — T5 Writeup 草稿（v3.6）
 
 - **QA session**: `38461066311196674`（分支 `agent/qa`，目录 `qa/`）
-- **审计时间**: 2026-12-18 05:45 UTC（13:45 CST）；**增补 05:52 UTC**；**复审 06:05 UTC（agent/assist = `91408db`，3 个 must-fix 全部 PASS）**
+- **审计时间**: 2026-12-18 05:45 UTC（13:45 CST）；**增补 05:52 UTC**；**复审 06:05 UTC（agent/assist = `91408db`，3 个 must-fix 全部 PASS）**；**增补 06:32 UTC：PR #7 合并后复核（master `8cd2b7e`）+ solar4（run 50228665200）独立核对（§11–§12）**
 - **审计对象状态**: `b57cd7a` → `d3cc8c0` → `3f05548`（B2 已修）→ `bf74819`（新增 `WRITEUP_strict.md` 备用稿，主稿仍为原稿）
 - **基线**: `origin/master` = `e733078`；数字口径 = `RESULTS.md`（master）
 - **被审对象**: `agent/assist` `b57cd7a`（总指挥指定的审计对象），并追踪到审计期间 tip `d3cc8c0` → `3f05548` → `bf74819`；本报告标注各版本差异
@@ -10,6 +10,8 @@
 ## 0. 结论
 
 **状态（截至 `91408db`）：B1、B2、B3 三个 must-fix 全部 PASS；最严词数口径 1950/1950（三口径全 ≤2000）——内容层允许提 PR 到 `writeup/`，但终验仍等 final commit（见 §10）。**
+
+**状态更新（06:32 UTC，见 §11–§12）：PR #7 已合并为 master `8cd2b7e`，合并后静态复核 PASS（文本/图件与 `91408db` 一致、最严 1950/1950、pack 旧说明已修）；solar4 已 success（0.090909，4/22 criteria，7/77，75 steps，1,182,701 tokens），但它是 v3.4 / DeepSeek 的 `host_mode=false` 运行，Commit artifacts 步骤 skipped，master 无新增 artifacts 提交。当前仍不是终验 PASS：缺合规 `google-cloud/glm-5.2` + `host_mode=true` + `commit_artifacts=true` 的 artifacts run，且总指挥/assist 尚未决定是否把 solar4 作为第 11 行写入 Table 1/§5/Figure 2。**
 
 | 编号 | 严重度 | 位置（`d3cc8c0` 行号） | 问题 | 建议 |
 |---|---|---|---|---|
@@ -111,7 +113,7 @@
 
 ## 7. 新 run 的整合风险（solar4 / GLM-5.2 smoke）
 
-`solar4`（run 50228665200）与预算受限的 GLM-5.2 smoke 目前 **in_progress / 未定**。若出分后要加行，必须同时检查：
+`solar4`（run 50228665200）当时仍 in_progress（**更新 06:32 UTC：已 success 出分，独立核对见 §12；以下 1–4 条仍适用**），GLM-5.2 smoke 预算受限、尚未派发。若出分后要加行，必须同时检查：
 
 1. **Table 1 加行** → 词数余量只剩个位数，需在 Kaggle 编辑器 realtime counter 复测，必要时压 §1/§4–§8。
 2. **失败分解分母会变**：当前 §5 / Figure 2 写死 “7 rubric-grade runs / 103 of 168 / 595 of 750”。如果新增一个 rubric 评分 run（solar4 或 GLM smoke 有 grade.json）并把分数写进 `RESULTS.md`，则要么： (a) 重算 `analysis`/Figure 2 并更新 §5 六桶（工作量大）；或 (b) 明确把 §5/Figure 2 限定为 “runs 4–10 subset”，不要写 “all failed criteria across the seven rubric runs” 与 “七 runs” 之外的 “all”。**只加 Table 行而不改 §5 的 “all” 表述会自相矛盾**。
@@ -167,4 +169,77 @@
 2. **SHA 占位符仍是 `e18045c`/TODO**（预期，冻结前 gate）：最终 40 位 SHA 必须在描述第一行、team line、§8 清除旧值。**冻结顺序/自引用风险**：若 final commit 是 workflow `commit_artifacts=true` 自动生成的提交 D，而之后为了在 repo 内回填 D 的 SHA 再提交 E，则 `manifest.harness.tree` 对应 D 的树，E 会让 review 出现 “harness changed after…” 警告（且最终 SHA 变成 E，循环无法闭合）。请总指挥明确：建议将最终 40 位 SHA 只放在 Kaggle Project Description 第一行（repo 文本在 final artifacts run 前定稿，artifact run 后不再改仓）；或明确允许 post-run 回填的警告并接受最终树差。不要在终验前擅自回填提交。
 3. **solar4/GLM 第 11 行**：若加 rubric run 行，必须同时重算/限定 §5 + Figure 2 的 “all 103 / seven rubric runs”；词数 1950 含 H1，+ 第 11 行（run_table 图本来不算词，但 §3/§7 若加一句）需重新按最严口径与 Kaggle 实时计数器复核。
 4. **PR 结论**：**内容层 PASS，可提 PR 到 `writeup/`**（由 assist 提，QA 不碰 writeup）；建议先修 §10.3(1) 的 pack 操作说明，PR 标题/正文标 “待 final SHA 与终验”，不点 Submit。终验仍需按 `qa/FINAL_QA_CHECKLIST.md` 在 final commit + artifacts 就绪后执行。
+
+## 11. PR #7 合并后复核（`master` = `8cd2b7e`，06:14:19Z 合并；复核时间 06:30 UTC）
+
+**复核对象**：`origin/master` = `8cd2b7e`（Merge PR #7，parent `e733078` + `agent/writeup-merge`）。导出干净快照 `/tmp/qa_master` 后只读检查。
+
+### 11.1 合并范围与内容一致性
+
+- **只动 `writeup/`**：`git diff --stat e733078..8cd2b7e` = 10 个文件，全部在 `writeup/`（`WRITEUP.md`、`KAGGLE_PACK.md`、`cover_560x280.png`、`make_cover.py`、`make_figures.py`、`sync_pack.py`、4 张 `figures/*.png`），无 `assist/`、无 `artifacts/`、无 `serve.py`/workflow/RESULTS 改动。
+- **正文一致**：master `writeup/WRITEUP.md` 与 `agent/assist@91408db:assist/writeup_v35/WRITEUP.md` 的 diff 仅删除末尾 `---` + `<!-- 合并说明 … -->` 注释（无正文改动）；`grep -RIn 'assist/\|合并说明' writeup/` 只命中 `KAGGLE_PACK.md:156` 的 checklist 提醒句（“HTML comment … (合并说明) is **not** pasted”），正文/注释中无残留。
+- **图件一致（5/5 sha256 相同）**：
+  - `architecture.png` `f6b19075…98c8c8`（3200×2520，877,291 B）
+  - `failure_decomposition.png` `a114f602…e21eb0`（3300×1600，473,855 B）
+  - `run_table.png` `c7e774b3…fff915`（3279×1300，364,610 B）
+  - `score_vs_cost.png` `2ae0dc1e…a3c221`（3300×1240，367,832 B）
+  - `cover_560x280.png` `66219acc…4501d0`（560×280，72,816 B）
+- **最严词数复算（master 快照；去 HTML 注释、去尾部 `---`、保守保留 H1）**：A 空白 **1950** / B 表格展开 **1950** / C 正则 1966；去 H1 实际粘贴正文 A/B **1931**（H1 占 19 词），+1 行 40 位 SHA = 1932；`KAGGLE_PACK` 描述正文 1931，与 `WRITEUP` 去 H1 后 `equal_body=True`（12,824 chars 逐字一致）。Title 78/80、Subtitle 125/140。
+- **格式**：`grep -nE '^\s*\|' writeup/WRITEUP.md` 无命中（无 markdown 表格）；正文只余 2 个非表格竖线（`|E|` 公式绝对值）。`KAGGLE_PACK` 旧“table tool / 8 columns / 11 rows”说明已删（6013754），现明确 Table 1 为 `run_table.png` 图片、必要时作第 4 张图库图；§3 图库顺序为 `architecture → score_vs_cost → failure_decomposition`，caption 编号保持 Figure 1 / 3 / 2。
+- **artifacts 目录**：`git ls-tree -d origin/master artifacts` 为空；master 无 `dev artifacts` 提交。
+
+### 11.2 §10.3 遗留项在合并后的状态
+
+| §10.3 项 | 合并后状态 |
+|---|---|
+| 1 pack 旧表工具说明 | **已修**（`6013754` 合入；复核通过） |
+| 2 SHA 占位/冻结口径 | **总指挥 14:15 已定口径**：final 40 位 SHA 只写 Kaggle Project Description 第一行；repo 文本在 artifact run 前定稿、run 后不回填。master `WRITEUP.md` L3/L82 的 `e18045c` 是 v3.6 harness 版本号；但 `KAGGLE_PACK.md` L24 仍有 `TODO: 40-char SHA…`、L27 仍有候选 `e18045c7854804bde446276cf9bfe76570197b3c`——**粘贴前必须由总指挥/assist 换成最终 40 位 SHA，严禁把 TODO 或候选值粘进 Kaggle**（pack 是操作文档，不在提交正文内，故不算 repo 静态 FAIL，但不是可提交状态） |
+| 3 solar4/GLM 第 11 行 | solar4 已出分（见 §12）；主会话/assist 尚未决定是否并如何纳入 writeup。**若纳入，不能只加表行**：当前 §5/Figure 2/§6.5 写死 “seven rubric runs / 103 of 168 / 595 of 750 / one model family”，必须重算第 8 个 rubric run 的六桶与图，或显式限定口径为 runs 4–10；词数需重测；若 GLM 冒烟也入表，模型族数说明同步改 |
+| 4 提 PR | **已合并为 `8cd2b7e`**；本 §11 即合并后 QA 复核 |
+
+### 11.3 结论
+
+**合并后静态复核 PASS（针对 `8cd2b7e` 的 `writeup/` 内容）**：文本、图件、词数、pack 同步、旧说明清理均与 `91408db` 复审一致；**不等于最终提交 PASS**。终验阻断项不变且新增事实：
+
+1. 尚无合规 `google-cloud/glm-5.2` + `host_mode=true` + `commit_artifacts=true` 的 artifacts run → master 无 `artifacts/manifest.json`，A/B 段无法开始；
+2. `KAGGLE_PACK` 的 SHA TODO/候选值未替换，Kaggle 描述第一行未写入最终 40 位 SHA；
+3. solar4/GLM 是否入 writeup 未决（若入须重算 §5/Fig 2）；
+4. Kaggle 表单 6 项/实时词数/图库/Preview 尚未实测。
+
+## 12. solar4（run `50228665200`）独立核对（06:30 UTC）
+
+从 `gh run download 50228665200 -R ijok86037-cyber/ple-harness -n ple-logs-50228665200 -D /tmp/solar4` 解包后读取 `results.json`、`verifier/grade.json`、`verifier/reward.json`、`deliverables/capture.json`、`attempt1/jobs/dev/.../result.json`、`artifacts/.../trajectory.json`、`harbor.log` 与 `ple_run.log`；另用 `gh run view` / `gh api` 核对步骤与 master。
+
+### 12.1 Run 元数据
+
+| 项 | 值 |
+|---|---|
+| run id / workflow | `50228665200` / `ple-kit`（workflow_dispatch，事件 `workflow_dispatch`） |
+| headSha / 版本 | `b22c8ed9d00daf2d7f8b3a85501ae71a78543836`（v3.4） |
+| 结果 / 时间 | **success**；created `2026-12-18T04:58:54Z`，completed `2026-12-18T06:24:08Z`（job `04:58:57Z–06:24:08Z`，约 1h25m） |
+| 模型 / judge | worker `openai-compatible/deepseek-ai/DeepSeek-V3.2`；judge `deepseek-ai/DeepSeek-V3.2`（均 SiliconFlow，不是 `google-cloud/*`） |
+| task / kind | `solar-supplemental-review`（dev） / rubric，`portable_weighted_rubric_equivalent` |
+| score | **0.090909**（`complete=true`，`unmeasured=[]`，`date=2026-12-18T06:24:01Z`） |
+| 步数 / 用时 | **75 steps**（trajectory：74 agent + 1 user；`final_metrics.total_steps=75`；`notes="serve stop condition: done"`）；task `seconds=1590` |
+| tokens | input **1,157,239** / cached **1,087,616**（占 input 93.98%）/ output **25,462** → total **1,182,701**（与 trajectory `final_metrics` 一致） |
+| 评分细目 | grade.json：22 条 criteria，**4 passed**（idx 13/18/19/21，权重 2+2+2+1=7），weighted **7.0 / 77.0**；`score 0.090909`、`reward.json` 同值。assist 06:26 汇报的 4/22、7.0/77、75 steps、tokens 与独立读取结果**全部一致** |
+| 交付物 | capture.json 3 files：`filesystem/Bramwick_Commons_Screen_Memo.docx` 39,258 B；`verify_memo.py` 2,261 B；`verify_memo_final.py` 3,730 B；`ple_run.log`：`ok solar-supplemental-review (3 file(s), 0.3 MiB)`、runner 上 `1 of 29 dev tasks usable, 28 missing` |
+
+### 12.2 合规与污染检查
+
+- **不是合规 artifacts run**：v3.4 `b22c8ed`（非当前 master 的 v3.6）、worker/judge 为 `openai-compatible/deepseek-ai/DeepSeek-V3.2`（非声明的 `google-cloud/glm-5.2`）、`host_mode=false`（无 in-job proxy）、task 是 `solar-supplemental-review`。其 `artifacts/` 目录只存在于 runner 工作区/日志里，**不得**恢复或合入 `artifacts/`。
+- **未污染 master**：`gh run view 50228665200 --json jobs` 显示步骤 9 `Commit artifacts: completed skipped`；`origin/master` 仍为 `8cd2b7e`；`git log origin/master` 无 `dev artifacts` 提交；`git ls-tree -d origin/master artifacts` 为空。无需 revert。
+- **价值**：可作 `RESULTS.md` 第 12 行（assist 已给建议行，由 Main 更新；QA 不碰 master）；可说明 v3.4 429 等待梯子把 solar3 的崩溃变为完整跑完（solar3 0.000 → solar4 0.091）。worker 仍为 DeepSeek，故 “one model family” 暂不受影响，但若纳入 writeup 的 §5/Figure 2，必须把口径从 7 个 rubric run 扩为 8 个（重算或显式限定 runs 4–10）。
+
+### 12.3 预算与下一 run 风险（不派 eval，仅提示）
+
+- 总指挥 13:55 记录余额 **¥2.8625**；assist 06:26 值守记录 14:15 巡检时余额 **¥2.0684**（QA 未直接登录计费页，此数为转述，需总指挥复核）。若按 fixes 06:04 的 GLM-5.2 估算，footing 历史相近配置约 **¥2.58（#5）–¥3.15（#8）**，当前余额已低于较坏情形，且差异不足 ¥0.3；一旦中途耗尽，Run rc≠0 → Commit artifacts 跳过 → 仍无合规 artifacts。
+- 触发规则：**有 in_progress 不派、余额不够不派**。QA 只读 `gh run list --limit 8`：当前最新 8 条均 completed，无 in_progress（solar4 是最新一条）。是否派 GLM 冒烟、是否加 `TOKEN_BUDGET` 硬上限或先充值，由总指挥决定；QA 不派 workflow。
+- 若最终无法产出合规 `google-cloud/glm-5.2` artifacts run，则 **final commit/终验无法完成**，应在 #4 明确升级给总指挥/用户，而不是用 solar4 的 DeepSeek artifacts 替代。
+
+### 12.4 本 QA 回合结论
+
+- PR #7 合并后 writeup 静态复核：**PASS**（内容层，`8cd2b7e`）。
+- solar4 独立核对：**数据与 assist 汇报一致，PASS；合规性 = 不可用于最终 artifacts，且确认未污染 master**。
+- 最终提交 QA：**尚未开始/不能给 PASS**；等合规 GLM-5.2 artifacts run 完成、master 冻结、总指挥给出最终 40 位 SHA 后按 `qa/FINAL_QA_CHECKLIST.md` 执行。
 
