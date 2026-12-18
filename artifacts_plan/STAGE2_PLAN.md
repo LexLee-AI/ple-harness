@@ -580,3 +580,56 @@ gh workflow run ple-kit.yml -R ijok86037-cyber/ple-harness --ref master \
 
 **保留动作**：`-n 16384` 继续留在 Kaggle 脚本里当纯保险（请求不带 cap 时的默认上限），但**不再需要为它重跑 notebook cell**（脚本注释已同步更正）。
 **顺带实测**：真 llama-server + 真 LiteLLM 1.90.0（workflow 同配置）下，`tools` + `tool_choice:auto` + 流式 + `stream_options.include_usage` + `reasoning_effort:high` 全部正常：tool_call 增量拼装正确、usage chunk 有值、两个别名都通 → **proxy 段不用改**。
+
+---
+
+## 15. B 计划定论 + 分片合并审计（2026-12-18）
+
+### 15.1 结论：commit（Save & Run All）模式**能**同时托管模型 + 对外隧道，但有三个前提
+
+| 问题 | 结论 | 依据 |
+|---|---|---|
+| 给不给 GPU | **给**，但要在 Save Version → **Advanced Options → "Run with GPU for this session"** 勾上；Kaggle GPU 文档明确建议"只在 batch 会话里用 GPU" | kaggle.com/page/GPU-tips-and-tricks |
+| 允不允许长驻进程 | **允许**。notebook 只有所有 cell 结束才算完成，心跳 cell 挂着就能一直跑到会话上限 | 同上 + notebooks 文档 |
+| 超时多少 | **12 h**（TPU 9 h），不受 interactive 的 idle 20/60 min 影响，关掉标签页照跑 | notebooks 文档："Save & Run All runs the notebook in a separate session… must complete within 12 hours" |
+| 输出能不能被外部读到 | **运行中只有日志**（View Active Events → ⋯ → Open Logs in Viewer）；**没有运行中拉输出的 API**（`kaggle kernels output` 只在版本结束后有内容）→ 隧道 URL 必须由 notebook 自己推出去 | 版本输出语义 |
+
+**所以**：技术上"能"，但 `UPSTREAM_URL` 送不出来 = 白跑。已实现的出口是脚本里的 `GH_TOKEN` 分支 → 写 repo **Actions 变量 `UPSTREAM_URL`**，workflow 侧 `${{ inputs.upstream_url || vars.UPSTREAM_URL }}` 回落（这 1 行要随 v5 patch 合入，否则 commit 模式不能用）。
+**代价**：一次 12 h＝**24 GPU-h**，周配额 30 h，一周只够一次；且 commit 里不能改参数，错了只能停会话重来。
+
+### 15.2 若继续用交互式（推荐）：GGUF / 二进制进 Dataset，只跑 server + tunnel
+
+- **Dataset**：`ple-gemma4-26b-gguf`（private），内含
+  - `gemma-4-26B-A4B-it-UD-Q4_K_M.gguf`（16.95 GB）
+  - 可选 `llama-server`（b13435 预编译包或自编，~50 MB）
+- **挂载路径**：`/kaggle/input/ple-gemma4-26b-gguf/`
+- **启动命令差异**（脚本已支持两个覆盖变量，不改代码）：
+  ```bash
+  GGUF=/kaggle/input/ple-gemma4-26b-gguf/gemma-4-26B-A4B-it-UD-Q4_K_M.gguf \
+  BIN=/kaggle/input/ple-gemma4-26b-gguf/llama-server \
+  WORK=/tmp bash kaggle_gemma4_server.sh
+  ```
+  → 跳过 §2 编译（~5 min）和 §3 下载（~12–15 min），冷启动从 ~18 min 压到 **~2–3 min**。`WORK=/tmp` 还能避免 17 GB 文件被快照进版本。
+- **生成 Dataset**：交互会话右侧 outputs 面板对已缓存的 gguf 选 "Create Dataset"；或本机 `kaggle datasets create -p <dir>`（需 API token）。
+- 权重是开源再分发，**保持 private** 即可。
+
+### 15.3 分片合并审计（master `42ef577` / `26d74fb`）
+
+**口径本身一致**：选片 `k % n == i` 对同一 `tasks` 串是**完备且不相交**的（不会漏题、不会重复跑）；每 shard 上传 `ple-artifacts-<run_id>-s<shard>`，`path: artifacts`。
+
+**但"合并 → 提交"这条腿有三处缺口**：
+
+1. **manifest 覆盖（确定存在，会静默丢数据）**：`artifacts/manifest.json` 是**共享文件**，`tasks` 是按题 id 的 dict；每个 shard 的 manifest 只含自己那几题。朴素覆盖式合并 = 只留最后一个 shard 的 manifest → 其余题**文件在、manifest 不在**，`kit artifacts` 按 manifest 判，等于没跑。
+2. **并发推**：master 的 `Commit artifacts` 只有 `skip != 1` 守卫，**没有 shard 守卫**；`b708783`（禁并发推）**未合入**。`shards>1` + `commit_artifacts=true` → 5 个 job 同时对同一分支 `pull --rebase && push`，大概率互相打回。
+3. **不可复现**：合并逻辑只存在于 `/tmp/ple_merge.sh`（本机没有），无冲突检测、无覆盖率断言，换个会话就重写一遍。
+
+**处置**：新增 `artifacts_plan/stage2/merge_shards.py`（**按 task key 合并 manifest**；同路径不同字节报冲突；`harness`/`dev_set` 不一致直接拒；`--expect/--tasks` 断言覆盖）。本地四场景实测：并集 `rc=0`、文件冲突 `rc=1`、漏题 `rc=2`、shard 代码不一致 `rc=3`。
+
+**推荐命令链**（`shards>1` 时）：
+```bash
+gh run download <run_id> -R ijok86037-cyber/ple-harness -p 'ple-artifacts-*' -D runs/shards
+python3 artifacts_plan/stage2/merge_shards.py --out artifacts --expect 29 --tasks "$ALL29" runs/shards/*
+bash artifacts_plan/stage2/verify_artifacts.sh stage2-artifacts   # 或先就地 kit artifacts
+git add -A artifacts && git commit -m "stage2 artifacts: merged shards <run_id>" && git push origin HEAD:stage2-artifacts
+```
+`shards>1` 时必须 `-f commit_artifacts=false`，直到 `b708783` 合入。

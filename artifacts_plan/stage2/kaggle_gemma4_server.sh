@@ -69,7 +69,7 @@ fi
 echo "LOCAL_MODEL_KEY=$KEY     <-- 总指挥: gh secret set LOCAL_MODEL_KEY -R ijok86037-cyber/ple-harness -b \"$KEY\""
 
 echo "==== 2. llama-server (build first, then free the build tree before the 17 GB download)"
-BIN="$WORK/llama-server"
+BIN="${BIN:-$WORK/llama-server}"   # 可指向 Dataset 里预编好的二进制，跳过 5 min 编译
 if [ ! -x "$BIN" ]; then
   command -v cmake >/dev/null 2>&1 || pip install -q cmake
   $SUDO apt-get -qq update >/dev/null 2>&1 || true
