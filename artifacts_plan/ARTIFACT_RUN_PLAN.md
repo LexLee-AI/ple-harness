@@ -171,6 +171,7 @@ python3 -c "import json,sys;d=json.load(open(sys.argv[1]));print(d['model'],d['s
 ```
 
 Pass = ALL of:
+0. Quick way: `python3 artifacts_plan/verify_smoke.py runs/glm-<task>` runs checks 1–5 below and prints `VERDICT: PASS|FAIL` (exit 0/1); `--hostport 172.17.0.1:4000` if the gateway fallback was used.
 1. `egress.log` line 1 ≈ `{"kind": "start", "allow": [], "exceptions": ["host.docker.internal:4000"], "forward": "serve:8765"}` → proves the exception reached the egress container.
 2. ≥ 1 line `{"kind": "allowed", "method": "POST", "host": "host.docker.internal", "port": 4000, "address": "host.docker.internal", "reason": "the evaluator's model server"}` followed by `"closed"` with `bytes_down > 0` → proves the serve container's model calls went through the egress proxy to litellm.
 3. No `"kind": "refused"` and no `"kind": "failed"` lines.
