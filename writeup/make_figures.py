@@ -42,6 +42,7 @@ GREY = "#7a8494"
 GREY_L = "#f1f3f6"
 PURPLE = "#6b4fa3"
 PURPLE_L = "#efeaf8"
+TEAL = "#1f7a8c"
 
 plt.rcParams.update(
     {
@@ -60,7 +61,7 @@ plt.rcParams.update(
 
 
 # ---------------------------------------------------------------------------
-# Figure 1 — architecture of one task attempt (harness v3.2.2, commit fba8a43)
+# Figure 1 — architecture of one task attempt (harness v3.6, commit e18045c)
 # ---------------------------------------------------------------------------
 def fig_architecture() -> None:
     fig, ax = plt.subplots(figsize=(16.0, 12.6))
@@ -96,15 +97,16 @@ def fig_architecture() -> None:
         ax.plot(xs, ys, color=color, lw=lw, ls=ls, zorder=4, solid_capstyle="butt")
         arrow(pts[-2], pts[-1], color=color, lw=lw)
 
-    ax.text(50, 99.0, "lex-ple-harness v3.2.2 — what happens inside one task attempt",
+    ax.text(50, 99.0, "lex-ple-harness v3.6 — what happens inside one task attempt",
             ha="center", va="top", fontsize=16.0, fontweight="bold")
 
     # --- task ---------------------------------------------------------------
     box(5, 86.6, 95, 96.2,
         "Task in the container: instruction + files (PDF / DOCX / XLSX / CSV / DXF / IFC); the grading contract is hidden from the worker",
         ["grader = hard checks (wind-diaphragm-shear) or a weighted LLM rubric judge (portable_weighted_rubric_equivalent)",
-         "the worker sees the instruction only; the verifier sees the instruction too and re-derives its grading contract"],
-        GREY_L, GREY, tsize=10.8, bsize=8.6)
+         "the worker sees the instruction only; the verifier sees the instruction too and re-derives its grading contract",
+         "v3.6 route: MODEL_API = google-cloud/glm-5.2 \u2192 in-job LiteLLM proxy :4000 \u2192 SiliconFlow zai-org/GLM-5.2  (dev judge: DeepSeek-V3.2)"],
+        GREY_L, GREY, tsize=10.8, bsize=8.6, step=1.95)
 
     # --- worker -------------------------------------------------------------
     box(5, 56.0, 55, 84.4, "Worker agent — ReAct loop (OpenAI-compatible model)",
@@ -136,9 +138,10 @@ def fig_architecture() -> None:
     # --- gate ---------------------------------------------------------------
     box(5, 39.3, 55, 53.8, "Deliverable gate — checks the worker's final answer",
         ["usable deliverable at a parsed path?  exists · non-empty · zip opens",
+         "v3.3: a relative output/ resolves against the session workdir; a directory",
+         "  counts when it holds a non-empty file · gate names the absolute path",
          "no → reject the final answer (at most 2 rejections), quote the expected",
-         "  paths + container state, and send the worker back to write it",
-         "yes → set bit deliverable; proceed to the verifier"],
+         "  paths + container state;  yes → set bit deliverable → verifier"],
         PURPLE_L, PURPLE, tsize=10.8, bsize=8.7)
     arrow((30, 56.0), (30, 53.9), color=BLUE, lw=2.2)
     ax.text(31.2, 54.9, "final answer (no tool call)", fontsize=7.8, color=BLUE,
@@ -195,18 +198,25 @@ def fig_architecture() -> None:
         ("v3.2", "PASS needs\nrecomputed numbers", BLUE),
         ("v3.2.1", "wrap-up prompt,\n24-step budget", BLUE),
         ("v3.2.2", "exact numbers +\ncross-check conflicts", PURPLE),
+        ("v3.3", "output contract:\nworkdir + dir gate", TEAL),
+        ("v3.4", "429 ladder:\nwait, don't crash", TEAL),
+        ("v3.5", "10 review fixes:\n29/29 deliverables", RED),
+        ("v3.6", "google-cloud/glm-5.2\nvia in-job proxy", RED),
     ]
-    x = 6.9
+    n = len(ladder)
+    bw = 7.65
+    gap = (89.4 - n * bw) / (n - 1)
+    x = 5.5
     for i, (name, desc, col) in enumerate(ladder):
-        ax.add_patch(FancyBboxPatch((x, 1.7), 10.9, 5.4, boxstyle="round,pad=0,rounding_size=0.6",
+        ax.add_patch(FancyBboxPatch((x, 1.7), bw, 5.4, boxstyle="round,pad=0,rounding_size=0.6",
                                     fc="white", ec=col, lw=1.5, zorder=3))
-        ax.text(x + 5.45, 5.95, name, ha="center", va="center", fontsize=9.8,
+        ax.text(x + bw / 2, 5.95, name, ha="center", va="center", fontsize=8.6,
                 fontweight="bold", color=col, zorder=4)
-        ax.text(x + 5.45, 3.55, desc, ha="center", va="center", fontsize=6.9,
+        ax.text(x + bw / 2, 3.55, desc, ha="center", va="center", fontsize=5.3,
                 color=INK, zorder=4, linespacing=1.15)
-        if i < len(ladder) - 1:
-            arrow((x + 11.0, 4.4), (x + 12.3, 4.4), color=MUTED, lw=1.0)
-        x += 12.55
+        if i < n - 1:
+            arrow((x + bw + 0.05, 4.4), (x + bw + gap - 0.05, 4.4), color=MUTED, lw=1.0)
+        x += bw + gap
 
     fig.subplots_adjust(0, 0, 1, 1)
     fig.savefig(os.path.join(OUT, "architecture.png"), facecolor="white")
@@ -214,7 +224,7 @@ def fig_architecture() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Figure 2 — score vs cost (numbers of record: RESULTS.md runs 2-8)
+# Figure 2 — score vs cost (numbers of record: RESULTS.md runs 2-10)
 # ---------------------------------------------------------------------------
 # (label, harness, grading, task, score, steps, seconds, input, cached, output)
 RUNS = [
@@ -232,8 +242,12 @@ RUNS = [
      1210605, 1118976, 37229),
     ("v3.2.2 · foot", "v3.2.2", "rubric", "footing-settlement-verification", 0.241935, 58, 1041,
      1102661, 1035648, 19521),
+    ("v3.2.2 · eng", "v3.2.2", "rubric", "engineers-estimate-check", 0.065217, 160, 5065,
+     3708593, 3416448, 69296),
+    ("v3.3 · fire", "v3.3", "rubric", "fire-test-validation-memo", 0.235577, 46, 1415,
+     976332, 925696, 19331),
 ]
-VER_COL = {"v3.1": AMBER, "v3.2": BLUE, "v3.2.2": GREEN}
+VER_COL = {"v3.1": AMBER, "v3.2": BLUE, "v3.2.2": GREEN, "v3.3": RED}
 
 
 def fig_score_vs_cost() -> None:
@@ -246,21 +260,25 @@ def fig_score_vs_cost() -> None:
     notes_a = {
         "v3.1 · les": (0.045, 0.016, "left"),
         "v3.2 · foot": (0.045, 0.013, "left"),
-        "v3.2 · fire": (-0.045, -0.046, "right"),
-        "v3.2.2 · les": (0.045, -0.036, "left"),
+        "v3.2 · fire": (0.045, -0.030, "left"),
+        "v3.2.2 · les": (0.045, 0.020, "left"),
         "v3.2.2 · foot": (0.045, 0.012, "left"),
+        "v3.2.2 · eng": (-0.10, 0.030, "right"),
+        "v3.3 · fire": (-0.045, 0.028, "right"),
     }
     notes_b = {
         "v3.1 · les": (0.75, 0.012, "left"),
-        "v3.2 · foot": (0.75, 0.012, "left"),
+        "v3.2 · foot": (0.75, -0.045, "left"),
         "v3.2 · fire": (-0.85, -0.045, "right"),
         "v3.2.2 · les": (0.75, -0.034, "left"),
         "v3.2.2 · foot": (0.75, 0.010, "left"),
+        "v3.2.2 · eng": (-1.2, 0.030, "right"),
+        "v3.3 · fire": (0.6, -0.045, "left"),
     }
     for ax, xkey, notes, xlabel, xlim, title in (
         (ax1, 0, notes_a, "total billed tokens, input + output (millions)",
-         (0.55, 2.78), "A · Score vs token spend"),
-        (ax2, 1, notes_b, "wall-clock time (minutes)", (15, 60),
+         (0.55, 4.20), "A · Score vs token spend"),
+        (ax2, 1, notes_b, "wall-clock time (minutes)", (15, 92),
          "B · Score vs wall-clock"),
     ):
         for lab, ver, grading, task, score, steps, sec, tin, tc, tout in RUNS:
@@ -324,18 +342,18 @@ def fig_score_vs_cost() -> None:
     ax3.set_yticklabels(labels, fontsize=8.4)
     for tick, c in zip(ax3.get_yticklabels(), cols):
         tick.set_color(c)
-    ax3.set_xlim(0, 3.05)
+    ax3.set_xlim(0, 4.3)
     ax3.set_xlabel("tokens (millions)")
     ax3.set_title("C · Token composition (cache ≥ 87% of input)", loc="left")
     ax3.grid(axis="x", color=GRID, lw=0.8)
     ax3.set_axisbelow(True)
-    ax3.legend(loc="lower right", fontsize=8.0, frameon=True, framealpha=0.95,
+    ax3.legend(loc="upper right", fontsize=8.0, frameon=True, framealpha=0.95,
                edgecolor=GRID)
 
-    fig.suptitle("Dev-set score vs cost: the 7 logged runs with token records, one harness version per colour",
+    fig.suptitle("Dev-set score vs cost: the 9 logged runs with token records, one harness version per colour",
                  fontsize=13.5, fontweight="bold", x=0.048, ha="left", y=0.965)
     fig.text(0.048, 0.905,
-             "Numbers of record: RESULTS.md (runs 50075617872 … 50132921251), worker and judge DeepSeek-V3.2 via SiliconFlow. "
+             "Numbers of record: RESULTS.md (runs 50075617872 … 50224144294), worker and judge DeepSeek-V3.2 via SiliconFlow. "
              "Single trial per cell: judge noise ±0.05–0.15. Token counts include verifier rounds; API price is not recorded.",
              fontsize=8.4, color=MUTED, ha="left")
     fig.savefig(os.path.join(OUT, "score_vs_cost.png"), facecolor="white")
@@ -343,7 +361,7 @@ def fig_score_vs_cost() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Figure 3 — dev failure decomposition (rubric-graded runs 4-8)
+# Figure 3 — dev failure decomposition (rubric-graded runs 4-10)
 # ---------------------------------------------------------------------------
 # Per-criterion classification of the 74 failed rubric criteria. Key = (run, index).
 # Categories:
@@ -363,6 +381,14 @@ FAILURE_CLASSES = {
         ("les2", 3), ("les2", 4), ("les2", 5), ("les2", 9), ("les2", 11), ("les2", 12),
         ("foot1", 8), ("foot1", 13), ("foot1", 14),
         ("foot2", 7), ("foot2", 8),
+        # fire2 (v3.3): 21 criteria the memo never states (index 24 is an opposite
+        # conclusion -> OVERCLAIM)
+        ("fire2", 0), ("fire2", 1), ("fire2", 2), ("fire2", 3), ("fire2", 4), ("fire2", 5),
+        ("fire2", 6), ("fire2", 7), ("fire2", 8), ("fire2", 9), ("fire2", 10), ("fire2", 11),
+        ("fire2", 12), ("fire2", 13), ("fire2", 15), ("fire2", 22), ("fire2", 23),
+        ("fire2", 30), ("fire2", 37), ("fire2", 38), ("fire2", 40),
+        # eng1 (v3.2.2): schedule items 2.36, 2.38, 2.03, 2.30, basin access ramp absent
+        ("eng1", 2), ("eng1", 3), ("eng1", 4), ("eng1", 5), ("eng1", 9),
     ],
     "CONFLICT": [
         ("foot1", 0), ("foot1", 1), ("foot1", 2), ("foot1", 3), ("foot1", 4), ("foot1", 5),
@@ -370,19 +396,22 @@ FAILURE_CLASSES = {
     ],
     "OVERCLAIM": [
         ("les1", 7), ("les1", 8), ("les2", 7), ("les2", 8), ("foot1", 7), ("foot1", 12),
+        ("fire2", 24),   # "NO MATCH" where the rubric expects a parameter-by-parameter match
     ],
     "HARD": [
         ("les1", 0), ("les1", 1), ("les1", 13), ("les2", 0), ("les2", 1),
+        ("eng1", 0), ("eng1", 1),   # bond $5,360,000 vs $5,384,000; subtotal $1,280,102.75 vs $1,303,717.70
     ],
     "NOISE": [("foot1", 6)],
 }
 
-# Weights of each criterion (les: 82 total, foot: 62 total, fire: 208 total),
-# read from the task rubric JSON in the run logs.
+# Weights of each criterion (les: 82 total, foot: 62 total, fire: 208 total,
+# eng: 46 total), read from the task rubric JSON in the run logs (grade.json).
 W_LES = [7, 1, 7, 9, 8, 8, 1, 6, 7, 8, 1, 8, 8, 3]
 W_FOOT = [5, 10, 9, 5, 4, 10, 3, 2, 2, 2, 1, 1, 1, 1, 4, 1, 1]
 W_FIRE = [10, 10, 10, 10, 10, 10, 10, 4, 2, 2, 7, 10, 10, 10, 6, 2, 3, 1, 1, 1, 1, 1,
           10, 10, 4, 1, 3, 1, 3, 1, 2, 1, 3, 1, 3, 3, 1, 6, 8, 2, 2, 2, 3, 1, 1, 1, 2, 2]
+W_ENG = [10, 10, 10, 10, 1, 1, 1, 1, 1, 1]
 WEIGHTS = {}
 for i, w in enumerate(W_LES):
     WEIGHTS[("les1", i)] = w
@@ -392,6 +421,9 @@ for i, w in enumerate(W_FOOT):
     WEIGHTS[("foot2", i)] = w
 for i, w in enumerate(W_FIRE):
     WEIGHTS[("fire1", i)] = w
+    WEIGHTS[("fire2", i)] = w
+for i, w in enumerate(W_ENG):
+    WEIGHTS[("eng1", i)] = w
 
 # Sanity checks: every failed criterion is classified exactly once, and the
 # weighted losses equal the rubric totals minus the scores of record.
@@ -401,6 +433,8 @@ FAILED = {
     "foot1": {0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 13, 14},
     "foot2": {0, 1, 2, 3, 4, 5, 7, 8},
     "fire1": set(FAILURE_CLASSES["UNCAPTURED"] and [i for (r, i) in FAILURE_CLASSES["UNCAPTURED"]]),
+    "fire2": {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 22, 23, 24, 30, 37, 38, 40},
+    "eng1": {0, 1, 2, 3, 4, 5, 9},
 }
 CLASS_OF = {}
 for cat, members in FAILURE_CLASSES.items():
@@ -428,15 +462,18 @@ CAT_COLOR = {
     "HARD": "#2f6db3",
     "NOISE": "#8b98a8",
 }
-RUN_ORDER = ["fire1", "les1", "les2", "foot1", "foot2"]
+RUN_ORDER = ["fire1", "fire2", "les1", "les2", "foot1", "foot2", "eng1"]
 RUN_LABEL = {
     "fire1": "fire-test-validation-memo · v3.2",
+    "fire2": "fire-test-validation-memo · v3.3",
     "les1": "les-mesh-resolution · v3.1",
     "les2": "les-mesh-resolution · v3.2.2",
     "foot1": "footing-settlement · v3.2",
     "foot2": "footing-settlement · v3.2.2",
+    "eng1": "engineers-estimate-check · v3.2.2",
 }
-RUN_SCORE = {"fire1": 0.216, "les1": 0.305, "les2": 0.146, "foot1": 0.097, "foot2": 0.242}
+RUN_SCORE = {"fire1": 0.216, "fire2": 0.236, "les1": 0.305, "les2": 0.146, "foot1": 0.097,
+             "foot2": 0.242, "eng1": 0.065}
 
 
 def fig_failure_decomposition() -> None:
@@ -449,12 +486,13 @@ def fig_failure_decomposition() -> None:
 
     tot_cnt = {c: sum(cnt[r][c] for r in RUN_ORDER) for c in CAT_ORDER}
     tot_wgt = {c: sum(wgt[r][c] for r in RUN_ORDER) for c in CAT_ORDER}
-    assert sum(tot_cnt.values()) == 74, tot_cnt
-    assert sum(tot_wgt.values()) == 393, tot_wgt
+    assert sum(tot_cnt.values()) == 103, tot_cnt
+    assert sum(tot_wgt.values()) == 595, tot_wgt
     # per-run lost weight must equal rubric total minus weighted points earned
     assert {r: sum(wgt[r].values()) for r in RUN_ORDER} == {
-        "les1": 57, "les2": 70, "foot1": 56, "foot2": 47, "fire1": 163}
-    assert all(sum(W_LES) == 82 and sum(W_FOOT) == 62 and sum(W_FIRE) == 208 for _ in [0])
+        "les1": 57, "les2": 70, "foot1": 56, "foot2": 47, "fire1": 163, "fire2": 159, "eng1": 43}
+    assert all(sum(W_LES) == 82 and sum(W_FOOT) == 62 and sum(W_FIRE) == 208
+               and sum(W_ENG) == 46 for _ in [0])
 
     fig = plt.figure(figsize=(16.5, 8.0))
     gs = fig.add_gridspec(1, 2, width_ratios=[1.35, 1.0], wspace=0.30,
@@ -474,7 +512,8 @@ def fig_failure_decomposition() -> None:
                 ax1.text(l + v / 2, yi, f"{v:.0f}", ha="center", va="center", fontsize=8.4,
                          color="white", fontweight="bold")
         left = [a + b for a, b in zip(left, vals)]
-    max_w = {"fire1": 208, "les1": 82, "les2": 82, "foot1": 62, "foot2": 62}
+    max_w = {"fire1": 208, "fire2": 208, "les1": 82, "les2": 82, "foot1": 62, "foot2": 62,
+              "eng1": 46}
     for yi, r in zip(y, RUN_ORDER):
         lost = sum(wgt[r].values())
         possible = max_w[r]
@@ -495,25 +534,25 @@ def fig_failure_decomposition() -> None:
     vals = [tot_wgt[c] for c in cats]
     ax2.barh(yy, vals, color=[CAT_COLOR[c] for c in cats], height=0.64)
     for yi, c in zip(yy, cats):
-        ax2.text(tot_wgt[c] + 3.5, yi,
-                 f"{tot_wgt[c]} pts · {tot_cnt[c]} criteria · {100 * tot_wgt[c] / 393:.0f}%",
+        ax2.text(tot_wgt[c] + 4.5, yi,
+                 f"{tot_wgt[c]} pts · {tot_cnt[c]} criteria · {100 * tot_wgt[c] / 595:.0f}%",
                  va="center", ha="left", fontsize=8.8, color=INK, fontweight="bold")
     ax2.set_yticks(yy)
     ax2.set_yticklabels([CAT_LABEL[c] for c in cats], fontsize=9.0)
     for tick, c in zip(ax2.get_yticklabels(), [CAT_COLOR[c] for c in cats]):
         tick.set_color(c)
-    ax2.set_xlim(0, 265)
-    ax2.set_xlabel("rubric weight lost across 5 runs (points)")
-    ax2.set_title("B · All 393 lost weight points by cause", loc="left")
+    ax2.set_xlim(0, 430)
+    ax2.set_xlabel("rubric weight lost across 7 runs (points)")
+    ax2.set_title("B · All 595 lost weight points by cause", loc="left")
     ax2.grid(axis="x", color=GRID, lw=0.8)
     ax2.set_axisbelow(True)
 
-    fig.suptitle("Dev-set failure decomposition — 5 rubric-graded runs, 74 of 110 criteria failed, 393 of 496 weight points lost",
+    fig.suptitle("Dev-set failure decomposition — 7 rubric-graded runs, 103 of 168 criteria failed, 595 of 750 weight points lost",
                  fontsize=13.5, fontweight="bold", x=0.045, ha="left", y=0.972)
     fig.text(0.045, 0.915,
-             "Per-criterion classification of the rubric judge's FAIL verdicts (runs 50107075662, 50120703522, 50120664302, 50132880475, 50132921251); "
-             "weights from each task's rubric JSON. fire1's 35 failures are all one cause:\nthe grader's candidate set held only FINAL_MESSAGE.md (2,181 chars) — "
-             "no memo document — so 163 of its 208 points were unreachable.",
+             "Per-criterion classification of the rubric judge's FAIL verdicts (runs 50107075662, 50120703522, 50120664302, 50132880475, 50132921251, 50210141168, 50224144294); weights from each task's rubric JSON.\n"
+             "fire1's 35 failures are one cause: the candidate set held only FINAL_MESSAGE.md (2,181 chars), no memo — 163 of 208 points unreachable. fire2 (v3.3) fixed the contract: 0 uncaptured,\n"
+             "155 points now lost to statements the memo does not make; eng1 (v3.2.2) loses 20 to two hard numbers and 23 to five absent schedule items.",
              fontsize=8.4, color=MUTED, ha="left", va="top", linespacing=1.25)
 
     handles = [plt.Line2D([0], [0], marker="s", color="none", markerfacecolor=CAT_COLOR[c],
@@ -524,10 +563,89 @@ def fig_failure_decomposition() -> None:
     plt.close(fig)
 
 
+# ---------------------------------------------------------------------------
+# Table 1 as an image (run_table.png) — numbers verbatim from RESULTS.md
+# Kept as a figure so the writeup's prose word count does not depend on how a
+# rich-text editor counts table cells.
+# ---------------------------------------------------------------------------
+TABLE1_HEADER = ["#", "harness", "task", "grading", "score", "criteria / weight",
+                 "steps", "total tokens", "wall s"]
+TABLE1_ROWS = [
+    ("1", "v1 (bailian v4-pro)", "wind", "checks", "0.000", "—", "25", "—", "1328"),
+    ("2", "v2 2874a57", "wind", "checks", "0.000", "—", "69", "1,452,044", "2760"),
+    ("3", "v3 f48a732", "wind", "checks", "0.000", "—", "97", "2,310,751", "2956"),
+    ("4", "v3.1 61108f3", "les-mesh", "rubric", "0.3049", "5/14 · 25/82", "53", "1,178,462", "1730"),
+    ("5", "v3.2 fad1e3e", "footing", "rubric", "0.0968", "5/17 · 6/62", "61", "791,442", "1254"),
+    ("6", "v3.2 fad1e3e", "fire-test", "rubric", "0.2163", "13/48 · 45/208", "101", "2,418,881", "3233"),
+    ("7", "v3.2.2 fba8a43", "les-mesh", "rubric", "0.1463", "4/14 · 12/82", "82", "1,247,834", "2011"),
+    ("8", "v3.2.2 fba8a43", "footing", "rubric", "0.2419", "9/17 · 15/62", "58", "1,122,182", "1041"),
+    ("9", "v3.2.2 fba8a43", "eng-estimate", "rubric", "0.0652", "3/10 · 3/46", "160", "3,777,889", "5065"),
+    ("10", "v3.3 635316c", "fire-test", "rubric", "0.2356", "26/48 · 49/208", "46", "995,663", "1415"),
+]
+RUN_VER_COL = {"v1": GREY, "v2": AMBER, "v3": GREEN, "v3.1": AMBER, "v3.2": BLUE,
+               "v3.2.2": GREEN, "v3.3": RED}
+
+
+def fig_run_table() -> None:
+    fig = plt.figure(figsize=(16.4, 6.5))
+    ax = fig.add_axes([0.012, 0.0, 0.976, 1.0])
+    ax.set_xlim(0, 100)
+    ax.set_ylim(0, 100)
+    ax.axis("off")
+
+    ax.text(0.6, 96.2, "Table 1 — Dev runs of record (numbers verbatim from RESULTS.md)",
+            fontsize=15.5, fontweight="bold", va="top", ha="left", color=INK)
+
+    n_rows = len(TABLE1_ROWS) + 1
+    # column x anchors (left or right aligned per column)
+    cols = [
+        ("#", 3.2, "right"),
+        ("harness", 5.6, "left"),
+        ("task", 24.5, "left"),
+        ("grading", 37.0, "left"),
+        ("score", 51.5, "right"),
+        ("criteria / weight", 61.5, "center"),
+        ("steps", 76.8, "right"),
+        ("total tokens", 87.6, "right"),
+        ("wall s", 95.4, "right"),
+    ]
+    top = 88.0
+    row_h = 6.6
+    # header band, then header labels on top of it
+    ax.add_patch(Rectangle((0.8, top - row_h / 2), 98.4, row_h, fc=INK, ec="none", zorder=2))
+    for name, x, ha in cols:
+        ax.text(x, top, name, fontsize=11.5, fontweight="bold", color="white",
+                ha=ha, va="center", zorder=5)
+    for i, row in enumerate(TABLE1_ROWS):
+        y = top - row_h * (i + 1.45)
+        if i % 2 == 1:
+            ax.add_patch(Rectangle((0.8, y - row_h / 2), 98.4, row_h,
+                                   fc="#f2f4f7", ec="none", zorder=1))
+        ver = row[1].split()[0]
+        col = RUN_VER_COL.get(ver, INK)
+        for (name, x, ha), val in zip(cols, row):
+            c = col if name == "harness" else INK
+            weight = "bold" if name in ("score", "harness") else "normal"
+            ax.text(x, y, val, fontsize=11.2, color=c, ha=ha, va="center",
+                    fontweight=weight, zorder=4)
+    ax.plot([0.8, 99.2], [top - row_h / 2, top - row_h / 2], color=INK, lw=1.6, zorder=6)
+
+    ax.text(0.6, 5.4,
+            "Runs 1–3 graded by hard checks (wind-diaphragm-shear); runs 4–10 by the weighted LLM rubric (portable_weighted_rubric_equivalent).  "
+            "criteria / weight = passed/total · points/total.  Total tokens = input + output, verifier rounds included.",
+            fontsize=9.6, color=MUTED, ha="left", va="center")
+    ax.text(0.6, 2.2,
+            "Run IDs are listed in RESULTS.md.  A further dispatch (solar3, v3.2.2) crashed on the TPM limit at request 4 (0.000), concurrent with run 10.",
+            fontsize=9.6, color=MUTED, ha="left", va="center")
+    fig.savefig(os.path.join(OUT, "run_table.png"), facecolor="white")
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     fig_architecture()
     fig_score_vs_cost()
     fig_failure_decomposition()
+    fig_run_table()
     for f in sorted(os.listdir(OUT)):
         p = os.path.join(OUT, f)
         print(f"{p}  {os.path.getsize(p) / 1024:.0f} KB")
