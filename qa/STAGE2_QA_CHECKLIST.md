@@ -207,3 +207,12 @@ uv pip install --python /tmp/qa_harness_build/venv/bin/python -r .../requirement
 4. **assist / 总指挥**：按 Stage 2 rubric 重写 Writeup（29 dev tasks 失败分解、29 题至少 2 个模型对比表及“哪些改动通用/只对一个有效”、29 题 score-vs-budget、受控消融 A→B、真实轨迹走查、模型/judge/硬件披露），重画 3 张必填图 + cover，正文 ≤2000 词三口径复算，首行 40 位新 SHA；在 Kaggle 重交（QA 不点 Submit）。
 5. **fixes / 总指挥（口径确认）**：根目录无 `harness.py`；官方 `kit validate` 与 kit README 只要求 `serve.py` 入口且当前通过。若竞赛页字面检查/人工审核要求 `harness.py` 存在，则由 fixes 加薄入口并重跑 4 个离线测试 + `kit validate`；否则在 Issue #4 留痕“serve.py 即入口，无需另建”。
 6. **QA 下一步**：等最终 Stage 2 commit + 新 artifacts + 新 Writeup 就绪后，按本文档 MR-1..MR-4 与 S2-01..S2-12 从头复验（含新的 `kit artifacts`、`git diff`、词数/图/SHA、最终 Issue #4 报告）；在 `kit check` 与 29 题 artifacts 补齐前，QA 结论保持 **Stage 2 NO-GO / 待补件**，不把局部 PASS 写成总 GO。
+---
+
+## 6. 增量复核：`aed1ad5`（dev 运行态，2026-12-18 10:30 UTC）
+
+- **快照更新**：`origin/master` = `origin/stage2-artifacts` = `aed1ad59a5149eef1bf9650155389d0122e84c3d`（父 `e5db1f1`）；`agent/artifacts-stage2` = `cf63830`；`agent/qa` = `c85b9c1`+本文提交。
+- **`submission.yaml`**：`model_api: google-cloud/gemma-4-26b`（dev 期），其余 install/serve/env 不变；`kit validate` → `ok: ... gemma-4-26b (Gemma 4 26B A4B); egress none`。
+- **workflow 重写**：仅 `check`/`eval` 启动 in-job LiteLLM（`gemma-4-26b` + `gemma-4-26b-judge` → `openai/gemma-4-26b` @ `inputs.upstream_url`），secrets 仅 `HF_TOKEN` + `LOCAL_MODEL_KEY`；`Commit artifacts` 只推 `target_branch`（默认 `stage2-artifacts`）；无 SiliconFlow 引用。
+- **CI 证据**：run `50275846644`（aed1ad5，`validate`）success；Unit tests 步 success、proxy 步 skipped、Run 步 success；`ple_run.log` = `ok: lex-ple-harness, google-cloud/gemma-4-26b (Gemma 4 26B A4B); egress none`。→ S2-11 由「静态 PASS」升级为「CI 实测 PASS（离线路径）」。
+- **仍阻断**：S2-01/S2-02/S2-04/S2-05/S2-07 的容器阶段未跑（`kit check`）；S2-08 `artifacts` 仍 1/29、0 文件；`LOCAL_MODEL_KEY` 未设置（F6）；最终须切回 `google-cloud/gemini-4-neon`（F1）。明细见 `qa/qa_report_draft.md` §15 的 F1–F6。

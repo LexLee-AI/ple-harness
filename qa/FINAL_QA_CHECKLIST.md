@@ -226,3 +226,12 @@ uv run python -m kit artifacts "$REPO_DIR"
 - **硬编码审计**：`serve.py` 无 SiliconFlow/外部端点/key；`taskbridge.py` 与官方 sample 字节一致（仅 127.0.0.1 本地回调、绑 0.0.0.0:$PORT）；`submission.yaml` 1,973 B、`google-cloud/gemini-4-neon`、无 `model_base_url`；workflow 无 SiliconFlow/in-job proxy；官方 `key_lines()` 0 命中。旧 run 13 artifacts 的 `glm-5.2` 来源须替换。
 - **Stage 2 阻断/待办**：① `kit check --rebuild --cancel-test` 未运行（无 Docker；需合法 `MODEL_PROXY_URL/KEY`，不得硅基流动）→ `ready to submit` 未取得；② `artifacts/` 1/29 usable、0 文件、28 missing，需免费合规路线 29 题重跑替换；③ Writeup 需按 29 题跨模型/失败分解/score-vs-budget 重写并重交新 SHA；④ `harness.py` 缺（`serve.py` 为官方入口且 validate 通过，待确认是否要薄入口）。
 - **Stage 2 结论：NO-GO / 待补件**；红线未破（未调硅基流动、未 dispatch、未改 master/writeup/artifacts、未点 Submit）。
+## J. Stage 2 dev 运行态审计 — `aed1ad5`（2026-12-18 10:30 UTC）
+
+详见 `qa/qa_report_draft.md` §15。要点：
+
+- **对象**：`master` = `stage2-artifacts` = `aed1ad5`（父 `e5db1f1`）；改动 = `submission.yaml` 1 行（dev 期 `model_api: google-cloud/gemma-4-26b`）+ `ple-kit.yml` 重写（自托管上游 LiteLLM，推 `stage2-artifacts`）。
+- **PASS 证据**：`kit validate` → `ok: lex-ple-harness, google-cloud/gemma-4-26b (Gemma 4 26B A4B); egress none`；`kit artifacts` accepted=true / problems=[] / `1/29`；四个离线测试 rc=0；Actions run `50275846644`（aed1ad5, validate）success，`ple_run.log` 末行同上；workflow 无 SiliconFlow、secrets 仅 HF_TOKEN + LOCAL_MODEL_KEY、无硬编码 upstream；kit `model_endpoint()` 与 `-judge` 后缀逻辑与 workflow 路由吻合。
+- **P1 门禁**：F1 头部注释仍 gemini-4-neon / 正文 gemma-4-26b（切回时四项同查）；F2 kit `docs/rules.md`(2026-11-09) 与竞赛页「本地模型生成后切目标模型不淘汰」冲突 → 需总指挥书面决策 + Writeup 披露 dev 模型/judge + 备选「最终仍声明 gemma-4-26b」。
+- **P2 前置**：`LOCAL_MODEL_KEY` 未设置 → `check`/`eval` 会 fast-fail；`target_branch` 无 master 守卫；离线 validate 会检出 target_branch 需注意同步；`MODEL_API_KEY`（SiliconFlow 时代）secret 建议删除。
+- **结论**：dev 运行态 PASS（可推进 B0），**最终提交态 NO-GO**。

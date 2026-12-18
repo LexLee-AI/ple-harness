@@ -329,3 +329,32 @@
 - **当前判定：Stage 2 NO-GO / 待补件**（局部 PASS 不等于总 GO）：① `kit check --rebuild --cancel-test` 未跑（QA 无 Docker；需合规 `MODEL_PROXY_URL/KEY`，不得硅基流动），未打印 `ready to submit`；② artifacts 仍 1/29 usable、0 交付文件、28 missing，旧 run 13 产物需用免费合规路线重跑替换；③ Stage 2 Writeup 未按 29 题跨模型/失败分解/score-vs-budget 重写重交；④ `harness.py` 不存在但 `serve.py` 为官方 kit 入口且 validate 通过，待总指挥确认是否需薄入口；⑤ `origin/master` 突变需确认。
 - **红线**：本轮未调用硅基流动、未 dispatch workflow/eval、未改 master/writeup/artifacts/他人分支、未点 Submit。
 
+
+## 15. Stage 2 dev 运行态审计 — `aed1ad5`（2026-12-18 10:30 UTC）
+
+**对象**：`origin/master` = `origin/stage2-artifacts` = `aed1ad59a5149eef1bf9650155389d0122e84c3d`（父 `e5db1f1`）；`git diff e5db1f1..aed1ad5` = `submission.yaml` 1 行 + `.github/workflows/ple-kit.yml` 139 行（+110/−31）。总指挥 09:58 UTC 公告（comment 7836975676）确认：dev 期 `model_api` 暂改 `google-cloud/gemma-4-26b`，29/29 后切回 `google-cloud/gemini-4-neon`。
+
+### 15.1 独立核验（全部 rc=0）
+
+- `kit validate`（clean worktree @ aed1ad5）→ `ok: lex-ple-harness, google-cloud/gemma-4-26b (Gemma 4 26B A4B); egress none`。
+- `kit artifacts --json`（clean worktree）→ `accepted=true`、`problems=[]`、`counts={ok:1,empty:0,refused:0,missing:28}`；warnings = 28 missing + `harness changed`（changed since the run: `.github/workflows/ple-kit.yml, README.md, RESULTS.md, fixes/stage2_changes.md, serve.py and 3 more`）；`provenance={manifest:"ok", dev_set:"same", harness:"changed", edited:[]}`。
+- 四个离线测试：`test_harness_v3` ALL PASSED、`test_review_fixes` rc=0、`test_stage2_env` 6/6 OK、`stage2_smoke` OK。
+- **真实 CI 证据**：workflow run `50275846644`（head `aed1ad5`，`command=validate`）**success**（28 s）；步骤 2–6 成功、7 `Start in-job model proxy` skipped（非 check/eval）；`ple_run.log` 末行 = `ok: lex-ple-harness, google-cloud/gemma-4-26b (Gemma 4 26B A4B); egress none`。→ 新 workflow 的离线路径在 GitHub Actions 上确已跑通（补 S2-11 的 CI 执行证据）。
+- 新 workflow 静态：secrets 仅 `HF_TOKEN` + `LOCAL_MODEL_KEY`；无 SiliconFlow / `api.siliconflow.cn` / `zai-org` / `MODEL_API_KEY` / `JUDGE_*` / `host_mode`；`upstream_url` 为 dispatch 输入（无硬编码端点）；proxy 步骤含 fast-fail（`$UPSTREAM_URL/models` 非 200 退出）+ `alias` 与 `alias-judge` 双 smoke；`Commit artifacts` 只 `git push origin HEAD:refs/heads/$TARGET_BRANCH`（默认 `stage2-artifacts`）；`Upload logs` 增收 `proxy.log`。
+- kit 源码交叉核实：`kit/check.py:model_endpoint()` 将 localhost 改写为 `host.docker.internal` 并把 `host:port` 加入 egress allowlist；`eval/run.py:518-520` 在 judge 经 `MODEL_PROXY_URL` 时追加 `JUDGE_SUFFIX="-judge"`。→ 与 workflow 的 `MODEL_PROXY_URL=http://localhost:4000` + `JUDGE_MODEL=gemma-4-26b` + `gemma-4-26b-judge` 路由一致。
+
+### 15.2 发现
+
+| ID | 级别 | 内容 | 处置 |
+|---|---|---|---|
+| F1 | **P1（最终提交门禁）** | `submission.yaml` 头部注释仍写 `google-cloud/gemini-4-neon` + ple-bench 排行榜（27 行前），正文已是 `google-cloud/gemma-4-26b`；切回时若只改一行、漏改注释，或误把 dev 状态提交，均会造成声明与实际不一致 | QA 最终门禁强制四项：`grep '^model_api:'`=`google-cloud/gemini-4-neon`；头部注释同值；`kit validate` 输出 gemini-4-neon；Writeup 首行 40 位 SHA=最终 commit |
+| F2 | **P1（规则文本冲突，需决策留痕）** | kit `docs/rules.md`（上游 `8320f04`，2026-11-09，早于 Stage 2）：「artifacts must be exported ... running the `model_api` declared in `submission.yaml`」「do not ... with another model」「The `model_api` ... must match the model your harness actually calls」。竞赛页（截图 OCR）：「本地开发期间...使用任何自托管的开放权模型或个人 LLM 订阅/API 密钥」「在提交之前切换到目标模型（在本地或个人 API 模型上生成之后）**不会让你被淘汰**，而且只要你在写作中记录了自己用了哪种本地模型和裁判设置...主办方将与官方裁判重新评分」 | 现行计划符合**竞赛页**、与 kit 旧文本表面冲突。缓解三件套：① Writeup 逐字披露 dev 模型（自托管 Gemma 4 26B A4B / llama.cpp / Kaggle T4×2 / ctx 262144）+ judge（同权重 `gemma-4-26b-judge`）+ 官方重评差异；② artifacts 确由 `eval/run.py` 从所提交的同一 harness 导出（唯一差异为 `submission.yaml` 的 `model_api` 一行）；③ **零风险备选**：最终仍声明 `google-cloud/gemma-4-26b`（artifacts 与声明完全一致，无任何文本冲突），代价是排行榜 hidden 均分 0.401 vs 0.507。**决策权在总指挥，QA 要求将选择与理由写入 #4 并在 Writeup 披露** |
+| F3 | P2（硬化） | `Commit artifacts` 的 `target_branch` 为自由输入，误传 `master` 会把 artifacts 直接推到 master | push 前加守卫：`case "$TARGET_BRANCH" in master|main) exit 1;; esac` |
+| F4 | P2（操作） | `checkout ref: ${{ inputs.target_branch }}` 使 `validate`/`test` 也检出该分支；若 master 前进而 `stage2-artifacts` 未同步，离线校验测的是旧树 | 每次离线 dispatch 显式 `target_branch=master`，或保持两分支同步（当前同 SHA） |
+| F5 | P3（卫生） | `gh secret list` 仍见 `MODEL_API_KEY`（SiliconFlow 时代）；新 workflow 已不引用，但为落实红线建议删除（不可逆，需总指挥操作）。`mtest.yml`（GITHUB_TOKEN 打 `models.github.ai`）与 `smoke.yml` 为遗留调试 workflow | 在 29/29 artifacts **之前**清理，避免之后改树扩大 `harness changed` 清单 |
+| F6 | **P2（就绪前置）** | `LOCAL_MODEL_KEY` **尚未设置**（`gh secret list` 仅 `HF_TOKEN`、`MODEL_API_KEY`）→ 当前 `check`/`eval` 会被 fast-fail（`secret LOCAL_MODEL_KEY is not set`） | 总指挥在 Kaggle 打印 KEY 后 `gh secret set LOCAL_MODEL_KEY`，再派 `check` |
+
+### 15.3 结论
+
+- **dev 运行态**：静态 + 离线 + CI validate **PASS**；在 F6 关闭后可跑 `command=check`，但 `kit check` 的 build / serve / smoke / mcp / cancel 属**首次真实执行**，QA 仍需 `check.json`、`build.log`、`serve.log`、`egress.log` 与 `ready to submit` 输出才算过。
+- **最终提交态**：**NO-GO**（F1 未切回、artifacts 仍 1/29 且 0 交付文件、Writeup 未按 Stage 2 重写、最终 SHA 未产生）。
