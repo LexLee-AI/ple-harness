@@ -1,5 +1,5 @@
 diff --git a/serve.py b/serve.py
-index c49a7d4..5194c75 100644
+index c49a7d4..e8b2d15 100644
 --- a/serve.py
 +++ b/serve.py
 @@ -282,6 +282,10 @@ accepted without a `recomputed` list. Use bash with python3 to read the source i
@@ -22,7 +22,7 @@ index c49a7d4..5194c75 100644
      if any(ch in t for ch in "*?<>|"):
        continue
      if t not in found:
-@@ -438,7 +444,9 @@ def parse_deliverables(instruction: str) -> list[str]:
+@@ -438,7 +444,29 @@ def parse_deliverables(instruction: str) -> list[str]:
    # they are not backticked (rubric-style memos often write them plain)
    for m in re.finditer(
        r"(?:saved|save|written|write|stored|store|delivered|deliver|placed|place)"
@@ -30,10 +30,30 @@ index c49a7d4..5194c75 100644
 +      r"(?:\s+[\w'\-]+){0,3}\s+(?:as|to|at|in)\s+`?"
 +      r"(/[\w./-]{3,200}|[\w./-]*[\w-]\.(?:docx|xlsx|pptx|pdf|zip|csv|tsv"
 +      r"|md|txt|json|py|dxf|ifc|dwg|png|jpg|svg|html))`?",
++      instruction or "",
++      re.I,
++  ):
++    t = m.group(1).rstrip(".,;:)")
++    if t not in found:
++      found.append(t)
++  # "Return your work as a single Word document named Memo_X.docx"
++  for m in re.finditer(
++      r"(?:named|called)\s+`?(/[\w./-]{3,200}|[\w./-]*[\w-]\.(?:docx|xlsx"
++      r"|pptx|pdf|zip|csv|tsv|md|txt|json|py|dxf|ifc|dwg|png|jpg|svg|html))`?",
++      instruction or "",
++      re.I,
++  ):
++    t = m.group(1).rstrip(".,;:)")
++    if t not in found:
++      found.append(t)
++  # a relative `output/<file>.<ext>` named in prose ("at output/solution.py")
++  for m in re.finditer(
++      r"(?<![\w/])(output/[\w./-]{2,200}\.(?:docx|xlsx|pptx|pdf|zip|csv|tsv"
++      r"|md|txt|json|py|dxf|ifc|dwg|png|jpg|svg|html))\b",
        instruction or "",
        re.I,
    ):
-@@ -462,10 +470,12 @@ def parse_output_contract(instruction: str, workdir: str) -> list[str]:
+@@ -462,10 +490,12 @@ def parse_output_contract(instruction: str, workdir: str) -> list[str]:
    if not text or not wd:
      return []
    found: list[str] = []
@@ -47,7 +67,7 @@ index c49a7d4..5194c75 100644
      if not t or t.startswith("/") or " " in t or ".." in t:
        continue
      low = t.lower()
-@@ -479,19 +489,53 @@ def parse_output_contract(instruction: str, workdir: str) -> list[str]:
+@@ -479,19 +509,53 @@ def parse_output_contract(instruction: str, workdir: str) -> list[str]:
    return found
  
  
@@ -108,7 +128,7 @@ index c49a7d4..5194c75 100644
    return found
  
  
-@@ -506,9 +550,10 @@ def recomputed_ok(obj: dict[str, Any] | None) -> bool:
+@@ -506,9 +570,10 @@ def recomputed_ok(obj: dict[str, Any] | None) -> bool:
      return False
    for item in rec:
      if isinstance(item, dict):
@@ -121,7 +141,7 @@ index c49a7d4..5194c75 100644
        return True
    return False
  
-@@ -545,7 +590,7 @@ FACT_PATH_RE = re.compile(
+@@ -545,7 +610,7 @@ FACT_PATH_RE = re.compile(
      r"|yaml|yml|log|png|jpg|jpeg|svg|html|xml|dxf|ifc|dwg)$",
      re.I,
  )
@@ -130,7 +150,7 @@ index c49a7d4..5194c75 100644
  
  
  def extract_fact_terms(
-@@ -609,6 +654,9 @@ def collapse_guard(
+@@ -609,6 +674,9 @@ def collapse_guard(
    """
    low = (notes or "").lower()
    missing = [t for t in extract_fact_terms(removed, deliverables) if t.lower() not in low]
@@ -140,7 +160,7 @@ index c49a7d4..5194c75 100644
    if not missing:
      return ""
    return COLLAPSE_GUARD.format(items="\n".join(f"- {t}" for t in missing[:40]))
-@@ -1232,6 +1280,7 @@ class Agent:
+@@ -1232,6 +1300,7 @@ class Agent:
        # what it streamed is the answer if the summary call fails too
        except CutOff:
          return await self.finish("Time is almost up.")
@@ -148,7 +168,7 @@ index c49a7d4..5194c75 100644
        if TOKEN_BUDGET and self.total_tokens >= TOKEN_BUDGET:
          return await self.finish("The token budget for this task is used up.")
        arguments = [parse_arguments(call) for call in reply.calls.values()]
-@@ -1505,6 +1554,7 @@ class Agent:
+@@ -1505,6 +1574,7 @@ class Agent:
        state = "no deliverable path was parsed from the instruction."
      instruction = (self.session.instruction or "")[:VERIFY_INSTRUCTION_CHARS]
      saved = (self.messages, self.tools, self.prompt_tokens)
@@ -156,7 +176,7 @@ index c49a7d4..5194c75 100644
      self.tools = [
          t for t in TOOLS if t["function"]["name"] in ("bash", "read_file")
      ]
-@@ -1537,14 +1587,18 @@ class Agent:
+@@ -1537,14 +1607,18 @@ class Agent:
      passed, issues = True, []
      inspected, forced = 0, False
      forced_recompute, py_ran, forced_wrap = False, False, False
@@ -179,7 +199,7 @@ index c49a7d4..5194c75 100644
          left = self.session.time_left()
          if left is not None and (
              left < stop_below
-@@ -1575,6 +1629,16 @@ class Agent:
+@@ -1575,6 +1649,16 @@ class Agent:
            vobj = parse_verdict_obj(reply.text)
            verdict = parse_verdict(reply.text)
            if verdict is None:
@@ -196,7 +216,7 @@ index c49a7d4..5194c75 100644
              await self.session.log(
                  "verifier: no JSON verdict found; verdict = PASS"
              )
-@@ -1613,21 +1677,34 @@ class Agent:
+@@ -1613,21 +1697,34 @@ class Agent:
            break
          for call, a in zip(calls, args):
            name = call["name"]
@@ -245,7 +265,7 @@ index c49a7d4..5194c75 100644
            self.messages.append({
                "role": "tool",
                "tool_call_id": call["id"],
-@@ -1639,6 +1716,7 @@ class Agent:
+@@ -1639,6 +1736,7 @@ class Agent:
          )
      finally:
        self.messages, self.tools, self.prompt_tokens = saved

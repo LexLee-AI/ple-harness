@@ -167,12 +167,27 @@ def test_f10_collapse_guard_equal_sign_and_suffix():
   print("F10 collapse guard ok")
 
 
+def test_f4b_named_and_output_prose():
+  """F4b: two prose shapes seen in the remaining dev instructions."""
+  assert serve.parse_deliverables(
+      "Return your work as a single Word document named"
+      " Bramwick_Commons_Screen_Memo.docx, giving each determination."
+  ) == ["Bramwick_Commons_Screen_Memo.docx"]
+  got = serve.parse_deliverables(
+      "One self-contained Python script at output/solution.py that builds the"
+      " model with ifcopenshell."
+  )
+  assert "output/solution.py" in got, got
+  print("F4b named/output prose ok")
+
+
 if __name__ == "__main__":
   test_f1_verifier_bad_tool_args_do_not_crash()
   test_f2_nested_verdict_does_not_override()
   test_f3_unparsable_verdict_reasked_once()
   test_f3_second_unparsable_still_falls_back()
   test_f4_parse_deliverables()
+  test_f4b_named_and_output_prose()
   test_f5_output_contract_dot_slash()
   test_f6_recomputed_ok_requires_substance()
   test_f10_collapse_guard_equal_sign_and_suffix()
