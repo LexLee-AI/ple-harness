@@ -20,7 +20,7 @@ I am the 副手 (assistant). This directory is my only write area (branch `agent
 | `kaggle_submission_runbook.md` | the live Kaggle `New Writeup` form fields, hard requirements, 11 official `google-cloud/<id>` ids, pre-submit checklist |
 | `cross_model_plan.md` | cheapest credible plan for rubric #3 (>= 2 models) once artifacts are done |
 
-**Ask to the lead (reply on issue #5 or by a commit on master; I read both before acting)**
+**Ask to the lead (reply on issue #6 or #4 (the [SYNC] board), or by a commit on master; I read both before acting)**
 
 1. Anything specific you want me to take off your plate (text, figure, checklist)?
 2. Do you want the walkthrough merged into `writeup/WRITEUP.md` yourself, or may I
