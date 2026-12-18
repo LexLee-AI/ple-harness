@@ -55,6 +55,9 @@ on:
       target_branch:
         description: "branch to check out and to receive the artifacts commit"
         default: "stage2-artifacts"
+      shards:
+        description: "for eval: split inputs.tasks across N parallel jobs (round robin); 1 = single job"
+        default: "1"
 
 permissions:
   contents: write
@@ -63,6 +66,11 @@ jobs:
   kit:
     runs-on: ubuntu-latest
     timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        shard: [0, 1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -75,8 +83,34 @@ jobs:
           echo "$HOME/.local/bin" >> $GITHUB_PATH
           "$HOME/.local/bin/uv" tool install harbor==0.20.0 --with websockets
 
+      - name: Shard selection
+        id: shard
+        env:
+          INPUT_COMMAND: ${{ inputs.command }}
+          INPUT_TASKS: ${{ steps.shard.outputs.tasks }}
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ inputs.shards }}
+        run: |
+          # validate/test/artifacts/check are single-job; only eval shards.
+          if [ "$INPUT_COMMAND" != "eval" ] || [ "${SHARDS:-1}" = "1" ]; then
+            if [ "$SHARD" != "0" ]; then echo "skip=1" >> "$GITHUB_OUTPUT"; fi
+            echo "tasks=$INPUT_TASKS" >> "$GITHUB_OUTPUT"
+            echo "shard=$SHARD/$SHARDS tasks=$INPUT_TASKS (unsharded)"
+            exit 0
+          fi
+          T=$(python3 - "$INPUT_TASKS" "$SHARD" "$SHARDS" <<'PY'
+          import sys
+          tasks = [t.strip() for t in sys.argv[1].split(',') if t.strip()]
+          i, n = int(sys.argv[2]), int(sys.argv[3])
+          print(','.join(t for k, t in enumerate(tasks) if k % n == i))
+          PY
+          )
+          echo "tasks=$T" >> "$GITHUB_OUTPUT"
+          if [ -z "$T" ]; then echo "skip=1" >> "$GITHUB_OUTPUT"; fi
+          echo "shard=$SHARD/$SHARDS tasks=[$T]"
+
       - name: Clone ple kit
-        if: ${{ inputs.command != 'test' }}
+        if: ${{ inputs.command != 'test' && steps.shard.outputs.skip != '1' }}
         run: git clone --depth 1 https://github.com/google-research/ple.git "$RUNNER_TEMP/ple"
 
       - name: Free disk space (ubuntu-latest has ~14 GB; large task images filled it)
@@ -218,7 +252,7 @@ jobs:
           exit $rc
 
       - name: Commit artifacts
-        if: ${{ inputs.command == 'eval' && inputs.commit_artifacts }}
+        if: ${{ inputs.command == 'eval' && inputs.commit_artifacts && steps.shard.outputs.skip != '1' }}
         env:
           TARGET_BRANCH: ${{ inputs.target_branch }}
         run: |
@@ -241,6 +275,15 @@ jobs:
             head -c 4000 "$f" || true
             echo
           done
+
+      - name: Upload artifacts tree (merge shards locally)
+        if: ${{ always() && inputs.command == 'eval' && steps.shard.outputs.skip != '1' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ple-artifacts-${{ github.run_id }}-s${{ matrix.shard }}
+          path: artifacts
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Upload logs
         if: always()
