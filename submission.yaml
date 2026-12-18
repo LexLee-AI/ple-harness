@@ -6,41 +6,44 @@
 # no model_base_url and no key (kit/models.py, docs/models.md); serve.py reads
 # only the injected variables.
 #
-# Two configurations live in this file's history; only this one line differs:
-#   * dev / artifact export (now): google-cloud/gemma-4-26b — the strongest
-#     sponsored id we can self-host (llama.cpp on 2x T4), so the declared model,
-#     the model the harness actually calls and artifacts/manifest.json all name
-#     the same thing, with nothing to explain.
-#   * final entry (after the 29-task export): google-cloud/gemini-4-neon —
-#     highest-scoring sponsored model on the 56 hidden tasks.
-# ple-bench.com, 56 hidden tasks, 2026-12-18:
-#   gemini-4-neon 0.507 | claude-opus-5-5 0.483 | gemini-4-carbon 0.468
-#   gemini-4-argon 0.406 | gemini-4-hydrogen 0.401 | gemini-3.8-flash 0.275
-#   (gemma-4-26b is not on that board; it is the open-weight id we can serve.)
+# The declared model is `google-cloud/gemma-4-26b` and stays that way: it is the
+# strongest sponsored id we can self-host (llama.cpp on 2x T4), so the declared
+# model, the model the harness actually calls, the model that produced
+# artifacts/manifest.json and the model the dev judge uses are all the same
+# thing — dev and held-out runs share one configuration, and any anomaly is
+# reproducible locally. A stronger hosted model would change which model
+# examines the harness, not how well the harness works; Stage 2 scores the
+# latter (organizers run this entry on their own infrastructure).
 #
-# Model facts, dev vs final:
-#   gemma-4-26b   served by llama-server -c 262144 (2x T4, q8_0 KV cache);
+# For reference (ple-bench.com, 56 hidden tasks, 2026-12-18): gemini-4-neon
+# 0.507 | claude-opus-5-5 0.483 | gemini-4-carbon 0.468 | gemini-4-argon 0.406 |
+# gemini-4-hydrogen 0.401 | gemini-3.8-flash 0.275. gemma-4-26b is not on that
+# board; it is the open-weight id we can serve, and the same weights the
+# organizers serve for it.
+#
+# Model facts:
+#   gemma-4-26b   served by `llama-server -c 262144` (2x T4, q8_0 KV cache);
 #                 output capped by our MAX_OUTPUT_TOKENS; no thinking channel
 #                 (the server starts with enable_thinking=false).
-#   gemini-4-neon 1,048,576-token context, 65,536 output tokens (thinking is
-#                 counted in them), $3 / $15 per M tokens at list price.
+#   (If the entry is ever moved to a hosted id, read these numbers for it:
+#    gemini-4-neon = 1,048,576-token context, 65,536 output tokens, thinking
+#    counted in them, $3 / $15 per M tokens at list price.)
 #
 # env: the model is free to finalists, but the Stage 2 score-vs-cost Pareto is
 # computed from token usage at list price, and the harness default
-# MAX_OUTPUT_TOKENS=32000 would let Gemini 4's thinking tokens eat the reply.
-#   MAX_OUTPUT_TOKENS 65536  - Gemini 4's maximum output; fine for llama.cpp
-#                              (serve.py clamps each request to the learned room).
+# MAX_OUTPUT_TOKENS=32000 would cut long engineering answers short.
+#   MAX_OUTPUT_TOKENS 65536  - long engineering answers are not cut short;
+#                              serve.py clamps every request to the room the
+#                              server reports, so a smaller window is safe.
 #   COMPACT_AT_TOKENS 180000 - must satisfy COMPACT_AT + MAX_OUTPUT + margin <=
 #                              context, or the first overlong prompt is a 400
-#                              (llama.cpp: 180000 + 65536 = 245536 < 262144;
-#                              Gemini 4: far inside 1,048,576). serve.py lowers
-#                              the trigger further once it learns the window
-#                              (Agent.compact_at).
-#   REASONING_EFFORT high    - Gemini 4's effective maximum (the gateway default
-#                              and the kit proxy both use high; "max" thinks
-#                              less on Argon and maps to high). llama.cpp's
-#                              Gemma 4 template ignores it; serve.py drops it
-#                              if a server rejects it.
+#                              (llama.cpp here: 180000 + 65536 = 245536 <
+#                              262144). serve.py lowers the trigger further once
+#                              it learns the window (Agent.compact_at).
+#   REASONING_EFFORT high    - Gemma 4's template ignores it and serve.py drops
+#                              it if a server rejects it; kept for hosted ids,
+#                              where "high" is the effective maximum ("max"
+#                              thinks less on Argon and maps to high).
 name: lex-ple-harness
 model_api: google-cloud/gemma-4-26b
 install: >-
