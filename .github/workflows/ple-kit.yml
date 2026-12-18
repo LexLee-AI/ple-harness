@@ -154,7 +154,9 @@ jobs:
           git add -A artifacts
           if git diff --cached --quiet; then echo "no artifact changes"; else
             git commit -m "dev artifacts: ${{ inputs.tasks }}"
-            git push
+            # master may have moved while the eval ran: rebase before pushing
+            git pull --rebase origin master
+            git push origin HEAD:master
           fi
 
       - name: Verifier output (first 4 KB of each file)
