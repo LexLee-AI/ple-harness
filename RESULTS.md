@@ -1,0 +1,49 @@
+# Dev-set evaluation runs (ablation log)
+
+All runs: GitHub Actions `ple-kit.yml`, `host_mode=false`, `trials=1`, `attempts=1`.
+Models on the dev runs: SiliconFlow `deepseek-ai/DeepSeek-V3.2` as both worker and
+judge (the competition `google-cloud/<id>` model ids are used only for the final
+`submission.yaml`; see README).
+
+| # | run | harness | task | grading | score | criteria | steps | s | in tok | cached | out tok | notes |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 50038804500 | v1 (bailian v4-pro) | wind-diaphragm-shear | checks | 0.000 | — | 25 | 1328 | — | — | — | NonZeroAgentExitCodeError, no submission.zip |
+| 2 | 50075617872 | v2 `2874a57` | wind-diaphragm-shear | checks | 0.000 | — | 69 | 2760 | 1,396,454 | 1,219,968 | 55,590 | submission.zip 40,707 B, 9 sheets, register 77 rows mostly wrong |
+| 3 | 50088246066 | v3 `f48a732` | wind-diaphragm-shear | checks | 0.000 | — | 97 | 2956 | 2,252,442 | 2,038,784 | 58,309 | register precision 0.20 -> voided; only 2/36 families satisfied, not registered; cost inf -> O=0 |
+| 4 | 50107075662 | v3.1 `61108f3` | les-mesh-resolution | rubric | 0.304878 | 5/14 | 53 | 1730 | 1,148,754 | 1,043,584 | 29,708 | verifier round 1/2 PASS (no inspect gate needed) |
+| 5 | 50120703522 | v3.2 `fad1e3e` | footing-settlement-verification | rubric | 0.096774 | 5/17 | 61 | 1254 | 766,317 | 709,504 | 25,125 | verifier burned 20 steps, no verdict -> fallback PASS; v3.2 recompute gate never fired |
+| 6 | 50120664302 | v3.2 `fad1e3e` | fire-test-validation-memo | rubric | 0.216346 | 13/48 | 101 | 3233 | 2,349,848 | 2,146,176 | 69,033 | verifier burned 20 steps, no verdict -> fallback PASS |
+| 7 | 50132880475 | v3.2.2 `fba8a43` | les-mesh-resolution | rubric | 0.146341 | 4/14 | 82 | 2011 | 1,210,605 | 1,118,976 | 37,229 | verifier FAIL x2 with real recomputes (D* 3.76 vs 3.74231, site 4.9% vs 2.4%); worker still dx=0.5 m |
+| 8 | 50132921251 | v3.2.2 `fba8a43` | footing-settlement-verification | rubric | 0.241935 | 9/17 | 58 | 1041 | 1,102,661 | 1,035,648 | 19,521 | verifier PASS accepted (inspected=20, python=True, recomputed=True); worker now "cannot close / remain OPEN" + consolidation derivation |
+
+## Harness version history
+
+| version | commit | what changed |
+|---|---|---|
+| v1 | — | minimal sample: bare ReAct loop, no gate/verifier |
+| v2 | `2874a57` | deliverable nudge + gate, time-left echo |
+| v3 | `f48a732` | verifier self-check (bash/read_file only), collapse guard, bit ledger |
+| v3.1 | `61108f3` | ruthless verifier prompt (grading-contract checklist, evidence-only PASS), PASS-without-inspection re-ask, verifier 20 steps / 600 s, anti-fabrication worker prompt, prose-path deliverable parsing |
+| v3.2 | `fad1e3e` | PASS must carry `recomputed` list (independent numeric recomputation); PASS-without-recompute re-ask; verifier must recompute numbers from raw inputs digit by digit |
+| v3.2.1 | `fb252b8` | verifier wrap-up prompt at step budget-4, 24-step budget, batching hint |
+| v3.2.2 | `fba8a43` | worker prompt: copy source numbers exactly (file+page); review/verification tasks must cross-check documents and name conflicts |
+
+## Key observations
+
+1. **Verifier self-check only works when it actually returns a verdict.** v3.1/v3.2
+   spent the whole 20-step budget inspecting and fell back to PASS. v3.2.1's
+   wrap-up prompt fixed this: v3.2.2 runs reach a verdict with real recomputations
+   and real FAILs.
+2. **Numeric drill-down matters.** On `les-mesh-resolution` the verifier independently
+   recomputed D* = 3.74231 m and site-condition shift 4.9% and FAILed the worker's
+   3.76 m / 2.4%; on `footing-settlement-verification` the worker after FAIL feedback
+   switched from "VERIFIED AS SATISFACTORY" to "cannot be closed / remain OPEN" and
+   added the consolidation derivation (+0.145 score).
+3. **Hard-number errors remain the main loss.** The worker keeps using the
+   background cell size 0.5 m instead of the 0.125 m fire-region edge (index 29.9)
+   and keeps missing planted document conflicts (revision dates, lab vs narrative
+   index data, two founding elevations, transmittal routing).
+4. **Rubric judge noise is non-trivial** (same criterion scored PASS in one run and
+   FAIL in another for near-identical statements; one criterion's reason says
+   "met" but scores False). Single-run deltas of ±0.05-0.15 should not be read as
+   signal.
