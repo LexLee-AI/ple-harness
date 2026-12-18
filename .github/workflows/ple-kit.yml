@@ -133,6 +133,7 @@ jobs:
           "$RUNNER_TEMP/testvenv/bin/python" tests/test_review_fixes.py
           "$RUNNER_TEMP/testvenv/bin/python" tests/test_stage2_env.py
           "$RUNNER_TEMP/testvenv/bin/python" tests/test_llama_compat.py
+          "$RUNNER_TEMP/testvenv/bin/python" tests/test_compact_budget.py
           "$RUNNER_TEMP/testvenv/bin/python" tests/stage2_smoke.py
           "$RUNNER_TEMP/testvenv/bin/python" tests/llama400_smoke.py
           "$RUNNER_TEMP/testvenv/bin/python" tests/ctx400_smoke.py
