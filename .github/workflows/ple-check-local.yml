@@ -10,7 +10,10 @@ on:
         description: "Ollama model for the in-job upstream (CPU, small)"
         default: "qwen2.5:3b"
       extra:
-        description: "extra args for kit check"
+        description: "extra args for kit check / eval"
+        default: ""
+      tasks:
+        description: "optional comma list of dev tasks; when set, run eval (1 trial, no commit) instead of only check"
         default: ""
 
 permissions:
@@ -114,11 +117,22 @@ jobs:
           echo "local.env keys: $(cut -d= -f1 "$F" | tr '\n' ' ')"
 
       - name: kit check (Docker build + model/listen/smoke/mcp/cancel)
+        if: ${{ inputs.tasks == '' }}
         run: |
           export PATH="$HOME/.local/bin:$PATH"
           ENVFILE="$RUNNER_TEMP/local.env"
           ( cd "$RUNNER_TEMP/ple" && uv run python -m kit check "$GITHUB_WORKSPACE" --env-file "$ENVFILE" ${{ inputs.extra }} ) 2>&1 | tee "$RUNNER_TEMP/ple_check.log"
           echo "rc=${PIPESTATUS[0]}"
+
+      - name: eval (judge path + harness behaviour on a small upstream)
+        if: ${{ inputs.tasks != '' }}
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          ENVFILE="$RUNNER_TEMP/local.env"
+          ( cd "$RUNNER_TEMP/ple" && uv run python eval/run.py "$GITHUB_WORKSPACE" --env-file "$ENVFILE" \
+              --tasks "${{ inputs.tasks }}" --trials 1 --attempts 1 ${{ inputs.extra }} ) 2>&1 | tee "$RUNNER_TEMP/ple_check.log"
+          echo "rc=${PIPESTATUS[0]}"
+          df -h / | tail -1
 
       - name: Diagnostics (proxy log tail, egress, check.json)
         if: always()
