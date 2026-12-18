@@ -1,15 +1,38 @@
-# PLE harness entry — final submission configuration.
-# Declares one of the eleven google-cloud/<id> models: google-cloud/glm-5.2.
-# In dev the same model (Z.ai GLM-5.2, zai-org/GLM-5.2) is served to the
-# harness through the in-job LiteLLM proxy started in ple-kit.yml from
-# SiliconFlow; google-cloud entries get no model_base_url (kit/models.py).
+# PLE harness entry — Stage 2 configuration.
+# Declares one of the eleven google-cloud/<id> models: google-cloud/gemini-4-neon.
+# Stage 2 evaluation injects the model endpoint, key and model id
+# (MODEL_NAME=<id>, MODEL_BASE_URL / OPENAI_BASE_URL, MODEL_API_KEY /
+# OPENAI_API_KEY) and blocks custom keys, external model servers and web
+# search; google-cloud entries carry no model_base_url and no key (kit/models.py,
+# docs/models.md). serve.py reads only those injected variables.
+#
+# Model choice (ple-bench.com leaderboard, 56 hidden test tasks, 2026-12-18):
+#   gemini-4-neon   0.507  <- chosen (highest of the 11 sponsored models)
+#   claude-opus-5-5 0.483
+#   gemini-4-carbon 0.468
+#   gemini-4-argon  0.406
+#   gemini-4-hydrogen 0.401
+#   gemini-3.8-flash  0.275
+# gemini-4-neon: 1,048,576-token context, 65,536 output tokens (thinking is
+# counted in them), $3 / $15 per M tokens on the Google Cloud price list.
+#
+# env: the model is free to finalists, but the Stage 2 score-vs-cost Pareto is
+# computed from token usage at list price, and the harness default
+# MAX_OUTPUT_TOKENS=32000 would let Gemini 4's thinking tokens eat the reply.
+#   MAX_OUTPUT_TOKENS 65536  - Gemini 4 maximum output.
+#   COMPACT_AT_TOKENS 200000 - keeps 65,536 output tokens plus estimation
+#                              error inside the 1M window while avoiding
+#                              needless lossy compactions.
+#   REASONING_EFFORT high    - Gemini 4's effective maximum (the gateway
+#                              default and the kit proxy both use high;
+#                              "max" thinks less on Argon and maps to high).
 name: lex-ple-harness
-model_api: google-cloud/glm-5.2
+model_api: google-cloud/gemini-4-neon
 install: >-
   uv venv --python 3.12 /opt/harness/venv
   && uv pip install --python /opt/harness/venv/bin/python -r {src}/requirements.txt
 serve: /opt/harness/venv/bin/python {src}/serve.py
 env:
-  MAX_OUTPUT_TOKENS: "16000"
-  COMPACT_AT_TOKENS: "48000"
+  MAX_OUTPUT_TOKENS: "65536"
+  COMPACT_AT_TOKENS: "200000"
   REASONING_EFFORT: "high"

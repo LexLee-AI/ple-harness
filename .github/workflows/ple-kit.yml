@@ -1,11 +1,26 @@
 name: ple-kit
 
+# Offline checks by default; optional online runs only through the kit's own
+# google-cloud proxy contract.
+#
+# The harness takes its model id, endpoint and key from the evaluation
+# environment (MODEL_NAME, MODEL_BASE_URL / OPENAI_BASE_URL, MODEL_API_KEY /
+# OPENAI_API_KEY; docs/models.md "What your server receives"). Nothing in this
+# workflow supplies a third-party model endpoint, a judge endpoint or an
+# in-job LiteLLM proxy.
+#
+# Online commands (`check`, `eval`) need repository secrets MODEL_PROXY_URL and
+# MODEL_PROXY_KEY pointing at a proxy that serves the google-cloud/<id> names
+# (kit/model_proxy against a Google Cloud project of your own, docs/models.md).
+# `eval` also needs JUDGE_BASE_URL, JUDGE_MODEL and JUDGE_API_KEY, because a
+# google-cloud entry brings no judge of its own (eval/run.py own_judge -> None).
+
 on:
   workflow_dispatch:
     inputs:
       command:
-        description: "kit subcommand: check | validate | artifacts | eval"
-        default: "check"
+        description: "validate | test | artifacts (offline) | check | eval (need MODEL_PROXY_* secrets)"
+        default: "validate"
       tasks:
         description: "dev task ids (comma separated) for eval; empty = all"
         default: ""
@@ -22,10 +37,6 @@ on:
         description: "commit & push artifacts/ after eval"
         type: boolean
         default: false
-      host_mode:
-        description: "serve google-cloud/glm-5.2 through the in-job LiteLLM proxy (MODEL_PROXY_URL)"
-        type: boolean
-        default: true
 
 permissions:
   contents: write
@@ -46,9 +57,11 @@ jobs:
           "$HOME/.local/bin/uv" tool install harbor==0.20.0 --with websockets
 
       - name: Clone ple kit
+        if: ${{ inputs.command != 'test' }}
         run: git clone --depth 1 https://github.com/google-research/ple.git "$RUNNER_TEMP/ple"
 
       - name: Free disk space (ubuntu-latest has ~14 GB; large task images filled it)
+        if: ${{ inputs.command == 'check' || inputs.command == 'eval' }}
         run: |
           df -h / | tail -1
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
@@ -57,71 +70,34 @@ jobs:
           docker image prune -af 2>/dev/null || true
           df -h / | tail -1
 
+      - name: Unit tests (offline, no model endpoint)
+        if: ${{ inputs.command == 'test' || inputs.command == 'validate' }}
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          uv venv --python 3.12 "$RUNNER_TEMP/testvenv"
+          uv pip install --python "$RUNNER_TEMP/testvenv/bin/python" -r requirements.txt
+          "$RUNNER_TEMP/testvenv/bin/python" tests/test_harness_v3.py
+          "$RUNNER_TEMP/testvenv/bin/python" tests/test_review_fixes.py
+          "$RUNNER_TEMP/testvenv/bin/python" tests/test_stage2_env.py
+          "$RUNNER_TEMP/testvenv/bin/python" tests/stage2_smoke.py
+
       - name: Write local.env
         env:
-          MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          HOST_MODE: ${{ inputs.host_mode }}
-          DEV_JUDGE_BASE_URL: https://api.siliconflow.cn/v1
-          DEV_JUDGE_MODEL: deepseek-ai/DeepSeek-V3.2
+          MODEL_PROXY_URL: ${{ secrets.MODEL_PROXY_URL }}
+          MODEL_PROXY_KEY: ${{ secrets.MODEL_PROXY_KEY }}
+          JUDGE_BASE_URL: ${{ secrets.JUDGE_BASE_URL }}
+          JUDGE_API_KEY: ${{ secrets.JUDGE_API_KEY }}
+          JUDGE_MODEL: ${{ secrets.JUDGE_MODEL }}
         run: |
           umask 077
           F="$RUNNER_TEMP/local.env"
           : > "$F"
-          for k in MODEL_API_KEY HF_TOKEN; do
+          for k in HF_TOKEN MODEL_PROXY_URL MODEL_PROXY_KEY JUDGE_BASE_URL JUDGE_API_KEY JUDGE_MODEL; do
             v="${!k}"
             if [ -n "$v" ]; then echo "$k=$v" >> "$F"; fi
           done
-          # Dev judge: SiliconFlow (any OpenAI-compatible endpoint works).
-          # A google-cloud entry gets no judge of its own (eval/run.py
-          # own_judge -> None), so set JUDGE_* in every mode.
-          if [ -n "$MODEL_API_KEY" ]; then
-            echo "JUDGE_BASE_URL=$DEV_JUDGE_BASE_URL" >> "$F"
-            echo "JUDGE_API_KEY=$MODEL_API_KEY" >> "$F"
-            echo "JUDGE_MODEL=$DEV_JUDGE_MODEL" >> "$F"
-          fi
           echo "local.env keys: $(cut -d= -f1 "$F" | tr '\n' ' ')"
-
-      # google-cloud/glm-5.2 is reached through MODEL_PROXY_URL/MODEL_PROXY_KEY
-      # (docs/models.md). This step starts a LiteLLM proxy inside the job that
-      # serves the bare model id `glm-5.2` and forwards it to the same model on
-      # SiliconFlow: zai-org/GLM-5.2 (the model name the harness sends is
-      # MODEL_NAME=<id>, kit/models.py:365; bare ids: kit/model_proxy/config.yaml).
-      # model_endpoint() rewrites localhost -> host.docker.internal:4000 for the
-      # serve container and adds it to the egress allowlist (kit/check.py:697-727).
-      - name: Start in-job model proxy (glm-5.2)
-        if: ${{ inputs.host_mode }}
-        env:
-          BACKEND_KEY: ${{ secrets.MODEL_API_KEY }}
-        run: |
-          umask 077
-          PROXY_KEY=$(openssl rand -hex 24)
-          cat > "$RUNNER_TEMP/proxy.yaml" <<YAML
-          model_list:
-            - model_name: glm-5.2
-              litellm_params:
-                model: openai/zai-org/GLM-5.2
-                api_base: https://api.siliconflow.cn/v1
-                api_key: os.environ/BACKEND_KEY
-          litellm_settings:
-            drop_params: true
-            num_retries: 3
-            request_timeout: 1800
-          general_settings:
-            master_key: os.environ/PROXY_KEY
-          YAML
-          PROXY_KEY="$PROXY_KEY" BACKEND_KEY="$BACKEND_KEY" nohup uv run --no-project --python 3.11 \
-            --with 'litellm[proxy]==1.90.0' litellm --config "$RUNNER_TEMP/proxy.yaml" \
-            --host 0.0.0.0 --port 4000 > "$RUNNER_TEMP/proxy.log" 2>&1 &
-          ok=0
-          for i in $(seq 1 90); do
-            if curl -sf -m 3 http://localhost:4000/health/liveliness >/dev/null; then ok=1; break; fi
-            sleep 2
-          done
-          if [ "$ok" != 1 ]; then echo "model proxy did not start"; tail -50 "$RUNNER_TEMP/proxy.log"; exit 1; fi
-          echo "MODEL_PROXY_URL=http://localhost:4000" >> "$RUNNER_TEMP/local.env"
-          echo "MODEL_PROXY_KEY=$PROXY_KEY" >> "$RUNNER_TEMP/local.env"
-          echo "model proxy ready on 0.0.0.0:4000 (glm-5.2 -> SiliconFlow zai-org/GLM-5.2)"
 
       - name: Run
         working-directory: ${{ runner.temp }}/ple
@@ -133,14 +109,29 @@ jobs:
           export PATH="$HOME/.local/bin:$PATH"
           ENVFILE="$RUNNER_TEMP/local.env"
           set -o pipefail
-          if [ "$INPUT_COMMAND" = "eval" ]; then
-            args=(eval/run.py "$GITHUB_WORKSPACE" --env-file "$ENVFILE" --trials "${{ inputs.trials }}" --attempts "${{ inputs.attempts }}")
-            if [ -n "$INPUT_TASKS" ]; then args+=(--tasks "$INPUT_TASKS"); fi
-            uv run python "${args[@]}" $INPUT_EXTRA 2>&1 | tee "$RUNNER_TEMP/ple_run.log"
+          if [ "$INPUT_COMMAND" = "test" ]; then
+            echo "unit tests ran in the previous step"; exit 0
+          fi
+          if [ "$INPUT_COMMAND" = "validate" ] || [ "$INPUT_COMMAND" = "artifacts" ]; then
+            uv run python -m kit "$INPUT_COMMAND" "$GITHUB_WORKSPACE" $INPUT_EXTRA 2>&1 | tee "$RUNNER_TEMP/ple_run.log"
             rc=${PIPESTATUS[0]}
+          elif [ "$INPUT_COMMAND" = "check" ] || [ "$INPUT_COMMAND" = "eval" ]; then
+            if ! grep -q '^MODEL_PROXY_URL=' "$ENVFILE"; then
+              echo "command=$INPUT_COMMAND needs the kit's google-cloud proxy: set repository secrets MODEL_PROXY_URL and MODEL_PROXY_KEY (docs/models.md). This workflow configures no third-party model endpoint." >&2
+              exit 2
+            fi
+            if [ "$INPUT_COMMAND" = "eval" ]; then
+              args=(eval/run.py "$GITHUB_WORKSPACE" --env-file "$ENVFILE" --trials "${{ inputs.trials }}" --attempts "${{ inputs.attempts }}")
+              if [ -n "$INPUT_TASKS" ]; then args+=(--tasks "$INPUT_TASKS"); fi
+              uv run python "${args[@]}" $INPUT_EXTRA 2>&1 | tee "$RUNNER_TEMP/ple_run.log"
+              rc=${PIPESTATUS[0]}
+            else
+              uv run python -m kit check "$GITHUB_WORKSPACE" --env-file "$ENVFILE" $INPUT_EXTRA 2>&1 | tee "$RUNNER_TEMP/ple_run.log"
+              rc=${PIPESTATUS[0]}
+            fi
           else
-            uv run python -m kit "$INPUT_COMMAND" "$GITHUB_WORKSPACE" --env-file "$ENVFILE" $INPUT_EXTRA 2>&1 | tee "$RUNNER_TEMP/ple_run.log"
-            rc=${PIPESTATUS[0]}
+            echo "unknown command: $INPUT_COMMAND" >&2
+            exit 2
           fi
           echo "rc=$rc"; df -h / | tail -1
           exit $rc

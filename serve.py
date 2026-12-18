@@ -14,12 +14,21 @@
 
 """Tool-calling harness for any OpenAI-compatible model endpoint.
 
-Connects to `MODEL_BASE_URL` using `MODEL_API_KEY` and `MODEL_NAME`. The model
-works in the task container through four built-in tools (`bash`, `read_file`,
-`write_file`, `edit_file`) plus the task's own MCP tools, and finishes when it
-provides a complete answer without calling a tool. That answer becomes the final
-message. Calls go to the Chat Completions API, or to the Responses API for
-OpenAI's GPT-6 models (`RESPONSES_MODELS`).
+Stage 2 (evaluation) contract: the evaluator injects the model settings and the
+harness reads them, with nothing hard-coded (docs/models.md, "What your server
+receives"): `MODEL_NAME` is the model id (e.g. `gemini-4-neon` for a
+`google-cloud/gemini-4-neon` entry) and the gateway URL and key arrive in
+`MODEL_BASE_URL` / `MODEL_API_KEY` — or in `OPENAI_BASE_URL` / `OPENAI_API_KEY`,
+which the evaluator sets to the same values for the OpenAI SDK. `MODEL_API` is
+the `model_api` string as written in submission.yaml. The harness calls only
+that gateway; it hard-codes no endpoint, starts no proxy, and reads no key
+file.
+
+The model works in the task container through four built-in tools (`bash`,
+`read_file`, `write_file`, `edit_file`) plus the task's own MCP tools, and
+finishes when it provides a complete answer without calling a tool. That
+answer becomes the final message. Calls go to the Chat Completions API, or to
+the Responses API for OpenAI's GPT-6 models (`RESPONSES_MODELS`).
 
 Optional environment variables: `MAX_OUTPUT_TOKENS` (default `32000`),
 `COMPACT_AT_TOKENS` (default `150000`), and `REASONING_EFFORT` (default `max`
@@ -41,7 +50,21 @@ from typing import Any
 import openai
 import taskbridge
 
-MODEL = os.environ.get("MODEL_NAME", "")
+
+def _first_env(*names: str) -> str:
+  """Returns the first non-empty environment variable named in `names`."""
+  for name in names:
+    value = (os.environ.get(name) or "").strip()
+    if value:
+      return value
+  return ""
+
+
+# The evaluator injects MODEL_NAME (<id>) plus MODEL_BASE_URL/MODEL_API_KEY
+# and the same values as OPENAI_BASE_URL/OPENAI_API_KEY (docs/models.md).
+MODEL = _first_env("MODEL_NAME")
+MODEL_BASE_URL = _first_env("MODEL_BASE_URL", "OPENAI_BASE_URL")
+MODEL_API_KEY = _first_env("MODEL_API_KEY", "OPENAI_API_KEY")
 # The model's highest reasoning level: max for Claude, GLM, GPT-6 and
 # DeepSeek-V4, high for the others (Gemini refuses max). REASONING_EFFORT
 # overrides it.
@@ -170,9 +193,12 @@ DELTA_FIELDS = {
     "reasoning",
 }
 
+# The evaluator's gateway only: URL and key come from the injected MODEL_* or
+# OPENAI_* variables (never from a file or a hard-coded host). The SDK reads
+# the proxy settings (HTTPS_PROXY etc.) from the environment itself.
 client = openai.AsyncOpenAI(
-    base_url=os.environ.get("MODEL_BASE_URL"),
-    api_key=os.environ.get("MODEL_API_KEY") or "none",
+    base_url=MODEL_BASE_URL or None,
+    api_key=MODEL_API_KEY or "none",
     max_retries=0,
     timeout=900,
 )
@@ -1926,9 +1952,9 @@ class Agent:
       wait = next(waits, None)
       if wait is None:
         if getattr(failure, "status_code", None) == 429:
-          # Rate limited (e.g. SiliconFlow "TPM limit reached"): the quota
-          # window resets in a minute, so keep waiting instead of crashing the
-          # run after the short ladder. OutOfTime below still bounds this.
+          # Rate limited (e.g. a TPM/quota window): the window resets in a
+          # minute, so keep waiting instead of crashing the run after the
+          # short ladder. OutOfTime below still bounds this.
           wait = RATE_LIMIT_WAIT_SEC
         else:
           raise failure
@@ -2638,4 +2664,18 @@ async def solve(session: taskbridge.Session) -> str:
 
 
 if __name__ == "__main__":
+  # The evaluator always injects these (docs/models.md); a missing one means
+  # the harness is being started outside an evaluation, so say so early.
+  _missing = [
+      name for name, value in (
+          ("MODEL_NAME", MODEL),
+          ("MODEL_BASE_URL / OPENAI_BASE_URL", MODEL_BASE_URL),
+      ) if not value
+  ]
+  if _missing:
+    print(
+        "warning: " + " and ".join(_missing) + " not set; the evaluator"
+        " injects them for a google-cloud/<id> model",
+        file=sys.stderr,
+    )
   taskbridge.run(solve)
