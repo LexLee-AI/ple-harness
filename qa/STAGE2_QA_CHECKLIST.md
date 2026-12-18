@@ -549,3 +549,206 @@ llama.cpp 的 Gemma 4 聊天模板不接受该参数，会回 `reasoning_effort 
 - `kit artifacts --json` → `accepted True / problems [] / {ok:1, missing:28}`（未变，属 G-F）
 - `stage2_gate.sh` → **pass=13 / fail=4**：`G2 头部注释仍写 gemini`、`G4 artifacts 1/29`、`G6 交付形态 28 题`，以及 `G1 entry is not a git repository root`（`git archive` 导出无 `.git` 的方法性假阳性，真仓库 check-out 上不出现）。
 - **无回归**：`ple-check-local.yml` 与 `verify_artifacts` 改动未影响 `kit validate`/`artifacts`/任何测试；`G8 no SiliconFlow` 仍 PASS（新 workflow 只引用 Ollama/LiteLLM）。
+
+---
+
+## 19. 评审：master `6ab1806` 的 eval 分片改造（`ple-kit.yml`）
+
+**对象**：`.github/workflows/ple-kit.yml` @ `origin/master` = `6ab1806`（`a297c8a` 引入、`42ef577` 修接线；行号按该版本）。**结论：方向可用，但 2 个 P1（静默漏题 / 绿色空跑）+ 2 个 P2（skip 的 shard 仍起代理；commit 无守卫可推 master）+ 若干 P3。`shards` 必须 ≤5、`commit_artifacts` 必须 false、runbook §3 命令必须补 `-f tasks`。**
+
+### 19.1 P1-1 `shards>5` 静默漏题
+
+- `strategy.max-parallel: 5`、`matrix.shard: [0,1,2,3,4]` 写死 5 个（L70–73）；`Shard selection` 取模 `k % n == i`，n = `inputs.shards`（L101–106）。
+- `shards=6`：`i` 只有 0..4，凡 `k%6==5` 的题没有任何 job 接 → **run 绿色 success、题却少了**，无任何断言。
+- 修复：`n = int(SHARDS)` 后校验 `1 <= n <= 5`，否则 `exit 1`。
+
+### 19.2 P1-2 空 `tasks` + `shards>1` = 5 个 job 全 skip、整 run 绿色空跑
+
+- `inputs.tasks` 默认 `""`（L30–31 注释写 "empty = all"）；但分片分支 `tasks=[]` → 每个 shard `T=""` → `skip=1`（L108–109）→ Clone / Run / Upload artifacts tree 全被 `skip != '1'` 跳过；只剩 proxy 与 Upload logs → **run 结论 success，0 题执行**。
+- `shards=1` 空 tasks 是「全跑」（Run 不传 `--tasks`，L241），`shards>1` 空 tasks 是「全不跑」——同一个空值两种相反语义。
+- **runbook §3 的 5 路并行示例命令（`artifacts_plan/STAGE2_RUNBOOK.md` L44–47）恰好没有 `-f tasks`** → 照抄即空跑。
+- 修复：分片分支里 `if not tasks: exit 1`；runbook 命令补 `-f tasks="..."`。
+
+### 19.3 P2-1 被 skip 的 shard 仍跑 `Start in-job model proxy`
+
+- L158：`if: ${{ inputs.command == 'check' || inputs.command == 'eval' }}` —— **没有 `steps.shard.outputs.skip != '1'`**。
+- 实测 run `50300299707`（shards=1）：kit(1)(3)(4) 只跑 proxy 步就 success（各 2–3 min），Run 步 skipped。
+- 代价：每次 dispatch 多 4 个 job 各 1 次 `/models` + 2 次 proxy smoke（上游多 ~12 次请求）；上游抖动/限流时本该跳过的 job 会变红，把整 run 变 failure。
+- 修复：条件补 `&& steps.shard.outputs.skip != '1'`。
+
+### 19.4 P2-2 `Commit artifacts` 无 `shards==1` 守卫；`target_branch` 自由输入 + `contents: write`
+
+- L255–268：`if: inputs.command == 'eval' && inputs.commit_artifacts && steps.shard.outputs.skip != '1'`；L62–63 顶层 `permissions: contents: write`；L258 `TARGET_BRANCH: ${{ inputs.target_branch }}`（默认 `stage2-artifacts`，可填 `master`）。
+- (a) `shards>1` + `commit_artifacts=true`：5 个 job 各拿自己 5–6 题的 `artifacts/`（各带自己的 `manifest.json`）→ commit → `git pull --rebase` → **`artifacts/manifest.json` 必冲突/非快进**，push 无重试 → 后到的 job 红，分支上还可能留半成品。
+- (b) `-f target_branch=master` 可把 artifacts 直推 master（旧 F3 未修；无分支保护）。
+- 修复：commit 步加 `inputs.shards == '1'`；`target_branch` 白名单（禁 master）；push 前 rebase 重试。
+
+### 19.5 P2-3 checkout 的是 `inputs.target_branch`（`stage2-artifacts`=`9d3af53`），不是 dispatch 的 `6ab1806`
+
+- L78：`actions/checkout` 的 `ref: ${{ inputs.target_branch }}` → 工作区 = `stage2-artifacts`=`9d3af53`。
+- 目前**无害**：`git diff 9d3af53..6ab1806 --stat` 只改 5 个文件（`ple-check-local.yml`、`ple-kit.yml`、`STAGE2_RUNBOOK.md`、`colab_server.sh`、`verify_artifacts.py`）；`serve.py` / `taskbridge.py` / `submission.yaml` 与 master **逐字相同** → 跑的是同一份 harness。
+- 但：`manifest.harness.commit = 9d3af53a8ac…`、`tree = 0b139397…`，master tree = `3823f8ae…` → 产物合进 master 后 `kit artifacts` 会报 harness changed（非阻断 WARN，路线 A 时已预告）；另若 5 个 shard 启动期间 `stage2-artifacts` 被推新 commit，5 job 可能跑不同 tree → `verify_artifacts` C 判 stale（该分支已 ~3.5 h 未动，当前无此问题）。
+
+### 19.6 P3（记录，不阻断）
+
+| # | 位置 | 现象 |
+|---|---|---|
+| a | L104 `int(sys.argv[3])` | `shards=0` → `k % 0` ZeroDivisionError；`shards=abc` → ValueError；5 job 全红 |
+| b | L293 `name: ple-logs-${{ github.run_id }}` | 5 job 同名 artifact（50300299707 的 API 列出 5 个同名：1,442,363 B + 四个 1.2–1.3 KB）；实测 `gh run download <run> -n ple-logs-<run>` 与不带 `-n` 都能合并（3.6 MB 解包），不是硬伤；建议加 `-s${{ matrix.shard }}` |
+| c | L240 | `${{ inputs.trials }}` / `${{ inputs.attempts }}` 直接内插进 bash（tasks/extra 都走了 env）；非越权，建议一并 env 化 |
+| d | L95 | `if [ "${SHARDS:-1}" = "1" ]` 字符串比较，`shards=01` 会进分片分支 |
+| e | L280–287 | `Upload artifacts tree` 用 `if: always() && eval && skip != '1'`，失败也上传已产出（设计对） |
+
+### 19.7 已确认正常
+
+- `INPUT_TASKS: ${{ steps.shard.outputs.tasks }}` 经 env（L222），Run 里 `--tasks "$INPUT_TASKS"` 带引号（L241）→ 无表达式注入。
+- `fail-fast: false` + `max-parallel: 5` → 5 job 真并发（50301704972 实测 5 个同时在 Run）。
+- 分片是 `k%n` 轮流（按题数），历史单题 444–5065 s → 题数均衡 ≠ 时间均衡；合并须容忍个别 shard 撞 355 min 的部分结果。
+
+---
+
+## 20. 复核：`tools/verify_artifacts.py`（`41aaaaa` 版 = master 现状）
+
+**结论：默认路径已能挡 1/29（实测 FAIL）；但留 2 个一键绕过口子，且 B 项恒真、不能当「模型身份」证据。**
+
+### 20.1 默认路径能挡 1/29（实测）
+
+`git archive origin/master` 干净导出 `/tmp/qa_m` 上实跑：
+```
+  ok   A submission.yaml model_api: google-cloud/gemma-4-26b
+  FAIL B manifest.harness.model_api: 'google-cloud/glm-5.2' vs declared 'google-cloud/gemma-4-26b'
+  ok   D manifest.harness.dirty: False
+  ok   C every task tree == manifest.harness.tree: 1 task(s)
+  FAIL C2 dev task coverage: 1 of 29 dev task(s) in the manifest
+  FAIL E every dev task has a payload: 1 of 29 usable
+VERDICT: FAIL
+```
+→ §10 的 1/29 假绿已修。
+
+### 20.2 绕过 #1（P1）：`--expect-tasks 0`（或负数）让 C2、E 恒真
+
+```
+python3 tools/verify_artifacts.py /tmp/qa_m --allow-model-mismatch --expect-tasks 0
+  ok   C2 dev task coverage: 1 of 0 dev task(s) in the manifest
+  ok   E every dev task has a payload: 1 of 1 usable
+VERDICT: PASS   rc=0
+```
+`--expect-tasks -5` 同样 PASS。L106 `expect = int(...)` 无范围校验；`covered >= expect` / `usable >= expect` 在 expect≤0 时恒真。
+**修复**：`expect < 1` 直接失败，或写死 `expect == 29`。
+
+### 20.3 绕过 #2（P1）：C2 只数数量，不核对 29 个任务名
+
+`covered = len(tasks)` 只比 `>= expect`（L107–109）→ manifest 里 29 个错名/重复/无关文件夹也 PASS；E 也只循环 `tasks` 的 key。
+**修复**：内置 dev set 29 个 id，校验 `set(tasks) == DEV29`。
+
+### 20.4 绕过 #3（P2）：E 的「payload」不按题型
+
+E 只看 `files/` 有文件 **或** `final_message.md` 非空（L114–128）→ checks 类题（12 题）只有 final_message、没 `files/` 也算 usable；`stage2_gate.sh` G6 更严。
+**修复**：按 dev_set grading 类型检查交付形状（至少 checks 题须有 files/）。
+
+### 20.5 B 项恒真，不是门禁
+
+`manifest.harness.model_api` 由 `eval/run.py` 抄 `submission.yaml` 声明值（`export.provenance(entry, name, model)`）→ 与实际上游无关；nemotron 别名成 `gemma-4-26b` 它也 `ok`。
+→ **runbook L12「artifacts 归属 | 必须来自声明模型 | tools/verify_artifacts.py 强校验」不成立**：它只证明 manifest 字段与 submission 一致。
+
+### 20.6 其他
+
+- `--expect-tasks` 不带值 → `next(it, "29")` 悄悄取 29；`--expect-tasks=abc` → ValueError 堆栈（rc=1）。建议 try/except 给 rc=2。
+- docstring 未更新（usage 仍只有 `--allow-model-mismatch`，仍讲 gemini-4-neon 旧故事）；路线 A 下**不要再用 `--allow-model-mismatch`**（它把 B 降成 WARN，方向相反）。
+- C 只比 `tree` 不比 `commit`。
+
+---
+
+## 21. 按 `STAGE2_RUNBOOK.md` 逐条核对三条已验链路的证据
+
+`artifacts_plan/STAGE2_RUNBOOK.md` L14–20 表（master `6ab1806`）。**结论：第 1 条可写（附注）；第 2 条引错 run（50277671015 没有 egress.log）；第 3 条数字与归属都不对（25 不是 26；172.19.0.2 是 egress 容器不是 judge）；judge 真证据在 50300299707。**
+
+### 21.1 第 1 条「Docker 29.4.2 构建 + serve 起监听 + smoke | 50277671015」→ 可写
+
+`ple_check.log`（artifact 原件）原文：
+```
+[PASS] build: bundle 117 MiB, built in 25 s; image plebench-serve:e29f45f81e9bbedd
+[PASS] model: Gemma 4 26B A4B answered in 0.5 s through the egress proxy
+[PASS] listen: websocket accepted 2 s after start
+[PASS] smoke: hello.txt written, done in 38 s with 2 request(s), 2109 in / 31 out tokens; final message 'HDR'
+ready to submit
+```
+✅ 可写：「Actions ubuntu-latest / Docker 29.4.2 / commit 269011d，`kit check` → `ready to submit`：build 117 MiB 25 s、listen 2 s、smoke 38 s（2 requests, 2109 in / 31 out tokens）」。
+⚠️ `Gemma 4 26B A4B answered in 0.5 s` 的 "Gemma 4 26B A4B" 是 kit 从 submission.yaml 生成的**显示名**；该 run 上游是 Ollama `qwen2.5:3b`（日志有 `ollama pull qwen2.5:3b`）→ 不能写成「Gemma 4 26B 已答」，只能写「声明模型显示名下的一次连通性请求 0.5 s」。
+
+### 21.2 第 2 条「serve 容器 → 宿主 LiteLLM | 同上 egress.log」→ 引错 run
+
+- run `50277671015` 的 artifact **只有 3 个文件**：`ple_check.log / proxy.log / ollama.log` —— **没有 egress.log**（上传路径写 `$RUNNER_TEMP/ple/runs/**`，而 kit check 写 `~/.cache/plebench/…`，§12 已记）。
+- 链路在后来两个 run 的 `agent/egress.log` 证据完整：
+  - `50279656136`：51 行 = 1 start + **25 allowed + 25 closed**，全 `host.docker.internal:4000`，`reason: the evaluator's model server`，closed 字节全非零（Σ 655,145 / 841,985）。
+  - `50300299707`：125 行 = 1 start + **62 allowed + 62 closed**，全 `host.docker.internal:4000`，零字节 0（Σ 6,416,018 / 2,989,629），跨度 593.4 s = agent 窗口（13:25:23→13:35:17Z）。
+- ✅ 可写：「serve 容器出向必经 egress 代理，egress.log 记 `allowed → closed host.docker.internal:4000` 成对记录、字节非零（例：50300299707 62 对）」。**不要**写 50277671015 的 egress.log。
+
+### 21.3 第 3 条「judge 容器 → 宿主 LiteLLM | 50279656136 | 26 组；proxy.log 见 172.19.0.2」→ 数字、归属都不对
+
+| runbook 原文 | 实际 |
+|---|---|
+| 26 组 allowed/closed | **25 组**（51 行 = 1 start + 25 + 25；两份副本 md5 相同） |
+| 该 egress.log 是 judge 的 | 是 **serve 栈 egress 容器（agent 侧）** 的日志（`harbor_agent._teardown` 收的 serve 栈 `serve.log`/`egress.log`） |
+| 172.19.0.2 = judge | 50279656136 的 proxy.log 里 172.19.0.2 的 POST 恰 **25 条 = egress.log 的 25 组** → 是 **egress 容器**；该 run 除 2 条 127.0.0.1 smoke 外无别的 POST → **没调用过 judge**（score 0.000） |
+
+- **judge 链路的真证据 = run `50300299707`**：
+  - `proxy.log` **L128–129** 在 62 条 172.19.0.2 之后多出 **2 条来自 `172.18.0.2`** 的 `POST /v1/chat/completions … 200 OK`；
+  - `verifier/grade.json`：`judge_model="gemma-4-26b-judge"`、`judge_backend="openai"`、`grading_method="portable_weighted_rubric_equivalent"`、17 条 `grades`（带 evidence 文本）、`weighted_points 24.0 / possible 62.0`、`score 0.387097`；
+  - `result.json` 的 `verifier`：13:35:31Z → 13:42:12Z（6.7 min，紧接 agent 13:35:17Z 结束）。
+  - 注意：**这次 judge 别名 `gemma-4-26b-judge` 同样指向 NVIDIA nemotron**，不是 Gemma。
+- ✅ 可写：「judge 容器经 Docker bridge 到宿主 LiteLLM 的 `gemma-4-26b-judge` 别名完成 17 条 rubric 判分（50300299707：verifier 6.7 min、24.0/62.0）」+ 披露 judge = Nemotron。
+
+### 21.4 不能写进 Writeup 的黑名单
+
+1. 「三条链路在 50277671015 一次跑通」→ 链 1 在 50277671015；egress 对在 50279656136 / 50300299707；judge 在 50300299707。
+2. 「50277671015 的 egress.log 显示 allowed POST host.docker.internal:4000」→ 该 run 没上传 egress.log。
+3. 「50279656136 有 26 组 allowed/closed」→ 25 组，且是 agent 的 25 次调用。
+4. 「proxy.log 的 172.19.0.2 是 judge 容器」→ 是 egress 容器；judge 是 50300299707 里的 172.18.0.2（2 条）。
+5. 「Gemma 4 26B 通过 egress proxy 0.5 s 应答」→ 显示名，实际上游是 Ollama qwen2.5:3b。
+6. 「judge 已用 Gemma / 真 judge 验证」→ 50300299707 的 judge 也是 nemotron。
+7. 「verify_artifacts 强校验 artifacts 来自声明模型」→ B 恒真（§20.5）。
+8. 「29/29 已在 Actions 跑通」→ 目前 1/29（50300299707）；28 题 run 50301704972 在跑（13:58Z 尚在 Run）。
+9. runbook L10「上游权重 Gemma 4 26B A4B GGUF Q4_K_M」→ 只对路线 A 自托管成立；现在是 NVIDIA API nemotron。
+
+### 21.5 runbook 其他要改
+
+- L12「verify_artifacts 强校验」→ 改「manifest 字段一致；模型身份靠 Writeup 披露」。
+- L20 第 3 行整行重写（21.3）。
+- L44–47 命令补 `-f tasks="<28 个 id>"`（§19.2）。
+- L50 `bash /tmp/ple_merge.sh <run_id>` → `tools/ple_merge.sh` **不在 master**（只在 `agent/ple-kit-shard-fix@5e8e520`；`merge_shards.py` 在 `agent/stage2-llama-compat`、`merge_shard_artifacts.py` 在 `agent/artifacts-stage2`）→ 引用 /tmp 不可复现。
+- §1 标题「都不花钱」→ 链路 2/3 最新证据 50300299707 走 NVIDIA 免费 key。
+- §3「墙钟 ~13 h 压到 ~3 h」→ 只对托管 API 成立（§23）。
+
+---
+
+## 22. 裁决建议：NVIDIA Build 免费 key 作 dev 上游 + Writeup 如实披露 → **GO（附硬性披露条件）**
+
+**依据（竞赛页 Stage 2 规则原文，用户截图 OCR `/tmp/rt_4.txt`、`/tmp/rt_5.txt`）**：
+- 「本地开发期间无需 Google Cloud 或 Vertex AI 计费账户；你可以运行本地实验并生成，使用任何自托管的开放权模型或个人 LLM 订阅/API 密钥」
+- 「在提交之前切换到目标模型（在本地或个人 API 模型上生成之后）不会让你被淘汰，而且只要你在写作中记录了自己用了哪种本地模型和裁判设置……主办方将与官方裁判重新评分」
+- 「在第 2 阶段，评估代理会阻止自定义 API 密钥、外部模型服务器和网络搜索」
+
+**冲突留档**：kit `docs/rules.md` 仍写「artifacts … running the model_api declared in submission.yaml … do not … with another model」+「Organizers may disqualify」。该文档早于 Stage 2 规则页；**采信规则页 = GO 的前提是披露写成白纸黑字**。
+
+**GO 的硬性条件（缺一即 NO-GO）**：
+1. Writeup 的 Methods 逐字写清：dev artifacts 的 worker **和** judge 都是 `nvidia/nemotron-3.5-lightning-30b-a3b`（NVIDIA Build 托管 API，个人 API key），**不是** `google-cloud/gemma-4-26b`；judge 设置（别名 `gemma-4-26b-judge` → 同模型；judge_backend openai；in-job LiteLLM proxy on Actions runner）；声明模型只在 Stage 2 官方评测服务器上运行，官方评分以官方裁判重评结果为准。
+2. 全文（含图注、表格、摘要）不得出现「artifacts 由 gemma-4-26b 生成 / 来自声明模型」；不得拿 `manifest.harness.model_api` 或 verify_artifacts B 项当证据（§20.5）。
+3. 不得称「self-hosted」——NVIDIA 是第三方托管 API（规则页的「个人 LLM 订阅/API 密钥」分支）。
+4. 总指挥在 Issue #4 写一句：已知 `docs/rules.md` 字面冲突、接受残余风险。
+5. 不手改 `artifacts/` 任何文件；manifest 写 `gemma-4-26b` 是 `eval/run.py` 的声明字段。
+6. 截止（2027-01-05）前若 Kaggle/Colab 真 Gemma 4 26B 可用，优先重跑，让此披露变成纯历史。
+
+**本轮实测**：该 key `GET /v1/models` → 200，33 个模型，含 `nvidia/nemotron-3.5-lightning-30b-a3b`、`qwen/qwen4-35b-a3b`、`nvidia/nemotron-3-ultra-550b-a55b`；`POST /v1/chat/completions`（nemotron, max_tokens=16）→ 200，1.07 s。泄漏检查：run 50300299707 Actions 日志（1.03 MB）与 artifacts 树 `nvapi-` 命中 **0**，proxy.log 无 `Bearer`（仓库 public 也无妨）。免费层限速（公开资料）~40 RPM/模型、~10,000 请求/天；单题实测 6.3 RPM → 5 路 ≈ 31 RPM 贴近上限，可能 429（LiteLLM num_retries 3 + harness 429 ladder 兜）。
+
+---
+
+## 23. 复核：worker 的「shards=5 撞 355 min」告警 → **只适用于共享单 GPU 的本地 llama-server 拓扑**
+
+- worker 原文（comment 7839866837）：GPU 吞吐固定，「29 题 × ~50 min ≈ 24 GPU-h → 5 路每路 6 题 ~25 h → 355 min 内每路只跑得完 ~1.4 题 → 5 job 同时被 kill」。
+- 该推导前提是 **5 个 job 共享同一个模型服务（Kaggle T4×2 单 llama-server，`-np 1`）** → 并行只是切同一份吞吐 → 每 shard 墙钟 = 总串行时间。**只在这种自托管单 GPU 拓扑下成立**。
+- **NVIDIA 托管 API 下不成立**：每 shard 独立 runner VM、各 1 个在飞请求 → 5 个并发由 NVIDIA 集群处理（不是一张卡），5 路是真并行。355 min 的 **per-job 上限仍对所有 job 生效**（L68），但 shard 时长 = 它 6 题的**串行和**。
+- 定量（单题样本，50300299707）：`footing-settlement-verification` 594 s / 69 steps / 2.03M prompt / 52k completion tokens。历史单题 252–5065 s（中位 ~1600 s）→ 6 题 ≈ 2.7 h < 5.9 h；若 6 题全是 5065 s 极端值 ≈ 8.4 h > 5.9 h。
+- 仍要盯的两点：① 单题 `time_limit_min: 360` > job `355 min` —— 某题跑近上限则 job 先死，该 shard 余题全丢；② 免费层 ~40 RPM 与 5 路并发 ~31 RPM 贴近。
+- 观测：run `50301704972`（28 题，shards=5）13:08Z 启动，13:58Z（≈50 min）五个 job 全仍在 Run 步。
+- **一句话**：355-min 告警的算术只适用于「所有 shard 共享一张本地 GPU / 一个 llama-server」的自托管拓扑；NVIDIA 托管上游不适用，但 355 min/job 与 360 min/题 的相互冲突仍要盯。
