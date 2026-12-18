@@ -3,61 +3,68 @@
 # Kaggle Notebook 服务器脚本 — Gemma 4 26B A4B (GGUF Q4_K_M) + llama.cpp
 # ---------------------------------------------------------------------
 # 在哪跑：Kaggle Notebook（Settings: Accelerator = GPU T4 x2；Internet = On；
-#         Persistence = Files only）。把本文件内容贴进一个 cell（%%bash）或者
-#         上传为 notebook 的 utility file 后执行。
+#         Persistence = Files only）。把本文件内容贴进一个 cell（%%bash）执行。
 # 它做什么：
-#   1. 生成 LOCAL_MODEL_KEY（打印出来 → 填进 GitHub repo secret `LOCAL_MODEL_KEY`）
-#   2. 下载 unsloth 的 gemma-4-26B-A4B-it-UD-Q4_K_M.gguf（16.95 GB）
-#   3. 构建 llama.cpp 的 llama-server（CUDA, sm_75 = T4），启动在 0.0.0.0:8000
-#   4. 起 cloudflared quick tunnel（免账号 https），打印 UPSTREAM_URL
-#   5. 冒烟：/v1/models + 一条流式 tool-call 请求（docs/local-models.md §4）
-#   6. 心跳循环保持 interactive session 存活（12 h 硬上限；Ctrl-C / interrupt 停）
+#   1. 生成 LOCAL_MODEL_KEY（打印出来 → 总指挥 `gh secret set LOCAL_MODEL_KEY`）
+#   2. 构建 llama.cpp 的 llama-server（CUDA，sm_75 = T4）
+#   3. 下载 unsloth 的 gemma-4-26B-A4B-it-UD-Q4_K_M.gguf（16.95 GB）
+#   4. 启动 llama-server（0.0.0.0:8000；--alias gemma-4-26b；-c 262144；KV q8_0）
+#   5. 起 cloudflared quick tunnel（免账号 https），打印 UPSTREAM_URL
+#   6. 冒烟：/v1/models + 一条流式 tool-call 请求（docs/local-models.md §4）
+#   7. 心跳循环保持 interactive session 存活（12 h 硬上限；interrupt 停）
+#
+# 命名约定（2026-12-18 总指挥裁决，Plan A 变体）：
+#   - 本脚本的 llama-server 只认上游名 `gemma-4-26b`（--alias）。
+#   - GitHub Actions job 里的 LiteLLM 代理把公开别名 `gemini-4-neon` 与
+#     `gemini-4-neon-judge`（= submission.yaml 的 google-cloud/gemini-4-neon 及
+#     eval/run.py 给 judge 追加的 -judge）映射到 `openai/gemma-4-26b` @ 本隧道。
+#   - 所以 harness 看到/记录的是 gemini-4-neon；真正算的是本地 Gemma 4。
+#
+# 上下文为什么是 262144：
+#   master submission.yaml env: MAX_OUTPUT_TOKENS=65536, COMPACT_AT_TOKENS=200000,
+#   REASONING_EFFORT=high（为 1M 窗口的 gemini-4-neon 调的）。本地必须能装下
+#   ~200k 的 prompt，否则 serve.py 会频繁走 context-full 强制压缩。
+#   Gemma 4 max_position=262144；KV 缓存 q8_0 量化后 ~5.6 GB（fp16 要 11.2 GB），
+#   16.95 GB 权重 + 5.6 GB KV ≈ 22.5 GB < 2×T4 = 32 GB。
+#   llama-server 默认复用前缀 KV（prompt cache），追加步只 prefill 新增后缀。
 #
 # 注意：
-#   - 远端模型名必须是 `gemma-4-26b`（= submission.yaml 的 google-cloud/<id>），
-#     因为 in-job LiteLLM 代理与 harness 发送的 model 字段都是这个名字。
 #   - 每次新 Kaggle 会话隧道 URL 都会变：把新打印的 UPSTREAM_URL 填进
 #     `gh workflow run ... -f upstream_url=...`。
-#   - Gemma 4 默认强制 thinking；社区实测不关的话 tool-call 会落到
-#     reasoning_content 里（我们的 serve.py 读 tool_calls）→ 用
-#     --chat-template-kwargs '{"enable_thinking":false}' 关掉。
+#   - Gemma 4 官方 chat template：`enable_thinking | default(false)`；仍显式传
+#     `{"enable_thinking":false}` 双保险（若某版 GGUF 模板默认 true，不关会让
+#     tool-call 落进 reasoning_content，而 serve.py 读 tool_calls）。
 #   - 若 llama.cpp 某 flag 不认，以 `/kaggle/working/llama-server --help` 为准。
 # =====================================================================
 set -euo pipefail
 
-ALIAS="${ALIAS:-gemma-4-26b}"                       # 必须 = submission.yaml 里的 google-cloud/<id>
+ALIAS="${ALIAS:-gemma-4-26b}"                       # 上游名：LiteLLM 的 openai/<这个>
 GGUF_REPO="${GGUF_REPO:-unsloth/gemma-4-26B-A4B-it-GGUF}"
-GGUF_FILE="${GGUF_FILE:-gemma-4-26B-A4B-it-UD-Q4_K_M.gguf}"   # 16.95 GB；更快可换 UD-Q3_K_XL（12.91 GB）
-CTX="${CTX:-65536}"                                 # 48k compact + 16k output 的余量
+GGUF_FILE="${GGUF_FILE:-gemma-4-26B-A4B-it-UD-Q4_K_M.gguf}"   # 16.95 GB；更快可换 UD-Q3_K_XL（12.91 GB，但 200k ctx 不变）
+CTX="${CTX:-262144}"                                # Gemma 4 上限；要装下 COMPACT_AT_TOKENS=200000 的 prompt
 PORT="${PORT:-8000}"
 WORK=/kaggle/working
+SUDO=""; if [ "$(id -u)" != 0 ] && command -v sudo >/dev/null 2>&1; then SUDO="sudo"; fi
 
-echo "==== 0. GPU"; nvidia-smi -L || true
+echo "==== 0. GPU / disk"; nvidia-smi -L || { echo "NO GPU: set Settings → Accelerator = GPU T4 x2"; exit 1; }
+df -h / /kaggle/working /tmp | tail -3
 
-echo "==== 1. key"
-KEY_FILE=/tmp/local_model_key
-if [ ! -f "$KEY_FILE" ]; then openssl rand -hex 24 > "$KEY_FILE"; fi
-KEY=$(cat "$KEY_FILE")
-echo "LOCAL_MODEL_KEY=$KEY     <-- 填进 GitHub repo secret LOCAL_MODEL_KEY（只需一次）"
+echo "==== 1. key (env LOCAL_MODEL_KEY > /tmp/local_model_key > new random)"
+KEY="${LOCAL_MODEL_KEY:-}"
+if [ -z "$KEY" ]; then
+  KEY_FILE=/tmp/local_model_key
+  if [ ! -f "$KEY_FILE" ]; then openssl rand -hex 24 > "$KEY_FILE"; fi
+  KEY=$(cat "$KEY_FILE")
+  echo "(generated random key; to reuse one key across sessions, set it in the first notebook cell: %env LOCAL_MODEL_KEY=<key>)"
+fi
+echo "LOCAL_MODEL_KEY=$KEY     <-- 总指挥: gh secret set LOCAL_MODEL_KEY -R ijok86037-cyber/ple-harness -b \"$KEY\""
 
-echo "==== 2. model files"
-pip install -q -U huggingface_hub >/dev/null 2>&1 || true
-python3 - "$GGUF_REPO" "$GGUF_FILE" "$WORK/models" <<'PY' || true
-import sys, os
-from huggingface_hub import hf_hub_download
-repo, fn, dest = sys.argv[1], sys.argv[2], sys.argv[3]
-os.makedirs(dest, exist_ok=True)
-if not os.path.exists(os.path.join(dest, fn)):
-    hf_hub_download(repo_id=repo, filename=fn, local_dir=dest)
-print("gguf:", os.path.join(dest, fn), os.path.getsize(os.path.join(dest, fn)) / 1e9, "GB")
-PY
-GGUF="$WORK/models/$GGUF_FILE"
-ls -la "$GGUF"
-
-echo "==== 3. llama-server (build once per session)"
+echo "==== 2. llama-server (build first, then free the build tree before the 17 GB download)"
 BIN="$WORK/llama-server"
 if [ ! -x "$BIN" ]; then
-  sudo apt-get -qq update >/dev/null 2>&1 || true
+  command -v cmake >/dev/null 2>&1 || pip install -q cmake
+  $SUDO apt-get -qq update >/dev/null 2>&1 || true
+  rm -rf /tmp/llama.cpp
   git clone --depth 1 https://github.com/ggml-org/llama.cpp /tmp/llama.cpp
   # T4 = sm_75；只编这一个 arch，否则 build 很慢
   cmake -S /tmp/llama.cpp -B /tmp/llama.cpp/build \
@@ -65,25 +72,45 @@ if [ ! -x "$BIN" ]; then
         -DCMAKE_CUDA_ARCHITECTURES=75
   cmake --build /tmp/llama.cpp/build --target llama-server -j 4
   cp /tmp/llama.cpp/build/bin/llama-server "$BIN"
+  rm -rf /tmp/llama.cpp
 fi
 "$BIN" --version | head -2
+df -h /kaggle/working | tail -1
 
-echo "==== 4. start llama-server on 0.0.0.0:$PORT"
+echo "==== 3. model files ($GGUF_FILE, 16.95 GB)"
+pip install -q -U huggingface_hub >/dev/null 2>&1 || true
+python3 - "$GGUF_REPO" "$GGUF_FILE" "$WORK/models" <<'PY'
+import sys, os
+from huggingface_hub import hf_hub_download
+repo, fn, dest = sys.argv[1], sys.argv[2], sys.argv[3]
+os.makedirs(dest, exist_ok=True)
+if not os.path.exists(os.path.join(dest, fn)):
+    hf_hub_download(repo_id=repo, filename=fn, local_dir=dest)
+p = os.path.join(dest, fn)
+print("gguf:", p, round(os.path.getsize(p) / 1e9, 2), "GB")
+PY
+GGUF="$WORK/models/$GGUF_FILE"
+ls -la "$GGUF"
+
+echo "==== 4. start llama-server on 0.0.0.0:$PORT (alias=$ALIAS, ctx=$CTX, KV q8_0)"
+pkill -f 'llama-server' 2>/dev/null || true
+sleep 2
 nohup "$BIN" -m "$GGUF" --alias "$ALIAS" \
   --host 0.0.0.0 --port "$PORT" --api-key "$KEY" \
   --jinja --chat-template-kwargs '{"enable_thinking":false}' \
-  -c "$CTX" -fa on -ngl 99 -np 1 \
+  -c "$CTX" -fa on -ctk q8_0 -ctv q8_0 -ngl 99 -np 1 \
   > /tmp/llama-server.log 2>&1 &
 LPID=$!
 ok=0
-for i in $(seq 1 180); do
+for i in $(seq 1 240); do
   code=$(curl -s -o /dev/null -w '%{http_code}' -m 5 -H "Authorization: Bearer $KEY" "http://127.0.0.1:$PORT/v1/models" || true)
   if [ "$code" = "200" ]; then ok=1; break; fi
-  if ! kill -0 $LPID 2>/dev/null; then echo "llama-server exited"; tail -40 /tmp/llama-server.log; exit 1; fi
+  if ! kill -0 $LPID 2>/dev/null; then echo "llama-server exited"; tail -60 /tmp/llama-server.log; exit 1; fi
   sleep 5
 done
-if [ "$ok" != 1 ]; then echo "llama-server not ready"; tail -60 /tmp/llama-server.log; exit 1; fi
+if [ "$ok" != 1 ]; then echo "llama-server not ready"; tail -80 /tmp/llama-server.log; exit 1; fi
 curl -s -H "Authorization: Bearer $KEY" "http://127.0.0.1:$PORT/v1/models" | head -c 600; echo
+nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader | head -2
 
 echo "==== 5. cloudflared quick tunnel"
 CF=/tmp/cloudflared
@@ -91,6 +118,7 @@ if [ ! -x "$CF" ]; then
   curl -sL -o "$CF" https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
   chmod +x "$CF"
 fi
+pkill -f 'cloudflared tunnel' 2>/dev/null || true
 nohup "$CF" tunnel --url "http://127.0.0.1:$PORT" --no-autoupdate > /tmp/cloudflared.log 2>&1 &
 TUNNEL=""
 for i in $(seq 1 60); do
@@ -112,22 +140,56 @@ curl -s -N -m 180 "$TUNNEL/v1/chat/completions" -H "Authorization: Bearer $KEY" 
   && echo "SMOKE OK: streaming tool_call bash seen" \
   || echo "SMOKE FAILED: inspect raw output (tool parser / enable_thinking flag?)"
 
+echo "==== 6b. serve.py-shaped smoke: tool_choice=auto + stream_options.include_usage + reasoning_effort=high + max_completion_tokens"
+python3 - "$TUNNEL/v1" "$KEY" "$ALIAS" <<'PY'
+import json, sys, urllib.request, urllib.error
+base, key, model = sys.argv[1:4]
+body = {
+  "model": model,
+  "messages": [{"role": "user", "content": "List the files in /app."}],
+  "tools": [{"type": "function", "function": {"name": "bash", "parameters": {
+      "type": "object", "properties": {"command": {"type": "string"}}, "required": ["command"]}}}],
+  "tool_choice": "auto",
+  "stream": True,
+  "stream_options": {"include_usage": True},
+  "reasoning_effort": "high",
+  "max_completion_tokens": 2048,
+}
+req = urllib.request.Request(
+    base + "/chat/completions", data=json.dumps(body).encode(),
+    headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"})
+try:
+    with urllib.request.urlopen(req, timeout=300) as r:
+        raw = r.read().decode("utf-8", "replace")
+    flat = raw.replace(" ", "")
+    print("HTTP 200; chunks:", raw.count("data:"), "| tool name bash:", '"name":"bash"' in flat,
+          "| reasoning split:", '"reasoning_content"' in flat)
+except urllib.error.HTTPError as e:
+    txt = e.read().decode("utf-8", "replace")[:400]
+    print("HTTP", e.code, txt)
+    print(">>> 若 400 文案含 reasoning_effort: 预期行为（fixes 已核 llama.cpp 原话），serve.py drop_effort() 会自动剥离并重试")
+except Exception as e:
+    print("smoke 6b error:", repr(e))
+PY
+
 echo "=================================================================="
-echo "READY. 给 GitHub Actions dispatch 用："
-echo "  upstream_url = $TUNNEL/v1"
-echo "  model_name   = $ALIAS"
-echo "  secret LOCAL_MODEL_KEY = $KEY"
-echo "  （还有 HF_TOKEN 等保持不变）"
+echo "READY. 给 GitHub Actions workflow_dispatch 用（ple-kit-stage2.yml）："
+echo "  command        = eval"
+echo "  upstream_url   = $TUNNEL/v1        <-- 每次新会话都会变"
+echo "  model_alias    = gemini-4-neon     （默认值，不用改）"
+echo "  upstream_model = gemma-4-26b       （默认值，不用改）"
+echo "  target_branch  = stage2-artifacts  （默认值，不用改）"
+echo "  secret LOCAL_MODEL_KEY = $KEY   （用 %env LOCAL_MODEL_KEY=<key> 预置则跨会话不变，secret 只需设一次）"
 echo "=================================================================="
 
-echo "==== 7. keep-alive (interrupt kernel / Ctrl-C 结束；Kaggle 单会话 12 h 上限)"
+echo "==== 7. keep-alive (interrupt kernel 结束；Kaggle 单会话 12 h 上限)"
 while true; do echo "alive $(date -u +%FT%TZ)"; sleep 300; done
 
 # ---------------------------------------------------------------------
 # 备选（vLLM + AWQ，若 T4/sm75 的 AWQ 内核能跑；需实测）：
 #   pip install -q "vllm>=0.29"
 #   vllm serve cyankiwi/gemma-4-26B-A4B-it-AWQ-4bit --served-model-name gemma-4-26b \
-#     --host 0.0.0.0 --port 8000 --api-key "$KEY" --max-model-len 65536 \
+#     --host 0.0.0.0 --port 8000 --api-key "$KEY" --max-model-len 262144 \
 #     --tensor-parallel-size 2 --dtype float16 --enable-auto-tool-choice \
 #     --tool-call-parser gemma4 --reasoning-parser gemma4 --max-num-seqs 1
 #   （vLLM 官方有 gemma4_tool_parser；T4 = Turing sm_75，AWQ/GPTQ 是否可用须冒烟确认）

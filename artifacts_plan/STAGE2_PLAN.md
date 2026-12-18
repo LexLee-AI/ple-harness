@@ -399,3 +399,48 @@ gh run download <run-id> -R ijok86037-cyber/ple-harness -n ple-logs-<run-id> -D 
 - 竞赛页：<https://www.kaggle.com/competitions/physical-engineerings-last-exam/overview>（Minimum Requirements #3/#4、Stage 2 描述、Submission Requirements #3）
 - HF：`google/gemma-4-26B-A4B-it`（config.json：30 层、25 sliding/5 full、kv 8/2、head_dim 256/512、max_pos 262144、25.8B BF16 51.6 GB）；`unsloth/gemma-4-26B-A4B-it-GGUF`（UD-Q4_K_M 16.95 GB、UD-Q3_K_XL 12.91 GB、IQ4_XS 13.60 GB）；`cyankiwi/gemma-4-26B-A4B-it-AWQ-4bit`；vLLM `gemma4_tool_parser`（`--tool-call-parser gemma4`，还需 `--reasoning-parser gemma4`）
 - Kaggle：Notebooks 文档（T4×2：2 GPU/4 CPU/29 GB RAM/12 h；30 h/周，手机验证）；Kaggle 论坛 522012（Docker 不支持）；P100 退役（2026-09-15，第三方博客 fastero.com）
+---
+
+## 10. 总指挥裁决落地（2026-12-18，v2；与 §3.2 / §3.4 / §3.5 / §8 冲突处以本节为准）
+
+**裁决原文要点**（Issue #4，总指挥）：
+1. `stage2-fixes` 已合入 master：**master = `e5db1f1`**；`submission.yaml` = `google-cloud/gemini-4-neon`，env `MAX_OUTPUT_TOKENS=65536` / `COMPACT_AT_TOKENS=200000` / `REASONING_EFFORT=high`。
+2. 批准 **Plan A 变体**：本地自托管 gemma-4-26B 只作为 dev artifacts 的推理后端；**LiteLLM 的公开别名 = `gemini-4-neon` 与 `gemini-4-neon-judge`**（对齐 submission.yaml 与 eval/run.py 的 `-judge` 后缀）；`artifacts/*/manifest` 里 `model_api` 记 `gemini-4-neon`；Writeup 披露「本地用 Gemma 4 26B 自托管 + 本地 judge」。
+3. 已授权：把 `artifacts_plan/stage2/ple-kit-stage2.yml` **基于新 master `e5db1f1` rebase 后推 `agent/artifacts-stage2`**，报总指挥合入；新 repo secret 名 **`LOCAL_MODEL_KEY`**，由总指挥 `gh secret set`。
+4. `commit_artifacts` 推到新分支 **`stage2-artifacts`**（从 master `e5db1f1` 切；本会话已建远端分支）；**29/29 后由总指挥合 master**。
+
+**据此做的三处事实修订**
+
+| 项 | v1 方案（§3） | v2 落地（本节） |
+|---|---|---|
+| LiteLLM 别名 | `gemma-4-26b` / `gemma-4-26b-judge` | **`gemini-4-neon` / `gemini-4-neon-judge`**，两条都映射 `openai/gemma-4-26b` @ `upstream_url`；llama-server 仍 `--alias gemma-4-26b` |
+| llama-server 上下文 | `-c 65536`（fp16 KV） | **`-c 262144` + `-ctk q8_0 -ctv q8_0`**（KV 11.2→5.6 GB；权重 16.95 GB → 合计 ≈22.5 GB < 2×T4 32 GB）。原因：新 submission.yaml 的 `COMPACT_AT_TOKENS=200000` 是给 1M 窗口的 gemini-4-neon 调的，本地若只有 64k，serve.py 每一步都会撞 llama.cpp 的 `exceed_context_size_error`（`request (N tokens) exceeds the available context size (C tokens)`；其文案不匹配 serve.py 的 `WINDOW_RE`/`PROMPT_RE`，`context_window` 学不到，只能反复强制 compact） |
+| commit 目标 | `master` | **`stage2-artifacts`**（workflow input `target_branch` 默认值；checkout 也用它） |
+
+**workflow 相对 master `e5db1f1` 的最终 diff**（`artifacts_plan/stage2/ple-kit-stage2.yml`，完整替换稿，YAML+bash 语法已校验）：
+- inputs 新增：`model_alias`（默认 `gemini-4-neon`）、`upstream_model`（默认 `gemma-4-26b`）、`upstream_url`（required for check/eval）、`target_branch`（默认 `stage2-artifacts`）。
+- `checkout` 增加 `ref: ${{ inputs.target_branch }}`；`Write local.env` 只写 `HF_TOKEN`（与 master 一致）。
+- 新增 `Start in-job model proxy (self-hosted open-weight upstream)`（`if: command == 'check' || command == 'eval'`）：
+  - 先 fast-fail：`GET $UPSTREAM_URL/models`（Bearer `LOCAL_MODEL_KEY`）必须 200；
+  - 写 `proxy.yaml`：`gemini-4-neon` 与 `gemini-4-neon-judge` → `openai/gemma-4-26b`，`api_key: os.environ/UPSTREAM_KEY`，`drop_params: true`，`num_retries: 3`，`request_timeout: 3600`，`master_key: os.environ/PROXY_KEY`（每次运行随机 `openssl rand -hex 24`）；
+  - `uv run --no-project --python 3.11 --with 'litellm[proxy]==1.90.0' litellm --config ... --host 0.0.0.0 --port 4000`（后台），等 `/health/liveliness`；
+  - local.env 追加 `MODEL_PROXY_URL=http://localhost:4000`、`MODEL_PROXY_KEY=$PROXY_KEY`、`JUDGE_MODEL=gemini-4-neon`（→ eval/run.py `judge_in_containers()` 追加 `-judge` → 请求模型名 `gemini-4-neon-judge`）；
+  - 经代理对两个别名各做一条 `max_tokens=16` 的 chat smoke。
+- `Run` / `Verifier output` 沿用 master；`Upload logs` 多收 `proxy.log`。
+- `Commit artifacts`：`git add -A artifacts` → commit → `git pull --rebase origin "$TARGET_BRANCH"` → `git push origin HEAD:refs/heads/$TARGET_BRANCH`。
+
+**新 dispatch 模板**（每批一条，串行；`workflow` 文件须先由总指挥把 `artifacts_plan/stage2/ple-kit-stage2.yml` 覆盖到 master 的 `.github/workflows/ple-kit.yml`）：
+
+```bash
+gh workflow run ple-kit.yml -R ijok86037-cyber/ple-harness --ref master \
+  -f command=eval -f tasks="<task ids 逗号分隔>" -f trials=1 -f attempts=1 \
+  -f commit_artifacts=true \
+  -f model_alias=gemini-4-neon -f upstream_model=gemma-4-26b \
+  -f upstream_url="https://<rand>.trycloudflare.com/v1" -f target_branch=stage2-artifacts
+```
+
+**env 变更新增的注意点**：
+- `MAX_OUTPUT_TOKENS=65536`（旧 16000）：serve.py 每步请求 `max_tokens=65536`；llama.cpp 只按 prompt token 判 `exceed_context_size_error`（`server-context.cpp`：`n_tokens >= n_ctx`），生成到 `n_ctx` 尽头会以 `finish_reason=length` 正常收尾；prompt 到 200k 时剩余窗口 62k，足够。
+- `REASONING_EFFORT=high`：serve.py 会带 `reasoning_effort: "high"` 发给 OpenAI 兼容端；llama.cpp 若 400 点名该字段 → serve.py `drop_effort()` 自动去掉重试（`ple-harness/serve.py:2041-2056`）；LiteLLM `drop_params: true` 也会兜底。
+- 官方 Gemma 4 chat template（`google/gemma-4-26B-A4B-it/chat_template.jinja`，2026-07-09 版）第 186 行：`{%- set enable_thinking = enable_thinking | default(false) -%}` —— 默认就是关；脚本仍显式传 `--chat-template-kwargs '{"enable_thinking":false}'` 双保险。
+- 前缀缓存：llama-server 默认复用槽位 KV 前缀（会话 append-only），长上下文下每步只 prefill 新增后缀（历史均值 ~2k–5k tok/步）。
