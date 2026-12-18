@@ -428,3 +428,16 @@ ${{ runner.temp }}/ple/runs/**/build.log
 | G-I 最终 commit | 干净树、首行 40 位 SHA 同步 Writeup/`KAGGLE_PACK.md` | **未定** | master 仍在动 | 定稿后统一替换 |
 
 **结论：Stage 2 仍 NO-GO（G-F、G-G 未过；G-D 待证据；G-H/G-I 待决策）。** 已关闭的门：G-A、G-B/G-C 的链路部分、G-E 的替身部分；新增的确定性结论是「Docker 29 + 宿主代理这条路在 Actions 上能跑通」，因此 B0 的真实风险已从"可能连不上"收敛为"真 Gemma 的质量与稳定性"。
+
+---
+
+## 15. P3：`timeout-minutes` 与任务时限的算术（会让"跑到一半"的题零证据）
+
+- dev_set 每题 `time_limit_min: 360`（6 h）；GitHub 托管 runner 单 job 上限也是 6 h（360 min）。
+- `ple-kit.yml` 设 `timeout-minutes: 355`，扣掉 checkout/install/build（实测 build 25 s、install 视缓存 1–5 min、Kit 克隆 10 s）后，**单题可用预算 ≈ 340–350 min < 360**。
+- `ple-check-local.yml` 设 `timeout-minutes: 150`，更短；它用于 smoke 可以接受，但**任何超过 150 min 的题都会被无声杀掉**，`results.json` 不会写。
+- 实测历史最长单题 1 h 25 m（solar4），所以当前不致命；但 29 题里若有接近上限的题，结果会是"没有记录"而不是"低分"，容易被误读成工具故障。
+
+**建议**：批量阶段一律 `--tasks` 只放 1–2 题（`run_batches` 的 CHUNK=2 方向正确）；单题 dispatch 时把 `timeout-minutes` 提到 360（GitHub 上限），并心里清楚"超过 5h45m 的题注定拿不到结果"。
+
+**另**：`eval/run.py` 没有 `--time-limit` 之类的覆盖参数（`grep` 无匹配），所以不能靠 CLI 把 smoke 的时限压到 30 min 来快速失败——想快只能选题（优先单文件交付的 checks 题）。
