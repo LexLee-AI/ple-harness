@@ -266,3 +266,36 @@ PLE_KIT_PY=/path/to/ple/.venv/bin/python bash qa/stage2_gate.sh /path/to/ple-har
 **每步必须留证**：`docker version`（建议加进 workflow 的 Free disk space 步）、`proxy.log`、`egress.log`、`check.json`、`results.json` 的 `judge` 字段。
 
 **若第 1/3 步因宿主不可达失败**，备选（供 lead/fixes 评估，QA 不实现）：① 把 LiteLLM 放进容器并加入 kit 栈同一 Docker 网络，按 `kit model_proxy` 的官方容器化方式跑；② 用 `--model-base-url` + 容器化代理走 `openai-compatible/<model>` 路线（仅本地；最终提交仍须 `google-cloud/<id>`）；③ 将 judge 改为容器内可达的同一网络别名。**不要**为此改成外网第三方 API（红线）。
+
+---
+
+## 9. P0 阻断（B0 前必须解决）：master 会死在 llama.cpp 上下文 400；`command=test` 在 master 上永不成功
+
+### 9.1 A/B 实测（同一份测试文件，离线，同一个 venv）
+
+| 树 | HEAD | `tests/ctx400_smoke.py` | 结果 |
+|---|---|---|---|
+| `agent/stage2-llama-compat` | `9d3af53` | PASS | `output clamped to 50997 (room 50997)`，`no compaction round needed`，任务完成 |
+| `master` | `aed1ad5` | **FAIL** | `AssertionError: serve.py sent error: BadRequestError: 400 … 'type': 'exceed_context_size_error'` → 任务直接判死 |
+
+复现：把 `agent/stage2-llama-compat:tests/ctx400_smoke.py` 原样拷进 `aed1ad5` 的干净导出树，`tests/stage2_smoke.py` 用该树自带的，其余不动。
+
+**为什么重要**：dev 用 `llama-server -c 262144`，而 `MAX_OUTPUT_TOKENS=65536`、`COMPACT_AT_TOKENS=200000`。prompt 一旦逼近 ~196k，llama.cpp 回 400 `exceed_context_size_error`；master 的 `WINDOW_RE`/`PROMPT_RE` 认不出这套措辞，`learn_context()` 学不到窗口与 prompt，`room()` 恒 None，输出上限不收缩，重试仍是同一个超限请求 → 任务失败。29 题里有 360 分钟、22 条 criteria 的长题，命中概率不低。
+
+### 9.2 `command=test` 在 master 上不可能通过
+
+- `ple-kit.yml:79`：`Clone ple kit` 的 `if: ${{ inputs.command != 'test' }}`。
+- `ple-kit.yml:181` 的 `Run` 步有 `working-directory: ${{ runner.temp }}/ple` → `command=test` 时该目录不存在，**步骤在任何一行执行前就被 GitHub 判失败**。
+- 分支 `d0aa57d` 去掉该 `working-directory`，改成 `( cd "$RUNNER_TEMP/ple" && … )`，只在 kit 真正存在时才 `cd`。
+
+**含义**：Stage 2 要求的"CI 绿（含 test）"在 master 上不可能达成；此前所有"四测试 rc=0"都是本地结果，不是 CI。
+
+### 9.3 分支现状（建议 FF 合入）
+
+- `aed1ad5` → `9d3af53` 线性 5 个提交，**可 fast-forward**。
+- 本地 7 个离线测试全过：`test_harness_v3` / `test_review_fixes` / `test_stage2_env` / `test_llama_compat` / `stage2_smoke` / `llama400_smoke` / `ctx400_smoke`。
+- `kit validate` → `ok: lex-ple-harness, google-cloud/gemma-4-26b (Gemma 4 26B A4B); egress none`。
+- `kit artifacts --json` → accepted=true、problems=[]、`missing=28` 不变（本次导出树无 `.git`，`provenance.harness` 显示 `unknown` 而非 `changed`，属预期）。
+- 附带 `tools/verify_artifacts.py`（快速验收脚本）可用，但不是阻断项。
+
+**建议顺序**：FF master → 9d3af53；跑 `command=test`（应为史上第一次绿）→ `command=validate` → 再走 §8 的 B0 三步。别去追 `harness changed` 警告变长（分支多了 tests/ 与 tools/，警告是信息性的）。
