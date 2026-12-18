@@ -1,0 +1,187 @@
+name: ple-kit
+
+on:
+  workflow_dispatch:
+    inputs:
+      command:
+        description: "kit subcommand: check | validate | artifacts | eval"
+        default: "check"
+      tasks:
+        description: "dev task ids (comma separated) for eval; empty = all"
+        default: ""
+      extra:
+        description: "extra args appended to the command"
+        default: ""
+      trials:
+        description: "parallel trials for eval"
+        default: "1"
+      attempts:
+        description: "attempts per task for eval"
+        default: "1"
+      commit_artifacts:
+        description: "commit & push artifacts/ after eval"
+        type: boolean
+        default: false
+      host_mode:
+        description: "serve google-cloud/glm-5.2 through the in-job LiteLLM proxy (MODEL_PROXY_URL)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  kit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install uv and Harbor
+        run: |
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
+          "$HOME/.local/bin/uv" tool install harbor==0.20.0 --with websockets
+
+      - name: Clone ple kit
+        run: git clone --depth 1 https://github.com/google-research/ple.git "$RUNNER_TEMP/ple"
+
+      - name: Free disk space (ubuntu-latest has ~14 GB; large task images filled it)
+        run: |
+          df -h / | tail -1
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost /usr/share/swift /usr/local/share/chromium /opt/microsoft 2>/dev/null || true
+          sudo apt-get clean
+          docker image prune -af 2>/dev/null || true
+          df -h / | tail -1
+
+      - name: Write local.env
+        env:
+          MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HOST_MODE: ${{ inputs.host_mode }}
+          DEV_JUDGE_BASE_URL: https://api.siliconflow.cn/v1
+          DEV_JUDGE_MODEL: deepseek-ai/DeepSeek-V3.2
+        run: |
+          umask 077
+          F="$RUNNER_TEMP/local.env"
+          : > "$F"
+          for k in MODEL_API_KEY HF_TOKEN; do
+            v="${!k}"
+            if [ -n "$v" ]; then echo "$k=$v" >> "$F"; fi
+          done
+          # Dev judge: SiliconFlow (any OpenAI-compatible endpoint works).
+          # A google-cloud entry gets no judge of its own (eval/run.py
+          # own_judge -> None), so set JUDGE_* in every mode.
+          if [ -n "$MODEL_API_KEY" ]; then
+            echo "JUDGE_BASE_URL=$DEV_JUDGE_BASE_URL" >> "$F"
+            echo "JUDGE_API_KEY=$MODEL_API_KEY" >> "$F"
+            echo "JUDGE_MODEL=$DEV_JUDGE_MODEL" >> "$F"
+          fi
+          echo "local.env keys: $(cut -d= -f1 "$F" | tr '\n' ' ')"
+
+      # google-cloud/glm-5.2 is reached through MODEL_PROXY_URL/MODEL_PROXY_KEY
+      # (docs/models.md). This step starts a LiteLLM proxy inside the job that
+      # serves the bare model id `glm-5.2` and forwards it to the same model on
+      # SiliconFlow: zai-org/GLM-5.2 (the model name the harness sends is
+      # MODEL_NAME=<id>, kit/models.py:365; bare ids: kit/model_proxy/config.yaml).
+      # model_endpoint() rewrites localhost -> host.docker.internal:4000 for the
+      # serve container and adds it to the egress allowlist (kit/check.py:697-727).
+      - name: Start in-job model proxy (glm-5.2)
+        if: ${{ inputs.host_mode }}
+        env:
+          BACKEND_KEY: ${{ secrets.MODEL_API_KEY }}
+        run: |
+          umask 077
+          PROXY_KEY=$(openssl rand -hex 24)
+          cat > "$RUNNER_TEMP/proxy.yaml" <<YAML
+          model_list:
+            - model_name: glm-5.2
+              litellm_params:
+                model: openai/zai-org/GLM-5.2
+                api_base: https://api.siliconflow.cn/v1
+                api_key: os.environ/BACKEND_KEY
+          litellm_settings:
+            drop_params: true
+            num_retries: 3
+            request_timeout: 1800
+          general_settings:
+            master_key: os.environ/PROXY_KEY
+          YAML
+          PROXY_KEY="$PROXY_KEY" BACKEND_KEY="$BACKEND_KEY" nohup uv run --no-project --python 3.11 \
+            --with 'litellm[proxy]==1.90.0' litellm --config "$RUNNER_TEMP/proxy.yaml" \
+            --host 0.0.0.0 --port 4000 > "$RUNNER_TEMP/proxy.log" 2>&1 &
+          ok=0
+          for i in $(seq 1 90); do
+            if curl -sf -m 3 http://localhost:4000/health/liveliness >/dev/null; then ok=1; break; fi
+            sleep 2
+          done
+          if [ "$ok" != 1 ]; then echo "model proxy did not start"; tail -50 "$RUNNER_TEMP/proxy.log"; exit 1; fi
+          echo "MODEL_PROXY_URL=http://localhost:4000" >> "$RUNNER_TEMP/local.env"
+          echo "MODEL_PROXY_KEY=$PROXY_KEY" >> "$RUNNER_TEMP/local.env"
+          echo "model proxy ready on 0.0.0.0:4000 (glm-5.2 -> SiliconFlow zai-org/GLM-5.2)"
+
+      - name: Run
+        working-directory: ${{ runner.temp }}/ple
+        env:
+          INPUT_COMMAND: ${{ inputs.command }}
+          INPUT_TASKS: ${{ inputs.tasks }}
+          INPUT_EXTRA: ${{ inputs.extra }}
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          ENVFILE="$RUNNER_TEMP/local.env"
+          set -o pipefail
+          if [ "$INPUT_COMMAND" = "eval" ]; then
+            args=(eval/run.py "$GITHUB_WORKSPACE" --env-file "$ENVFILE" --trials "${{ inputs.trials }}" --attempts "${{ inputs.attempts }}")
+            if [ -n "$INPUT_TASKS" ]; then args+=(--tasks "$INPUT_TASKS"); fi
+            uv run python "${args[@]}" $INPUT_EXTRA 2>&1 | tee "$RUNNER_TEMP/ple_run.log"
+            rc=${PIPESTATUS[0]}
+          else
+            uv run python -m kit "$INPUT_COMMAND" "$GITHUB_WORKSPACE" --env-file "$ENVFILE" $INPUT_EXTRA 2>&1 | tee "$RUNNER_TEMP/ple_run.log"
+            rc=${PIPESTATUS[0]}
+          fi
+          echo "rc=$rc"; df -h / | tail -1
+          exit $rc
+
+      - name: Commit artifacts
+        if: ${{ inputs.command == 'eval' && inputs.commit_artifacts }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A artifacts
+          if git diff --cached --quiet; then echo "no artifact changes"; else
+            git commit -m "dev artifacts: ${{ inputs.tasks }}"
+            git push
+          fi
+
+      - name: Verifier output (first 4 KB of each file)
+        if: always()
+        run: |
+          find "$RUNNER_TEMP/ple/runs" -path '*/verifier/*' -type f 2>/dev/null | sort | while read -r f; do
+            echo "===== ${f#$RUNNER_TEMP/}"
+            head -c 4000 "$f" || true
+            echo
+          done
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ple-logs-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/ple_run.log
+            ${{ runner.temp }}/ple/runs/**/harbor.log
+            ${{ runner.temp }}/ple/runs/**/results.json
+            ${{ runner.temp }}/ple/runs/**/result.json
+            ${{ runner.temp }}/ple/runs/**/grade.json
+            ${{ runner.temp }}/ple/runs/**/grade.log
+            ${{ runner.temp }}/ple/runs/**/serve.log
+            ${{ runner.temp }}/ple/runs/**/trajectory.json
+            ${{ runner.temp }}/ple/runs/**/agent/**
+            ${{ runner.temp }}/ple/runs/**/verifier/**
+            ${{ runner.temp }}/ple/runs/**/deliverables/**
+          if-no-files-found: ignore
+          retention-days: 14

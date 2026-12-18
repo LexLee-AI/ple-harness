@@ -1,0 +1,15 @@
+# PLE harness entry — final submission configuration.
+# Declares one of the eleven google-cloud/<id> models: google-cloud/glm-5.2.
+# In dev the same model (Z.ai GLM-5.2, zai-org/GLM-5.2) is served to the
+# harness through the in-job LiteLLM proxy started in ple-kit.yml from
+# SiliconFlow; google-cloud entries get no model_base_url (kit/models.py).
+name: lex-ple-harness
+model_api: google-cloud/glm-5.2
+install: >-
+  uv venv --python 3.12 /opt/harness/venv
+  && uv pip install --python /opt/harness/venv/bin/python -r {src}/requirements.txt
+serve: /opt/harness/venv/bin/python {src}/serve.py
+env:
+  MAX_OUTPUT_TOKENS: "16000"
+  COMPACT_AT_TOKENS: "48000"
+  REASONING_EFFORT: "high"

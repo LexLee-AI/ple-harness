@@ -23,7 +23,7 @@ on:
         type: boolean
         default: false
       host_mode:
-        description: "use the self-hosted endpoint published in host/url.json (MODEL_PROXY_URL)"
+        description: "serve google-cloud/glm-5.2 through the in-job LiteLLM proxy (MODEL_PROXY_URL)"
         type: boolean
         default: true
 
