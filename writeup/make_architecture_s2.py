@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Figure 1 for the Stage-2 writeup: one attempt, end to end.
 
-Draws the Kaggle model server, the in-job LiteLLM proxy, the serve container the
+Draws the NVIDIA Build hosted model, the in-job LiteLLM proxy, the serve container the
 grader owns, the three harness mechanisms, and the budget strip. Numbers are the
 ones the repo and the kit check actually use: Docker 29.4.2, host.docker.internal
 :4000, 120 s to bind, 21,600 s task, 600 s verifier round, 180 s finish margin,
@@ -65,18 +65,18 @@ def main() -> None:
     ax.set_ylim(0, 60)
     ax.axis("off")
 
-    # ---------------------------------------------------------------- Kaggle
+    # ----------------------------------------------------------- NVIDIA Build
     rounded(ax, 2.0, 36.0, 34.0, 58.6, GREEN_L, GREEN, lw=1.9, r=1.4)
-    label(ax, 3.2, 56.9, "Kaggle Notebook · 2 × T4 (16 GB each)", 10.6, GREEN, "bold")
-    rounded(ax, 3.6, 47.6, 32.4, 55.2, "white", GREEN, lw=1.3)
-    label(ax, 4.6, 53.3, "llama.cpp server", 9.8, INK, "bold")
-    label(ax, 4.6, 51.2, "gemma-4-26b, Q4_K_M, --alias gemma-4-26b", 8.2, MUTED)
-    label(ax, 4.6, 49.2, "OpenAI-compatible /v1, one key", 8.2, MUTED)
-    rounded(ax, 3.6, 38.6, 32.4, 45.8, "white", GREEN, lw=1.3)
-    label(ax, 4.6, 43.9, "cloudflared quick tunnel", 9.8, INK, "bold")
-    label(ax, 4.6, 41.9, "https://<id>.trycloudflare.com/v1", 8.2, MUTED)
-    label(ax, 4.6, 40.0, "public https, no inbound port", 8.2, MUTED)
-    arrow(ax, (18.0, 47.4), (18.0, 46.0), GREEN)
+    label(ax, 3.2, 56.9, "NVIDIA Build · hosted API (free tier)", 10.4, GREEN, "bold")
+    rounded(ax, 3.6, 37.8, 32.4, 55.2, "white", GREEN, lw=1.3)
+    label(ax, 4.6, 52.9, "nvidia/nemotron-3.5-lightning-30b-a3b", 8.8, INK, "bold")
+    label(ax, 4.6, 50.9, "integrate.api.nvidia.com/v1", 8.2, MUTED)
+    label(ax, 4.6, 48.9, "OpenAI-compatible · personal key", 8.2, MUTED)
+    label(ax, 4.6, 46.9, "worker and judge: same model", 8.2, MUTED)
+    label(ax, 4.6, 44.9, "one hosted model answers both aliases;", 8.0, MUTED)
+    label(ax, 4.6, 43.1, "the declared gemma-4-26b is served", 8.0, MUTED)
+    label(ax, 4.6, 41.3, "by the official Stage-2 server only", 8.0, MUTED)
+    label(ax, 4.6, 39.2, "no Kaggle, no GPU, no local weights", 7.8, MUTED)
 
     # ---------------------------------------------------------------- runner
     rounded(ax, 38.0, 36.0, 98.0, 58.6, BLUE_L, BLUE, lw=1.9, r=1.4)
@@ -86,7 +86,7 @@ def main() -> None:
     label(ax, 40.6, 52.7, "in-job LiteLLM proxy", 9.8, INK, "bold")
     label(ax, 40.6, 50.6, "0.0.0.0:4000 · MODEL_PROXY_KEY", 8.2, MUTED)
     label(ax, 40.6, 48.6, "aliases: gemma-4-26b / …-judge", 8.2, MUTED)
-    label(ax, 40.6, 46.6, "worker and verifier never share a key", 8.0, MUTED)
+    label(ax, 40.6, 46.6, "both → nvidia/nemotron-3.5-lightning-30b-a3b", 7.4, MUTED)
     rounded(ax, 39.6, 37.0, 65.6, 43.6, AMBER_L, AMBER, lw=1.3, r=0.8)
     label(ax, 40.6, 42.2, "egress allowlist: one exception, nothing else", 8.4, AMBER, "bold")
     label(ax, 40.6, 40.4, "allow [] · exceptions [host.docker.internal:4000]", 7.6, INK)
@@ -96,8 +96,8 @@ def main() -> None:
           "grader's judge must reach one allowlisted\n"
           "port, not the open internet",
           8.4, MUTED, va="center")
-    arrow(ax, (33.0, 42.4), (39.2, 47.4), GREEN, lw=2.0, rad=-0.12)
-    label(ax, 35.9, 45.2, "https + key", 7.2, GREEN, ha="center")
+    arrow(ax, (33.0, 45.0), (39.2, 47.4), GREEN, lw=2.0, rad=-0.12)
+    label(ax, 36.3, 43.9, "https + key", 7.2, GREEN, ha="center")
 
     # ------------------------------------------------------------- container
     rounded(ax, 38.0, 12.2, 98.0, 33.4, GREY_L, GREY, lw=1.9, r=1.4)
