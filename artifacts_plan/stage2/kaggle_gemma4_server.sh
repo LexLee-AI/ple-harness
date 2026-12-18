@@ -33,14 +33,12 @@
 # 注意：
 #   - 每次新 Kaggle 会话隧道 URL 都会变：把新打印的 UPSTREAM_URL 填进
 #     `gh workflow run ... -f upstream_url=...`。
-#   - **为什么必须设 `-n 16384`（关键，2026-12-18 实源核实）**：serve.py 发的是
-#     `max_completion_tokens`（serve.py:1248 `self.token_limit="max_completion_tokens"`），
-#     而 llama-server 的参数表只认 `max_tokens` / `n_predict`
-#     （tools/server/server-task.cpp 的映射表）；`max_completion_tokens` 被**静默忽略**，
-#     于是 slot 回落到 `params_base.n_predict`（server-context.cpp:2328
-#     `slot.n_predict_max = task.params.n_predict != -1 ? ... : params_base.n_predict`）。
-#     不设 `-n` 时它默认 -1 = "生成到上下文满"（262144 tok）→ 单步可能跑几十分钟。
-#     设 `-n 16384` 后每步上限 16k（历史均值 455 tok/步，够宽松），单步最坏 ~11 min。
+#   - **`-n 16384` 是兜底，不是必需（2026-12-18 实测更正）**：llama.cpp b13435 实测
+#     `max_completion_tokens` **是生效的**（cap=16 → completion_tokens=16, finish=length），
+#     serve.py 每次请求都带它（serve.py:1248），所以正常情况下单步不会跑飞。
+#     `-n` 只在"请求没带 cap"时才作为默认上限接管（实测不带键 → 按 -n 截断），
+#     因此设 16384 是纯保险（历史均值 455 tok/步，16k 极宽松），坏处为零。
+#     （此前判断"llama-server 静默忽略 max_completion_tokens"是读错了映射表，已更正。）
 #   - Gemma 4 官方 chat template：`enable_thinking | default(false)`；仍显式传
 #     `{"enable_thinking":false}` 双保险（若某版 GGUF 模板默认 true，不关会让
 #     tool-call 落进 reasoning_content，而 serve.py 读 tool_calls）。

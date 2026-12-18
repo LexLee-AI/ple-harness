@@ -563,3 +563,20 @@ gh workflow run ple-kit.yml -R ijok86037-cyber/ple-harness --ref master \
 - 隧道断（Kaggle 12 h 上限或重排队）：拿新 `UPSTREAM_URL`，从**未完成的题**继续，已提交的题不会重跑（v5 逐题 push）→ 未合 v5 时必须 `CHUNK=2` 以内，否则一个 run 的尾题全丢。
 - 单题 `rc=124`（timeout）：记 #4，题号留给第二遍；不要无限重试。
 - `verify_artifacts.sh` 的 usable 数每批都要记账（#4 表格），避免"跑了很多但 usable 没涨"。
+
+---
+
+## 12bis. 更正（2026-12-18 晚）：§12 的结论错了，`max_completion_tokens` 是生效的
+
+§12 说 llama-server 静默忽略 `max_completion_tokens`、单步可能跑满 262144。**本机实测推翻**（llama.cpp `b13435` CPU 预编译 + Qwen2.5-1.5B GGUF，`/tmp/lc`）：
+
+| 请求 | 实测 |
+|---|---|
+| `max_completion_tokens: 16` | `completion_tokens=16`、`finish_reason=length` → **生效** |
+| `max_tokens: 16` | 同上 |
+| 都不带（服务端 `-n 128`） | `completion_tokens=128` → `-n` 作为默认上限接管 |
+
+原因：我只看了 `server-task.cpp` 的键映射表，漏了 `oaicompat_chat_params_parse` 里对 `max_completion_tokens` 的处理。
+
+**保留动作**：`-n 16384` 继续留在 Kaggle 脚本里当纯保险（请求不带 cap 时的默认上限），但**不再需要为它重跑 notebook cell**（脚本注释已同步更正）。
+**顺带实测**：真 llama-server + 真 LiteLLM 1.90.0（workflow 同配置）下，`tools` + `tool_choice:auto` + 流式 + `stream_options.include_usage` + `reasoning_effort:high` 全部正常：tool_call 增量拼装正确、usage chunk 有值、两个别名都通 → **proxy 段不用改**。
