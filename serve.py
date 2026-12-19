@@ -1394,6 +1394,48 @@ def _norm_md(text: str) -> str:
   return re.sub(r"\s+", " ", t).strip().casefold()
 
 
+_LEDGER_QUOTE_MD_MIN = 8  # shortest md-folded quote trusted for a non-exact hit
+
+
+def _quote_grounded(
+    quote: str, norm_inst: str, norm_inst_md: str
+) -> tuple[bool, str]:
+  """Whether `quote` can be found in the instruction (bounded normalisation).
+
+  Three checks, in order:
+    1. `exact`: `_fold_text(quote)` is a substring of the folded instruction;
+    2. `md`: `_norm_md(quote)` (markdown emphasis stripped on both sides, so a
+       quote that drops the instruction's `` ` ``, `**` or `_` still matches)
+       is a substring once it is at least `_LEDGER_QUOTE_MD_MIN` chars long;
+    3. `ellipsis`: a quote that elides with `...`/`\u2026` is accepted when it
+       has >= 2 fragments, every fragment is >= 4 folded chars, and the
+       fragments appear in order in the md-folded instruction.
+
+  Returns:
+    `(ok, how)` with `how` in `("exact", "md", "ellipsis", "")`.
+  """
+  q = _fold_text(quote)
+  if len(q) >= 4 and q in norm_inst:
+    return True, "exact"
+  qm = _norm_md(quote)
+  if len(qm) >= _LEDGER_QUOTE_MD_MIN and qm in norm_inst_md:
+    return True, "md"
+  parts = [p for p in re.split(r"\s*(?:\.\.\.|\u2026)\s*", quote or "")
+           if p.strip()]
+  if len(parts) >= 2 and all(len(_fold_text(p)) >= 4 for p in parts):
+    pos, ok = 0, True
+    for part in parts:
+      pm = _norm_md(part)
+      idx = norm_inst_md.find(pm, pos)
+      if idx < 0:
+        ok = False
+        break
+      pos = idx + len(pm)
+    if ok:
+      return True, "ellipsis"
+  return False, ""
+
+
 def _first_json_object(text: str) -> str | None:
   """Returns the first balanced `{...}` object in `text` (string-aware)."""
   s = text or ""
@@ -1468,14 +1510,38 @@ def _ledger_item(raw: Any, fallback_id: str) -> dict[str, Any] | None:
   }
 
 
+def _ground_ledger_item(
+    item: dict[str, Any], norm_inst: str, norm_inst_md: str
+) -> bool:
+  """Grounds one ledger item in the instruction; rewrites `source_quote` if alt.
+
+  A quote that fails the exact check is retried markdown-insensitively and
+  ellipsis-aware (`_quote_grounded`); when the model's own wording is not
+  grounded at all, the first six words of the item's `text` are tried, the
+  same alias `parse_audit` allows for a requirement's `source` (gemini-4-neon
+  paraphrased or de-formatted its quotes on markdown-heavy instructions:
+  50496556187 wind-diaphragm-shear, 0 of 6 items survived the exact check).
+  """
+  quote = item["source_quote"]
+  if quote and _quote_grounded(quote, norm_inst, norm_inst_md)[0]:
+    return True
+  alt = " ".join(item["text"].split()[:6])
+  if len(alt) >= 16 and _quote_grounded(alt, norm_inst, norm_inst_md)[0]:
+    item["source_quote"] = alt
+    return True
+  return False
+
+
 def parse_ledger(
     text: str, instruction: str, slug: str = ""
 ) -> tuple[dict[str, Any] | None, list[str]]:
   """Parses the ledger-extractor reply, grounding every item in the instruction.
 
-  Keeps only items whose `source_quote` is a substring of the normalised
-  instruction (whitespace-collapsed, case-folded), renumbers the survivors
-  A1..An and clamps to `LEDGER_MAX_ITEMS`.
+  Keeps only items whose `source_quote` is grounded in the instruction: an
+  exact folded substring, a markdown-insensitive substring (`_quote_grounded`),
+  an ellipsis-elided quote whose fragments all appear in order, or the first
+  six words of the item's `text`.  Renumbers the survivors A1..An and clamps
+  to `LEDGER_MAX_ITEMS`.
 
   Returns:
     `(ledger, notes)`: the ledger dict (None when the reply is not valid JSON
@@ -1489,14 +1555,14 @@ def parse_ledger(
   if not isinstance(raw_items, list):
     return None, ["ledger_no_items"]
   norm_inst = _fold_text(instruction)
+  norm_inst_md = _norm_md(instruction)
   kept: list[dict[str, Any]] = []
   for n, raw in enumerate(raw_items):
     item = _ledger_item(raw, f"A{n + 1}")
     if item is None:
       notes.append(f"ledger_unusable:{n + 1}")
       continue
-    quote = item["source_quote"]
-    if not quote or _fold_text(quote) not in norm_inst:
+    if not _ground_ledger_item(item, norm_inst, norm_inst_md):
       notes.append(f"ledger_unverified:{n + 1}")
       continue
     kept.append(item)
@@ -1512,6 +1578,42 @@ def parse_ledger(
       "created": _now_iso(),
       "items": kept,
   }, notes
+
+
+def ledger_retry_note(notes: list[str]) -> str:
+  """Retry note for the M1a ledger call, chosen from what actually failed.
+
+  The old note always said "could not be parsed as the JSON object" - wrong
+  whenever the reply was valid JSON whose `source_quote` values failed the
+  grounding check (50496556187 wind-diaphragm-shear: 6/6 items dropped on both
+  calls although the first reply was well-formed JSON with finish=stop, so
+  the retry was told to fix a JSON problem it did not have).
+  """
+  notes = [str(n) for n in (notes or [])]
+  if any(n.startswith(("ledger_unverified", "ledger_empty")) for n in notes):
+    return (
+        "Your previous reply was valid JSON, but its source_quote values were"
+        " NOT found verbatim in the task instruction (the harness checks for"
+        " an exact substring). Return ONLY the JSON object again with 5 to 16"
+        " items; copy every source_quote CHARACTER-FOR-CHARACTER from the"
+        " instruction, including backticks, asterisks and underscores; never"
+        " paraphrase, never elide with '...', keep each quote <= 25 words."
+    )
+  if "ledger_no_items" in notes:
+    return (
+        'Your previous reply had no "items" list. Return ONLY the JSON object'
+        ' {"items": [...]} with 5 to 16 items, each with text, check and a'
+        " source_quote copied verbatim from the instruction."
+    )
+  if "ledger_invalid_json" in notes:
+    return (
+        "Your previous reply could not be parsed as the JSON object. Return"
+        " ONLY the JSON object."
+    )
+  return (
+      'Return ONLY the JSON object {"items": [...]} with 5 to 16 items; copy'
+      " every source_quote verbatim from the instruction."
+  )
 
 
 def _instruction_units(instruction: str) -> list[tuple[str, bool]]:
@@ -2040,8 +2142,9 @@ def reconcile_ledger_obj(
 
   New items are appended as A{n+1}, A{n+2}, ... (at most `max_new`, at most
   `LEDGER_MAX_ITEMS` in the ledger); a new item's `source_quote` (or, when
-  empty, the auditor requirement's `source`) must be a substring of the
-  normalised instruction or the item is dropped.
+  empty, the auditor requirement's `source`) must be grounded in the
+  instruction (`_quote_grounded`: exact, markdown-insensitive, or ellipsis
+  fragments in order) or the item is dropped.
 
   Returns:
     `(added_ids, notes)`: the ids appended, and note strings (an
@@ -2056,6 +2159,7 @@ def reconcile_ledger_obj(
   if len(items) >= LEDGER_MAX_ITEMS:
     return [], ["reconcile_ledger_full"]
   norm_inst = _fold_text(instruction)
+  norm_inst_md = _norm_md(instruction)
   aug = {
       str(r.get("id") or ""): r
       for r in (audit.get("requirements") or [])
@@ -2083,7 +2187,7 @@ def reconcile_ledger_obj(
       quote = str(it.get("source_quote") or "").strip()
       if not quote:
         quote = str((aug.get(source_id) or {}).get("source") or "").strip()
-      if not quote or _fold_text(quote) not in norm_inst:
+      if not quote or not _quote_grounded(quote, norm_inst, norm_inst_md)[0]:
         notes.append("reconcile_drop:unverified")
         continue
       text = str(it.get("text") or "").strip() or str(
@@ -2131,7 +2235,7 @@ RULES
 2. Include all of: questions to answer; values to compute, recompute or report; conflicts to resolve ("which governs", "reconcile", "resolve"); dispositions ("recommend", "approve or reject", "state whether"); listed deliverables and the contents each must have; scope / limit statements ("state what this does not establish"); named caveats.
 3. Fold duplicates; never merge two different asks. Do not add generic good-practice items. If it is not in the instruction, it is not an item.
 4. 5 to 16 items, never more than 16. Keep only items that decide the disposition, surface a conflict (two values or documents that disagree), or that the deliverable must answer. Drop peripheral data look-ups (secondary readings, background parameters, format or cover-sheet points). If more than 16 candidate asks exist, keep the 16 that best meet this rule.
-5. `source_quote` MUST be copied verbatim from the instruction; it is how the harness verifies the item is grounded.
+5. `source_quote` MUST be copied character-for-character from the instruction, INCLUDING its backticks, asterisks and underscores: it is how the harness verifies the item is grounded. Never paraphrase, never drop formatting characters, never join two places with "..." and never span more than one sentence; keep it <= 25 words.
 6. `check` must be concrete enough that a reviewer could hunt for the sentence: name the number, the document, the decision word.
 7. Keep every string under 40 words. Use the instruction's own language.
 8. If the instruction only says "produce X" with no stated criteria, emit one item of kind "deliverable" for X (plus one per named section, column or value the instruction lists)."""
@@ -2584,6 +2688,13 @@ def docx_block_replace(data: bytes, lines: list[str]) -> bytes | None:
 HARDCHECK_ENABLED = os.environ.get("HARDCHECK_ENABLED", "1") != "0"
 HC_ROUNDS = int(os.environ.get("HC_ROUNDS", "2"))          # 0 = layer off
 HC_MIN_SECONDS = int(os.environ.get("HC_MIN_SECONDS", "240"))
+# W1 (50496556187 data-hall-mep-routing): at the convergence round cap the
+# run calls wrap_up_gates() before finish() - the v4 gate (Phase A log-only
+# DA check + "audit skipped (convergence mode)") and a forced, non-bouncing
+# hc_gate pass - so the log always carries the v4/hc verdicts.  The verifier
+# (an autonomous tool loop, VERIFY_BUDGET_SEC) stays off at the cap unless
+# this switch is on: its verdict could no longer be acted on.
+HC_WRAPUP_VERIFY = os.environ.get("HC_WRAPUP_VERIFY", "0") != "0"
 HC_PROBE_TIMEOUT = int(os.environ.get("HC_PROBE_TIMEOUT", "120"))
 HC_CORPUS_TIMEOUT = int(os.environ.get("HC_CORPUS_TIMEOUT", "180"))
 HC_SCRIPT_TIMEOUT = int(os.environ.get("HC_SCRIPT_TIMEOUT", "240"))
@@ -3655,11 +3766,25 @@ def doc_flags(rel, name, text):
     head = text[:1800].lower().replace("_", " ")
     sup = any(w in p for w in ("archive", "superseded", "obsolete", " void", "/void", "old ", " draft", "not for construction"))
     if not sup:
-        sup = bool(re.search(r"(superseded|obsolete|not for construction|\bvoid\b|do not use|record only|cancelled)", head))
+        # Text-based status: only an explicit statement that THIS document is
+        # superseded counts.  A bare occurrence of the word "superseded"
+        # anywhere in the first 1800 chars is not a status: live documents
+        # say "That value is superseded" (TS-2026-02), "Superseded
+        # correspondence" (AHJ letter) or list old issues in a transmittal
+        # (T-204).  In 50496556187 all three were flagged superseded and every
+        # register row citing them was charged wrong (row 24, TS-2026-02).
+        sup = bool(re.search(
+            r"\bthis\s+(?:document|revision|issue|drawing|sheet|report|criteria|study|letter|memorandum)"
+            r"\s+(?:is|was|has been)\s+(?:superseded|obsolete|void|cancelled)\b"
+            r"|\b(?:superseded|obsolete)\s+by\s+(?:revision|rev\.?|drawing|document|issue|the\s+20\d\d)\b"
+            r"|\bstatus\s*[:\-]\s*(?:superseded|obsolete|void|cancelled)\b"
+            r"|\b(?:not for construction|do not use|record only)\b",
+            head,
+        ))
     as_built = bool(re.search(r"as ?built|field verified|measured|point cloud|scan|federated model|laser", p + " " + head[:500]))
     yrs = [int(y) for y in re.findall(r"(?<!\d)(19[5-9]\d|20[0-4]\d)(?!\d)", name + " " + text[:500])]
     rev = ""
-    m = re.search(r"rev(?:ision)?[ ._-]*([a-z0-9]{1,2})\b", name.lower())
+    m = re.search(r"rev(?:ision)?[ ._-]*([a-z0-9]{1,2})(?![a-z0-9])", name.lower())
     if m:
         rev = m.group(1)
     return {"superseded": sup, "as_built": as_built, "year": max(yrs) if yrs else 0, "rev": rev}
@@ -3924,19 +4049,38 @@ def resolve_doc(cit, docs):
         return None
     nc = n.replace(" ", "")
     toks = [t for t in n.split() if len(t) >= 3 and t not in STOPW]
-    best, best_score = None, 0
+    mrev = re.search(r"(?<![a-z0-9])rev(?:ision)?[ ._-]*([0-9]{1,2}|[a-z])(?![a-z0-9])",
+                     " ".join(re.findall(r"[a-z0-9]+", str(cit or "").lower())))
+    cited_rev = mrev.group(1) if mrev else ""
+    best, best_score = None, -1
     for d in docs:
         k = d["key"]
         score = 0
+        # Tiered: an exact key containment (nc inside the filename key, e.g.
+        # "..._Structural_Design_Criteria_Rev2" in "..._Rev2.pdf") must beat
+        # any fuzzy token overlap.  The old scores (60+len(k) exact vs up to
+        # 100+10*hits fuzzy) let a superseded sibling win: citing
+        # "..._Rev2" resolved to "..._Rev0_SUPERSEDED.pdf" at 7/8 tokens = 157
+        # vs 105 for the exact Rev2 file (50496556187 wind: 20 register rows
+        # charged wrong as "superseded").
         if k and nc and (nc in k or (k in nc and len(k) >= 6)) and len(k) >= 4:
-            score = 60 + len(k)
+            score = 1000 + len(k)
         elif len(nc) >= 6 and nc in d.get("alnum", ""):
-            score = 50 + len(nc)
+            score = 500 + len(nc)
         elif toks:
             hit = sum(1 for t in toks if any(t == x or (len(t) >= 4 and (x.startswith(t) or t.startswith(x))) for x in d["tokens"]))
             if hit and hit / len(toks) >= 0.6:
                 score = int(100 * hit / len(toks)) + 10 * hit
-        if score > best_score:
+        if score and cited_rev:
+            # a citation that names a revision only matches that revision
+            drev = str(d.get("rev") or "")
+            if drev and drev != cited_rev:
+                score = 0
+        if score <= 0:
+            continue
+        if score > best_score or (
+                score == best_score and best is not None
+                and best.get("superseded") and not d.get("superseded")):
             best, best_score = d, score
     return best
 
@@ -4049,6 +4193,7 @@ def main():
         toks = [x for x in re.findall(r"[a-z0-9]+", fn.lower()) if len(x) >= 2]
         ndt = norm_doc_text(low)
         docs.append({"name": fn, "key": key, "tokens": toks, "superseded": fl["superseded"],
+                     "rev": fl.get("rev") or "",
                      "norm": ndt, "compact": re.sub(r"\s+", "", ndt), "low": low,
                      "alnum": re.sub(r"[^a-z0-9]+", "", low),
                      "nums": [float(x) for x in re.findall(r"[-+]?\d*\.?\d+", low.replace(",", ""))][:60000]})
@@ -4487,6 +4632,7 @@ class Agent:
       if HARDCHECK_ENABLED and HC_ROUNDS > 0 and self.convergence:
         self.conv_rounds += 1
         if self.conv_rounds >= HC_CONVERGE_MAX_ROUNDS:
+          await self.wrap_up_gates()
           await self.save_hc_state()
           return await self.finish(
               "Convergence round budget reached; delivering the current state."
@@ -4997,11 +5143,7 @@ class Agent:
       if ledger is None:
         try:
           raw2, usage2 = await self.aux_complete(
-              ledger_messages(
-                  instruction,
-                  "Your previous reply could not be parsed as the JSON object."
-                  " Return ONLY the JSON object.",
-              ),
+              ledger_messages(instruction, ledger_retry_note(notes)),
               LEDGER_MAX_TOKENS, LEDGER_BUDGET_SEC, model=name,
           )
           await self.report_aux(name, usage2)
@@ -5867,13 +6009,22 @@ class Agent:
     except Exception:  # pylint: disable=broad-except
       pass
 
-  async def hc_gate(self) -> str:
+  async def hc_gate(self, force: bool = False) -> str:
     """Runs M6 -> M4 -> M5 -> M3 after the rubric gate, before the verifier.
 
     Zero defects sets BIT_HC and returns "pass".  With defects and rounds
     left it appends one numbered patch prompt and returns "bounce"; once the
     rounds are spent the residual defects are logged and the verifier takes
     over ("pass").
+
+    Args:
+      force: Re-run the checks even when `hc_pass` is already set or the
+        current round was already checked (used by `wrap_up_gates()` at the
+        convergence round cap, where the deliverables changed after the last
+        pass).  Never causes a bounce.
+
+    In convergence mode a defect list is logged only, never bounced: the
+    finishing task is not sent back to the worker (lead 13:50Z).
     """
     if not HARDCHECK_ENABLED or HC_ROUNDS <= 0:
       return "skip"
@@ -5881,9 +6032,12 @@ class Agent:
     if left is not None and left <= HC_MIN_SECONDS:
       await self.session.log("v4 hc: skipped (little time left)")
       return "skip"
-    if self.hc_pass:
+    conv = bool(getattr(self, "convergence", False))
+    if self.hc_pass and not force:
       return "pass"
-    if self.hc_round > HC_ROUNDS or self.hc_last_round == self.hc_round:
+    if not force and (
+        self.hc_round > HC_ROUNDS or self.hc_last_round == self.hc_round
+    ):
       return "skip"
     self.hc_last_round = self.hc_round
     self.hc_snapshot = None  # deliverables may have changed since last pass
@@ -5966,6 +6120,20 @@ class Agent:
       )
       await self.session.log(
           f"v4 hc: PASS (round {self.hc_round}/{HC_ROUNDS})"
+      )
+      await self.save_hc_state()
+      return "pass"
+    if conv:
+      # Convergence mode: the budget guard has fired - the finishing task is
+      # never bounced back to the worker; the findings stay in the log and in
+      # hardchecks.json.
+      self.hc_log.append({
+          "t": _hc_now(), "event": "convergence_logged", "round": self.hc_round,
+          "codes": self.hc_last["codes"],
+      })
+      await self.session.log(
+          f"v4 hc: convergence mode - {len(defects)} defect(s) logged "
+          f"(no bounce): {', '.join(self.hc_last['codes'][:8])}"
       )
       await self.save_hc_state()
       return "pass"
@@ -6184,6 +6352,67 @@ class Agent:
       self.messages, self.tools, self.prompt_tokens = saved
       self.bits, self.compactions = saved_bits, saved_compactions
     return passed, issues, detail
+
+  async def wrap_up_gates(self) -> None:
+    """Final, non-bouncing pass of the v4/hc gates at the convergence cap.
+
+    The convergence round-cap exit used to call `finish()` directly, so a run
+    that ended there left no v4/hc/verifier line at all (50496556187
+    data-hall-mep-routing: convergence ON at step 524, 30 tool rounds, then
+    `done after 411 request(s)` with 0 v4 lines).  This runs, log-only:
+      * v4_gate(): in convergence mode it performs the free deterministic
+        direct-answers check and logs `v4 direct answers: ok|FAIL ...` plus
+        `v4 audit: skipped (convergence mode)` (QA Phase A);
+      * hc_gate(force=True): M6 -> M4 -> M5 -> M3 on the final deliverables;
+        defects are logged, never bounced; if it already passed and `force`
+        re-runs with defects, the pass bit is not cleared (a prior pass stands);
+      * the verifier only when HC_WRAPUP_VERIFY=1 (default off: a 24-step
+        tool loop whose verdict could no longer be acted on at the cap).
+    Nothing is appended to `self.messages`; the caller goes straight to
+    `finish()`.
+    """
+    if not (self.bits & BIT_DELIVERABLE) and self.deliverables:
+      ok, _ = await self.check_deliverables()
+      if ok:
+        self.bits |= BIT_DELIVERABLE
+    if LEDGER_ENABLED and AUDIT_ROUNDS > 0:
+      try:
+        await self.v4_gate()
+      except Exception as exc:  # pylint: disable=broad-except
+        await self.session.log(
+            f"v4 wrap-up: v4_gate failed ({str(exc)[:160]})"
+        )
+    if HARDCHECK_ENABLED and HC_ROUNDS > 0:
+      try:
+        await self.hc_gate(force=True)
+      except Exception as exc:  # pylint: disable=broad-except
+        await self.session.log(
+            f"v4 wrap-up: hc_gate failed ({str(exc)[:160]})"
+        )
+    left = self.session.time_left()
+    if (
+        VERIFY_ROUNDS > self.verify_rounds
+        and (left is None or left > VERIFY_MIN_SECONDS)
+    ):
+      if not HC_WRAPUP_VERIFY:
+        await self.session.log(
+            "verifier: skipped (convergence round cap; wrap-up is log-only)"
+        )
+        return
+      self.verify_rounds += 1
+      try:
+        passed, issues, _detail = await self.verify()
+        await self.session.log(
+            f"verifier round {self.verify_rounds}/{VERIFY_ROUNDS}: "
+            + ("PASS" if passed else f"FAIL {issues!r}"[:800])
+            + " (convergence wrap-up; log only)"
+        )
+        if passed:
+          self.bits |= BIT_VERIFIED
+        else:
+          self.verify_fails += 1
+      except Exception as exc:  # pylint: disable=broad-except
+        await self.session.log(f"verifier wrap-up failed ({str(exc)[:160]})")
 
   async def finish(self, why: str) -> str:
     """Prompts the model for a final summary without tools when time is up.

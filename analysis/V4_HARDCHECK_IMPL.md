@@ -110,3 +110,49 @@ python tests/ctx400_smoke.py / deliverable_fallback_smoke.py / llama400_smoke.py
 * The M5 grid check needs the "one row per …" rule to name columns found in
   the sheet headers; sheets without such a rule (or with a rule naming no
   header) are not grid-checked.
+
+## Addendum 2026-12-19: run D 50496556187 (wind-diaphragm-shear) fixes
+
+Diagnosis of `M4 precision_est=0.2778` vs grader `precision=0.8095`
+(20 of 26 "wrong" rows were false charges):
+
+* **`resolve_doc` tiered scoring + revision penalty + superseded tie-break.**
+  The old score let a fuzzy token match (`7/8 tokens` -> `87+70=157`) beat an
+  exact file-key containment (`60+len(k)` -> `105`), so citing
+  `EOR-NDDC-A2-S01_Structural_Design_Criteria_Rev2` resolved to
+  `..._Rev0_SUPERSEDED.pdf` (Rev2 = 105 < Rev0 7/8 tokens = 157). Exact key
+  match is now `1000+len(k)`, alnum containment `500+len(nc)`, token overlap
+  unchanged (<=~200). A citation that names a revision (`rev 2`, `Rev2`,
+  `revision_2`) zeroes candidates whose filename revision differs. Equal
+  scores prefer the non-superseded document. `docs[]` now carries `"rev"`
+  (from `doc_flags`, whose rev regex now accepts `_` after the digit:
+  `rev0_superseded` -> `0`).
+* **`doc_flags` text status is sentence-scoped.** A bare `superseded` in the
+  first 1800 chars flagged live documents: TS-2026-02 ("That value is
+  superseded."), the AHJ letter ("4. Superseded correspondence / This letter
+  supersedes …") and T-204 (a transmittal listing old issues) were all
+  `superseded=True` and every register row citing them was charged wrong.
+  The text rule now recognises only explicit status statements: "this
+  document/revision/... is|was|has been superseded|obsolete|void|cancelled",
+  "superseded|obsolete by revision|rev.|drawing|document|issue|the 20xx",
+  "status: superseded|...", and `not for construction|do not use|record only`.
+  Path rules (archive/…, *_SUPERSEDED*) are unchanged.
+* Residual (kept deliberately): `numbers_in` does not strip thousands
+  separators ("$310,000" -> 310, 0 -> `badnum`); the task grader's own
+  `_numbers` behaves the same way ("a number contradicts"), so the harness is
+  not loosened there. In wind's run D the remaining 5 wrong rows after the
+  fix are 4 real grader-wrong rows (13, 21, 22, 35) plus row 14 (`badnum`
+  vs grader neutral); expected `precision_est` ~0.86 >= floor 0.60.
+* **W1 (`hc_gate(force=...)`, convergence never bounces, `wrap_up_gates`).**
+  `hc_gate` takes `force=False` (ignores `hc_pass` / same-round skip, used at
+  the convergence round cap). Under `convergence` a defect list is logged
+  (`v4 hc: convergence mode - N defect(s) logged (no bounce): <codes>`,
+  `hc_log` event `convergence_logged`), never bounced. New
+  `Agent.wrap_up_gates()` runs before `finish()` at the
+  `HC_CONVERGE_MAX_ROUNDS` exit: deliverable bit, `v4_gate()` (convergence
+  mode: deterministic DA check logged, audit skipped), `hc_gate(force=True)`,
+  and (only if env `HC_WRAPUP_VERIFY=1`, default off) a log-only verifier;
+  otherwise it logs `verifier: skipped (convergence round cap; wrap-up is
+  log-only)`. This closes the 0-v4-line run of data-hall-mep-routing.
+* Tests: `tests/test_v4_hardchecks.py` group 4b
+  (`register_resolution_rev_and_doc_flags`) + group 8 part_c still passes.

@@ -498,6 +498,110 @@ def test_register_analysis():
 
 
 # ---------------------------------------------------------------------------
+# Group 4b: W3 regression - resolve_doc revision tiers + doc_flags precision
+# (run D 50496556187 wind-diaphragm-shear: M4 precision_est 0.2778 vs grader
+#  0.8095; 20/26 wrong rows resolved "..._Rev2" to "..._Rev0_SUPERSEDED.pdf"
+#  and 1 live study was marked superseded by "That value is superseded.")
+# ---------------------------------------------------------------------------
+
+def test_register_resolution_rev_and_doc_flags():
+    tmp = tempfile.mkdtemp(prefix="ple_hc_regrev_")
+    proj = os.path.join(tmp, "project")
+    os.makedirs(os.path.join(proj, "archive"))
+    with open(os.path.join(
+        proj, "EOR-NDDC-A2-S01_Structural_Design_Criteria_Rev2.md"), "w") as f:
+      f.write(
+          "# Structural design criteria EOR-NDDC-A2-S01 Rev 2\n\n"
+          "4.1 Exposure Category: C. Enclosure classification: enclosed.\n"
+          "4.2 Velocity pressure: q = 0.00256 Kz Kzt Kd Ke V^2 with V = 115 mph"
+          " and Kd = 1.25.\n"
+          "4.3 Roof live load 20 psf.\n"
+      )
+    with open(os.path.join(
+        proj, "archive",
+        "EOR-NDDC-A2-S01_Structural_Design_Criteria_Rev0_SUPERSEDED.md"), "w") as f:
+      f.write("4.1 Exposure Category: C.\n4.3 Roof live load 30 psf.\n")
+    with open(os.path.join(proj, "TS-2026-02_Topographic_Wind_Study.md"), "w") as f:
+      f.write(
+          "TS-2026-02 Topographic Wind Study\n\n"
+          "4.4 Topographic factor Kzt = 1.19.\n"
+          "5. Note on earlier work: the 2024 preliminary structural criteria"
+          " took Kzt = 1.00. That value is superseded.\n"
+      )
+    with open(os.path.join(proj, "NDDC-AHJ-014_AHJ_Letter.md"), "w") as f:
+      f.write(
+          "AHJ letter NDDC-AHJ-014\n\n"
+          "4. Superseded correspondence\n"
+          "This letter supersedes the 2024 pre-application memorandum, which"
+          " referenced a basic wind speed of 105 mph.\n"
+      )
+    with open(os.path.join(proj, "ZZ-OLD-9_Legacy_Report.md"), "w") as f:
+      f.write("Legacy report.\n4.1 Wind speed 140 mph.\n"
+              "This document is superseded by Revision 2.\n")
+
+    # (i) doc_flags: status sentences only, not every mention of "superseded"
+    ccfg = {"out": os.path.join(tmp, "corpus.json"), "roots": [proj],
+            "max_files": 50, "max_bytes": 2 * 1024 * 1024}
+    cdata = _run_py_script(serve.HC_CORPUS_PY, ccfg, tmp)
+    flags = {d["name"]: d["superseded"] for d in cdata["docs"]}
+    assert flags["TS-2026-02_Topographic_Wind_Study.md"] is False, flags
+    assert flags["NDDC-AHJ-014_AHJ_Letter.md"] is False, flags
+    assert flags["EOR-NDDC-A2-S01_Structural_Design_Criteria_Rev2.md"] is False, flags
+    assert flags["EOR-NDDC-A2-S01_Structural_Design_Criteria_Rev0_SUPERSEDED.md"] is True, flags
+    assert flags["ZZ-OLD-9_Legacy_Report.md"] is True, flags
+
+    # (ii) register resolution: citing Rev2 lands on Rev2, not on the 7/8
+    # token-similar Rev0_SUPERSEDED sibling; citing Rev0 still lands on Rev0
+    import openpyxl
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Register"
+    ws.append(["document", "clause", "requirement", "value", "units", "items"])
+    rows = [
+        ["EOR-NDDC-A2-S01_Structural_Design_Criteria_Rev2", "4.1",
+         "Exposure Category", "C", "", "all wall lines"],
+        ["EOR-NDDC-A2-S01_Structural_Design_Criteria_Rev2", "4.3",
+         "Roof live load", "20", "psf", "roof"],
+        ["TS-2026-02_Topographic_Wind_Study", "4.4",
+         "Topographic factor", "1.19", "", "all"],
+        ["EOR-NDDC-A2-S01_Structural_Design_Criteria_Rev0", "4.3",
+         "Roof live load", "30", "psf", "roof"],
+        ["EOR-NDDC-A2-S01_Structural_Design_Criteria_Rev2", "4.9",
+         "Ghost clause", "20", "", "all"],
+    ]
+    for r in rows:
+      ws.append(r)
+    out = os.path.join(tmp, "output")
+    os.makedirs(out)
+    zpath = os.path.join(out, "submission.zip")
+    bio = io.BytesIO()
+    wb.save(bio)
+    with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
+      z.writestr("constraint_register.xlsx", bio.getvalue())
+    state = os.path.join(tmp, "ple_state")
+    os.makedirs(state)
+    cfg = {
+        "out": os.path.join(tmp, "reg.json"), "state_dir": state,
+        "archive": "submission.zip", "deliverables": ["output/submission.zip"],
+        "roots": [tmp],
+        "register": {"file": "constraint_register.xlsx", "sheet": "Register",
+                     "columns": ["document", "clause", "requirement", "value",
+                                 "units", "items"]},
+        "floor": 0.60, "max_clauses": 3, "max_numbers": 8, "max_prose": 300,
+        "row_cap": 150, "max_files": 60, "max_bytes": 2 * 1024 * 1024,
+    }
+    res = _run_py_script(serve.HC_REGISTER_PY, cfg, tmp)
+    assert res["rows"] == 5, res
+    assert res["verified"] == 3, res
+    assert res["wrong"] == 2, res
+    assert res["by_reason"] == {"superseded": 1, "noclause": 1}, res["by_reason"]
+    sus = {s["row"]: s["reason"] for s in res["suspects"]}
+    assert sus == {4: "superseded", 5: "noclause"}, sus
+    assert abs(res["precision_est"] - 0.6) < 1e-3, res["precision_est"]
+    print("  group 4b register resolve Rev-tier + doc_flags precision ok")
+
+
+# ---------------------------------------------------------------------------
 # Group 5: validate_truth (M5)
 # ---------------------------------------------------------------------------
 
@@ -1096,6 +1200,8 @@ TESTS = [
     ("validate_contract", test_validate_contract),
     ("probe_script", test_probe_script),
     ("register_analysis", test_register_analysis),
+    ("register_resolution_rev_and_doc_flags",
+     test_register_resolution_rev_and_doc_flags),
     ("truth_validation", test_truth_validation),
     ("conflict_discipline", test_conflict_discipline),
     ("hc_gate_round_controller", test_hc_gate_round_controller),

@@ -154,3 +154,36 @@ A full `kit check` needs Docker / a live upstream: dispatch `ple-kit.yml`
   becomes `unverified` and counts as a defect.
 * An auditor reply with zero grounded requirements is treated as "audit
   unavailable" (skip), not as a pass.
+
+## Addendum 2026-12-19: run D 50496556187 (wind-diaphragm-shear, W2/W1)
+
+* **Ledger quote grounding is markdown-insensitive and ellipsis-aware.**
+  In run D, `extract_ledger` produced valid JSON twice (`finish=stop`) yet
+  `parse_ledger` dropped all items (`ledger_unverified:1..6`), so the ledger
+  fell back to `source=code` (12 items) and every checks task loses the
+  required `source=llm`. The task instruction is markdown-heavy (104
+  backticks, 32 `**`, 18 em-dashes in wind); the model quoted the words but
+  dropped the formatting, and `_fold_text`-only substring matching failed.
+  New `_quote_grounded(quote, norm_inst, norm_inst_md)`: (1) `exact` folded
+  substring; (2) `md` — `_norm_md` (strip `* _ \``) substring, min 8 chars;
+  (3) `ellipsis` — `...`/`…` split into >=2 fragments (each >=4 chars, each
+  md-folded) found in order. `_ground_ledger_item` additionally retries the
+  first six words of the item's own `text` (same alias `parse_audit` allows)
+  and stores it as `source_quote`. Used by `parse_ledger` and
+  `reconcile_ledger_obj` (`reconcile_drop:unverified` in data-hall).
+  `EXTRACT_LEDGER_SYSTEM` rule 5 now names backticks/asterisks/underscores and
+  forbids paraphrasing and "...". New `ledger_retry_note(notes)` picks the
+  retry message from the real failure (`ledger_unverified*` -> "valid JSON
+  but source_quote not found verbatim ... CHARACTER-FOR-CHARACTER"; the old
+  fixed "could not be parsed as the JSON object" misdiagnosed the failure).
+* **Convergence round cap runs the v4 gate (Phase A log-only) before
+  `finish()`.** New `Agent.wrap_up_gates()` is called at the
+  `HC_CONVERGE_MAX_ROUNDS` exit: `v4_gate()` in convergence mode performs the
+  free DA check and logs `v4 direct answers: ok|FAIL … (convergence mode; log
+  only, no patch)` + `v4 audit: skipped (convergence mode)`; then
+  `hc_gate(force=True)` logs (never bounces); then the verifier is logged as
+  skipped unless `HC_WRAPUP_VERIFY=1`. data-hall-mep-routing had ended at the
+  cap with zero v4/hc/verifier lines.
+* Tests: `tests/test_v4_rubric.py` adds group 7h
+  (`test_ledger_grounding_markdown_and_retry`) and group 7i
+  (`test_convergence_wrap_up_gates`).
