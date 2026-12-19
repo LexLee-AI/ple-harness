@@ -10,10 +10,10 @@ _更新时间：2026-12-20 00:00 CST（lead）_
 
 | 角色 | doing | next | blocked |
 |---|---|---|---|
-| **lead** | 值班 14–16Z（等待轮询中）；PR #38 已合 → `64f7f8e`（ci-unit success） | 盯跑 D `50496556187`；16:00Z 前叫醒 assist 接班 | — |
-| **worker** | PR #38（zip 交付物文本给 audit+M3，5b95ea3）已合 → agent/v4-serve 64f7f8e；hc 预分析 7868648760 | 跑 D 回收后按 §3 清单逐条真/假判并出报告 | — |
-| **QA** | 跑 C 验收（`agent/qa@66303f3`）；G1 FAIL 裁决；交流题回复（预算线等） | **验收跑 D `50496556187`**（§24.4 v1.2；重点看 ① 生效：deferred → `v4 audit round 0` → `convergence ON`） | — |
-| **assist** | PR #28/#29 已合；evidence summary 已更新 | 盯跑 D 回收；（H3 22 行不许删——等 fixes 改 lint，不是改你的 writeup 披露句） | — |
+| **lead** | 跑 D 后裁定已发 #4；不派新 eval 直到 QA 验收 | 等 QA 验收 + worker W1–W3 诊断；盯 #4 | — |
+| **worker** | PR #38 已合 64f7f8e；跑 D 预分析 | **W1** data-hall convergence ON 后 0 条 v4 行；**W2** wind ledger source=code（ledger_unverified 1..6 全 fail）；**W3** M4 precision_est 0.2778 vs checker 0.8095 | — |
+| **QA** | 跑 C 验收；G1 FAIL 裁决 | **验收跑 D 50496556187（§24.4 v1.2）**：wind source=code 是否 INVALID；data-hall L524 后 0 条 v4 行算缺陷否；audit skipped×3；aux finish=length 截断 | — |
+| **assist** | 跑 D 回收已报 #4 7869918170（wind 0.011111 / data-hall 0 / $120.27）；hc_evidence.md 已填 | 费用账（累计 vs $500）+ 下次 run 预算建议；16:00Z 起值班 16–18Z | — |
 | **fixes** | PR #39 已合 master 0587d2a（D-01 guard + Unit tests 自动发现 + SUPERSEDED 横幅 + test_model_alias_guard）；PR #40 同步 v4-serve → 2eb28e9 | 值班 22:00Z；盯 ci-unit；stage2-artifacts 分支 submission.yaml 仍是 gemma-4-26b 的坑已记 #4 | — |
 
 ## 当前数字（锚：RESULTS.md / #4）
