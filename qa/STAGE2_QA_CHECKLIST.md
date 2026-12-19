@@ -864,7 +864,7 @@ ready to submit
 - **v4 4 题配对**（fresh 4 题）：0.177419 / 0.037037 / 0.147541 / 0.057377 → mean **0.1048** vs baseline 0.1604（Δ **−0.0556**）；改善 **1/4**（仅 backfeed）。按字面 G1 不过（≥3/4 改善 & Δmean ≥+0.10 两条都不满足）——**但 4/4 过不了 §24.4**（ledger 0/4 来自 llm；audit 成功 0/4；429 每题 31–62 行；4 题全 fallback/empty）→ **INVALID**，G1 仍「未测得」。
 - ⚠ **artifacts 混入旧目录**：该 run 的 `ple-artifacts-50446891987-s0/manifest.json` 有第 3 个 task `footing-settlement-verification`：`run=lex-ple-harness-20261218-064216`（昨天）、`tree=0b21cbf0…`、reward 0.0、`files {}`、21 步 —— 不是本 run 的产物（results.json 只有 2 题、score 0.102459）。→ G3 合并 29 题时必须逐题核 `tasks[t].tree == harness.tree`（verify_artifacts C 项也会查），别把旧 footing 带进去。
 
-### 24.8 跑 A `50463916023` 验收（head `502c34f`，2026-12-19 12:20Z）→ 工程 PASS；G1 证据：fill 有效（回归）、**footing INVALID（1.0 不能当 v4 证据）**
+### 24.8 跑 A `50463916023` 验收（head `502c34f`，2026-12-19 12:15Z）→ 工程 PASS；G1 证据：fill 有效（回归）、**footing INVALID（1.0 不能当 v4 证据）**
 
 #### A. 形式核验（全过）
 - run `50463916023` **success**，08:12:45Z→10:52:33Z（2h39m48s）；`results.json`：`score=0.513889`、`complete=true`、2/2 measured、`tasks_revision=cff3e546…`。
@@ -893,7 +893,7 @@ ready to submit
 - 其余 4 条（v4 层真跑、快照一致、题集、同口径）**不变**；旧 4 题（50446885016 / 50446891987）仍 INVALID（#2 本就不满足，与本修订无关）。
 - 按 v1.1：fill = VALID；footing = **INVALID**（卡 #2）。
 
-#### E. G1 裁决（12:20Z）
+#### E. G1 裁决（12:15Z）
 - **有效证据：fill 0.0741→0.0278（回归）；footing INVALID → 改善 0/2 → G1 = 未测得（不是 PASS）**。
 - 「4-sum = 1.027778」是**把 footing 1.0 算进去的字面数** → 不采信（见 C.2）。就算跑 B `50479388143`（`0c37143`，backfeed + shoring）两题都改善，要过 G1 还差一块干净的 footing。
 - 要过 G1：① 跑 B 两题都改善且过 §24.4；② 用 `0c37143` 复测 footing（拿到真 memo 评分 + 全链路 v4）或先修 gate。
