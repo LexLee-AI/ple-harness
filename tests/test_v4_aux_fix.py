@@ -134,6 +134,52 @@ def test_aux_sends_reasoning_effort_none_and_falls_back():
   print("  aux reasoning_effort fallback ok")
 
 
+def test_aux_allowed_openai_params_through_proxy():
+  """The in-job LiteLLM proxy drops reasoning_effort (drop_params:true,
+  openai/ backend does not list it) unless the request body also carries
+  allowed_openai_params; a direct endpoint may reject that key with 400 and
+  the fallback must then drop only extra_body and keep reasoning_effort."""
+  tmp = tempfile.mkdtemp(prefix="ple_v4_auxfix_")
+  box = {}
+
+  async def go(bodies):
+    sess = FakeSession(tmp, "x")
+    agent = serve.Agent(sess)
+    text, _ = await agent.aux_complete(
+        [{"role": "user", "content": "u"}], 120, 20)
+    box["ok_body"] = bodies[0]
+    return text
+
+  _with_gateway(lambda b, i: _ok("{\"ok\": 1}"),
+                lambda bodies: asyncio.run(go(bodies)))
+  b = box["ok_body"]
+  assert b.get("reasoning_effort") == "none", b
+  assert b.get("allowed_openai_params") == ["reasoning_effort"], b
+
+  def script(body, idx):
+    if idx == 0:
+      return (400, {"error": {
+          "message": "Unrecognized request argument supplied: allowed_openai_params",
+          "type": "invalid_request_error"}})
+    return _ok("{\"ok\": 2}")
+
+  async def go2(bodies):
+    sess = FakeSession(tmp, "y")
+    agent = serve.Agent(sess)
+    text, _ = await agent.aux_complete(
+        [{"role": "user", "content": "u"}], 120, 20)
+    box["fb"] = list(bodies)
+    return text
+
+  text = _with_gateway(script, lambda bodies: asyncio.run(go2(bodies)))
+  assert json.loads(text) == {"ok": 2}, text
+  c0, c1 = box["fb"][0], box["fb"][1]
+  assert c0.get("allowed_openai_params") == ["reasoning_effort"], c0
+  assert "allowed_openai_params" not in c1, c1
+  assert c1.get("reasoning_effort") == "none", c1
+  print("  aux allowed_openai_params escape hatch ok")
+
+
 def test_aux_reasoning_effort_body_and_meta():
   tmp = tempfile.mkdtemp(prefix="ple_v4_auxfix_")
   box = {}
@@ -425,6 +471,7 @@ def main():
   tests = [
       test_aux_defaults_and_contract,
       test_aux_sends_reasoning_effort_none_and_falls_back,
+      test_aux_allowed_openai_params_through_proxy,
       test_aux_reasoning_effort_body_and_meta,
       test_aux_429_retried,
       test_empty_content_is_logged_and_fallback_used,

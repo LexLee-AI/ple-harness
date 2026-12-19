@@ -4541,6 +4541,17 @@ class Agent:
         "temperature": 0,
         "max_tokens": max_tokens,
         "reasoning_effort": "none",
+        # The dev in-job LiteLLM proxy runs with litellm_settings.drop_params:
+        # true on an `openai/<upstream>` entry; LiteLLM's openai provider does
+        # not list reasoning_effort among its supported params, so the proxy
+        # silently DROPS it (measured 2026-12-19 through the same proxy config:
+        # upstream received no reasoning_effort, finish=length, content="";
+        # with the escape hatch below: finish=stop, 24/24 ledger items).  The
+        # proxy honours `allowed_openai_params` in the request body, which the
+        # openai SDK sends when it is put in extra_body.  Direct endpoints
+        # that reject the extra key answer 400 naming it and the fallback
+        # below drops it while keeping reasoning_effort.
+        "extra_body": {"allowed_openai_params": ["reasoning_effort"]},
     }
     waits = list(AUX_RETRY_WAITS)  # 429 / timeout back-off, at most 3 retries
     retries = 0
@@ -4559,8 +4570,15 @@ class Agent:
         break
       except openai.BadRequestError as exc:
         msg = str(exc).lower()
-        if "reasoning" in msg and "reasoning_effort" in kw:
+        if "allowed_openai_params" in msg and "extra_body" in kw:
+          # direct endpoint refuses the LiteLLM-only escape hatch
+          kw.pop("extra_body", None)
+          continue
+        if "reasoning" in msg and (
+            "reasoning_effort" in kw or "extra_body" in kw
+        ):
           kw.pop("reasoning_effort", None)
+          kw.pop("extra_body", None)
           continue
         if "max_tokens" in msg and "max_completion_tokens" not in kw:
           kw.pop("max_tokens", None)
