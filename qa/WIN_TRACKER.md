@@ -106,6 +106,7 @@
 12. **不写「跑 D 的 wind 0.011111 是 v4 在新题上的有效提升」**：跑 D `50496556187` @`8678523` 两题按 §24.4 v1.2 均 **INVALID**（wind：`ledger n=12 source=code` + 无 `v4 hc: PASS` 且无 convergence 行；data-hall：`ledger n=7 source=llm` ✓ 但无任何 `v4 hc:` 行）→ 两题分数（0.011111 / 0.0）不得计入 G1–G4。只能说「预注册判据『任一题>0』字面满足＝0.4×1/36（唯一命中 F8_PIER_DRIFT），属边际观察、非证据」（§24.10-N）。
 13. **不写「data-hall 0 分是没交付/超时/门坏了」**：0 分＝`ERR_VALIDATE`（`model.ifc` 1046 schema/EXPRESS violations）；也不是 gate 坏：L524 `convergence ON` 后 30 个 tool 轮用尽 `HC_CONVERGE_MAX_ROUNDS` → `finish()` 直出（不走 gate）→ 所以 0 条 v4 行（§24.10-N）。
 14. **不写「跑 D 说明 v4 链路失效」**：PR #30/#33 的 budget defer 在 data-hall 实证生效（defer → audit round 1 跑出 FAIL → convergence ON）；两题 429 残余 0.95%/0%、aux retries 全 0、无禁用行、tree 一致。失效的是**有效性口径**（ledger source / 缺 hc PASS），不是工程链路。
+15. **零自掏腰包红线（用户 12-20 17:05Z；TEAM.md §4 最高红线）**：项目里所有 `$` 数字（$222.31 / $450 / $45 / $56 等）都是按 gemini-4-neon 牌价（$3/$15 每 M token）的**名义记账**，**不是真花出去的钱**；实际现金支出 = **$0**（NVIDIA 免费 key + 公开仓库 GH Actions 免费额度 + Kaggle 免费算力）。报告 / writeup / 验收评论**不得写「已花费 / 已支付」**，只写「名义 $X（牌价记账，非实际支出）」；免费额度用完 → 429/失败 → 停报 lead，绝不允许改道付费 key。QA 的 $45/$56/$450 止损阈值继续按**名义 $** 使用。
 
 ## 6. QA 的跟进（每次 sweep 回收后更新本文件 §2 的实际列）
 
