@@ -2871,16 +2871,18 @@ class Agent:
     """Re-reads direct_answers.md and caches its deterministic check result."""
     if not ((self.bits & BIT_LEDGER) and self.ledger):
       return
-    text = await self.read_da_text()
-    if text == self._da_cache.get("text"):
-      return
     n = len(self.ledger.get("items") or [])
+    text = await self.read_da_text()
+    # The cache key is (text, n): a reconcile call can grow the ledger without
+    # touching direct_answers.md, and the old result would then pass new items.
+    if text == self._da_cache.get("text") and n == self._da_cache.get("n"):
+      return
     ok, defects = direct_answers_check(text, n, self.ledger)
     _, entries = parse_direct_answers(text or "")
     missing = [k for k in range(1, n + 1) if k not in entries]
     found = sum(1 for k in range(1, n + 1) if k in entries)
     self._da_cache = {
-        "text": text, "ok": ok, "defects": defects,
+        "text": text, "n": n, "ok": ok, "defects": defects,
         "missing": missing, "found": found,
     }
 
@@ -3233,6 +3235,8 @@ class Agent:
       await self.write_state(
           LEDGER_FILE, json.dumps(self.ledger, indent=2, ensure_ascii=False) + "\n"
       )
+      # refresh now so the state line appended by v4_gate names the new items
+      await self.refresh_da_state()
     if notes:
       await self.session.log("v4 reconcile notes: " + ", ".join(notes[:8]))
     return added
@@ -3309,8 +3313,16 @@ class Agent:
               f"direct answers: patch round {self.audit_round}/{AUDIT_ROUNDS}"
           )
           return "bounce"
-      else:
-        await self.insert_memo_block()
+        # Rounds are used up and the direct answers still fail: per the lead
+        # ruling the auditor is only called once the DA check passes, so the
+        # layer stops here and the v3.8 verifier takes over.
+        await self.save_ledger_state()
+        await self.audit_log_event(
+            "direct answers: final round reached; residual="
+            f"{format_da_defects(da_defects)[:300]}"
+        )
+        return "skip"
+      await self.insert_memo_block()
     text, used = await self.collect_audit_text()
     if not text.strip():
       await self.session.log("v4 audit: skipped (no text deliverable)")

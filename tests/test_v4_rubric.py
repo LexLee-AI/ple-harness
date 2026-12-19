@@ -235,6 +235,41 @@ def test_direct_answers_check():
   print("  group 4 direct_answers_check ok")
 
 
+def test_da_cache_invalidated_on_ledger_growth():
+  """A reconcile-grown ledger must not reuse a stale DA cache (text unchanged)."""
+  tmp = tempfile.mkdtemp(prefix="ple_v4_cache_")
+  old_state = serve.STATE_DIR
+  serve.STATE_DIR = os.path.join(tmp, "ple_state")
+  os.makedirs(serve.STATE_DIR, exist_ok=True)
+  pathlib.Path(os.path.join(serve.STATE_DIR, "direct_answers.md")).write_text(V4_DA)
+  ledger = {"items": [
+      {"id": "A1", "kind": "conflict", "text": "State which benchmark elevation governs"},
+      {"id": "A2", "kind": "number", "text": "Recompute D* from the design fire"},
+  ]}
+
+  async def go():
+    agent = serve.Agent(FakeSession(tmp, "x"))
+    agent.ledger = ledger
+    agent.bits |= serve.BIT_LEDGER
+    await agent.refresh_da_state()
+    first = (agent._da_cache.get("ok"), agent._next_unanswered())
+    ledger["items"].append({"id": "A3", "kind": "number",
+                            "text": "State D* with its units"})
+    await agent.refresh_da_state()      # direct_answers.md NOT touched
+    return agent, first
+
+  try:
+    agent, first = asyncio.run(go())
+  finally:
+    serve.STATE_DIR = old_state
+  assert first == (True, "none (all answered)"), first
+  assert agent._da_cache.get("ok") is False, agent._da_cache
+  assert any(d.startswith("DA_ID_MISSING: A3")
+             for d in agent._da_cache.get("defects") or []), agent._da_cache
+  assert agent._next_unanswered() == "A3", agent._next_unanswered()
+  print("  group 4b DA cache invalidated on ledger growth ok")
+
+
 # --------------------------------------------------------------------------
 # group 5: deliverable_text
 # --------------------------------------------------------------------------
@@ -590,7 +625,8 @@ V4_VERIFIER_SCRIPT = [
 ]
 
 
-def _run_scripted(tmp, *, audit_replies, worker_script, audit_rounds=2):
+def _run_scripted(tmp, *, audit_replies, worker_script, audit_rounds=2,
+                  reconcile_replies=None):
   """Runs Agent.run() with a scripted worker, verifier and aux model."""
   outs = os.path.join(tmp, "output")
   os.makedirs(outs, exist_ok=True)
@@ -603,6 +639,7 @@ def _run_scripted(tmp, *, audit_replies, worker_script, audit_rounds=2):
   sess = FakeSession(tmp, inst, seconds=3600)
   state = {"worker": 0, "verifier": 0, "aux": []}
   aux_script = list(audit_replies)
+  rec_script = list(reconcile_replies or [])
   old_rounds = serve.AUDIT_ROUNDS
   old_state = serve.STATE_DIR
   serve.AUDIT_ROUNDS = audit_rounds
@@ -631,6 +668,8 @@ def _run_scripted(tmp, *, audit_replies, worker_script, audit_rounds=2):
       return reply, None
     if "reconcile two checklists" in sysmsg:
       state["aux"].append("reconcile")
+      if rec_script:
+        return rec_script.pop(0), None
       return json.dumps({"map": [
           {"auditor": "R1", "ledger": "A1"}, {"auditor": "R2", "ledger": "A2"},
       ], "new": []}), None
@@ -774,6 +813,83 @@ def test_round_controller():
   assert "Direct-answers contract" not in agent.messages[1]["content"]
   assert "## Direct answers" not in pathlib.Path(memo).read_text()
   assert not any(s.startswith("v4 ") for s in sess.logs), sess.logs[:5]
+
+  # ---- case E: reconcile grows the ledger -> the DA check must see A3 ----
+  tmp = tempfile.mkdtemp(prefix="ple_v4_rc_e_")
+  da_path = os.path.join(tmp, "ple_state", "direct_answers.md")
+  da_a3 = V4_DA + (
+      "A3: The record fixes no separate unit rule beyond NFPA 92 Eq. 5.5.1"
+      " for this item. | Basis: NFPA 92 Eq. 5.5.1 | Confidence: low\n"
+  )
+  rec_new = json.dumps({
+      "map": [{"auditor": "R1", "ledger": "A1"}, {"auditor": "R2", "ledger": "NEW"}],
+      "new": [{"ledger_id": "A3", "from": "R2", "kind": "number",
+               "text": "State D* with its units", "check": "a D* value",
+               "source_quote": "Recompute D* from the design fire"}],
+  })
+
+  def write_first_e():
+    return make_reply(calls=[
+        ("write_file", {"path": os.path.join(tmp, "output", "memo.md"),
+                        "content": V4_MEMO}),
+        ("write_file", {"path": da_path, "content": V4_DA}),
+    ])
+
+  def fix_da_a3():
+    return make_reply(calls=[
+        ("write_file", {"path": da_path, "content": da_a3}),
+    ])
+
+  agent, out, sess, memo, state = _run_scripted(
+      tmp, audit_replies=[v4_audit_reply(True), v4_audit_reply(False)],
+      reconcile_replies=[rec_new],
+      worker_script=[write_first_e,
+                     lambda: make_reply("Done: output/memo.md is written."),
+                     lambda: make_reply("Patched the memo body for R2."),
+                     fix_da_a3,
+                     lambda: make_reply("Added A3 and fixed the memo.")],
+  )
+  da_prompts = [m["content"] for m in agent.messages
+                if m.get("role") == "user"
+                and "direct-answers file" in str(m.get("content"))]
+  assert len(da_prompts) == 1, [p[:140] for p in da_prompts]
+  assert "DA_ID_MISSING: A3" in da_prompts[0], da_prompts[0][:400]
+  # the audit-fix prompt's state line already names A3 as unanswered
+  afix = [m["content"] for m in agent.messages if m.get("role") == "user"
+          and "completeness auditor read your deliverable" in str(m.get("content"))]
+  assert afix and "A1..A3" in afix[0] and "Next unanswered: A3" in afix[0], afix[-1][-400:]
+  assert state["aux"] == ["ledger", "audit", "reconcile", "audit"], state["aux"]
+  assert agent.audit_calls == 2 and agent.audit_pass is True, (agent.audit_calls, agent.audit_pass)
+  assert agent.audit_round == 2 and agent.bits & serve.BIT_AUDITED
+
+  # ---- case F: DA still fails after the last round -> no auditor call ----
+  tmp = tempfile.mkdtemp(prefix="ple_v4_rc_f_")
+  da_path = os.path.join(tmp, "ple_state", "direct_answers.md")
+  bad_da = V4_DA.split("A2:")[0]
+
+  def write_first_f():
+    return make_reply(calls=[
+        ("write_file", {"path": os.path.join(tmp, "output", "memo.md"),
+                        "content": V4_MEMO}),
+        ("write_file", {"path": da_path, "content": bad_da}),
+    ])
+
+  agent, out, sess, memo, state = _run_scripted(
+      tmp, audit_replies=[],
+      worker_script=[write_first_f,
+                     lambda: make_reply("Done: output/memo.md is written."),
+                     lambda: make_reply("Patched the memo body."),
+                     lambda: make_reply("Patched the memo body again.")],
+  )
+  assert state["aux"] == ["ledger"], state["aux"]         # no auditor call at all
+  assert agent.audit_calls == 0 and agent.audit_pass is False
+  assert agent.audit_round == 2 and not (agent.bits & serve.BIT_AUDITED)
+  assert agent.bits & serve.BIT_VERIFIED                  # the v3.8 verifier ran
+  da_prompts = [m for m in agent.messages if m.get("role") == "user"
+                and "direct-answers file" in str(m.get("content"))]
+  assert len(da_prompts) == 2, len(da_prompts)
+  assert any("direct answers: final round reached" in s for s in sess.logs), sess.logs[-6:]
+  assert "## Direct answers" not in pathlib.Path(memo).read_text()
   print("  group 7 round controller ok")
 
 
@@ -866,6 +982,7 @@ def main():
       test_ledger_grounding,
       test_ledger_clamp_and_fallback,
       test_direct_answers_check,
+      test_da_cache_invalidated_on_ledger_growth,
       test_deliverable_text,
       test_validate_audit,
       test_ledger_reconcile,
