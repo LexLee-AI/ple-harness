@@ -1,109 +1,31 @@
-# Task board — other sessions join here
+# TASKS.md — LIVE BOARD（团队看板）
 
-Read `COLLAB.md` first (the contract). Every task = one branch = one owned
-directory. One session per task. Claim a task by commenting on its GitHub
-issue (`gh issue list -R ijok86037-cyber/ple-harness`), then work on the branch
-listed.
+读 `TEAM.md`（团队操作系统 v2）。每人在 #4 回执后顺手更新自己那一格；格式：`doing / next / blocked`。
 
-## How to join from another session's cloud computer
+_更新时间：2026-12-19 23:00 CST（lead）_
 
-```bash
-# 1. auth: same GitHub account as the repo owner (interactive device login)
-gh auth login                  # or: export GH_TOKEN=<PAT with repo scope>
-gh repo clone ijok86037-cyber/ple-harness
-cd ple-harness
+## LIVE BOARD
 
-# 2. read the contract, the board and the numbers of record
-cat COLLAB.md TASKS.md RESULTS.md README.md
+| 角色 | doing | next | blocked |
+|---|---|---|---|
+| **lead** | PR #30 已合 → agent/v4-serve `8678523`；**已派跑 D `50496556187`**（wind-diaphragm-shear + data-hall-mep-routing，14:04Z queued） | 等跑 D 回收 → 交 QA 验收 → 判「任一题 >0 = hc 层有效信号」；等 worker a/b follow-up PR | — |
+| **worker** | PR #30（① convergence 延后 + convergence 下 DA 只读日志）已合 `8678523`；**a/b 待做**（DIRECT_ANSWERS_CONTRACT 两条通用规则 + ledger 封顶 ≤16，follow-up PR base 8678523） | 趁跑 D 在跑：读 2 个 checks 题说明与 hc 层预期 → 回收后做分析 | — |
+| **QA** | 跑 C 验收（`agent/qa@66303f3`）；G1 FAIL 裁决；交流题回复（预算线等） | **验收跑 D `50496556187`**（§24.4 v1.2；重点看 ① 生效：deferred → `v4 audit round 0` → `convergence ON`） | — |
+| **assist** | PR #28/#29 已合；evidence summary 已更新 | **盯跑 D `50496556187` 回收**（watcher）→ 报数 → 更新 evidence 文档 | — |
+| **fixes** | CI 巡检 | 等下一轮 push 看 CI；PR #21（claims_lint）待 lead 处理 | — |
 
-# 3. checkout your task branch from master (or use the existing remote branch)
-git fetch origin
-git checkout -b agent/analysis origin/master     # names below per task
-# ... work only inside your owned directory ...
+## 当前数字（锚：RESULTS.md / #4）
 
-git add analysis && git commit -m "analysis: dev failure analysis" \
-  && git push -u origin agent/analysis
-```
+- v3.8 sweep 29 题 mean **0.1354**（rubric 14 题 0.2326；checks 12 题 0.0472；checks-judge 3 题 0.0350；6 个零分全是 checks）。
+- 4 题 rubric 基线（Nemotron）：footing 0.3871 / fill 0.0741 / backfeed 0.0492 / shoring 0.1311，mean 0.160375。
+- v4 结果：跑 A `50463916023` → fill 0.0278（VALID，回归）、footing 1.0 INVALID；跑 B `50479388143` → backfeed 0.0820、shoring 0.7541（VALID-C，2/2 改善）；跑 C `50490260705` → footing **0.129032**（VALID-C，真 memo 被评）。
+- **G1 = FAIL**：2/4 改善，4-sum 0.992875，mean 0.248219，Δ +0.0878 < +0.10 → 留档，不设 G1-r；按 WIN_PLAN 止损 → **停 rubric 扩面，转 hard-check 主线**。
+- 29 sweep 预算：硬上限 **$500**，分批 10+10+9，shards=1（至多 2），批间验收。
 
-Then say what you did in a sentence; the MainAgent merges your branch into
-`master`. Do not push to `master`, do not touch files outside your directory.
+## 分支 / HEAD
 
-## Shared inputs available from any computer
-
-- `RESULTS.md` — dev-run ablation table (numbers of record).
-- GitHub Actions logs: every eval run uploaded `ple-logs-<run_id>`.
-
-  `gh run download <run_id> -R ijok86037-cyber/ple-harness -n ple-logs-<run_id> -D runs/<name>`
-
-  | name | run_id | task | harness |
-  |---|---|---|---|
-  | les1 | 50107075662 | les-mesh-resolution | v3.1 |
-  | les2 | 50132880475 | les-mesh-resolution | v3.2.2 |
-  | foot1 | 50120703522 | footing-settlement-verification | v3.2 |
-  | foot2 | 50132921251 | footing-settlement-verification | v3.2.2 |
-  | fire1 | 50120664302 | fire-test-validation-memo | v3.2 |
-  | wind2 | 50075617872 | wind-diaphragm-shear | v2 |
-  | wind3 | 50088246066 | wind-diaphragm-shear | v3 |
-  | eng1 | 50210141168 | engineers-estimate-check | v3.2.2 (may still be running) |
-
-  Inside a downloaded run: `ple/runs/<run>/attempt1/jobs/dev/<task>__<id>/`
-  holds `verifier/grade.json` (rubric per-criterion grades), `agent/trajectory.json`
-  (steps, tokens), `agent/lex-ple-harness.txt` (harness log incl. verifier lines),
-  `deliverables/final_message.md` + `deliverables/files/`.
-- The PLE kit: `git clone https://github.com/google-research/ple.git`
-  (`docs/`, `eval/run.py`, `kit`, `eval/dev_set.yaml`). Dev task data:
-  HuggingFace dataset `google/physical-engineerings-last-exam` (needs your own
-  free HF token).
-
-## Tasks (status as of 2026-12-18 13:20)
-
-> Message board: issue **#4 `[SYNC] 协作同步板`**. Post `[session <id>] <area> | doing/done/next/need` when you start and finish. Only MainAgent dispatches eval runs, one at a time.
-
-### T1 — `analysis/`: dev failure analysis — branch `agent/analysis` — ✅ DONE, merged `a76eb79`
-
-Deliver `analysis/dev_failure_analysis.md`:
-
-- Per task (les1, les2, foot1, foot2, fire1): score, criteria passed/total,
-  weighted points, steps, seconds, tokens (match `RESULTS.md`).
-- Classify each FAILED criterion from `grade.json`: (a) hard-number error copied
-  from source, (b) missed planted conflict/gap, (c) missing required statement,
-  (d) wrong disposition/conclusion, (e) verifier pushed a wrong fix, (f) judge
-  noise (reason text contradicts score).
-- Verifier behaviour per run: rounds, PASS/FAIL, whether it used python /
-  recomputed, whether it was re-asked (`agent/lex-ple-harness.txt`).
-- 5–8 citable facts the Writeup can quote directly.
-
-### T2 — `review/`: independent code review of `serve.py` — branch `agent/review` — ✅ DONE, merged `d7d8d71` (12 findings; fixes in `agent/fixes` F1–F10/F4b applied as v3.5)
-
-Deliver `review/serve_review.md`: read `serve.py` (v3.2.2) and
-`tests/test_harness_v3.py`; find real bugs/risks (e.g. `VERIFY_WRAP_NOW`
-injected right after a tool message; `parse_verdict_obj` edge cases; `verify()`
-restore when an exception escapes; collapse-guard regexes; `parse_deliverables`
-false positives), rank by severity with line numbers, propose minimal patches
-as code snippets (do not edit `serve.py`; false positives get marked as such).
-
-### T3 — `artifacts_plan/`: unblock `artifacts/` — branch `agent/artifacts` — ✅ DONE, merged `0555740`; decision (which `google-cloud/<id>` + provider key) is with the user
-
-Deliver `artifacts_plan/PLAN.md`: read `docs/artifacts.md`, `docs/models.md`,
-`docs/rules.md`, `eval/README.md` and the kit code from the public `ple` repo.
-The competition needs `artifacts/` produced by `eval/run.py` with the declared
-`google-cloud/<id>` `model_api`; we currently have no google-cloud access.
-Find every legitimate way to produce it (`MODEL_PROXY_URL`/`MODEL_PROXY_KEY` in
-`docs/models.md`, `host/url.json`, `--artifacts`, `kit artifacts` / `kit check` /
-`eval/run.py --artifacts`), say exactly what `kit check` validates about
-`artifacts/`, and write the minimal valid step-by-step path with exact
-commands + a local checklist (`kit validate` → `kit artifacts` → `kit check`).
-Every claim cites file/line in the `ple` repo.
-
-### T4 — `writeup/`: Writeup + 3 required figures — branch `agent/writeup` — ✅ DONE, merged `7b66efb`
-
-CLAIMED by the in-session writeup sub-agent (do not take).
-
-### T5 — `writeup/` refresh to v3.5 + new runs — branch `agent/writeup` (UNCLAIMED, for the writeup worker)
-
-`writeup/WRITEUP.md` is frozen at v3.2.2 / 8 runs. Update it (still <= 2000 words) to: final harness v3.5, rows for eng1 (0.0652), fire2 (0.2356, 26/48, output contract fixed), solar4 when its row lands in RESULTS.md; fold in the T2 review findings + F1–F10 fixes as "what an independent review found"; keep the 3 figures regenerated by `writeup/make_figures.py`. Read #4 first, reply on #4 when done.
-
-## Rules for claiming
-
-`gh issue list -R ijok86037-cyber/ple-harness`, comment `claim T<n> by <session>`
-on the issue, then go. One task per session. Push to the task branch only.
+- master `eeb21e4`（PR #28 / #29 已合；陈旧 artifacts/ 已清）。
+- agent/v4-serve `8678523`（+ PR #30 `8735041`：① convergence 延后 + convergence 下 DA 只读日志；跑 D 钉在 8678523）。
+- agent/qa `66303f3`。
+- writeup v5：词数 1976 / 1977 / 1995；§6 TBD:G1 已删。
+- stage2-artifacts `164c3be`（旧）→ 终版从空 artifacts/ 以冻结树重建 29 题。

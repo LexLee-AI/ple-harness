@@ -300,6 +300,13 @@ warning → lead 合回 master。
 （writeup 里凡说 "dev artifacts were made with gemma / another model" 的「坦白段」都要删：
 D-01 之后 artifacts 必须就是声明模型导出的；要披露的是「上游是替身、分数不代表官方 Stage 2」。）
 
+改完用 `python3 tools/claims_lint.py .` 自检（本分支新增，离线只读）：当前树
+H1/H2 ok，**H3 FAIL 25 行**（就是上表那些写坏的声明句）、H4 WARN 10 个文件仍有
+`gemma-4-26b` 字样、H5 WARN `artifacts_plan/STAGE2_RUNBOOK.md:50` 仍写
+`bash /tmp/ple_merge.sh`。writeup/docs 改完后应 `VERDICT: PASS`（H4/H5 的 WARN 清零或
+确认属历史陈述）。QA 的 `qa/stage2_gate.sh` G1–G8 不扫这类残留，本工具补这个洞；可挂进
+Final Acceptance Runbook。
+
 ---
 
 ## 6. 本分支（`agent/stage2-neon-fixes`）改动清单
@@ -312,6 +319,8 @@ D-01 之后 artifacts 必须就是声明模型导出的；要披露的是「上�
 | `.github/workflows/ple-kit.yml` | `model_alias`/`upstream_model` 默认值 + descriptions、头部/代理注释、步骤名、fast-fail 文案、挂两个新单测 |
 | `submission.yaml` | 仅注释：judge 口径、COMPACT/MAX_OUTPUT/REASONING_EFFORT 说明、`-f model_alias=gemini-4-neon`；`model_api` 不变 |
 | `tools/verify_artifacts.py` | docstring/B 文案改新语义；新增 `head_tree()` + F 项（HEAD harness digest == manifest.harness.tree） |
+| `tools/claims_lint.py` | 新增：Route-A 残留声明 lint（H1 workflow `model_alias` 默认 / H2 submission model_api / H3 writeup、artifacts_plan、*.md、submission、workflow 里的旧声明句 FAIL / H4 `gemma-4-26b` 残留 WARN / H5 `/tmp/ple_merge.sh` WARN）；`python3 tools/claims_lint.py .`，FAIL=1 |
+| `tests/test_claims_lint.py` | 新增：7 用例（干净树 PASS、旧声明 FAIL、judge 别名 FAIL、gemma WARN、workflow 默认 FAIL、model_api 错 FAIL、ple_merge WARN） |
 | `fixes/NEON_SWITCH_CHECKLIST.md` | 本文件 |
 
 ### 测试记录（离线，全部在 `work/neonfix`，`no_proxy=127.0.0.1,localhost`）
@@ -330,6 +339,7 @@ stage2_smoke               rc=0 verifier round 1/2: PASS
 deliverable_fallback_smoke rc=0 output/answer.txt
 llama400_smoke             rc=0 LLAMA400 SMOKE OK
 ctx400_smoke               rc=0 CTX400 SMOKE OK
+test_claims_lint           rc=0 PASSED (7 cases)
 kit validate ../neonfix    ok: lex-ple-harness, google-cloud/gemini-4-neon (Gemini 4 Neon); egress none
 yaml.safe_load(ple-kit.yml) ok
 verify_artifacts.py (neonfix HEAD, 未提交前) → A ok / B FAIL / D ok / F FAIL / C ok / C2 FAIL / E FAIL（预期）
