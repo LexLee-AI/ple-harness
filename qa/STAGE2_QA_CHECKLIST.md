@@ -933,7 +933,7 @@ footing **$10.13** + fill **$7.79** = **$17.92、均 $8.96**（≤ G5 的 $15/�
      - `VALID-C`（converged）：满足 1 且日志有 `v4 hc: convergence ON (…)`（原因须为 budget/token 或 verify_fails，非 429）→ **分数可计入 G1–G4**；**不得**用于主张「M2 盲审 / 全链路 v4 有效」。
      - `INVALID`：其余。
 - 按 v1.2：跑 B **backfeed = VALID-C**、**shoring = VALID-C**；跑 A fill = VALID-FULL 类推（DA ok + audit r1/r2 + memo inserted，convergence 在 hc 之后）。
-- **待对齐（G5 前，待 lead 确认；未确认前 `WIN_TRACKER` S3 原文不动）**：S3 的「无 `v4 audit: skipped`」「无单题 steps >150」字面与 M7 convergence / v4 步数膨胀冲突（跑 B backfeed 194 步 + `skipped (convergence mode)`）→ QA 提议 S3 改为「无 `skipped (no parsable reply)`；convergence 次数单独计数上报」，steps 线改 300 或按 token 线（2.5M 预算）判。
+- **已对齐（lead 13:25Z 同意；已落 `WIN_TRACKER` §3）**：S3 的「无 `v4 audit: skipped`」「无单题 steps >150」字面与 M7 convergence / v4 步数膨胀冲突（跑 B backfeed 194 步 + `skipped (convergence mode)`）→ S3 改为「无 `audit: skipped (no parsable reply)` / `audit: call failed`；`v4 hc: convergence ON` 次数单独上报（不列零容忍）；单题 steps 线 300（或按 2.5M token 预算线判）」。
 
 #### E. P1：manifest 混入旧 footing（同 `50446891987`；根因已定位到 commit）
 - `ple-artifacts-50479388143-s0/manifest.json` tasks 3 个：第 3 个 `footing-settlement-verification` reward **0.0**、tree `0b21cbf0…`、run `lex-ple-harness-20261218-064216`、steps 21、prompt 496,519、cost $1.97 —— **不是本 run 产出**（`results.json` 只 2 题、score 0.418033）→ 从 G1 配对中剔除。

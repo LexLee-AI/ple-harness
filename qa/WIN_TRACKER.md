@@ -61,7 +61,7 @@
 - **PASS 充要条件**：跑 C footing X **> 0.3871** 且跑 C 过 §24.4（VALID-FULL 或 VALID-C）→ 4-sum = X + 0.863843 ≥ 1.2509、Δmean ≥ **+0.152**、改善 **3/4** → **G1 = PASS**（须注明 2 条 VALID-C：不能声称 M2 盲审有效）。X ≤ 0.3871 → 改善 2/4 → G1 = 未过。
 - 成本（flat list $3/$15，cached 全价）：跑 B 两题 $16.76 + $13.20 = **$29.96 / 均 $14.98**（刚好 ≤ $15 线）；跑 A $17.92 / 均 $8.96。
 - **P1**：跑 B manifest 混入旧 footing（reward 0.0、tree 0b21cbf0…、run 20261218-064216）——根因：`agent/v4-serve` 提交了 `artifacts/`（`951bb6c`）；终版导出前必须清空重建（§24.9-E）。
-- **待对齐**：S3「无 `v4 audit: skipped`」「steps >150」与 M7 convergence / v4 步数冲突 → QA 提议改口径，待 lead 确认（§24.9-D 末）。
+- **已对齐（lead 13:25Z 同意）**：S3 改为「无 `audit: skipped (no parsable reply)` / `audit: call failed`；`convergence ON` 次数单独上报；steps 线 300」（已落 §3）。
 
 ## 3. 「稳定」的可执行定义（稳定性协议 S1–S5）
 
@@ -69,7 +69,7 @@
 
 - **S1 干净 sweep**：`STAGE2_QA_CHECKLIST.md` §24.4 全过 —— 429 行 = 0；v4 层每题真跑（`ledger source=llm`、`DA ok`、`memo inserted`、`audit round PASS|FAIL`，无 skipped/parse fail）；manifest tree 一致、dirty=false；题集 = 29。
 - **S2 重复性**：G3、G4、终版 **三次 29 题 sweep**（同一 tree、同一配置）**全部 ≥0.50**；worst ≥0.45；σ(mean) ≤0.03；每次 zeros = 0。
-- **S3 零容忍项**：29/29 usable；无超时；**无单题 steps >150 或 prompt >15M**（长尾风险）；无 `ledger_fallback` / `v4 audit: skipped`。
+- **S3 零容忍项**（2026-12-19 13:25Z lead 同意修订，与 M7 convergence 对齐）：29/29 usable；无超时；无 `ledger_fallback` / `ledger: empty`；**无 `v4 audit: skipped (no parsable reply)` / `audit: call failed` / `reply was not a JSON object`**；**`v4 hc: convergence ON` 次数单独上报**（不列零容忍）；**无单题 steps >300 或 prompt >15M**（长尾风险；或按 2.5M token 预算线判）。
 - **S4 终版**：12/30 code freeze；之后 fresh 29 题 sweep 用 `model_alias=gemini-4-neon` 导出 artifacts；`kit validate` / `kit artifacts` 29/29 / `verify_artifacts.py --expect-tasks 29` 全绿；**1/2 前完成 Kaggle 提交**（留 3 天 buffer）。
 - **S5 回滚线**：12/22 前 D-01 有工程硬伤 → 回 `gemma-4-26b`。按 hidden 榜（gemma 档 ≈0.1 级 vs neon 0.507），**回滚≈放弃一等奖**——除非 12/22 前 neon + 我们 harness 出现不可修的硬伤。
 
