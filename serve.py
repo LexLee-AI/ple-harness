@@ -38,13 +38,19 @@ for Claude, GLM, GPT-6 and DeepSeek-V4, `high` for other models).
 from __future__ import annotations
 
 import asyncio
+import html
+import io
 import json
 import os
+import pathlib
 import posixpath
 import re
 import shlex
+import subprocess
 import sys
+import time
 import types
+import zipfile
 from typing import Any
 
 import openai
@@ -131,6 +137,26 @@ BIT_VERIFIED = 2
 BIT_COMPACTED = 4
 BIT_GATE_REJECTED = 8
 BIT_NUDGED = 16
+# v4 rubric layer: requirements ledger (M1a), numbered direct answers (M1b)
+# and a blind completeness auditor (M2); see analysis/V4_RUBRIC_LAYER.md.
+# The whole layer is off when LEDGER_ENABLED=0 or AUDIT_ROUNDS=0 (v3.8).
+LEDGER_ENABLED = os.environ.get("LEDGER_ENABLED", "1") != "0"
+LEDGER_MAX_ITEMS = int(os.environ.get("LEDGER_MAX_ITEMS", "24"))
+AUDIT_ROUNDS = int(os.environ.get("AUDIT_ROUNDS", "2"))         # 0 = off
+AUDIT_TEXT_CHARS = int(os.environ.get("AUDIT_TEXT_CHARS", "80000"))
+AUDIT_MIN_SECONDS = int(os.environ.get("AUDIT_MIN_SECONDS", "420"))
+AUDIT_BUDGET_SEC = int(os.environ.get("AUDIT_BUDGET_SEC", "180"))
+LEDGER_BUDGET_SEC = int(os.environ.get("LEDGER_BUDGET_SEC", "120"))
+LEDGER_MAX_TOKENS = int(os.environ.get("LEDGER_MAX_TOKENS", "1600"))
+AUDIT_MAX_TOKENS = int(os.environ.get("AUDIT_MAX_TOKENS", "2400"))
+LEDGER_INSTRUCTION_CHARS = 14000
+LEDGER_RECONCILE_ENABLED = os.environ.get("LEDGER_RECONCILE_ENABLED", "1") != "0"
+LEDGER_RECONCILE_MAX_NEW = 8
+AUDIT_MAX_DEFECTS = 8
+AUDIT_MAX_REQUIREMENTS = 24
+AUDIT_MAX_FILES = 24
+STATE_DIR = os.environ.get("PLE_STATE_DIR", "/tmp/ple")
+BIT_LEDGER, BIT_AUDITED = 32, 64
 # -------------------------------------------------------------------------
 FINISH_MARGIN_SEC = 180
 RETRY_WAITS = (5, 15, 30, 60, 120)
@@ -1254,6 +1280,1073 @@ class StreamCut(openai.OpenAIError):  # pylint: disable=g-bad-exception-name
   """
 
 
+# ---------------------------------------------------------------------------
+# v4 rubric layer — pure logic (no network, unit-testable).
+#
+# M1a requirements ledger (ledger.json, items A1..An), M1b numbered direct
+# answers (direct_answers.md), M2 blind completeness auditor.  Spec:
+# analysis/V4_RUBRIC_LAYER.md; prompts: prompts embedded below.
+# ---------------------------------------------------------------------------
+
+_FOLD_TABLE = str.maketrans({
+    "\u2014": "-", "\u2013": "-", "\u2212": "-",
+    "\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"',
+    "\u00a0": " ",
+})
+LEDGER_KINDS = (
+    "question", "conflict", "number", "disposition", "deliverable", "scope",
+    "caveat",
+)
+DA_FILE = "direct_answers.md"
+LEDGER_FILE = "ledger.json"
+MEMO_EXTS = (".md", ".markdown", ".docx", ".txt")
+PLAIN_TEXT_EXTS = (
+    ".md", ".markdown", ".txt", ".csv", ".tsv", ".json", ".py", ".tex",
+    ".yaml", ".yml", ".rst", ".log",
+)
+_DA_HEADER_RE = re.compile(r"^\s{0,3}#{1,6}\s*Direct\s+answers\b.*$", re.I)
+_DA_LINE_RE = re.compile(
+    r"^\s*(?:[-*+]\s+)?(?:\*\*|__)?\s*A\s*(\d+)\s*(?:\*\*|__)?\s*[:：]\s*(.*)$"
+)
+LEDGER_FALLBACK_RE = re.compile(
+    r"\b(must|state|report|recomput|identify|explain|recommend|approv|reject"
+    r"|resolv|reconcil|deliver|submit|provide|include|list|give)"
+    r"|\bwhich\b[^.]{0,60}\bgoverns\b",
+    re.I,
+)
+DELIVERABLE_WORDS_RE = re.compile(
+    r"\.(md|markdown|txt|docx|pdf|xlsx|xls|csv|tsv|json|zip|py|pptx|dxf|ifc"
+    r"|dwg|png|jpg|jpeg|svg|html)\b|\b(file|folder|document|memo|report|"
+    r"spreadsheet|workbook|deliverable|submission|write|save|create|produce)\b",
+    re.I,
+)
+
+
+def _now_iso() -> str:
+  """Returns the current UTC time as an ISO-8601 string."""
+  return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def _fold_text(text: str) -> str:
+  """Folds curly quotes/dashes, collapses whitespace and case-folds."""
+  t = (text or "").translate(_FOLD_TABLE)
+  return re.sub(r"\s+", " ", t).strip().casefold()
+
+
+def _norm_md(text: str) -> str:
+  """`_fold_text` after stripping markdown emphasis markers."""
+  t = (text or "").translate(_FOLD_TABLE)
+  t = re.sub(r"[*_`]+", "", t)
+  return re.sub(r"\s+", " ", t).strip().casefold()
+
+
+def _first_json_object(text: str) -> str | None:
+  """Returns the first balanced `{...}` object in `text` (string-aware)."""
+  s = text or ""
+  start = s.find("{")
+  while start != -1:
+    depth, in_str, esc = 0, False, False
+    for i in range(start, len(s)):
+      ch = s[i]
+      if in_str:
+        if esc:
+          esc = False
+        elif ch == "\\":
+          esc = True
+        elif ch == '"':
+          in_str = False
+        continue
+      if ch == '"':
+        in_str = True
+      elif ch == "{":
+        depth += 1
+      elif ch == "}":
+        depth -= 1
+        if depth == 0:
+          return s[start:i + 1]
+    start = s.find("{", start + 1)
+  return None
+
+
+def parse_json_object(text: str) -> dict[str, Any] | None:
+  """Extracts the first JSON object from a model reply (fences allowed)."""
+  s = text or ""
+  for m in re.finditer(r"```(?:json)?\s*(.*?)```", s, re.S):
+    try:
+      obj = json.loads(m.group(1).strip())
+    except Exception:  # pylint: disable=broad-except
+      obj = None
+    if isinstance(obj, dict):
+      return obj
+  idx = 0
+  while True:
+    i = s.find("{", idx)
+    if i < 0:
+      return None
+    frag = _first_json_object(s[i:])
+    if frag:
+      try:
+        obj = json.loads(frag)
+        if isinstance(obj, dict):
+          return obj
+      except Exception:  # pylint: disable=broad-except
+        pass
+    idx = i + 1
+
+
+def _ledger_item(raw: Any, fallback_id: str) -> dict[str, Any] | None:
+  """Normalises one ledger item dict; returns None when unusable."""
+  if not isinstance(raw, dict):
+    return None
+  text = str(raw.get("text") or "").strip()
+  if not text:
+    return None
+  kind = str(raw.get("kind") or "question").strip().lower()
+  if kind not in LEDGER_KINDS:
+    kind = "question"
+  return {
+      "id": str(raw.get("id") or fallback_id).strip() or fallback_id,
+      "kind": kind,
+      "text": text,
+      "check": str(raw.get("check") or "").strip(),
+      "source_quote": str(raw.get("source_quote") or "").strip(),
+      "hint": str(raw.get("hint") or "").strip(),
+  }
+
+
+def parse_ledger(
+    text: str, instruction: str, slug: str = ""
+) -> tuple[dict[str, Any] | None, list[str]]:
+  """Parses the ledger-extractor reply, grounding every item in the instruction.
+
+  Keeps only items whose `source_quote` is a substring of the normalised
+  instruction (whitespace-collapsed, case-folded), renumbers the survivors
+  A1..An and clamps to `LEDGER_MAX_ITEMS`.
+
+  Returns:
+    `(ledger, notes)`: the ledger dict (None when the reply is not valid JSON
+    or no item survives), and a list of short note strings.
+  """
+  notes: list[str] = []
+  obj = parse_json_object(text)
+  if obj is None:
+    return None, ["ledger_invalid_json"]
+  raw_items = obj.get("items")
+  if not isinstance(raw_items, list):
+    return None, ["ledger_no_items"]
+  norm_inst = _fold_text(instruction)
+  kept: list[dict[str, Any]] = []
+  for n, raw in enumerate(raw_items):
+    item = _ledger_item(raw, f"A{n + 1}")
+    if item is None:
+      notes.append(f"ledger_unusable:{n + 1}")
+      continue
+    quote = item["source_quote"]
+    if not quote or _fold_text(quote) not in norm_inst:
+      notes.append(f"ledger_unverified:{n + 1}")
+      continue
+    kept.append(item)
+    if len(kept) >= LEDGER_MAX_ITEMS:
+      break
+  if not kept:
+    return None, notes + ["ledger_empty"]
+  for n, item in enumerate(kept, 1):
+    item["id"] = f"A{n}"
+  return {
+      "task": slug,
+      "source": "llm",
+      "created": _now_iso(),
+      "items": kept,
+  }, notes
+
+
+def _instruction_units(instruction: str) -> list[tuple[str, bool]]:
+  """Splits an instruction into (sentence, is_list_item) units."""
+  units: list[tuple[str, bool]] = []
+  for raw in (instruction or "").splitlines():
+    line = raw.strip()
+    if not line:
+      continue
+    m = re.match(
+        r"^(?:[-*\u2022]|\d+[.)]|[A-Za-z][.)]|\(\d+\)|\(\w\))\s+(.*)$", line
+    )
+    if m:
+      units.append((m.group(1).strip(), True))
+      continue
+    for part in re.split(r"(?<=[.!?])\s+(?=[A-Z0-9(\"\u201c'`])", line):
+      part = part.strip()
+      if part:
+        units.append((part, False))
+  return units
+
+
+def fallback_ledger(instruction: str, slug: str = "") -> dict[str, Any]:
+  """Builds a ledger from the instruction text alone (no model).
+
+  Keeps numbered/bulleted lines and sentences with an explicit ask keyword,
+  one item per sentence, kind `deliverable` when it names a file or format,
+  capped at 12; `source_quote` is the sentence trimmed to 25 words.
+  """
+  items: list[dict[str, Any]] = []
+  for text, is_item in _instruction_units(instruction):
+    if len(items) >= 12:
+      break
+    if not (is_item or LEDGER_FALLBACK_RE.search(text)):
+      continue
+    quote = " ".join(text.split()[:25]).strip(" .,;:")
+    kind = "deliverable" if DELIVERABLE_WORDS_RE.search(text) else "question"
+    items.append({
+        "id": f"A{len(items) + 1}",
+        "kind": kind,
+        "text": text[:400],
+        "check": "",
+        "source_quote": quote[:400],
+        "hint": "",
+    })
+  return {
+      "task": slug,
+      "source": "code",
+      "created": _now_iso(),
+      "items": items,
+  }
+
+
+def parse_direct_answers(text: str) -> tuple[bool, dict[int, list[str]]]:
+  """Parses a `direct_answers.md` block.
+
+  Tolerates full-width colon/pipe, markdown bold around the id, bullet
+  prefixes and indented continuation lines.
+
+  Returns:
+    `(has_header, entries)`: whether a `Direct answers` heading was seen and
+    a mapping id -> list of entry texts (one per occurrence, in file order).
+  """
+  header = False
+  entries: dict[int, list[str]] = {}
+  cur: int | None = None
+  for raw in (text or "").splitlines():
+    line = raw.rstrip()
+    if not line.strip():
+      continue
+    if _DA_HEADER_RE.match(line):
+      header = True
+      cur = None
+      continue
+    m = _DA_LINE_RE.match(line)
+    if m:
+      k = int(m.group(1))
+      entries.setdefault(k, []).append(m.group(2).strip())
+      cur = k
+      continue
+    if raw[:1] in (" ", "\t") and cur is not None:
+      entries[cur][-1] = (entries[cur][-1] + " " + line.strip()).strip()
+      continue
+    cur = None
+  return header, entries
+
+
+def direct_answer_lines(text: str) -> list[str]:
+  """Returns canonical `A<k>: <entry>` lines for the memo block."""
+  _, entries = parse_direct_answers(text)
+  return [f"A{k}: {entries[k][0].strip()}" for k in sorted(entries)]
+
+
+def _split_da_fields(rest: str) -> tuple[str, str, str]:
+  """Splits `answer | Basis: ... | Confidence: ...` (pipes optional)."""
+  parts = re.split(r"[|\uff5c]", rest)
+  answer_parts: list[str] = []
+  basis, conf = "", ""
+  for part in parts:
+    p = part.strip()
+    mb = re.match(r"^\**\s*Basis\s*\**\s*[:：]\s*(.*)$", p, re.I)
+    mc = re.match(r"^\**\s*Confidence\s*\**\s*[:：]\s*(.*)$", p, re.I)
+    if mb and not basis:
+      basis = mb.group(1).strip().strip("*").strip()
+    elif mc and not conf:
+      conf = mc.group(1).strip().strip("*").strip().lower()
+    elif not basis and not conf:
+      answer_parts.append(p)
+  answer = " | ".join(x for x in answer_parts if x).strip()
+  if not basis:
+    mb = re.search(
+        r"\bBasis\s*[:：]\s*(.*?)(?=\s*\bConfidence\s*[:：]|$)", answer, re.I
+    )
+    if mb:
+      basis = mb.group(1).strip(" |\uff5c.*")
+      answer = answer[:mb.start()].strip(" |\uff5c.*")
+  if not conf:
+    mc = re.search(r"\bConfidence\s*[:：]\s*([A-Za-z]+)", rest, re.I)
+    if mc:
+      conf = mc.group(1).lower()
+  return answer.strip().strip("*").strip(), basis.strip(), conf.strip()
+
+
+def _words(text: str) -> list[str]:
+  """Lower-cased alphanumeric word tokens."""
+  return re.findall(r"[a-z0-9]+", (text or "").casefold())
+
+
+def direct_answers_check(
+    text: str | None, n: int, ledger: dict[str, Any] | None = None
+) -> tuple[bool, list[str]]:
+  """Deterministic check of the numbered direct-answers block (M1b).
+
+  Args:
+    text: contents of `direct_answers.md`, or None when the file is missing.
+    n: number of ledger items (ids A1..An are required).
+    ledger: the ledger dict (used for the DA_BLOCK_ECHO check).
+
+  Returns:
+    `(ok, defects)`: whether the block passes, and the defect list (empty
+    when ok; every line starts with its `DA_*` code).
+  """
+  if text is None:
+    return False, [f"DA_MISSING_FILE: {DA_FILE} was not found"]
+  defects: list[str] = []
+  header, entries = parse_direct_answers(text)
+  if not header:
+    defects.append("DA_NO_HEADER: no `# Direct answers` heading line")
+  items = {
+      str(it.get("id") or ""): it
+      for it in ((ledger or {}).get("items") or [])
+      if isinstance(it, dict)
+  }
+  for k in range(1, n + 1):
+    if k not in entries:
+      defects.append(f"DA_ID_MISSING: A{k} has no line")
+      continue
+    if len(entries[k]) > 1:
+      defects.append(f"DA_ID_DUP: A{k} appears {len(entries[k])} times")
+    answer, basis, conf = _split_da_fields(entries[k][0])
+    n_words = len(answer.split())
+    if n_words < 8:
+      defects.append(
+          f"DA_EMPTY: A{k} answer has {n_words} word(s), fewer than 8"
+      )
+    if re.match(
+        r"^(see\b|refer\s+to\b|as\s+(shown|discussed|above|in)\b)",
+        answer, re.I,
+    ):
+      defects.append(
+          f"DA_POINTER: A{k} is a pointer, not an answer ({answer[:60]!r})"
+      )
+    basis_tokens = [w for w in re.split(r"[\s,;]+", basis) if w]
+    if len(basis_tokens) < 2:
+      defects.append(f"DA_NO_BASIS: A{k} has no Basis with a document and a place")
+    if conf not in ("high", "med", "low"):
+      defects.append(
+          f"DA_BAD_CONF: A{k} Confidence {conf or '(missing)'!r} is not"
+          " high|med|low"
+      )
+    item = items.get(f"A{k}")
+    if item:
+      lw = _words(str(item.get("text") or ""))
+      aw = _words(answer)
+      if lw and aw and aw[:min(8, len(lw))] == lw[:min(8, len(lw))]:
+        defects.append(
+            f"DA_BLOCK_ECHO: A{k} repeats the requirement instead of answering it"
+        )
+  return not defects, defects[:LEDGER_MAX_ITEMS * 4]
+
+
+def format_da_defects(defects: list[str]) -> str:
+  """Numbers the DA defects for the patch prompt."""
+  return "\n".join(f"{n}. {d}" for n, d in enumerate(defects[:8], 1)) or (
+      "1. The direct-answers block is missing."
+  )
+
+
+def _docx_text(data: bytes) -> str | None:
+  """Plain text of a .docx file (stdlib zipfile + word/document.xml)."""
+  try:
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+      xml = z.read("word/document.xml").decode("utf-8", "replace")
+  except Exception:  # pylint: disable=broad-except
+    return None
+  xml = re.sub(r"</w:p>", "\n", xml)
+  xml = re.sub(r"<w:tab[^>]*/>", "\t", xml)
+  xml = re.sub(r"<w:(br|cr)[^>]*/>", "\n", xml)
+  xml = re.sub(r"<[^>]+>", "", xml)
+  return html.unescape(xml)
+
+
+def _xlsx_text(data: bytes) -> str | None:
+  """Plain text of a .xlsx file: shared strings + sheet cells, row per line."""
+  try:
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+      names = z.namelist()
+      shared: list[str] = []
+      if "xl/sharedStrings.xml" in names:
+        sx = z.read("xl/sharedStrings.xml").decode("utf-8", "replace")
+        for si in re.findall(r"<si>(.*?)</si>", sx, re.S):
+          shared.append(html.unescape(re.sub(r"<[^>]+>", "", si)))
+      out: list[str] = []
+      sheets = sorted(
+          n for n in names if re.match(r"xl/worksheets/sheet\d+\.xml$", n)
+      )
+      for name in sheets:
+        out.append(f"--- {name} ---")
+        sx = z.read(name).decode("utf-8", "replace")
+        for row in re.findall(r"<row[^>]*>(.*?)</row>", sx, re.S):
+          cells: list[str] = []
+          for attrs, body in re.findall(r"<c([^>]*)>(.*?)</c>", row, re.S):
+            typ = re.search(r't="([^"]+)"', attrs)
+            val = re.search(r"<v>(.*?)</v>", body, re.S)
+            inl = re.search(r"<is>(.*?)</is>", body, re.S)
+            if typ and typ.group(1) == "s" and val:
+              idx = int(val.group(1))
+              cells.append(shared[idx] if 0 <= idx < len(shared) else val.group(1))
+            elif inl:
+              cells.append(html.unescape(re.sub(r"<[^>]+>", "", inl.group(1))))
+            elif val:
+              cells.append(html.unescape(val.group(1)))
+          if cells:
+            out.append("\t".join(cells))
+      return "\n".join(out)
+  except Exception:  # pylint: disable=broad-except
+    return None
+
+
+def _pdf_text(data: bytes) -> str | None:
+  """Plain text of a .pdf via `pdftotext` when it is installed, else None."""
+  try:
+    p = subprocess.run(
+        ["pdftotext", "-", "-"], input=data, capture_output=True, timeout=30
+    )
+  except Exception:  # pylint: disable=broad-except
+    return None
+  if p.returncode != 0:
+    return None
+  return p.stdout.decode("utf-8", "replace")
+
+
+def extract_text(path: str, data: bytes) -> str | None:
+  """Extracts plain text from a deliverable file's bytes by extension."""
+  ext = posixpath.splitext(str(path).lower())[1]
+  if ext in PLAIN_TEXT_EXTS:
+    return data.decode("utf-8", "replace")
+  if ext == ".docx":
+    return _docx_text(data)
+  if ext == ".xlsx":
+    return _xlsx_text(data)
+  if ext == ".pdf":
+    return _pdf_text(data)
+  return None
+
+
+def _local_read(path: str) -> bytes | None:
+  """Default reader for `deliverable_text`: the local filesystem."""
+  try:
+    return pathlib.Path(path).read_bytes()
+  except Exception:  # pylint: disable=broad-except
+    return None
+
+
+def deliverable_text(
+    paths: list[str],
+    cap: int,
+    direct_answers: str = "",
+    reader: Any = None,
+) -> str:
+  """Builds the auditor's `{deliverable_text}` (M2).
+
+  `paths[0]` is the main memo; the `direct_answers.md` block is inserted right
+  after it, then the remaining files in order.  Each file is headed
+  `=== <path> ===`; extraction is by extension; the total is truncated at
+  `cap` characters with a trailing `\u2026 [truncated]`.
+
+  Args:
+    paths: ordered file paths (memo first).
+    cap: character cap for the whole text.
+    direct_answers: contents of direct_answers.md ("" to omit).
+    reader: optional `path -> bytes | None`; defaults to the local FS.
+
+  Returns:
+    The joined text ("" when nothing could be read).
+  """
+  read = reader or _local_read
+  blocks: list[tuple[str, str]] = []
+
+  def add(label: str, body: str) -> None:
+    blocks.append((label, body))
+
+  for i, path in enumerate(paths):
+    data = read(path)
+    if data is None:
+      continue
+    txt = extract_text(path, data)
+    add(str(path), txt if txt is not None else "(binary, not shown)")
+    if i == 0 and direct_answers:
+      add(DA_FILE, direct_answers)
+  if not blocks:
+    return ""
+  out: list[str] = []
+  used = 0
+  for label, body in blocks:
+    piece = f"=== {label} ===\n{body.strip()}\n"
+    room = cap - used
+    if room <= 0:
+      break
+    if len(piece) > room:
+      marker = "\n\u2026 [truncated]"
+      keep = max(room - len(marker), 0)
+      out.append(piece[:keep].rstrip() + marker)
+      used = cap
+      break
+    out.append(piece)
+    used += len(piece)
+  return "".join(out).strip()
+
+
+def _audit_defect_line(req: dict[str, Any]) -> str:
+  """One defect line for a requirement that is not cleanly answered."""
+  tag = {
+      "missing": "MISSING",
+      "unverified": "UNVERIFIED QUOTE",
+      "partial": "PARTIAL",
+  }.get(req.get("status", ""), "MISSING")
+  line = f"{req.get('id')} [{tag}] {req.get('asks') or '(no ask text)'}"
+  if req.get("why"):
+    line += f" \u2014 {req['why']}"
+  if req.get("source"):
+    line += f' (instruction: "{req["source"]}")'
+  return line
+
+
+def validate_audit(
+    obj: dict[str, Any] | None, instruction: str, text: str
+) -> dict[str, Any] | None:
+  """Deterministically validates an auditor reply (M2, spec \u00a74.4).
+
+  1. grounding: drop requirements whose `source` (or first 6 words of `asks`)
+     is not a substring of the normalised instruction;
+  2. clamp to 24 requirements;
+  3. quote check: an answered/partial quote must be a verbatim substring
+     (\u2265 20 chars, markdown-insensitive) of the deliverable text, else the
+     status becomes `unverified`;
+  4. `missing` is recomputed from `status`;
+  5. defects \u2264 8: missing \u2192 unverified \u2192 partial, then up to 5
+     `likely_failed_criteria` while slots remain;
+  6. pass iff nothing is missing, unverified or partial.
+  """
+  if not isinstance(obj, dict):
+    return None
+  raw_reqs = obj.get("requirements")
+  if not isinstance(raw_reqs, list):
+    raw_reqs = []
+  norm_inst = _fold_text(instruction)
+  norm_text = _norm_md(text)
+  kept: list[dict[str, Any]] = []
+  dropped = 0
+  for raw in raw_reqs:
+    if not isinstance(raw, dict):
+      dropped += 1
+      continue
+    asks = str(raw.get("asks") or "").strip()
+    source = str(raw.get("source") or "").strip()
+    if not source or _fold_text(source) not in norm_inst:
+      alt = " ".join(asks.split()[:6])
+      if alt and _fold_text(alt) in norm_inst:
+        source = alt
+      else:
+        dropped += 1
+        continue
+    kind = str(raw.get("kind") or "question").strip().lower()
+    if kind not in LEDGER_KINDS:
+      kind = "question"
+    status = str(raw.get("status") or "").strip().lower()
+    if status not in ("answered", "partial", "missing"):
+      status = "missing"
+    kept.append({
+        "id": str(raw.get("id") or f"R{len(kept) + 1}").strip()
+        or f"R{len(kept) + 1}",
+        "kind": kind,
+        "asks": asks,
+        "source": source,
+        "status": status,
+        "quote": str(raw.get("quote") or ""),
+        "where": str(raw.get("where") or "").strip(),
+        "why": str(raw.get("why") or "").strip(),
+    })
+    if len(kept) >= AUDIT_MAX_REQUIREMENTS:
+      break
+  for req in kept:
+    if req["status"] in ("answered", "partial"):
+      quote = _norm_md(req["quote"])
+      if len(quote) < 20 or quote not in norm_text:
+        req["status"] = "unverified"
+        req["why"] = "quote not found verbatim in deliverable"
+  missing = [r["id"] for r in kept if r["status"] == "missing"]
+  unverified = [r["id"] for r in kept if r["status"] == "unverified"]
+  partial = [r["id"] for r in kept if r["status"] == "partial"]
+  answered = [r["id"] for r in kept if r["status"] == "answered"]
+  defects: list[str] = []
+  for status in ("missing", "unverified", "partial"):
+    for req in kept:
+      if req["status"] == status and len(defects) < AUDIT_MAX_DEFECTS:
+        defects.append(_audit_defect_line(req))
+  likely: list[str] = []
+  raw_likely = obj.get("likely_failed_criteria")
+  if isinstance(raw_likely, list):
+    for item in raw_likely:
+      s = str(item).strip()
+      if s:
+        likely.append(s)
+      if len(likely) >= 5:
+        break
+  kept_likely: list[str] = []
+  for item in likely:
+    if len(defects) >= AUDIT_MAX_DEFECTS:
+      break
+    defects.append(f"LIKELY RUBRIC FAILURE: {item}")
+    kept_likely.append(item)
+  return {
+      "requirements": kept,
+      "missing": missing,
+      "unverified": unverified,
+      "partial": partial,
+      "answered": answered,
+      "defects": defects,
+      "likely_failed_criteria": kept_likely,
+      "dropped": dropped,
+      "pass": not missing and not unverified and not partial,
+  }
+
+
+def format_audit_defects(audit: dict[str, Any]) -> str:
+  """Numbers the audit defects for the patch prompt."""
+  return "\n".join(
+      f"{n}. {d}" for n, d in enumerate(audit.get("defects") or [], 1)
+  ) or "1. The deliverable does not answer the requirements (no detail)."
+
+
+def reconcile_ledger_obj(
+    ledger: dict[str, Any],
+    reply: dict[str, Any] | None,
+    audit: dict[str, Any],
+    instruction: str,
+    max_new: int | None = None,
+) -> tuple[list[str], list[str]]:
+  """Applies one ledger-reconcile reply to `ledger` in place (\u00a74.6).
+
+  New items are appended as A{n+1}, A{n+2}, ... (at most `max_new`, at most
+  `LEDGER_MAX_ITEMS` in the ledger); a new item's `source_quote` (or, when
+  empty, the auditor requirement's `source`) must be a substring of the
+  normalised instruction or the item is dropped.
+
+  Returns:
+    `(added_ids, notes)`: the ids appended, and note strings (an
+    `reconcile_unmapped:<R#>` note for every auditor id the map misses).
+  """
+  notes: list[str] = []
+  if not isinstance(reply, dict):
+    return [], ["reconcile_invalid"]
+  if max_new is None:
+    max_new = LEDGER_RECONCILE_MAX_NEW
+  items = ledger.setdefault("items", [])
+  if len(items) >= LEDGER_MAX_ITEMS:
+    return [], ["reconcile_ledger_full"]
+  norm_inst = _fold_text(instruction)
+  aug = {
+      str(r.get("id") or ""): r
+      for r in (audit.get("requirements") or [])
+      if isinstance(r, dict)
+  }
+  mapped: set[str] = set()
+  raw_map = reply.get("map")
+  if isinstance(raw_map, list):
+    for entry in raw_map:
+      if isinstance(entry, dict) and entry.get("auditor"):
+        mapped.add(str(entry["auditor"]).strip())
+  for rid in aug:
+    if rid and rid not in mapped:
+      notes.append(f"reconcile_unmapped:{rid}")
+  added: list[str] = []
+  raw_new = reply.get("new")
+  if isinstance(raw_new, list):
+    for it in raw_new:
+      if len(added) >= max_new or len(items) >= LEDGER_MAX_ITEMS:
+        break
+      if not isinstance(it, dict):
+        notes.append("reconcile_skip:not_object")
+        continue
+      source_id = str(it.get("from") or "").strip()
+      quote = str(it.get("source_quote") or "").strip()
+      if not quote:
+        quote = str((aug.get(source_id) or {}).get("source") or "").strip()
+      if not quote or _fold_text(quote) not in norm_inst:
+        notes.append("reconcile_drop:unverified")
+        continue
+      text = str(it.get("text") or "").strip() or str(
+          (aug.get(source_id) or {}).get("asks") or ""
+      ).strip()
+      if not text:
+        notes.append("reconcile_drop:no_text")
+        continue
+      kind = str(it.get("kind") or "question").strip().lower()
+      if kind not in LEDGER_KINDS:
+        kind = "question"
+      nid = f"A{len(items) + 1}"
+      items.append({
+          "id": nid,
+          "kind": kind,
+          "text": text,
+          "check": str(it.get("check") or "").strip(),
+          "source_quote": quote,
+          "hint": "",
+      })
+      ledger["source"] = ledger.get("source") or "llm"
+      added.append(nid)
+  if added:
+    ledger["updated"] = _now_iso()
+  return added, notes
+
+
+# --- v4 prompt text (verbatim drafts from analysis/v4_prompts/, adapted for
+# --- the state-dir path and the lead's rulings of 2026-12-19).
+EXTRACT_LEDGER_SYSTEM = """You are the requirements clerk of an engineering-document harness. You read ONLY the task instruction given to the worker. You list every explicit thing the deliverable is asked to do or state. You never solve the task, never open records, never guess facts.
+
+Return ONLY one JSON object, no prose, no markdown fence:
+
+{"items": [
+  {"id": "A1",
+   "kind": "question|conflict|number|disposition|deliverable|scope|caveat",
+   "text": "<one imperative sentence: what the deliverable must state or contain>",
+   "check": "<what a strict reviewer would look for in the document to accept this item: the specific value, name, decision or comparison that must appear>",
+   "source_quote": "<a verbatim phrase copied from the instruction that this item comes from, <= 25 words>",
+   "hint": "<optional: record, clause or input the instruction names for this item; empty string if none>"}
+]}
+
+RULES
+1. One item per distinct explicit ask, numbered A1, A2, ... in the order they appear in the instruction.
+2. Include all of: questions to answer; values to compute, recompute or report; conflicts to resolve ("which governs", "reconcile", "resolve"); dispositions ("recommend", "approve or reject", "state whether"); listed deliverables and the contents each must have; scope / limit statements ("state what this does not establish"); named caveats.
+3. Fold duplicates; never merge two different asks. Do not add generic good-practice items. If it is not in the instruction, it is not an item.
+4. 5 to 24 items. If more than 24 candidate asks exist, keep the 24 most explicit ones (verbs such as state, report, reconcile, which, recommend, identify, explain, compute, deliver first).
+5. `source_quote` MUST be copied verbatim from the instruction; it is how the harness verifies the item is grounded.
+6. `check` must be concrete enough that a reviewer could hunt for the sentence: name the number, the document, the decision word.
+7. Keep every string under 40 words. Use the instruction's own language.
+8. If the instruction only says "produce X" with no stated criteria, emit one item of kind "deliverable" for X (plus one per named section, column or value the instruction lists)."""
+
+EXTRACT_LEDGER_USER = """<TASK INSTRUCTION>
+{instruction}
+</TASK INSTRUCTION>"""
+
+DIRECT_ANSWERS_CONTRACT = """## Direct-answers contract
+
+Your task instruction has been turned into a numbered list of requirements (A1 ... An, shown in your state line after every tool result). Before you finish you MUST answer every item explicitly in one file:
+
+    {da_path}
+
+Format: a `# Direct answers` heading, then one line per item, no omissions:
+
+```
+# Direct answers
+A1: <one complete declarative sentence that answers the item> | Basis: <document name + section/clause/page/cell> | Confidence: high|med|low
+A2: ...
+```
+
+Rules for every line:
+- **Stand alone.** A reviewer who reads only that line must see the answer. Never write "see section 3.2" or "as discussed above" as the answer: state the value / the document that governs / the decision, then cite the section.
+- **Prefer the exact token.** Put the number, zone id, clause number, document name or decision word in the sentence exactly as the record writes it (rounded per the instruction).
+- **Conflict item** (kind conflict): name both conflicting values / documents, say which governs and why (revision date, as-built, superseded rule), and the effect on the answer.
+- **Disposition item** (kind disposition): start with the decision word - approve / reject / conditional / cannot be determined - then the clause it rests on, then what would change the conclusion.
+- **Scope / caveat item** (kind scope, caveat): say exactly what is not established and why.
+- **If the record does not determine the item**, say so in the answer sentence: "The record does not establish X because ...". A wrong or vague line costs more than an honest "not determinable".
+- `Basis` must name a record you actually opened (file name plus section, clause, sheet/cell or page). Never cite a document you did not read.
+- `Confidence` is high / med / low. Use low when the basis is an inference.
+- The file is a review checklist, not a deliverable: keep it at `{da_path}` (create the folder if it does not exist), do not copy it into the output folder, and do not list it among your deliverables. A short `Direct answers` block is added at the top of your main memo from this file; your memo body must still contain the reasoning and the same answers in context - do not shorten the memo because of that block.
+- If the list grows (A{n+1} ...), answer the new items the same way and append them to `{da_path}`."""
+
+AUDITOR_SYSTEM = """You are the completeness auditor of an engineering-document harness. You see exactly two things and nothing else: the task instruction and the finished deliverable text. You have no tools. You do not know what the author intended, what they read, or what they meant to write.
+
+Your job, in order:
+1. Independently derive the checklist of things the deliverable was asked to state or contain. Every requirement must be grounded in a phrase of the instruction.
+2. For each requirement, QUOTE the exact sentence(s) in the deliverable that answer it, or mark it missing.
+
+Return ONLY one JSON object, no prose, no markdown fence:
+
+{"requirements": [
+  {"id": "R1",
+   "kind": "question|conflict|number|disposition|deliverable|scope|caveat",
+   "asks": "<one imperative sentence: what the deliverable was asked to state or contain>",
+   "source": "<a verbatim phrase copied from the instruction that this requirement comes from, <= 25 words>",
+   "status": "answered|partial|missing",
+   "quote": "<verbatim substring copied from the deliverable text, <= 300 characters, at most 2-3 sentences; empty string when missing>",
+   "where": "<section heading or line number in the deliverable where the quote sits>",
+   "why": "<one sentence: why the quote does or does not satisfy the ask; for partial or missing say exactly what is absent>"}
+],
+"missing": ["R3"],
+"likely_failed_criteria": ["<up to 5: a rubric criterion this deliverable would likely fail, phrased as 'the deliverable does not state ...'>"]
+}
+
+RULES
+1. Derive 5 to 24 requirements, only from what the instruction asks. Do not add generic engineering good practice unless the instruction asks for it. Fold duplicates. Never merge two different asks.
+2. `source` MUST be a verbatim phrase from the instruction; it is how the harness verifies the requirement is grounded. A requirement whose `source` cannot be found in the instruction is discarded.
+3. For every status "answered" or "partial", `quote` MUST be a verbatim substring of the deliverable text - copy-paste, no ellipsis, no paraphrase, no tidying, no added punctuation. If you cannot quote it, the status is "missing".
+4. A sentence is not an answer when it merely restates the question, defers ("see appendix", "as discussed"), or hedges ("it depends", "may be"). Mark it partial and say what is missing.
+5. status: "answered" = the quote states the asked value / decision / governing document / comparison completely and specifically; "partial" = it touches the ask but lacks the value, the conflict, the decision word or the basis; "missing" = no sentence states it.
+6. "missing" lists exactly the ids whose status is "missing".
+7. `likely_failed_criteria`: write them the way a rubric grader would - "the deliverable does not state X", "the deliverable does not name Y". Up to 5, only grounded in the deliverable you read. Empty list if none.
+8. If the deliverable is the wrong artifact (empty, a template, another task's document, or unreadable), return requirements as you derived them with status "missing" and say so in `why`.
+9. You only test presence and substance. Do not grade style, formatting, or length. Do not rewrite."""
+
+AUDITOR_USER = """<TASK INSTRUCTION>
+{instruction}
+</TASK INSTRUCTION>
+
+<DELIVERABLE TEXT>
+{deliverable_text}
+</DELIVERABLE TEXT>"""
+
+AUDIT_FIX_TEMPLATE = """The completeness auditor read your deliverable without your notes. It found the gaps below (audit round {round}/{total}).
+
+MISSING / UNSUPPORTED
+{defects}
+
+LIKELY RUBRIC FAILURES (non-exhaustive)
+{likely_failed}
+
+Fix rules:
+- For each numbered gap: add the missing answer to the deliverable - in the body where it belongs, and in `{da_path}` (the `Direct answers` block at the top of your memo is refreshed from that file).
+- State the value / the document that governs / the decision word, then the basis.
+- Cite only records you actually opened (file name + section/clause/page/cell). Do not invent numbers, clauses or filenames. If the record does not support a claim, write exactly that and why.
+- Do not delete or rewrite unrelated sections. Do not shorten the memo. Keep every existing answer.
+- After patching, reply with one line per gap: "R# fixed: <where you added it> - basis <doc §>".
+- If you disagree with a gap, say so in one line and give the quote from your deliverable that you believe answers it; do not silently ignore it."""
+
+DA_FIX_TEMPLATE = """[direct answers round {round}/{total}] Your numbered direct-answers file (`{da_path}`) is missing or fails these checks:
+
+{defects}
+
+Fix it now with your tools:
+- Write or repair `{da_path}` in the exact format: a `# Direct answers` heading line, then one line per item `A<k>: <one complete declarative sentence> | Basis: <document + section/clause/page/cell> | Confidence: high|med|low`. Answer every item A1..A{n}.
+- Each answer sentence must stand alone: state the value / the document that governs / the decision word. No pointers ("see section 3"), no restating of the requirement.
+- `Basis` names a record you actually opened; `Confidence` is exactly high, med or low.
+- Keep the deliverable as it is otherwise; then answer again with your summary."""
+
+RECONCILE_SYSTEM = """You reconcile two checklists about the same task instruction: the worker's ledger (ids A1..An) and a blind auditor's requirements (ids R1..Rm). Decide for each auditor requirement whether it asks the same thing as one ledger item, or is new.
+
+Return ONLY one JSON object, no prose:
+
+{"map": [{"auditor": "R1", "ledger": "A2"}, {"auditor": "R4", "ledger": "NEW"}],
+ "new": [{"ledger_id": "A{n+1}", "from": "R4",
+          "kind": "question|conflict|number|disposition|deliverable|scope|caveat",
+          "text": "<imperative sentence>",
+          "check": "<what a reviewer would look for>",
+          "source_quote": "<verbatim phrase from the instruction>"}]}
+
+RULES
+- "same thing" means the same ask about the same object, even if worded differently. A narrower or broader ask is NEW.
+- Number new items A{n+1}, A{n+2}, ... in the order the auditor listed them. Copy `source_quote` from the auditor requirement's `source` field.
+- Every auditor id appears exactly once in "map". At most 8 new items; if more, keep the 8 that name a concrete value, decision or conflict.
+- Keep strings under 40 words. Use the instruction's language."""
+
+RECONCILE_USER = """<TASK INSTRUCTION>
+{instruction}
+</TASK INSTRUCTION>
+
+<LEDGER>
+{ledger_json}
+</LEDGER>
+
+<AUDITOR REQUIREMENTS>
+{auditor_requirements_json}
+</AUDITOR REQUIREMENTS>
+
+<EXISTING NEW IDS: A{n+1} onward>
+{next_id}
+</EXISTING NEW IDS>"""
+
+
+def ledger_messages(instruction: str, retry_note: str = "") -> list[dict[str, str]]:
+  """Messages for the M1a ledger-extraction call."""
+  user = EXTRACT_LEDGER_USER.replace(
+      "{instruction}", (instruction or "")[:LEDGER_INSTRUCTION_CHARS]
+  )
+  if retry_note:
+    user += "\n\n" + retry_note
+  return [
+      {"role": "system", "content": EXTRACT_LEDGER_SYSTEM},
+      {"role": "user", "content": user},
+  ]
+
+
+def auditor_messages(instruction: str, text: str) -> list[dict[str, str]]:
+  """Messages for one blind M2 audit call (no tools, no ledger, no history)."""
+  user = AUDITOR_USER.replace(
+      "{instruction}", (instruction or "")[:LEDGER_INSTRUCTION_CHARS]
+  ).replace("{deliverable_text}", text or "")
+  return [
+      {"role": "system", "content": AUDITOR_SYSTEM},
+      {"role": "user", "content": user},
+  ]
+
+
+def reconcile_messages(
+    instruction: str, ledger: dict[str, Any], audit: dict[str, Any]
+) -> list[dict[str, str]]:
+  """Messages for the optional ledger-reconcile call (\u00a74.6)."""
+  n = len(ledger.get("items") or [])
+  user = (
+      RECONCILE_USER.replace(
+          "{instruction}", (instruction or "")[:LEDGER_INSTRUCTION_CHARS]
+      )
+      .replace(
+          "{ledger_json}",
+          json.dumps(ledger.get("items") or [], ensure_ascii=False)[:20000],
+      )
+      .replace(
+          "{auditor_requirements_json}",
+          json.dumps(audit.get("requirements") or [], ensure_ascii=False)[:20000],
+      )
+      .replace("{n+1}", str(n + 1))
+  )
+  return [
+      {"role": "system", "content": RECONCILE_SYSTEM},
+      {"role": "user", "content": user},
+  ]
+
+
+def audit_model() -> str:
+  """Model alias for the v4 ledger/auditor calls.
+
+  The harness's own judge alias (`MODEL_JUDGE`, or `AUDITOR_MODEL`) wins when
+  one is configured; otherwise the worker's own alias (`MODEL`) is used.
+  The evaluator's grader variables (`JUDGE_MODEL` / `JUDGE_BASE_URL`, which
+  serve the task grader and not the harness) are deliberately NOT read here.
+  """
+  return _first_env("MODEL_JUDGE", "AUDITOR_MODEL") or MODEL
+
+
+MEMO_NAME_WORDS = (
+    "memo", "report", "review", "summary", "response", "letter", "note",
+    "narrative", "submittal", "recommendation",
+)
+
+
+def _looks_like_memo(path: str, text: str) -> bool:
+  """Whether a .txt deliverable reads like a memo (and not a strict-format file).
+
+  `.md` / `.docx` deliverables are memos by default; a plain `.txt` only when
+  its name says so, it has a markdown heading, or it is long (>= 1200 chars).
+  A short machine-checked text file (e.g. "exactly two lines") is left alone.
+  """
+  name = posixpath.basename(str(path)).lower()
+  if any(w in name for w in MEMO_NAME_WORDS):
+    return True
+  if re.search(r"^\s{0,3}#{1,6}\s+\S", text or "", re.M):
+    return True
+  return len(text or "") >= 1200
+
+
+def direct_answers_contract_text(da_path: str, n: int) -> str:
+  """Renders the M1b contract appended once to the first user message."""
+  return (
+      DIRECT_ANSWERS_CONTRACT.replace("{da_path}", da_path)
+      .replace("{n+1}", str(n + 1))
+  )
+
+
+def md_block_present(text: str) -> bool:
+  """Whether a `Direct answers` heading already exists in the text."""
+  return bool(
+      re.search(r"^\s{0,3}#{1,6}\s*Direct\s+answers\b", text or "", re.M | re.I)
+  )
+
+
+def md_block_insert(text: str, lines: list[str]) -> str | None:
+  """Inserts the `## Direct answers` block after the title of a text memo.
+
+  Returns the new text, or None when the block is already there.
+  """
+  if not lines or md_block_present(text):
+    return None
+  block = "## Direct answers\n\n" + "\n".join(lines) + "\n"
+  src = text or ""
+  parts = src.splitlines(keepends=True)
+  idx: int | None = None
+  for i, ln in enumerate(parts):
+    if re.match(r"^\s{0,3}#{1,6}\s+\S", ln):
+      idx = i
+      break
+  if idx is None:
+    for i, ln in enumerate(parts):
+      if ln.strip():
+        if len(ln.strip()) <= 120:
+          idx = i
+        break
+  if idx is None:
+    return block + ("\n" + src.lstrip("\n") if src.strip() else "")
+  head = "".join(parts[: idx + 1])
+  rest = "".join(parts[idx + 1:])
+  if not head.endswith("\n"):
+    head += "\n"
+  return head + "\n" + block + rest.lstrip("\n")
+
+
+def _xml_escape(text: str) -> str:
+  """Escapes text for a WordprocessingML `<w:t>` run."""
+  return (
+      str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+  )
+
+
+def _w_para(text: str, bold: bool = False) -> str:
+  """One WordprocessingML paragraph holding a single run of `text`."""
+  rpr = "<w:rPr><w:b/></w:rPr>" if bold else ""
+  return (
+      "<w:p><w:r>" + rpr + '<w:t xml:space="preserve">' + _xml_escape(text)
+      + "</w:t></w:r></w:p>"
+  )
+
+
+def docx_block_insert(data: bytes, lines: list[str]) -> bytes | None:
+  """Returns a new .docx with the Direct answers block after the title.
+
+  The block goes after the first Heading/Title paragraph (or the first
+  paragraph when the memo has no styled title); returns None when the block is
+  already present or the file is not a readable .docx.
+  """
+  if not lines:
+    return None
+  try:
+    with zipfile.ZipFile(io.BytesIO(data)) as zin:
+      names = zin.namelist()
+      if "word/document.xml" not in names:
+        return None
+      xml = zin.read("word/document.xml").decode("utf-8", "replace")
+      if re.search(
+          r"Direct\s+answers", re.sub(r"<[^>]+>", "", xml), re.I
+      ):
+        return None
+      paras = list(re.finditer(r"<w:p[ >].*?</w:p>", xml, re.S))
+      if not paras:
+        return None
+      target = paras[0]
+      for m in paras:
+        if re.search(
+            r'<w:pStyle[^>]*w:val="[^"]*(Heading|Title)[^"]*"', m.group(0)
+        ):
+          target = m
+          break
+      added = _w_para("Direct answers", bold=True) + "".join(
+          _w_para(line) for line in lines
+      )
+      at = target.end()
+      xml2 = xml[:at] + added + xml[at:]
+      out = io.BytesIO()
+      with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zout:
+        for name in names:
+          if name == "word/document.xml":
+            zout.writestr(name, xml2.encode("utf-8"))
+          else:
+            zout.writestr(name, zin.read(name))
+      return out.getvalue()
+  except Exception:  # pylint: disable=broad-except
+    return None
+
+
+
 class Agent:
   """Manages the conversation, tool execution, and context compaction loop."""
 
@@ -1293,6 +2386,15 @@ class Agent:
     self.verify_rounds = 0
     self.bits = 0
     self.compactions = 0
+    # v4 rubric layer state: ledger, direct-answers cache, audit round budget
+    self.ledger: dict[str, Any] | None = None
+    self.audit_round = 0        # patch rounds used (DA or audit), max AUDIT_ROUNDS
+    self.audit_last_round = -1  # the audit_round value the last audit ran at
+    self.audit_calls = 0
+    self.audit_pass = False
+    self.audit_log: list[dict[str, Any]] = []
+    self.events: list[str] = []
+    self._da_cache: dict[str, Any] = {}
 
   def state_line(self) -> str:
     """One-line summary of the bit ledger for harness-injected messages."""
@@ -1302,13 +2404,23 @@ class Agent:
         (BIT_COMPACTED, "compacted"),
         (BIT_GATE_REJECTED, "gate_rejected"),
         (BIT_NUDGED, "nudged"),
+        (BIT_LEDGER, "ledger"),
+        (BIT_AUDITED, "audited"),
     )
     on = ",".join(n for b, n in names if self.bits & b) or "none"
-    return (
+    line = (
         f"[state] bits={on}; verifier rounds {self.verify_rounds}/{VERIFY_ROUNDS};"
         f" gate rejects {self.gate_attempts}/{DELIVERABLE_GATE_ATTEMPTS};"
         f" compactions {self.compactions}"
     )
+    if (self.bits & BIT_LEDGER) and self.ledger:
+      n = len(self.ledger.get("items") or [])
+      line += (
+          f"; [ledger] n={n} (A1..A{n}); direct answers REQUIRED"
+          f" (direct_answers.md at {self.state_path(DA_FILE)} + memo top)."
+          f" Next unanswered: {self._next_unanswered()}"
+      )
+    return line
 
   async def run(self) -> str:
     """Runs the agent tool-calling loop until the task is complete.
@@ -1336,6 +2448,8 @@ class Agent:
         },
         {"role": "user", "content": self.session.instruction},
     ]
+    if LEDGER_ENABLED and AUDIT_ROUNDS > 0:
+      await self.extract_ledger()
     # head: the text of an answer cut off at the output limit
     nudges, head = 0, ""
     while True:
@@ -1421,6 +2535,12 @@ class Agent:
             nudges, head = 0, ""
             continue
           self.bits |= BIT_DELIVERABLE
+          # v4 rubric layer: direct-answers check, then the blind auditor
+          # (before the v3.8 verifier; a bounce re-enters the worker loop).
+          if LEDGER_ENABLED and AUDIT_ROUNDS > 0:
+            if await self.v4_gate() == "bounce":
+              nudges, head = 0, ""
+              continue
         elif self.deliverables and self.gate_attempts >= DELIVERABLE_GATE_ATTEMPTS:
           # The gate is used up and the model still answers with no file: store
           # what it did produce so the task is not a guaranteed zero.
@@ -1491,6 +2611,8 @@ class Agent:
       if self.prompt_tokens > self.compact_at():
         await self.compact()
       self.tool_rounds += 1
+      if (self.bits & BIT_LEDGER) and self.ledger:
+        await self.refresh_da_state()
       await self.nudge_deliverable()
 
   async def check_deliverables(self) -> tuple[bool, str]:
@@ -1688,10 +2810,565 @@ class Agent:
           " working version of the deliverable now, even if rough, then keep"
           " improving it in place."
       )
+      if (self.bits & BIT_LEDGER) and self.ledger:
+        nd = len(self.ledger.get("items") or [])
+        self.messages[-1]["content"] += (
+            f"\n[ledger] Also write {self.state_path(DA_FILE)} with one line"
+            f" per ledger item A1..A{nd}: `A<k>: <answer sentence> | Basis:"
+            " <document + section/clause/page/cell> | Confidence: high|med|low`"
+            " (see the Direct-answers contract above)."
+        )
     await self.session.log(
         f"deliverable nudge #{self.deliverable_nudges} at round"
         f" {self.tool_rounds}"
     )
+
+# --- v4 rubric layer hooks (M1a ledger, M1b direct answers, M2 auditor) ---
+
+  def state_path(self, name: str) -> str:
+    """Path of a v4 state file in the task container's state dir."""
+    return posixpath.join(STATE_DIR, name)
+
+  async def read_state(self, name: str) -> str | None:
+    """Reads a v4 state file from the task container (None when missing)."""
+    try:
+      data = await self.session.read_file(self.state_path(name))
+    except Exception:  # pylint: disable=broad-except
+      return None
+    if isinstance(data, (bytes, bytearray)):
+      return bytes(data).decode("utf-8", "replace")
+    return str(data)
+
+  async def write_state(self, name: str, text: str) -> None:
+    """Writes a v4 state file into the task container (best effort)."""
+    try:
+      await self.session.write_file(self.state_path(name), text)
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.session.log(
+          f"v4 state: write {name} failed ({str(exc)[:160]})"
+      )
+
+  async def read_da_text(self) -> str | None:
+    """Reads direct_answers.md from the state dir (None when missing)."""
+    return await self.read_state(DA_FILE)
+
+  def _next_unanswered(self) -> str:
+    """Short 'Next unanswered: ...' summary from the cached DA check."""
+    n = len((self.ledger or {}).get("items") or [])
+    if not n:
+      return "none"
+    if not self._da_cache.get("text"):
+      return "A1"
+    missing = self._da_cache.get("missing") or []
+    if not missing:
+      return "none (all answered)"
+    shown = ", ".join(f"A{k}" for k in missing[:3])
+    if len(missing) > 3:
+      shown += f", ... (+{len(missing) - 3})"
+    return shown
+
+  async def refresh_da_state(self) -> None:
+    """Re-reads direct_answers.md and caches its deterministic check result."""
+    if not ((self.bits & BIT_LEDGER) and self.ledger):
+      return
+    text = await self.read_da_text()
+    if text == self._da_cache.get("text"):
+      return
+    n = len(self.ledger.get("items") or [])
+    ok, defects = direct_answers_check(text, n, self.ledger)
+    _, entries = parse_direct_answers(text or "")
+    missing = [k for k in range(1, n + 1) if k not in entries]
+    found = sum(1 for k in range(1, n + 1) if k in entries)
+    self._da_cache = {
+        "text": text, "ok": ok, "defects": defects,
+        "missing": missing, "found": found,
+    }
+
+  async def aux_complete(
+      self,
+      messages: list[dict[str, str]],
+      max_tokens: int,
+      timeout_sec: float,
+      model: str | None = None,
+  ) -> tuple[str, Any]:
+    """One no-tools chat completion for the v4 layer (temperature 0).
+
+    Args:
+      messages: The fresh message list (system + user).
+      max_tokens: Completion cap.
+      timeout_sec: Wall-clock cap for the call.
+      model: Model alias; defaults to `audit_model()`.
+
+    Returns:
+      `(text, usage)`: the reply text and the raw API usage object.
+    """
+    name = model or audit_model()
+    cli = client  # the evaluator's gateway: the only endpoint the harness calls
+    left = self.session.time_left()
+    if left is not None:
+      timeout_sec = max(5.0, min(float(timeout_sec), left - self.finish_margin))
+    kw: dict[str, Any] = {"temperature": 0, "max_tokens": max_tokens}
+    for attempt in range(2):
+      try:
+        cons = await asyncio.wait_for(
+            cli.chat.completions.create(
+                model=name, messages=messages, **kw
+            ),
+            timeout_sec,
+        )
+        break
+      except openai.BadRequestError as exc:
+        msg = str(exc).lower()
+        if attempt == 0 and "max_tokens" in msg and "max_completion_tokens" not in kw:
+          kw.pop("max_tokens", None)
+          kw["max_completion_tokens"] = max_tokens
+          continue
+        if attempt == 0 and "temperature" in msg:
+          kw.pop("temperature", None)
+          continue
+        raise
+    msg = cons.choices[0].message if cons.choices else None
+    text = (getattr(msg, "content", None) or "") if msg is not None else ""
+    return text, getattr(cons, "usage", None)
+
+  async def report_aux(self, model: str, usage: Any) -> None:
+    """Adds one auxiliary call's token usage to the task's reported usage."""
+    if usage is None:
+      return
+    pt = int(getattr(usage, "prompt_tokens", 0) or 0)
+    ct = int(getattr(usage, "completion_tokens", 0) or 0)
+    details = getattr(usage, "prompt_tokens_details", None)
+    cached = int(getattr(details, "cached_tokens", 0) or 0)
+    self.total_tokens += pt + ct
+    await self.session.usage(model, pt, ct, cached)
+
+  async def extract_ledger(self) -> dict[str, Any] | None:
+    """M1a: one no-tools call turns the instruction into ledger items A1..An.
+
+    On a JSON failure the call is retried once; when that fails too the
+    deterministic fallback ledger is used.  On success the ledger is written
+    to `<state>/ledger.json`, BIT_LEDGER is set, and the direct-answers
+    contract is appended once to the first user message.
+    """
+    instruction = self.session.instruction or ""
+    task = getattr(self.session, "task", None)
+    slug = ""
+    if isinstance(task, dict):
+      slug = str(task.get("id") or task.get("task_id") or task.get("name") or "")
+    name = audit_model()
+    ledger: dict[str, Any] | None = None
+    notes: list[str] = []
+    raw = ""
+    try:
+      raw, usage = await self.aux_complete(
+          ledger_messages(instruction), LEDGER_MAX_TOKENS, LEDGER_BUDGET_SEC,
+          model=name,
+      )
+      await self.report_aux(name, usage)
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.session.log(
+          f"v4 ledger: extraction call failed ({str(exc)[:200]})"
+      )
+    if raw:
+      ledger, notes = parse_ledger(raw, instruction, slug)
+      if ledger is None:
+        try:
+          raw2, usage2 = await self.aux_complete(
+              ledger_messages(
+                  instruction,
+                  "Your previous reply could not be parsed as the JSON object."
+                  " Return ONLY the JSON object.",
+              ),
+              LEDGER_MAX_TOKENS, LEDGER_BUDGET_SEC, model=name,
+          )
+          await self.report_aux(name, usage2)
+          ledger, notes2 = parse_ledger(raw2, instruction, slug)
+          notes = notes + notes2
+        except Exception as exc:  # pylint: disable=broad-except
+          await self.session.log(f"v4 ledger: retry failed ({str(exc)[:200]})")
+    if ledger is None or not ledger.get("items"):
+      ledger = fallback_ledger(instruction, slug)
+      notes = notes + ["ledger_fallback"]
+    if not ledger.get("items"):
+      await self.session.log("v4 ledger: empty; v4 layer inert for this task")
+      return None
+    self.ledger = ledger
+    self.bits |= BIT_LEDGER
+    await self.write_state(
+        LEDGER_FILE, json.dumps(ledger, indent=2, ensure_ascii=False) + "\n"
+    )
+    contract = direct_answers_contract_text(
+        self.state_path(DA_FILE), len(ledger["items"])
+    )
+    for m in self.messages:
+      if m.get("role") == "user":
+        m["content"] = (m.get("content") or "") + "\n\n" + contract
+        break
+    await self.refresh_da_state()
+    await self.session.log(
+        f"v4 ledger: n={len(ledger['items'])} source={ledger.get('source')}"
+        f" notes={notes[:6]!r}"[:600]
+    )
+    return ledger
+
+  async def save_ledger_state(self) -> None:
+    """Writes the ledger (with the audit state so far) back to the state dir."""
+    if not (self.ledger and self.ledger.get("items")):
+      return
+    self.ledger["state"] = {
+        "da_ok": bool(self._da_cache.get("ok")),
+        "da_found": int(self._da_cache.get("found", 0)),
+        "audit_round": self.audit_round,
+        "audit_calls": self.audit_calls,
+        "audit_pass": self.audit_pass,
+        "audits": self.audit_log[-6:],
+    }
+    await self.write_state(
+        LEDGER_FILE, json.dumps(self.ledger, indent=2, ensure_ascii=False) + "\n"
+    )
+
+  async def list_deliverable_files(self) -> list[dict[str, Any]]:
+    """Lists the non-empty files under the deliverable paths, newest first.
+
+    Runs one python3 snippet in the task container; hidden directories, the
+    state dir and files over 4 MB are skipped.  Returns dicts with `path`,
+    `size`, `mtime` (newest first, at most 200 entries).
+    """
+    if not self.deliverables:
+      return []
+    cmd = (
+        "PLE_DELIVERABLE_PATHS="
+        + shlex.quote(json.dumps(self.deliverables[:6]))
+        + " PLE_STATE_DIR=" + shlex.quote(STATE_DIR)
+        + " python3 - <<'PY'\n"
+        "import json, os\n"
+        "paths = json.loads(os.environ['PLE_DELIVERABLE_PATHS'])\n"
+        "state = os.path.realpath(os.environ.get('PLE_STATE_DIR') or '/tmp/ple')\n"
+        "out, seen = [], set()\n"
+        "def add(p):\n"
+        "    try:\n"
+        "        rp = os.path.realpath(p)\n"
+        "        if rp in seen or rp == state or rp.startswith(state + os.sep):\n"
+        "            return\n"
+        "        st = os.stat(rp)\n"
+        "    except OSError:\n"
+        "        return\n"
+        "    if not os.path.isfile(rp) or st.st_size <= 0: return\n"
+        "    seen.add(rp)\n"
+        "    out.append([p, st.st_size, st.st_mtime])\n"
+        "for root in paths:\n"
+        "    if os.path.isfile(root):\n"
+        "        add(root); continue\n"
+        "    if not os.path.isdir(root): continue\n"
+        "    base = root.rstrip('/').count(os.sep)\n"
+        "    for d, dirs, files in os.walk(root):\n"
+        "        dirs[:] = sorted(x for x in dirs if not x.startswith('.')"
+        " and x not in ('__pycache__', 'node_modules'))\n"
+        "        if d.rstrip('/').count(os.sep) - base >= 3: dirs[:] = []\n"
+        "        for fn in sorted(files):\n"
+        "            if fn.startswith('.'): continue\n"
+        "            add(os.path.join(d, fn))\n"
+        "out.sort(key=lambda e: -e[2])\n"
+        "print(json.dumps(out[:200]))\n"
+        "PY"
+    )
+    try:
+      res = await self.session.exec(cmd, timeout_sec=60)
+      lines = (res.get("output") or "").strip().splitlines()
+      data = json.loads(lines[-1]) if lines else []
+    except Exception:  # pylint: disable=broad-except
+      return []
+    files: list[dict[str, Any]] = []
+    for e in data if isinstance(data, list) else []:
+      if isinstance(e, (list, tuple)) and len(e) >= 2:
+        files.append({
+            "path": str(e[0]),
+            "size": int(e[1] or 0),
+            "mtime": float(e[2]) if len(e) > 2 else 0.0,
+        })
+    return files
+
+  async def memo_target(self) -> str | None:
+    """The main text memo among the deliverables (newest first).
+
+    `.md` / `.docx` files qualify directly; a `.txt` must also look like a
+    memo (`_looks_like_memo`), so a strict-format text deliverable is never
+    modified.
+    """
+    for f in await self.list_deliverable_files():
+      ext = posixpath.splitext(f["path"].lower())[1]
+      if ext not in MEMO_EXTS:
+        continue
+      if ext != ".txt":
+        return f["path"]
+      try:
+        text = (await self.session.read_file(f["path"])).decode(
+            "utf-8", "replace"
+        )
+      except Exception:  # pylint: disable=broad-except
+        continue
+      if _looks_like_memo(f["path"], text):
+        return f["path"]
+    return None
+
+  async def collect_audit_text(self) -> tuple[str, list[str]]:
+    """Builds the auditor's `{deliverable_text}` from the task container.
+
+    Order: the newest text memo first, then direct_answers.md (inserted by
+    `deliverable_text`), then the other extractable files newest first.
+    Returns `(text, paths_used)`.
+    """
+    files = await self.list_deliverable_files()
+    memo: str | None = await self.memo_target()
+    text_exts = tuple(set(MEMO_EXTS) | set(PLAIN_TEXT_EXTS) | {".xlsx", ".pdf"})
+    others = [
+        f["path"] for f in files
+        if f["path"] != memo
+        and posixpath.splitext(f["path"].lower())[1] in text_exts
+    ]
+    order = ([memo] if memo else []) + others[: max(0, AUDIT_MAX_FILES - 1)]
+    if not order:
+      return "", []
+    mem: dict[str, bytes | None] = {}
+    for p in order:
+      try:
+        mem[p] = await self.session.read_file(p)
+      except Exception:  # pylint: disable=broad-except
+        mem[p] = None
+    da_text = await self.read_da_text() or ""
+    return deliverable_text(
+        order, AUDIT_TEXT_CHARS, da_text, reader=mem.get
+    ), order
+
+  async def insert_memo_block(self) -> bool:
+    """Copies the Direct answers block into the top of the main text memo.
+
+    Only a loose .md/.txt/.docx memo is touched; archives (e.g. submission.zip)
+    and other deliverables are never modified.  Idempotent.
+    """
+    da_text = await self.read_da_text()
+    if not da_text:
+      return False
+    lines = direct_answer_lines(da_text)
+    if not lines:
+      return False
+    memo = await self.memo_target()
+    if not memo:
+      return False
+    try:
+      data = await self.session.read_file(memo)
+    except Exception:  # pylint: disable=broad-except
+      return False
+    ext = posixpath.splitext(memo.lower())[1]
+    if ext == ".docx":
+      new: bytes | None = docx_block_insert(data, lines)
+    else:
+      new_text = md_block_insert(data.decode("utf-8", "replace"), lines)
+      new = new_text.encode("utf-8") if new_text is not None else None
+    if new is None:
+      return False
+    try:
+      await self.session.write_file(memo, new)
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.session.log(f"v4 memo block: write failed ({str(exc)[:160]})")
+      return False
+    await self.session.log(f"v4 memo block: inserted after the title of {memo}")
+    return True
+
+  async def run_audit(self, text: str) -> dict[str, Any] | None:
+    """One blind M2 audit call: fresh two-message array, no tools, T=0."""
+    instruction = self.session.instruction or ""
+    msgs = auditor_messages(instruction, text)
+    name = audit_model()
+    try:
+      raw, usage = await self.aux_complete(
+          msgs, AUDIT_MAX_TOKENS, AUDIT_BUDGET_SEC, model=name
+      )
+      await self.report_aux(name, usage)
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.session.log(f"v4 audit: call failed ({str(exc)[:200]})")
+      return None
+    obj = parse_json_object(raw)
+    if obj is None:
+      await self.session.log("v4 audit: reply was not a JSON object")
+      return None
+    audit = validate_audit(obj, instruction, text)
+    if audit is None:
+      return None
+    if audit.get("dropped"):
+      await self.session.log(
+          f"auditor_requirements_dropped: {audit['dropped']}"
+      )
+    return audit
+
+  async def reconcile_ledger(self, audit: dict[str, Any]) -> list[str]:
+    """Optional post-audit reconcile: grows the ledger with auditor-only asks."""
+    if not (LEDGER_RECONCILE_ENABLED and self.ledger):
+      return []
+    items = self.ledger.get("items") or []
+    if len(items) >= LEDGER_MAX_ITEMS:
+      return []
+    name = audit_model()
+    try:
+      raw, usage = await self.aux_complete(
+          reconcile_messages(
+              self.session.instruction or "", self.ledger, audit
+          ),
+          LEDGER_MAX_TOKENS, LEDGER_BUDGET_SEC, model=name,
+      )
+      await self.report_aux(name, usage)
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.session.log(f"v4 reconcile: call failed ({str(exc)[:160]})")
+      return []
+    reply = parse_json_object(raw)
+    if reply is None:
+      return []
+    added, notes = reconcile_ledger_obj(
+        self.ledger, reply, audit, self.session.instruction or ""
+    )
+    if added:
+      await self.audit_log_event(
+          f"reconcile: +{len(added)} ({added[0]}..{added[-1]})"
+      )
+      await self.write_state(
+          LEDGER_FILE, json.dumps(self.ledger, indent=2, ensure_ascii=False) + "\n"
+      )
+    if notes:
+      await self.session.log("v4 reconcile notes: " + ", ".join(notes[:8]))
+    return added
+
+  async def audit_log_event(self, line: str) -> None:
+    """Logs one short v4 event to the session log and the audit trail."""
+    self.events.append(line[:300])
+    await self.session.log("v4 " + line[:400])
+
+  def da_fix_prompt(self, defects: list[str]) -> str:
+    """Patch prompt for a failed direct-answers check (no auditor call)."""
+    return DA_FIX_TEMPLATE.replace(
+        "{round}", str(self.audit_round)
+    ).replace("{total}", str(AUDIT_ROUNDS)).replace(
+        "{da_path}", self.state_path(DA_FILE)
+    ).replace("{n}", str(len((self.ledger or {}).get("items") or []))).replace(
+        "{defects}", format_da_defects(defects)
+    )
+
+  def audit_fix_prompt(self, audit: dict[str, Any]) -> str:
+    """Patch prompt after a failed audit round (numbered defects)."""
+    return AUDIT_FIX_TEMPLATE.replace(
+        "{round}", str(self.audit_round)
+    ).replace("{total}", str(AUDIT_ROUNDS)).replace(
+        "{da_path}", self.state_path(DA_FILE)
+    ).replace("{defects}", format_audit_defects(audit)).replace(
+        "{likely_failed}",
+        "\n".join(f"- {s}" for s in (audit.get("likely_failed_criteria") or []))
+        or "- (none predicted)",
+    )
+
+  async def v4_gate(self) -> str:
+    """Runs the v4 layer after the deliverable gate, before the v3.8 verifier.
+
+    Order (lead ruling): M1b direct-answers check first - a failure is returned
+    to the worker as a patch prompt (one round of the same budget, no auditor
+    call); when it passes the in-memo block is inserted and the blind M2
+    auditor runs once.  A failed audit bounces the worker with the numbered
+    defects while `audit_round < AUDIT_ROUNDS`, then reconciles the ledger.
+    After the last allowed audit round the flow continues to the v3.8 verifier.
+
+    Returns:
+      "bounce" (a patch prompt was appended; the caller continues the loop),
+      "skip" (layer inert/unavailable) or "pass" (audited, or out of budget).
+    """
+    if not (LEDGER_ENABLED and AUDIT_ROUNDS > 0):
+      return "skip"
+    left = self.session.time_left()
+    if left is not None and left <= AUDIT_MIN_SECONDS:
+      await self.session.log("v4 audit: skipped (little time left)")
+      return "skip"
+    if self.audit_pass:
+      return "pass"
+    if self.audit_round > AUDIT_ROUNDS or self.audit_last_round == self.audit_round:
+      return "skip"
+    da_defects: list[str] = []
+    n = len((self.ledger or {}).get("items") or [])
+    if n:
+      await self.refresh_da_state()
+      da_defects = list(self._da_cache.get("defects") or [])
+      ok_da = bool(self._da_cache.get("ok"))
+      await self.session.log(
+          "v4 direct answers: ok"
+          if ok_da else f"v4 direct answers: FAIL {da_defects[:5]!r}"[:600]
+      )
+      if not ok_da:
+        if self.audit_round < AUDIT_ROUNDS:
+          self.audit_round += 1
+          self.messages.append({
+              "role": "user",
+              "content": self.da_fix_prompt(da_defects) + "\n" + self.state_line(),
+          })
+          await self.audit_log_event(
+              f"direct answers: patch round {self.audit_round}/{AUDIT_ROUNDS}"
+          )
+          return "bounce"
+      else:
+        await self.insert_memo_block()
+    text, used = await self.collect_audit_text()
+    if not text.strip():
+      await self.session.log("v4 audit: skipped (no text deliverable)")
+      await self.save_ledger_state()
+      return "skip"
+    audit = await self.run_audit(text)
+    self.audit_last_round = self.audit_round
+    if audit is None:
+      await self.session.log("v4 audit: skipped (no parsable reply)")
+      await self.save_ledger_state()
+      return "skip"
+    self.audit_calls += 1
+    summary = {
+        "round": self.audit_round,
+        "pass": bool(audit.get("pass")),
+        "requirements": len(audit.get("requirements") or []),
+        "missing": audit.get("missing") or [],
+        "unverified": audit.get("unverified") or [],
+        "partial": audit.get("partial") or [],
+        "dropped": audit.get("dropped", 0),
+        "files": len(used),
+    }
+    self.audit_log.append(summary)
+    await self.session.log(
+        f"v4 audit round {self.audit_round}: "
+        + ("PASS" if audit.get("pass") and audit.get("requirements") else
+           f"FAIL missing={summary['missing'][:8]} unverified="
+           f"{summary['unverified'][:8]} partial={summary['partial'][:8]}")
+        + f" ({summary['requirements']} requirements, {len(used)} files)"
+    )
+    if audit.get("pass") and audit.get("requirements"):
+      self.audit_pass = True
+      self.bits |= BIT_AUDITED
+      await self.save_ledger_state()
+      await self.audit_log_event("audit: PASS")
+      return "pass"
+    if not audit.get("requirements"):
+      await self.session.log("v4 audit: no grounded requirements; skipped")
+      await self.save_ledger_state()
+      return "skip"
+    if self.audit_round < AUDIT_ROUNDS:
+      self.audit_round += 1
+      await self.reconcile_ledger(audit)
+      self.messages.append({
+          "role": "user",
+          "content": self.audit_fix_prompt(audit) + "\n" + self.state_line(),
+      })
+      await self.audit_log_event(
+          f"audit: patch round {self.audit_round}/{AUDIT_ROUNDS}"
+          f" missing={summary['missing'][:8]}"
+      )
+      return "bounce"
+    await self.save_ledger_state()
+    await self.audit_log_event(
+        "audit: final round reached; residual missing="
+        f"{summary['missing'][:8]}"
+    )
+    return "pass"
 
   async def verify(self) -> tuple[bool, list[str], str]:
     """Runs one independent, read-only verifier round on the current state.

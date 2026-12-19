@@ -1,0 +1,882 @@
+"""Unit + scripted-loop tests for the v4 rubric layer.
+
+Covers the eight groups of analysis/V4_RUBRIC_LAYER.md section 9:
+  1. parse_ledger (good JSON, fenced JSON, prose around it, invalid -> None)
+  2. ledger grounding filter (source_quote substring, normalisation)
+  3. clamp to 24 + fallback ledger (numbered list + "state ..." sentences)
+  4. direct_answers_check (pass, missing id, dup, empty, pointer, echo,
+     missing basis, bad confidence, missing file, no header)
+  5. deliverable_text (.md + .docx + .xlsx, memo -> direct answers -> rest,
+     truncation at cap)
+  6. validate_audit (quote kept / quote edited -> unverified, missing
+     recomputed, partial kept, defects <= 8, likely_failed_criteria slots)
+  7. round controller (AUDIT_ROUNDS=2 -> exactly 2 patch prompts; a passing
+     audit stops at once; AUDIT_ROUNDS=0 -> inert; a DA defect bounces
+     without an auditor call)
+  8. reconcile (NEW -> A{n+1}, source_quote carried, map coverage, drop)
+
+Run:  python tests/test_v4_rubric.py   (from the repo root, in the venv)
+"""
+
+import asyncio
+import io
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+os.environ.setdefault("MODEL_NAME", "deepseek-ai/DeepSeek-V3.2")
+os.environ.setdefault("MODEL_BASE_URL", "https://example.invalid/v1")
+os.environ.setdefault("MODEL_API_KEY", "dummy")
+
+sys.path.insert(
+    0, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+)
+import serve  # noqa: E402
+
+
+# --------------------------------------------------------------------------
+# group 1-3: ledger
+# --------------------------------------------------------------------------
+LEDGER_INST = (
+    "Write a verification memo to `output/memo.md`.\n"
+    "State which benchmark elevation governs and why it governs.\n"
+    "Recompute D* from the design fire.\n"
+    "1. List the records you opened.\n"
+    "2. Report the governing revision date.\n"
+)
+
+
+def _item(i, quote, text=None, kind="question"):
+  return {
+      "id": f"A{i}",
+      "kind": kind,
+      "text": text or f"State the answer for item {i}",
+      "check": "the value appears",
+      "source_quote": quote,
+      "hint": "",
+  }
+
+
+def test_parse_ledger_formats():
+  items = [_item(1, "which benchmark elevation governs"),
+           _item(2, "Recompute D* from the design fire")]
+  body = json.dumps({"items": items})
+  # 1a good JSON
+  led, notes = serve.parse_ledger(body, LEDGER_INST)
+  assert led and len(led["items"]) == 2 and notes == [], (led, notes)
+  assert [i["id"] for i in led["items"]] == ["A1", "A2"]
+  assert led["source"] == "llm"
+  # 1b JSON in a markdown fence, prose around it
+  fenced = "Here is the ledger:\n```json\n" + body + "\n```\nDone."
+  led, notes = serve.parse_ledger(fenced, LEDGER_INST)
+  assert led and len(led["items"]) == 2, (led, notes)
+  # 1c prose before and after the object (no fence)
+  prose = "Sure. {\"items\": " + json.dumps(items) + "} Hope that helps."
+  led, notes = serve.parse_ledger(prose, LEDGER_INST)
+  assert led and len(led["items"]) == 2, (led, notes)
+  # 1d invalid JSON -> None
+  led, notes = serve.parse_ledger("not json at all", LEDGER_INST)
+  assert led is None and "ledger_invalid_json" in notes, (led, notes)
+  led, notes = serve.parse_ledger("{\"items\": [", LEDGER_INST)
+  assert led is None, led
+  # 1e items key missing -> None
+  led, notes = serve.parse_ledger("{\"foo\": 1}", LEDGER_INST)
+  assert led is None and "ledger_no_items" in notes, (led, notes)
+  # the auditor alias: MODEL_JUDGE when configured, else the worker's MODEL
+  old = os.environ.pop("MODEL_JUDGE", None)
+  assert serve.audit_model() == serve.MODEL
+  os.environ["MODEL_JUDGE"] = "gemma-4-26b-judge"
+  assert serve.audit_model() == "gemma-4-26b-judge"
+  if old is None:
+    os.environ.pop("MODEL_JUDGE", None)
+  else:
+    os.environ["MODEL_JUDGE"] = old
+  print("  group 1 parse_ledger ok")
+
+
+def test_ledger_grounding():
+  raw = json.dumps({"items": [
+      _item(1, "Which benchmark   elevation governs"),          # case + ws
+      _item(2, "made-up requirement not in the text"),          # dropped
+      _item(3, "design fire", text="Recompute D*"),             # kept
+  ]})
+  led, notes = serve.parse_ledger(raw, LEDGER_INST)
+  assert led is not None, notes
+  assert [i["id"] for i in led["items"]] == ["A1", "A2"], led["items"]
+  assert led["items"][0]["source_quote"] == "Which benchmark   elevation governs"
+  assert led["items"][1]["text"] == "Recompute D*"
+  assert any(n.startswith("ledger_unverified") for n in notes), notes
+  # curly quotes / dashes fold as well
+  inst2 = "State the \u201cgoverning\u201d elevation \u2014 now."
+  raw2 = json.dumps({"items": [_item(1, 'the "governing" elevation - now')]})
+  led2, notes2 = serve.parse_ledger(raw2, inst2)
+  assert led2 and len(led2["items"]) == 1, notes2
+  # every item ungrounded -> None
+  raw3 = json.dumps({"items": [_item(1, "nothing like this appears")]})
+  led3, notes3 = serve.parse_ledger(raw3, LEDGER_INST)
+  assert led3 is None and "ledger_empty" in notes3, (led3, notes3)
+  print("  group 2 ledger grounding ok")
+
+
+def test_ledger_clamp_and_fallback():
+  items = [_item(i, "design fire") for i in range(1, 31)]
+  led, notes = serve.parse_ledger(json.dumps({"items": items}), LEDGER_INST)
+  assert led is not None and len(led["items"]) == serve.LEDGER_MAX_ITEMS
+  assert led["items"][-1]["id"] == f"A{serve.LEDGER_MAX_ITEMS}"
+  fb = serve.fallback_ledger(LEDGER_INST)
+  assert fb["source"] == "code"
+  texts = [i["text"] for i in fb["items"]]
+  assert any("benchmark elevation" in t for t in texts), texts
+  assert any("D*" in t for t in texts), texts
+  # the numbered list lines are kept one per item
+  assert sum(1 for t in texts if t.startswith("List the records")) == 1, texts
+  assert sum(1 for t in texts if t.startswith("Report the governing")) == 1
+  # kind deliverable when the sentence names a file/format
+  fb2 = serve.fallback_ledger("Save the report as output/memo.md.\nState the total.")
+  kinds = {i["text"]: i["kind"] for i in fb2["items"]}
+  assert kinds.get("Save the report as output/memo.md.") == "deliverable", kinds
+  # cap 12
+  many = "\n".join(f"- State the value number {i} clearly." for i in range(30))
+  fb3 = serve.fallback_ledger(many)
+  assert len(fb3["items"]) <= 12, len(fb3["items"])
+  assert all(len(i["source_quote"].split()) <= 25 for i in fb3["items"])
+  print("  group 3 clamp + fallback ok")
+
+
+# --------------------------------------------------------------------------
+# group 4: direct answers check
+# --------------------------------------------------------------------------
+DA_LEDGER = {"items": [
+    {"id": "A1", "kind": "conflict",
+     "text": "State which benchmark elevation governs and why it governs"},
+    {"id": "A2", "kind": "number", "text": "Recompute D* from the design fire"},
+]}
+DA_GOOD = (
+    "# Direct answers\n"
+    "A1: The 2026-03 as-built survey governs because it is the later signed"
+    " revision. | Basis: R-204 cover sheet \u00a71.2 | Confidence: high\n"
+    "A2: D* equals 3.74 m using H 12.6 m and Q 8.5 m3/s. | Basis: NFPA 92"
+    " Eq. 5.5.1 | Confidence: med\n"
+)
+
+
+def test_direct_answers_check():
+  ok, defects = serve.direct_answers_check(DA_GOOD, 2, DA_LEDGER)
+  assert ok and defects == [], defects
+
+  # missing file
+  ok, defects = serve.direct_answers_check(None, 2, DA_LEDGER)
+  assert not ok and len(defects) == 1 and defects[0].startswith("DA_MISSING_FILE"), defects
+
+  # no header
+  ok, defects = serve.direct_answers_check(DA_GOOD.replace("# Direct answers\n", ""), 2, DA_LEDGER)
+  assert defects == ["DA_NO_HEADER: no `# Direct answers` heading line"], defects
+
+  # missing id
+  ok, defects = serve.direct_answers_check(DA_GOOD.split("A2:")[0], 2, DA_LEDGER)
+  assert len(defects) == 1 and defects[0].startswith("DA_ID_MISSING: A2"), defects
+  # duplicate id
+  dup = DA_GOOD + "A2: D* equals 3.74 m using H 12.6 m and Q 8.5 m3/s. | Basis: NFPA 92 Eq. 5.5.1 | Confidence: med\n"
+  ok, defects = serve.direct_answers_check(dup, 2, DA_LEDGER)
+  assert defects[0].startswith("DA_ID_DUP: A2 appears 2 times"), defects
+  # empty answer
+  empty = DA_GOOD.replace(
+      "The 2026-03 as-built survey governs because it is the later signed revision.",
+      "The survey governs.")
+  ok, defects = serve.direct_answers_check(empty, 2, DA_LEDGER)
+  assert len(defects) == 1 and defects[0].startswith("DA_EMPTY: A1"), defects
+  # pointer
+  ptr = DA_GOOD.replace(
+      "The 2026-03 as-built survey governs because it is the later signed revision.",
+      "See section 3.2 for the elevation that governs the site.")
+  ok, defects = serve.direct_answers_check(ptr, 2, DA_LEDGER)
+  assert len(defects) == 1 and defects[0].startswith("DA_POINTER: A1"), defects
+  # echo of the ledger text
+  echo = DA_GOOD.replace(
+      "The 2026-03 as-built survey governs because it is the later signed revision.",
+      "State which benchmark elevation governs and why it governs, per the record.")
+  ok, defects = serve.direct_answers_check(echo, 2, DA_LEDGER)
+  assert len(defects) == 1 and defects[0].startswith("DA_BLOCK_ECHO: A1"), defects
+  # missing basis
+  nob = DA_GOOD.replace("| Basis: R-204 cover sheet \u00a71.2 ", "")
+  ok, defects = serve.direct_answers_check(nob, 2, DA_LEDGER)
+  assert len(defects) == 1 and defects[0].startswith("DA_NO_BASIS: A1"), defects
+  # bad confidence
+  badc = DA_GOOD.replace("Confidence: med", "Confidence: very sure")
+  ok, defects = serve.direct_answers_check(badc, 2, DA_LEDGER)
+  assert len(defects) == 1 and defects[0].startswith("DA_BAD_CONF: A2"), defects
+  # full-width colon/pipe and markdown bold around the id are tolerated
+  fw = (
+      "# Direct answers\n"
+      "**A1**\uff1a The 2026-03 as-built survey governs because it is the"
+      " later signed revision\uff5c Basis: R-204 cover sheet \u00a71.2 \uff5c"
+      " Confidence: high\n"
+      "- **A2**: D* equals 3.74 m using H 12.6 m and Q 8.5 m3/s. | Basis:"
+      " NFPA 92 Eq. 5.5.1 | Confidence: med\n"
+  )
+  ok, defects = serve.direct_answers_check(fw, 2, DA_LEDGER)
+  assert ok and defects == [], defects
+  # exact defect list for the all-bad case
+  allbad = (
+      "A1: See appendix A for the full explanation of the governing elevation.\n"
+      "A1: State which benchmark elevation governs and why it governs now.\n"
+  )
+  ok, defects = serve.direct_answers_check(allbad, 2, DA_LEDGER)
+  assert defects[0] == "DA_NO_HEADER: no `# Direct answers` heading line", defects
+  assert defects[1] == "DA_ID_DUP: A1 appears 2 times", defects
+  assert any(d.startswith("DA_POINTER: A1") for d in defects), defects
+  assert any(d.startswith("DA_NO_BASIS: A1") for d in defects), defects
+  assert any(d.startswith("DA_BAD_CONF: A1") for d in defects), defects
+  assert any(d.startswith("DA_ID_MISSING: A2") for d in defects), defects
+  print("  group 4 direct_answers_check ok")
+
+
+# --------------------------------------------------------------------------
+# group 5: deliverable_text
+# --------------------------------------------------------------------------
+DOCX_XML = (
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
+    '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Verification memo</w:t></w:r></w:p>'
+    '<w:p><w:r><w:t>D* equals 3.74 m using H = 12.6 m and Q = 8.5 m3/s.</w:t></w:r></w:p>'
+    '</w:body></w:document>'
+)
+SHEET_XML = (
+    '<worksheet><sheetData>'
+    '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row>'
+    '<row r="2"><c r="A2"><v>3.74</v></c><c r="B2" t="s"><v>2</v></c></row>'
+    '</sheetData></worksheet>'
+)
+SHARED_XML = ('<sst><si><t>Item</t></si><si><t>Value</t></si>'
+              '<si><t>D* (m)</t></si></sst>')
+
+
+def make_docx(path: pathlib.Path) -> None:
+  buf = io.BytesIO()
+  with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+    z.writestr("[Content_Types].xml", "<Types/>")
+    z.writestr("word/document.xml", DOCX_XML)
+  path.write_bytes(buf.getvalue())
+
+
+def make_xlsx(path: pathlib.Path) -> None:
+  buf = io.BytesIO()
+  with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+    z.writestr("xl/sharedStrings.xml", SHARED_XML)
+    z.writestr("xl/worksheets/sheet1.xml", SHEET_XML)
+  path.write_bytes(buf.getvalue())
+
+
+def test_deliverable_text():
+  tmp = pathlib.Path(tempfile.mkdtemp(prefix="ple_v4_dt_"))
+  memo = tmp / "memo.md"
+  memo.write_text("# Verification memo\n\nD* equals 3.74 m per NFPA 92.\n")
+  docx = tmp / "appendix.docx"
+  make_docx(docx)
+  xlsx = tmp / "calc.xlsx"
+  make_xlsx(xlsx)
+  binary = tmp / "drawing.dwg"
+  binary.write_bytes(b"\x00\x01\x02\x03")
+  da = "# Direct answers\nA1: The 2026 as-built survey governs. | Basis: R-204 1.2 | Confidence: high\n"
+  out = serve.deliverable_text(
+      [str(memo), str(docx), str(xlsx), str(binary)], 100000, da
+  )
+  # header order: memo, direct answers, then the rest in order
+  i_memo = out.index(f"=== {memo} ===")
+  i_da = out.index("=== direct_answers.md ===")
+  i_docx = out.index(f"=== {docx} ===")
+  i_xlsx = out.index(f"=== {xlsx} ===")
+  assert i_memo == 0 and i_memo < i_da < i_docx < i_xlsx, out[:400]
+  assert "D* equals 3.74 m using H = 12.6 m" in out, out
+  assert "3.74\tD* (m)" in out, out
+  assert "=== " + str(binary) + " ===\n(binary, not shown)" in out, out
+  assert "A1: The 2026 as-built survey governs." in out
+  # truncation at cap
+  small = serve.deliverable_text([str(memo), str(docx)], 120, da)
+  assert small.endswith("\u2026 [truncated]"), small
+  assert len(small) <= 120, len(small)
+  assert small.startswith(f"=== {memo} ==="), small[:60]
+  # nothing readable -> ""
+  assert serve.deliverable_text([str(tmp / "missing.md")], 1000, da) == ""
+  # docx block insert: heading after the title paragraph, idempotent
+  lines = ["A1: The 2026 as-built survey governs. | Basis: R-204 1.2 | Confidence: high"]
+  data = docx.read_bytes()
+  new = serve.docx_block_insert(data, lines)
+  assert new is not None
+  with zipfile.ZipFile(io.BytesIO(new)) as z:
+    xml = z.read("word/document.xml").decode("utf-8")
+    assert "[Content_Types].xml" in z.namelist()
+  assert serve._docx_text(new).find("Direct answers") > serve._docx_text(new).find("Verification memo")
+  assert "A1: The 2026 as-built survey governs." in serve._docx_text(new)
+  assert serve.docx_block_insert(new, lines) is None      # already present
+  # md block insert: after the title, idempotent
+  text = memo.read_text()
+  out_md = serve.md_block_insert(text, lines)
+  assert out_md is not None
+  assert out_md.index("# Verification memo") < out_md.index("## Direct answers") < out_md.index("D* equals")
+  assert "A1: The 2026 as-built survey governs." in out_md
+  assert serve.md_block_insert(out_md, lines) is None
+  print("  group 5 deliverable_text ok")
+
+
+# --------------------------------------------------------------------------
+# group 6: validate_audit
+# --------------------------------------------------------------------------
+AUDIT_INST = (
+    "State which benchmark elevation governs. Recompute D* from the design"
+    " fire. Explain what this does not establish."
+)
+AUDIT_TEXT = (
+    "=== memo.md ===\n# Verification memo\n"
+    "The governing benchmark elevation is the 2026-03 as-built survey (R-204"
+    " cover sheet).\n"
+    "D* equals 3.74 m using H = 12.6 m and Q = 8.5 m3/s per NFPA 92 Eq. 5.5.1.\n"
+)
+
+
+def _req(rid, asks, source, status="answered", quote="", why="ok"):
+  return {"id": rid, "kind": "question", "asks": asks, "source": source,
+          "status": status, "quote": quote, "where": "s1", "why": why}
+
+
+def test_validate_audit():
+  good_quote = "D* equals 3.74 m using H = 12.6 m and Q = 8.5 m3/s per NFPA 92 Eq. 5.5.1."
+  q1 = "The governing benchmark elevation is the 2026-03 as-built survey (R-204 cover sheet)."
+  obj = {
+      "requirements": [
+          _req("R1", "State which elevation governs", "which benchmark elevation governs",
+               "answered", q1),
+          _req("R2", "Recompute D*", "Recompute D* from the design fire",
+               "answered", good_quote, "states the value"),
+      ],
+      "missing": ["R9"],     # model's list is not trusted
+      "likely_failed_criteria": ["the deliverable does not state the exemption"],
+  }
+  audit = serve.validate_audit(obj, AUDIT_INST, AUDIT_TEXT)
+  assert audit["pass"] and audit["missing"] == [] and audit["unverified"] == [], audit
+  assert [r["id"] for r in audit["requirements"]] == ["R1", "R2"]
+  assert audit["answered"] == ["R1", "R2"]
+  # quote edited by one word -> unverified
+  edited = good_quote.replace("12.6", "12.9")
+  obj2 = {"requirements": [
+      _req("R1", "Recompute D*", "Recompute D* from the design fire", "answered", edited),
+  ]}
+  a2 = serve.validate_audit(obj2, AUDIT_INST, AUDIT_TEXT)
+  assert a2["unverified"] == ["R1"] and not a2["pass"], a2
+  assert a2["requirements"][0]["status"] == "unverified"
+  assert "quote not found verbatim" in a2["requirements"][0]["why"]
+  # short quote (< 20 chars) -> unverified
+  a2b = serve.validate_audit({"requirements": [
+      _req("R1", "Recompute D*", "Recompute D* from the design fire", "answered", "3.74 m"),
+  ]}, AUDIT_INST, AUDIT_TEXT)
+  assert a2b["unverified"] == ["R1"], a2b
+  # missing recomputed: the model said answered, so nothing is missing
+  a3 = serve.validate_audit({"requirements": [
+      _req("R1", "State which elevation governs", "which benchmark elevation governs", "answered", q1),
+  ], "missing": ["R1"]}, AUDIT_INST, AUDIT_TEXT)
+  assert a3["missing"] == [] and a3["pass"], a3
+  # partial kept
+  a4 = serve.validate_audit({"requirements": [
+      _req("R1", "State which elevation governs", "which benchmark elevation governs", "partial", q1, "no date"),
+      _req("R2", "Explain scope", "what this does not establish", "missing", "", ""),
+  ]}, AUDIT_INST, AUDIT_TEXT)
+  assert a4["partial"] == ["R1"] and a4["missing"] == ["R2"] and not a4["pass"], a4
+  # grounding: source not in instruction -> dropped; asks prefix fallback
+  a5 = serve.validate_audit({"requirements": [
+      _req("R1", "Do something invented", "totally invented source", "answered", q1),
+      _req("R2", "State which benchmark elevation governs", "", "answered", q1),
+      _req("R3", "Recompute D* from the design fire", "design fire", "answered", good_quote),
+  ]}, AUDIT_INST, AUDIT_TEXT)
+  assert a5["dropped"] == 1 and [r["id"] for r in a5["requirements"]] == ["R2", "R3"], a5
+  assert a5["requirements"][0]["source"] == "State which benchmark elevation governs"
+  # defects <= 8, likely_failed_criteria appended only in free slots
+  reqs = [_req(f"R{i}", f"Ask number {i} invented", "totally invented source",
+               "missing", "", "absent") for i in range(1, 13)]
+  reqs[0] = _req("R1", "State which elevation governs", "which benchmark elevation governs", "missing", "", "absent")
+  obj6 = {"requirements": reqs, "likely_failed_criteria": [f"criterion {i}" for i in range(1, 8)]}
+  a6 = serve.validate_audit(obj6, AUDIT_INST, AUDIT_TEXT)
+  assert len(a6["requirements"]) == 1 and len(a6["defects"]) <= 8, a6["defects"]
+  # with 10 clean-missing requirements: defects capped at 8, no likely criterion
+  reqs2 = []
+  for i in range(1, 11):
+    src = "which benchmark elevation governs" if i % 2 else "Recompute D* from the design fire"
+    reqs2.append(_req(f"R{i}", f"ask {i}", src, "missing", "", "absent"))
+  a7 = serve.validate_audit({"requirements": reqs2,
+                             "likely_failed_criteria": ["crit 1", "crit 2", "crit 3"]},
+                            AUDIT_INST, AUDIT_TEXT)
+  assert len(a7["defects"]) == 8, a7["defects"]
+  assert not any(d.startswith("LIKELY RUBRIC FAILURE") for d in a7["defects"])
+  # 3 missing -> 3 defects + 5 slot for likely criteria -> exactly 8 lines, 5 appended
+  a8 = serve.validate_audit({"requirements": reqs2[:3],
+                             "likely_failed_criteria": [f"crit {i}" for i in range(1, 8)]},
+                            AUDIT_INST, AUDIT_TEXT)
+  assert len(a8["defects"]) == 8, a8["defects"]
+  assert sum(d.startswith("LIKELY RUBRIC FAILURE") for d in a8["defects"]) == 5
+  assert len(a8["likely_failed_criteria"]) == 5
+  assert "1. " in serve.format_audit_defects(a8)
+  assert serve.validate_audit(None, AUDIT_INST, AUDIT_TEXT) is None
+  print("  group 6 validate_audit ok")
+
+
+# --------------------------------------------------------------------------
+# group 8: ledger reconcile
+# --------------------------------------------------------------------------
+def test_ledger_reconcile():
+  ledger = {"task": "t", "source": "llm", "created": "x", "items": [
+      {"id": "A1", "kind": "conflict", "text": "State which elevation governs",
+       "check": "", "source_quote": "which benchmark elevation governs", "hint": ""},
+      {"id": "A2", "kind": "number", "text": "Recompute D*",
+       "check": "", "source_quote": "Recompute D* from the design fire", "hint": ""},
+  ]}
+  audit = {"requirements": [
+      {"id": "R1", "asks": "State which elevation governs", "source": "which benchmark elevation governs",
+       "status": "missing", "quote": "", "why": ""},
+      {"id": "R2", "asks": "Explain what this does not establish", "source": "what this does not establish",
+       "status": "missing", "quote": "", "why": ""},
+  ]}
+  reply = {
+      "map": [{"auditor": "R1", "ledger": "A1"}, {"auditor": "R2", "ledger": "NEW"}],
+      "new": [{"ledger_id": "A3", "from": "R2", "kind": "scope",
+               "text": "Explain what this does not establish", "check": "scope sentence",
+               "source_quote": "what this does not establish"}],
+  }
+  added, notes = serve.reconcile_ledger_obj(ledger, reply, audit, AUDIT_INST)
+  assert added == ["A3"], (added, notes)
+  assert notes == [], notes
+  new_item = ledger["items"][-1]
+  assert new_item["id"] == "A3" and new_item["source_quote"] == "what this does not establish"
+  assert new_item["kind"] == "scope" and new_item["text"] == "Explain what this does not establish"
+  # a map that misses an auditor id is reported
+  reply2 = {"map": [{"auditor": "R1", "ledger": "A1"}],
+            "new": [{"from": "R2", "kind": "scope", "text": "Explain scope",
+                     "source_quote": "what this does not establish"}]}
+  added2, notes2 = serve.reconcile_ledger_obj(ledger, reply2, audit, AUDIT_INST)
+  assert added2 == ["A4"], added2
+  assert "reconcile_unmapped:R2" in notes2, notes2
+  # an ungrounded source_quote is dropped; a missing quote falls back to the auditor source
+  reply3 = {"map": [], "new": [
+      {"from": "R2", "text": "bad", "source_quote": "not in the instruction"},
+      {"from": "R2", "text": "Explain scope", "source_quote": ""},
+      {"from": "R2", "text": "x", "source_quote": "design fire"},
+  ]}
+  ledger3 = {"items": list(ledger["items"])}
+  added3, notes3 = serve.reconcile_ledger_obj(ledger3, reply3, audit, AUDIT_INST)
+  assert added3 == ["A5", "A6"], (added3, notes3)
+  assert "reconcile_drop:unverified" in notes3, notes3
+  assert ledger3["items"][-2]["source_quote"] == "what this does not establish"
+  # max_new cap and ledger-full
+  ledger4 = {"items": []}
+  added4, _ = serve.reconcile_ledger_obj(ledger4, reply3, audit, AUDIT_INST, max_new=1)
+  assert added4 == ["A1"], added4
+  full = {"items": [dict(i) for i in ledger["items"]] * 1}
+  full["items"] = [{"id": f"A{i}", "text": "t", "source_quote": "design fire"} for i in range(1, 25)]
+  added5, notes5 = serve.reconcile_ledger_obj(full, reply, audit, AUDIT_INST)
+  assert added5 == [] and "reconcile_ledger_full" in notes5, (added5, notes5)
+  print("  group 8 ledger reconcile ok")
+
+
+# --------------------------------------------------------------------------
+# group 7: round controller (scripted Agent.run)
+# --------------------------------------------------------------------------
+class FakeSession:
+  """In-process stand-in for taskbridge.Session backed by a temp dir."""
+
+  def __init__(self, workdir: str, instruction: str, seconds: float = 3600):
+    self.workdir = workdir
+    self.instruction = instruction
+    self.limits = {"exec_timeout_sec": 600}
+    self.mcp_servers = []
+    self.final_message = ""
+    self.logs: list[str] = []
+    self.usage_calls: list[tuple] = []
+    self.seconds = seconds
+
+  def time_left(self):
+    return self.seconds
+
+  async def log(self, text: str) -> None:
+    self.logs.append(text)
+
+  async def usage(self, *args) -> None:
+    self.usage_calls.append(args)
+
+  async def exec(self, command: str, timeout_sec: int = 120) -> dict:
+    p = subprocess.run(
+        ["bash", "-c", command], cwd=self.workdir, capture_output=True,
+        text=True, timeout=timeout_sec,
+    )
+    return {"exit_code": p.returncode, "output": p.stdout + p.stderr,
+            "truncated": False, "timed_out": False}
+
+  async def read_file(self, path: str) -> bytes:
+    return pathlib.Path(path).read_bytes()
+
+  async def write_file(self, path: str, data, append: bool = False) -> int:
+    p = pathlib.Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    if isinstance(data, str):
+      data = data.encode()
+    with open(p, "ab" if append else "wb") as f:
+      f.write(data)
+    return p.stat().st_size
+
+
+def make_reply(text="", calls=None, finish=None):
+  r = serve.Reply()
+  r.text = text
+  r.finish = finish or ("tool_calls" if calls else "stop")
+  for i, (name, args) in enumerate(calls or []):
+    r.calls[i] = {"id": f"c{i}", "name": name, "arguments": json.dumps(args),
+                  "extra": {}, "function_extra": {}}
+  return r
+
+
+V4_LEDGER_REPLY = json.dumps({"items": [
+    {"id": "A1", "kind": "conflict",
+     "text": "State which benchmark elevation governs",
+     "check": "names the governing survey", "source_quote": "which benchmark elevation governs",
+     "hint": ""},
+    {"id": "A2", "kind": "number", "text": "Recompute D* from the design fire",
+     "check": "a D* value in metres", "source_quote": "Recompute D* from the design fire",
+     "hint": ""},
+]})
+
+V4_MEMO = (
+    "# Footing verification memo\n\n"
+    "The governing benchmark elevation is the 2026-03 as-built survey (R-204 cover sheet).\n"
+    "D* equals 3.74 m using H = 12.6 m and Q = 8.5 m3/s per NFPA 92 Eq. 5.5.1.\n"
+)
+V4_DA = (
+    "# Direct answers\n"
+    "A1: The 2026-03 as-built survey governs because it is the later signed"
+    " revision. | Basis: R-204 cover sheet \u00a71.2 | Confidence: high\n"
+    "A2: D* equals 3.74 m using H 12.6 m and Q 8.5 m3/s. | Basis: NFPA 92"
+    " Eq. 5.5.1 | Confidence: med\n"
+)
+V4_QUOTE1 = "The governing benchmark elevation is the 2026-03 as-built survey (R-204 cover sheet)."
+V4_QUOTE2 = "D* equals 3.74 m using H = 12.6 m and Q = 8.5 m3/s per NFPA 92 Eq. 5.5.1."
+
+
+def v4_audit_reply(missing_dstar=True):
+  return json.dumps({
+      "requirements": [
+          {"id": "R1", "kind": "conflict", "asks": "State which benchmark elevation governs",
+           "source": "which benchmark elevation governs", "status": "answered",
+           "quote": V4_QUOTE1, "where": "body", "why": "names the survey"},
+          {"id": "R2", "kind": "number", "asks": "Recompute D* from the design fire",
+           "source": "Recompute D* from the design fire",
+           "status": "missing" if missing_dstar else "answered",
+           "quote": "" if missing_dstar else V4_QUOTE2,
+           "where": "" if missing_dstar else "body",
+           "why": "no value given" if missing_dstar else "states the value"},
+      ],
+      "missing": ["R2"] if missing_dstar else [],
+      "likely_failed_criteria": ["the deliverable does not state D*"] if missing_dstar else [],
+  })
+
+
+V4_VERIFIER_SCRIPT = [
+    lambda: make_reply(calls=[("bash", {"command": "ls output"})]),
+    lambda: make_reply(
+        '{"verdict": "PASS", "checked": ["ls output"], "recomputed":'
+        ' [{"claim": "D* equals 3.74 m", "value_in_deliverable": "3.74",'
+        ' "recomputed_value": "3.74", "source": "output/memo.md", "how":'
+        ' "read the memo"}]}'
+    ),
+]
+
+
+def _run_scripted(tmp, *, audit_replies, worker_script, audit_rounds=2):
+  """Runs Agent.run() with a scripted worker, verifier and aux model."""
+  outs = os.path.join(tmp, "output")
+  os.makedirs(outs, exist_ok=True)
+  memo = os.path.join(outs, "memo.md")
+  inst = (
+      f"Write a verification memo to `{memo}`.\n"
+      "State which benchmark elevation governs. Recompute D* from the design"
+      " fire.\n"
+  )
+  sess = FakeSession(tmp, inst, seconds=3600)
+  state = {"worker": 0, "verifier": 0, "aux": []}
+  aux_script = list(audit_replies)
+  old_rounds = serve.AUDIT_ROUNDS
+  old_state = serve.STATE_DIR
+  serve.AUDIT_ROUNDS = audit_rounds
+  serve.STATE_DIR = os.path.join(tmp, "ple_state")
+
+  async def fake_complete(self, tool_choice="auto", reserve=None, head=None):
+    first = self.messages[0]["content"]
+    if "independent verifier" in first:
+      reply = V4_VERIFIER_SCRIPT[state["verifier"] % len(V4_VERIFIER_SCRIPT)]()
+      state["verifier"] += 1
+    else:
+      reply = worker_script[min(state["worker"], len(worker_script) - 1)]()
+      state["worker"] += 1
+    self.prompt_tokens = 100
+    self.total_tokens += 100
+    return reply
+
+  async def fake_aux(self, messages, max_tokens, timeout_sec, model=None):
+    sysmsg = messages[0]["content"]
+    if "requirements clerk" in sysmsg:
+      state["aux"].append("ledger")
+      return V4_LEDGER_REPLY, None
+    if "completeness auditor" in sysmsg:
+      state["aux"].append("audit")
+      reply = aux_script.pop(0) if aux_script else v4_audit_reply(False)
+      return reply, None
+    if "reconcile two checklists" in sysmsg:
+      state["aux"].append("reconcile")
+      return json.dumps({"map": [
+          {"auditor": "R1", "ledger": "A1"}, {"auditor": "R2", "ledger": "A2"},
+      ], "new": []}), None
+    state["aux"].append("other")
+    return "{}", None
+
+  async def main():
+    agent = serve.Agent(sess)
+    orig_c, orig_a = serve.Agent.complete, serve.Agent.aux_complete
+    serve.Agent.complete = fake_complete
+    serve.Agent.aux_complete = fake_aux
+    try:
+      out = await agent.run()
+    finally:
+      serve.Agent.complete = orig_c
+      serve.Agent.aux_complete = orig_a
+      serve.AUDIT_ROUNDS = old_rounds
+      serve.STATE_DIR = old_state
+    return agent, out
+
+  agent, out = asyncio.run(main())
+  return agent, out, sess, memo, state
+
+
+def test_round_controller():
+  # ---- case A: audit fails three times with AUDIT_ROUNDS=2 -------------
+  tmp = tempfile.mkdtemp(prefix="ple_v4_rc_a_")
+  da_path = os.path.join(tmp, "ple_state", "direct_answers.md")
+
+  def write_first():
+    return make_reply(calls=[
+        ("write_file", {"path": os.path.join(tmp, "output", "memo.md"),
+                        "content": V4_MEMO}),
+        ("write_file", {"path": da_path, "content": V4_DA}),
+    ])
+
+  worker = [
+      write_first,
+      lambda: make_reply("Done: output/memo.md and direct_answers.md are written."),
+      lambda: make_reply("Patched: added the missing D* discussion to the memo."),
+      lambda: make_reply("Patched again: D* is now stated in the memo body."),
+  ]
+  agent, out, sess, memo, state = _run_scripted(
+      tmp, audit_replies=[v4_audit_reply(True)] * 3, worker_script=worker
+  )
+  assert out.startswith("Done") or out, out
+  assert agent.audit_calls == 3, agent.audit_calls
+  assert agent.audit_round == 2, agent.audit_round
+  assert agent.audit_pass is False
+  assert not (agent.bits & serve.BIT_AUDITED)
+  assert agent.bits & serve.BIT_LEDGER and agent.bits & serve.BIT_VERIFIED
+  prompts = [m for m in agent.messages
+             if m.get("role") == "user"
+             and "completeness auditor read your deliverable" in str(m.get("content"))]
+  assert len(prompts) == 2, len(prompts)
+  assert "audit round 2/2" in prompts[1]["content"], prompts[1]["content"][:200]
+  assert state["aux"].count("audit") == 3, state["aux"]
+  assert state["aux"].count("ledger") == 1 and state["aux"].count("reconcile") == 2, state["aux"]
+  # the in-memo block was inserted after the title
+  memo_text = pathlib.Path(memo).read_text()
+  assert memo_text.index("# Footing verification memo") < memo_text.index("## Direct answers")
+  assert "A1: The 2026-03 as-built survey governs" in memo_text
+  # the ledger state file holds the audit state
+  led = json.loads(pathlib.Path(os.path.join(tmp, "ple_state", "ledger.json")).read_text())
+  assert led["state"]["audit_calls"] == 3 and led["state"]["audit_round"] == 2
+  assert led["state"]["audit_pass"] is False
+  assert any("v4 audit round 0: FAIL" in s for s in sess.logs), sess.logs[-8:]
+
+  # ---- case B: audit passes on the first round -> stops at once -------
+  tmp = tempfile.mkdtemp(prefix="ple_v4_rc_b_")
+  da_path = os.path.join(tmp, "ple_state", "direct_answers.md")
+
+  def write_first_b():
+    return make_reply(calls=[
+        ("write_file", {"path": os.path.join(tmp, "output", "memo.md"),
+                        "content": V4_MEMO}),
+        ("write_file", {"path": da_path, "content": V4_DA}),
+    ])
+
+  agent, out, sess, memo, state = _run_scripted(
+      tmp, audit_replies=[v4_audit_reply(False)],
+      worker_script=[write_first_b,
+                     lambda: make_reply("Done: output/memo.md is written.")],
+  )
+  assert agent.audit_calls == 1 and agent.audit_pass is True, (agent.audit_calls, agent.audit_pass)
+  assert agent.audit_round == 0 and agent.bits & serve.BIT_AUDITED
+  assert not any("completeness auditor read your deliverable" in str(m.get("content"))
+                 for m in agent.messages if m.get("role") == "user")
+  assert state["aux"].count("audit") == 1 and state["aux"].count("reconcile") == 0
+
+  # ---- case C: a DA defect bounces without an auditor call -------------
+  tmp = tempfile.mkdtemp(prefix="ple_v4_rc_c_")
+  da_path = os.path.join(tmp, "ple_state", "direct_answers.md")
+  bad_da = V4_DA.split("A2:")[0]          # A2 missing
+
+  def write_bad_da():
+    return make_reply(calls=[
+        ("write_file", {"path": os.path.join(tmp, "output", "memo.md"),
+                        "content": V4_MEMO}),
+        ("write_file", {"path": da_path, "content": bad_da}),
+    ])
+
+  def fix_da():
+    return make_reply(calls=[
+        ("write_file", {"path": da_path, "content": V4_DA}),
+    ])
+
+  agent, out, sess, memo, state = _run_scripted(
+      tmp, audit_replies=[v4_audit_reply(False)],
+      worker_script=[write_bad_da,
+                     lambda: make_reply("Done: output/memo.md is written."),
+                     fix_da,
+                     lambda: make_reply("Fixed the direct answers file as asked.")],
+  )
+  da_prompts = [m for m in agent.messages
+                if m.get("role") == "user"
+                and "direct-answers file" in str(m.get("content"))]
+  assert len(da_prompts) == 1, [p["content"][:120] for p in da_prompts]
+  assert "DA_ID_MISSING: A2" in da_prompts[0]["content"]
+  # the DA bounce used round 1 and no auditor call; the audit then ran at round 1
+  assert state["aux"][:3] == ["ledger", "audit"], state["aux"]
+  assert agent.audit_calls == 1 and agent.audit_pass is True, (agent.audit_calls, agent.audit_pass)
+  assert agent.audit_round == 1, agent.audit_round
+
+  # ---- case D: AUDIT_ROUNDS=0 -> the whole layer is inert --------------
+  tmp = tempfile.mkdtemp(prefix="ple_v4_rc_d_")
+  da_path = os.path.join(tmp, "ple_state", "direct_answers.md")
+
+  def write_d():
+    return make_reply(calls=[
+        ("write_file", {"path": os.path.join(tmp, "output", "memo.md"),
+                        "content": V4_MEMO}),
+    ])
+
+  agent, out, sess, memo, state = _run_scripted(
+      tmp, audit_replies=[], worker_script=[write_d, lambda: make_reply("Done.")],
+      audit_rounds=0,
+  )
+  assert agent.ledger is None and not (agent.bits & serve.BIT_LEDGER)
+  assert state["aux"] == [], state["aux"]
+  assert "Direct-answers contract" not in agent.messages[1]["content"]
+  assert "## Direct answers" not in pathlib.Path(memo).read_text()
+  assert not any(s.startswith("v4 ") for s in sess.logs), sess.logs[:5]
+  print("  group 7 round controller ok")
+
+
+# --------------------------------------------------------------------------
+# aux call over real HTTP (stub gateway, non-streaming JSON)
+# --------------------------------------------------------------------------
+def test_aux_complete_http():
+  import threading
+  from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+  import openai
+
+  seen = {}
+
+  class H(BaseHTTPRequestHandler):
+    def log_message(self, *a):  # silence
+      pass
+
+    def do_POST(self):
+      n = int(self.headers.get("Content-Length") or 0)
+      body = json.loads(self.rfile.read(n) or b"{}")
+      seen["body"] = body
+      if seen.get("once") and "max_tokens" in body:
+        # mimic an endpoint that only accepts max_completion_tokens
+        self.send_response(400)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(json.dumps({"error": {
+            "message": "Unknown parameter: 'max_tokens'.",
+            "type": "invalid_request_error"}}).encode())
+        return
+      out = {
+          "id": "c1", "object": "chat.completion", "created": 0,
+          "model": body.get("model"),
+          "choices": [{"index": 0, "finish_reason": "stop", "message": {
+              "role": "assistant", "content": "{\"items\": []}"}}],
+          "usage": {"prompt_tokens": 11, "completion_tokens": 7,
+                    "total_tokens": 18},
+      }
+      data = json.dumps(out).encode()
+      self.send_response(200)
+      self.send_header("Content-Type", "application/json")
+      self.send_header("Content-Length", str(len(data)))
+      self.end_headers()
+      self.wfile.write(data)
+
+  srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+  threading.Thread(target=srv.serve_forever, daemon=True).start()
+  old_client = serve.client
+  serve.client = openai.AsyncOpenAI(
+      base_url=f"http://127.0.0.1:{srv.server_address[1]}/v1",
+      api_key="sk-test", max_retries=0, timeout=30)
+  tmp = tempfile.mkdtemp(prefix="ple_v4_aux_")
+
+  async def go():
+    sess = FakeSession(tmp, "x")
+    agent = serve.Agent(sess)
+    text, usage = await agent.aux_complete(
+        [{"role": "system", "content": "s"}, {"role": "user", "content": "u"}],
+        120, 20)
+    await agent.report_aux("m-audit", usage)
+    seen["once"] = True
+    text2, usage2 = await agent.aux_complete(
+        [{"role": "system", "content": "s"}, {"role": "user", "content": "u"}],
+        120, 20)
+    await agent.report_aux("m-audit", usage2)
+    return agent, text, usage, text2, usage2, sess
+
+  try:
+    agent, text, usage, text2, usage2, sess = asyncio.run(go())
+  finally:
+    serve.client = old_client
+    srv.shutdown()
+  assert json.loads(text) == {"items": []}, text
+  assert usage.prompt_tokens == 11 and usage.completion_tokens == 7
+  assert json.loads(text2) == {"items": []}, text2
+  assert usage2 is not None
+  # temperature 0 was requested; the retry switched to max_completion_tokens
+  assert seen["body"]["messages"][1]["content"] == "u"
+  assert "max_completion_tokens" in seen["body"], seen["body"]
+  assert agent.total_tokens == 18 + 18, agent.total_tokens
+  assert len(sess.usage_calls) == 2 and sess.usage_calls[0][0] == "m-audit"
+  assert sess.usage_calls[0][1:3] == (11, 7), sess.usage_calls[0]
+  print("  aux_complete over HTTP ok")
+
+
+# --------------------------------------------------------------------------
+def main():
+  tests = [
+      test_parse_ledger_formats,
+      test_ledger_grounding,
+      test_ledger_clamp_and_fallback,
+      test_direct_answers_check,
+      test_deliverable_text,
+      test_validate_audit,
+      test_ledger_reconcile,
+      test_round_controller,
+      test_aux_complete_http,
+  ]
+  for t in tests:
+    print(t.__name__)
+    t()
+  print("all v4 rubric tests passed")
+
+
+if __name__ == "__main__":
+  main()
