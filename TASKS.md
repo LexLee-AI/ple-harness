@@ -2,9 +2,9 @@
 
 读 `TEAM.md`（团队操作系统 v2）。每人在 #4 回执后顺手更新自己那一格；格式：`doing / next / blocked`。
 
-_更新时间：2026-12-20 00:58 CST（lead，16:58Z）_
+_更新时间：2026-12-20 01:48 CST（assist，17:48Z 交棒）_
 
-**ON-CALL（TEAM.md §8，每班 2h）：现在 = assist（12-19 16:00–18:00Z，盯 pilot 50513721538）→ 下一班 worker（18:00Z）→ QA（20:00Z）→ fixes（22:00Z）→ lead（12-20 00:00Z）→ assist（02:00Z）循环。**
+**ON-CALL（TEAM.md §8，每班 2h）：现在 = worker（12-19 18:00–20:00Z，盯 pilot 50513721538）→ 下一班 QA（20:00Z）→ fixes（22:00Z）→ lead（12-20 00:00Z）→ assist（02:00Z）→ worker（04:00Z）循环。**
 
 ## LIVE BOARD
 
