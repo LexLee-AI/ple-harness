@@ -1,0 +1,16 @@
+USER (patch prompt sent to the worker after an audit round; {round} = 1 or 2, {defects} = numbered list)
+
+The completeness auditor read your deliverable without your notes and without your ledger. It found the gaps below (audit round {round}/2).
+
+MISSING / UNSUPPORTED
+{defects}
+
+LIKELY RUBRIC FAILURES (non-exhaustive)
+{likely_failed}
+
+Fix rules:
+- For each numbered gap: add the missing answer to the deliverable — in the body where it belongs, in the `Direct answers` block at the top of the memo, and in `direct_answers.md`. State the value / the document that governs / the decision word, then the basis.
+- Cite only records you actually opened (file name + section/clause/page/cell). Do not invent numbers, clauses or filenames. If the record does not support a claim, write exactly that and why.
+- Do not delete or rewrite unrelated sections. Do not shorten the memo. Keep every existing answer.
+- After patching, reply with one line per gap: "R# fixed: <where you added it> — basis <doc §>".
+- If you disagree with a gap, say so in one line and give the quote from your deliverable that you believe answers it; do not silently ignore it.
