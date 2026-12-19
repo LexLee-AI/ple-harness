@@ -1,4 +1,4 @@
-# Kaggle submission text pack — lex-ple-harness Writeup (v3.8, 29/29 sweep)
+# Kaggle submission text pack — lex-ple-harness Writeup (v3.9, 29/29 sweep)
 
 Source of truth: `writeup/WRITEUP.md` (body = 1995 words counting the H1; the Project Description body pasted into Kaggle is 1976 words, 1977 with the 40-char SHA line; hard limit 2,000).
 Everything below is copy-paste material for the Kaggle **Writeup** form.
