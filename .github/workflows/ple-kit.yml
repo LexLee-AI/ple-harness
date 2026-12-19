@@ -161,6 +161,35 @@ jobs:
           if [ -n "$HF_TOKEN" ]; then echo "HF_TOKEN=$HF_TOKEN" >> "$F"; fi
           echo "local.env keys: $(cut -d= -f1 "$F" | tr '\n' ' ')"
 
+      # Footgun guard (2026-12-19): MODEL_NAME in the serve container comes
+      # from submission.yaml (`model_api` <id>), NOT from inputs.model_alias.
+      # If the two disagree the harness asks the proxy for an alias that does
+      # not exist (run 50460561574: submission gemma-4-26b + alias
+      # gemini-4-neon -> every model call 400s). Fail fast before the proxy.
+      - name: "Guard: model_alias == submission.yaml model id"
+        if: ${{ (inputs.command == 'check' || inputs.command == 'eval') && steps.shard.outputs.skip != '1' }}
+        env:
+          MODEL_ALIAS: ${{ inputs.model_alias }}
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+          alias = (os.environ.get("MODEL_ALIAS") or "").strip()
+          text = open("submission.yaml", encoding="utf-8").read()
+          m = re.search(r"^model_api:\s*['\"]?([^\s'\"#]+)", text, re.M)
+          api = m.group(1) if m else ""
+          mid = api.rsplit("/", 1)[-1]
+          print(f"submission.yaml model_api={api!r} -> id={mid!r}; inputs.model_alias={alias!r}")
+          if not api.startswith("google-cloud/"):
+              print("model_api is not google-cloud/*; model_alias guard skipped")
+              sys.exit(0)
+          if mid != alias:
+              print(f"ERROR: model_alias ({alias}) != submission.yaml model id ({mid}). "
+                    f"The harness would send MODEL_NAME={mid} to a proxy that only serves "
+                    f"{alias!r} and {alias + '-judge'!r} -> every model call fails. "
+                    f"Pass -f model_alias={mid} (or update submission.yaml).", file=sys.stderr)
+              sys.exit(1)
+          PY
+
       # In-job LiteLLM proxy (check / eval only): serves `model_alias` and
       # `<model_alias>-judge` from openai/<upstream_model> @ upstream_url.
       # Since D-01 model_alias defaults to gemini-4-neon (= the <id> in
