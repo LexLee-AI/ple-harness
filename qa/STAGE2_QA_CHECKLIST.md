@@ -1088,6 +1088,18 @@ footing **$10.13** + fill **$7.79** = **$17.92、均 $8.96**（≤ G5 的 $15/�
 
 ---
 
+#### M. PR #38（`5b95ea3`，base `1d3eb08`）QA 抽验 = **LGTM（无 must-fix）** + 24/7 值班制 QA 班次登记（2026-12-19 15:05Z）
+
+- **PR #38**：`serve.py` +58/−1、`tests/test_v4_aux_fix.py` +67。新增 `_zip_text(data)` + `extract_text` `.zip` 分支 + `collect_audit_text` 的 `text_exts` 加 `.zip`。只读不改：`memo_target`/`insert_memo_block` 仍只认 MEMO_EXTS，不碰 zip。
+- **QA 边界实测（worktree `5b95ea3`）**：
+  - `_zip_text`：非 zip 字节→`None`；zip 只有 `.dxf`→`None`；zip 含 md(30k)+txt+csv+pdf(坏)+png+嵌套 zip+3MB 大 md → 顺序 `design_basis.md → z_notes.txt → table.csv`（memo 类 `.md/.txt` rank0 按名排、其余 rank1）；30k md 被截到 24k+`… [member truncated]`；嵌套 zip/`>2MiB` 成员/png 全跳过；总 cap：8×24k md → 实收 5 个成员共 120,074 chars 后 break ✓。
+  - 测试：`test_v4_aux_fix`（all passed）/`test_v4_hardchecks`（all passed）/`test_v4_rubric`（all passed）rc=0。
+- **QA 两条 minor（不阻合）**：① 单成员 24k 截断：长 `design_basis.md` (>24k chars) 会被截（带 marker）→ 验收口径写「zip 题 audit 文本以 memo 前 24k 为限，`AUDIT_TEXT_CHARS=80000`」；② zip 内 `.xlsx/.pdf/.docx/.py/.json` 成员经 `extract_text` 进 audit 文本（`constraint_register.xlsx`、`lateral_schedule.xlsx` 全表文本都会进）→ 确认是预期（若不想 register 进文本另说）。
+- **行为变更口径**：只对用 `5b95ea3` 及以后 tip 派的 eval 生效；跑 D 钉 `8678523` 不受影响；wind 型 zip-only 题从此 `audit round 0` 可跑 → 首轮 audit 后 budget convergence 可触发 → 可争 VALID-FULL。P-c（源码题 M3）仍等 lead 裁。
+- **24/7 值班制（TEAM.md §8）QA 班次**：12-19 20:00–22:00Z（北京 04:00–06:00）k=3；之后每 10h 一轮：12-20 06:00–08:00Z（k=8）、12-20 16:00–18:00Z（k=13）、12-21 02:00–04:00Z（k=18）…。班内每 2–5 分钟轮询 5 样（gh run list / ci-unit / 新 PR / #4 新评论 / TASKS.md 落后）；班末 #4 写 `on-call handoff: QA → <next>` + 豆包叫醒下一班 + 更新看板 ON-CALL 行。当前 on-call=lead（14:00–16:00Z）。
+
+---
+
 ---
 
 ## 25. 夺冠线（QA 预注册，2026-12-19 07:40Z）→ 全文 `qa/WIN_TRACKER.md`
