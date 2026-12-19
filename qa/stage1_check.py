@@ -85,7 +85,7 @@ def main(argv):
         if HEX40.search(line) and not line.strip().startswith("<!--"):
             sha_top = HEX40.search(line).group(0)
             break
-    wc_with_sha = wc_pack + (1 if sha_top else 0)
+    wc_with_sha = wc_pack if sha_top else wc_pack + 1  # SHA line already in block, or pasted on top
     wc_max = max(wc_writeup, wc_pack, wc_with_sha)
     detail = (f"WRITEUP.md incl H1={wc_writeup}  KAGGLE_PACK block={wc_pack}  "
               f"+SHA line={wc_with_sha}")
@@ -97,7 +97,7 @@ def main(argv):
         tick("ok", "G0-1", detail)
 
     # --- G0-2 40-hex SHA at top -----------------------------------------
-    placeholders = re.findall(r"<[^>\n]*FINAL_MASTER_SHA[^>\n]*>|FINAL_MASTER_SHA_40", p)
+    placeholders = re.findall(r"<[^>\n]*SHA[ _-]?40\b[^>\n]*>|\b[A-Z][A-Z0-9_]*SHA_40\b", p)
     w_hex = HEX40.findall(w)
     if sha_top and not placeholders:
         tick("ok", "G0-2", f"top-of-writeup SHA = {sha_top}")
