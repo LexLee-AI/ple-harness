@@ -2711,6 +2711,19 @@ HC_REGISTER_ROW_CAP = 150
 HC_MAX_DEFECTS = 8
 HC_BUDGET_MINUTES = float(os.environ.get("HC_BUDGET_MINUTES", "90"))
 HC_BUDGET_PROMPT_TOKENS = int(os.environ.get("HC_BUDGET_PROMPT_TOKENS", "2500000"))
+# Cost stop-loss hard caps (lead 16:42Z): unlike the soft budget above, these
+# are NEVER deferred until the first v4 audit - crossing either one turns
+# convergence on immediately and logs
+#   v4 hc: convergence ON (hard cap prompt tokens N >= M)
+#   v4 hc: convergence ON (hard cap cost $X >= $45)
+# Estimated spend = cum_prompt/1e6 * 3 + cum_completion/1e6 * 15 (USD).
+# Set either to 0 to disable that branch.
+HC_HARD_PROMPT_TOKENS = int(
+    os.environ.get("HC_HARD_PROMPT_TOKENS", "12000000") or "0"
+)
+HC_HARD_COST_USD = float(os.environ.get("HC_HARD_COST_USD", "45") or "0")
+HC_PROMPT_USD_PER_MTOK = 3.0
+HC_COMPLETION_USD_PER_MTOK = 15.0
 # M7 gate: token/elapsed budget convergence is deferred until v4_gate has run
 # at least one audit call (audit_calls >= 1 or audit_pass).  Without it a long
 # task hits the token line before its first deliverable gate, convergence
@@ -5941,8 +5954,34 @@ class Agent:
       return None
     return max(0.0, (float(total) - float(left)) / 60.0)
 
+  def hc_est_cost_usd(self) -> float:
+    """Estimated spend so far: prompt $3/M + completion $15/M."""
+    return (self.cum_prompt_tokens / 1_000_000 * HC_PROMPT_USD_PER_MTOK
+            + self.cum_completion_tokens / 1_000_000
+            * HC_COMPLETION_USD_PER_MTOK)
+
+  def _hc_hard_cap_reason(self) -> str:
+    """Hard-cap M7 triggers: prompt tokens / estimated cost (never deferred)."""
+    if HC_HARD_PROMPT_TOKENS and self.cum_prompt_tokens >= HC_HARD_PROMPT_TOKENS:
+      return (
+          f"hard cap prompt tokens {self.cum_prompt_tokens} >="
+          f" {HC_HARD_PROMPT_TOKENS}"
+      )
+    cost = self.hc_est_cost_usd()
+    if HC_HARD_COST_USD and cost >= HC_HARD_COST_USD:
+      return (
+          f"hard cap cost ${cost:.2f} >= ${HC_HARD_COST_USD:g}"
+      )
+    return ""
+
   def _hc_budget_raw_reason(self) -> str:
-    """Token/elapsed M7 triggers alone (ignores the v4-audit-first gate)."""
+    """Token/cost/elapsed M7 triggers alone (ignores the v4-audit-first gate).
+
+    Hard caps (HC_HARD_PROMPT_TOKENS / HC_HARD_COST_USD) are checked first.
+    """
+    hard = self._hc_hard_cap_reason()
+    if hard:
+      return hard
     if self.cum_prompt_tokens >= HC_BUDGET_PROMPT_TOKENS:
       return (
           f"prompt tokens {self.cum_prompt_tokens} >= {HC_BUDGET_PROMPT_TOKENS}"
@@ -5953,7 +5992,13 @@ class Agent:
     return ""
 
   def hc_budget_deferred_reason(self) -> str:
-    """Raw budget trigger held back for the first v4 audit ('' = none held)."""
+    """Soft budget trigger held back for the first v4 audit ('' = none held).
+
+    Hard-cap triggers are never deferred (they return '' here even when no
+    audit call has run yet).
+    """
+    if self._hc_hard_cap_reason():
+      return ""
     reason = self._hc_budget_raw_reason()
     if (reason and HC_BUDGET_DEFER_AUDIT
         and not (self.audit_calls >= 1 or self.audit_pass)):
@@ -5963,9 +6008,11 @@ class Agent:
   def hc_budget_reason(self) -> str:
     """M7 trigger: why convergence mode should switch on now ('' = no).
 
-    verify_fails >= 2 always fires.  The token/elapsed triggers only fire
-    once v4_gate has run at least one audit call (audit_calls >= 1) or the
-    audit passed; before that they are deferred (see HC_BUDGET_DEFER_AUDIT).
+    verify_fails >= 2 always fires.  Hard caps (HC_HARD_PROMPT_TOKENS,
+    HC_HARD_COST_USD) always fire, even before the first v4 audit call.  The
+    soft token/elapsed triggers only fire once v4_gate has run at least one
+    audit call (audit_calls >= 1) or the audit passed; before that they are
+    deferred (see HC_BUDGET_DEFER_AUDIT).
     """
     if self.verify_fails >= 2:
       return f"verifier FAILED {self.verify_fails} times"
