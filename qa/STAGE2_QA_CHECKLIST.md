@@ -864,6 +864,44 @@ ready to submit
 - **v4 4 题配对**（fresh 4 题）：0.177419 / 0.037037 / 0.147541 / 0.057377 → mean **0.1048** vs baseline 0.1604（Δ **−0.0556**）；改善 **1/4**（仅 backfeed）。按字面 G1 不过（≥3/4 改善 & Δmean ≥+0.10 两条都不满足）——**但 4/4 过不了 §24.4**（ledger 0/4 来自 llm；audit 成功 0/4；429 每题 31–62 行；4 题全 fallback/empty）→ **INVALID**，G1 仍「未测得」。
 - ⚠ **artifacts 混入旧目录**：该 run 的 `ple-artifacts-50446891987-s0/manifest.json` 有第 3 个 task `footing-settlement-verification`：`run=lex-ple-harness-20261218-064216`（昨天）、`tree=0b21cbf0…`、reward 0.0、`files {}`、21 步 —— 不是本 run 的产物（results.json 只有 2 题、score 0.102459）。→ G3 合并 29 题时必须逐题核 `tasks[t].tree == harness.tree`（verify_artifacts C 项也会查），别把旧 footing 带进去。
 
+### 24.8 跑 A `50463916023` 验收（head `502c34f`，2026-12-19 12:20Z）→ 工程 PASS；G1 证据：fill 有效（回归）、**footing INVALID（1.0 不能当 v4 证据）**
+
+#### A. 形式核验（全过）
+- run `50463916023` **success**，08:12:45Z→10:52:33Z（2h39m48s）；`results.json`：`score=0.513889`、`complete=true`、2/2 measured、`tasks_revision=cff3e546…`。
+- 快照：`harness.model_api=google-cloud/gemini-4-neon`；`commit=502c34fa…`；`dirty=false`；`harness.tree=36fb62c220776887…` —— QA 用 `tools/verify_artifacts.py` 同算法对 `git ls-tree -r 502c34f` **独立复算 = 同值**；两题 `tasks[t].tree` = harness.tree。
+- 题集 = {`footing-settlement-verification`, `fill-compaction-acceptance`}（G1 预注册 4 题的子集，2 题，不多不少）；trials=1。
+- v4 aux：**6/6 `finish=stop reasoning=0 effort=on retries=0`**（footing 2 + fill 4）→ PR #22 的 `allowed_openai_params` 透传在真端点生效（复现 `effort=on reasoning=0` 原话）。
+- 429：footing **7** 行 / 138 serve_requests = **5.1%**；fill **6** / 176 = **3.4%**；`proxy.log`：429 行 78 / chat 209 / 200 184（对照 50446885016：429 行 564 / chat 200 行 159）。aux 6/6 `retries=0` → 429 没碰到任何一次 v4 调用。
+
+#### B. `fill-compaction-acceptance` 0.027778（3.0/108.0；28 条里 3 条过：index 18/24/25）→ §24.4 **VALID**，但相对基线 0.0741 **回归 −0.0463**
+- 完整 v4 链路（逐行）：L10 `v4 ledger: n=10 source=llm notes=[]` → L59 `v4 direct answers: FAIL ["DA_BAD_CONF: A1 Confidence '(missing)' is not high|med|low", …]` → L60 patch 1/2 → L75 `ok` → L80 `v4 memo block: inserted after the title of …/Thelbridge_Materials_Acceptance_Fill_Compaction_2026-0708.docx` → L86 `v4 audit round 1: FAIL … unverified=['R2','R6','R8']` → L88 `v4 reconcile: +2 (A11..A12)` → L92 patch 2/2 → L117 `ok` → L127 `v4 audit round 2: FAIL missing=[] unverified=['R6']` → L129 `final round reached; residual missing=[]` → hc M6/M4 defects=0、M3 defects=1 → L137/L156 `bounce 1/2、2/2` → L184 `v4 hc: PASS (round 2/2)` → L238 `convergence ON (verifier FAILED 2 times)` → L263 `v4 audit: skipped (convergence mode)`。
+  - `skipped (convergence mode)` 是收敛模式的设计行为，**不是** §24.4 #2 禁止的 `skipped (no parsable reply)`；无 `call failed`、无 `ledger_fallback/empty`。→ 判 VALID。
+- steps **178**（v3.8 44）；prompt 2,203,116（cached 1,953,600）/ completion 78,582 → **$7.79**。
+
+#### C. `footing-settlement-verification` 1.0 → **INVALID（三条独立瑕疵，任一都足以不进 G1 证据）**
+1. **v4 层只到 ledger**：L11 `v4 ledger: n=15 source=llm notes=['ledger_no_items','ledger_unverified:13']`（第 1 次抽取 0 条 → 重试成功 15 条）之后**没有任何 DA / memo / audit / hc 行** —— 502c34f 的 `elif gate_attempts >= DELIVERABLE_GATE_ATTEMPTS` 分支跳过 `v4_gate` + `hc_gate`（已由 `0c37143` 修 + `a54028f` 回归测试）。→ §24.4 #2 不满足。
+2. **1.0 评的不是 memo（lead 11:05Z / worker 11:40Z 都没提到）**：
+   - regrade3 的 candidate = `submission/Thelbridge_Verification_Memo_Item051_BlockC.docx` **根目录那份 3,657 B 的 fallback 桩**（首行 `# Answer written by the harness fallback … Treat the numbers in it as unverified`）+ `FINAL_MESSAGE.md`，合计 **7,117 chars**；`renderings/transform.log`：`docx_to_pdf /app/files/Thelbridge_Verification_Memo_Item051_BlockC.docx -> .pdf`。真正那份 **42,121 B / 70 段（17,896 chars）**的 memo 在 `submission/output/`，**没被评**。
+   - 根因链（502c34f 仍未修）：`deliverables` 解析成**裸名** `["Thelbridge_Verification_Memo_Item051_BlockC.docx"]` → gate 在 `/filesystem` 下 `os.path.exists` 查不到 `output/…docx` → L139 `deliverable gate rejected final answer #1`、L158 `#2` → gate 用尽 → `ensure_deliverable()` 在根目录写 3,657 B 文本桩（后缀 `.docx`）→ grader 的 `Output Dependencies` 按同名解析命中**根级桩**。
+   - 对照基线：`stage2-artifacts@164c3be` 里 footing 的 `files` **只有** `filesystem/Thelbridge_Verification_Memo_Item051_BlockC.docx`（根级，无 output/ 副本）→ 基线评的是 42k memo。**1.0 与 0.3871 不同量** → writeup / 评论**不许写**「v4 让 footing 0.3871→1.0」。
+3. **前 3 次评分 GRADER_FAILED**（candidate md5 四次全同 `6673f30b…`）：attempt1 / regrade1 / regrade2 同一报错 `judge failed after 3 attempts: ValueError: criterion index mismatch: missing [16], unexpected []`（17 条 rubric 只回 16 条，每次内部重试 3 次仍缺 index 16）→ 第 4 次（regrade3）17/17、weighted 62.0/62.0 → 1.0。→ judge 输出抖动风险（Stage 2 官方评分同一 grader 代码）。
+- steps 140（v3.8 69）；prompt 2,942,075（cached 2,608,320）/ completion 86,888 → **$10.13**。
+
+#### D. §24.4 #1 修订 v1.1（**唯一一处放宽，公开声明，不改其他 4 条**）
+- 原文「`model call failed (Error code: 429` 计数 = 0」在 NVIDIA 免费层**不可达**：run A 实测 7/138、6/176。→ 改为：
+  > **429 残余 ≤ 5% of serve_requests（每任务）**，且所有 429 之后任务继续完成（`serve status=completed`、`stop condition: done`）；aux 调用 `retries=0`；不得出现 429 导致的 `v4 ledger: empty/fallback`、`v4 audit: skipped (no parsable reply)`、`v4 audit: call failed`。
+- 其余 4 条（v4 层真跑、快照一致、题集、同口径）**不变**；旧 4 题（50446885016 / 50446891987）仍 INVALID（#2 本就不满足，与本修订无关）。
+- 按 v1.1：fill = VALID；footing = **INVALID**（卡 #2）。
+
+#### E. G1 裁决（12:20Z）
+- **有效证据：fill 0.0741→0.0278（回归）；footing INVALID → 改善 0/2 → G1 = 未测得（不是 PASS）**。
+- 「4-sum = 1.027778」是**把 footing 1.0 算进去的字面数** → 不采信（见 C.2）。就算跑 B `50479388143`（`0c37143`，backfeed + shoring）两题都改善，要过 G1 还差一块干净的 footing。
+- 要过 G1：① 跑 B 两题都改善且过 §24.4；② 用 `0c37143` 复测 footing（拿到真 memo 评分 + 全链路 v4）或先修 gate。
+- **P0（worker；`0c37143` 未修）**：gate 裸名解析（不认 `output/` 子目录）＋ `ensure_deliverable()` 根级 `.docx` 文本桩 → 桩抢走 grader `Output Dependencies`。`0c37143` 只修了「跳过 v4/hc」，没修「为什么会走到 gate-exhausted」和「桩抢位」。
+
+#### F. 成本（flat list $3/$15，cached 全价）
+footing **$10.13** + fill **$7.79** = **$17.92、均 $8.96**（≤ G5 的 $15/题线）；cost/reward-point $17.43（mean reward 0.514 为虚高，见 C）。
+
 ---
 
 ## 25. 夺冠线（QA 预注册，2026-12-19 07:40Z）→ 全文 `qa/WIN_TRACKER.md`

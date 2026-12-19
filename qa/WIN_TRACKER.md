@@ -46,6 +46,21 @@
 - 分块贡献（baseline→G5 组合 A，+10.77 分）：**rubric +5.14 分（48%）**、**checks +4.83 分（45%）**、checks-judge +0.79 分（7%）。
 - 结论：**两条腿都必须到**。只做 rubric 层（按 G2 0.45）最高到 (14×0.45+12×0.0472+3×0.035)/29 = **0.2404**，离 0.50 差一半。
 
+### 2.1 G1 证据列（滚动更新；2026-12-19 12:20Z，run A `50463916023` @ head `502c34f`）
+
+**G1 判据（预注册，不变）**：4 题配对 **≥3/4 改善** 且 **Δmean ≥ +0.10**（4-sum ≥ 1.0416 vs 0.6416）；每题先过 §24.4（含 v1.1 的 429 条，见 `STAGE2_QA_CHECKLIST.md` §24.8-D）。
+
+| 题 | v3.8 基线 | run A 结果 | Δ | §24.4 | G1 计入？ | 证据/备注 |
+|---|---:|---:|---:|---|---|---|
+| `footing-settlement-verification` | 0.3871 | 1.0 | +0.6129 | **INVALID** | **否** | ① v4 只到 ledger（n=15 source=llm），DA/memo/audit/hc 被 502c34f 的 gate-exhausted 分支跳过（0c37143 已修）；② **1.0 评的是根级 3,657 B fallback 桩 + FINAL_MESSAGE（7,117 chars），不是 42,121 B 的 memo**（`submission/output/` 未被 grader 解析到）；③ 前 3 次评分 `GRADER_FAILED: criterion index mismatch: missing [16]`，第 4 次（regrade3）才 17/17 |
+| `fill-compaction-acceptance` | 0.0741 | 0.0278 | −0.0463 | VALID | 是（**回归**） | v4 全链路（ledger n=10 llm → DA FAIL→patch→ok → memo → audit r1/r2 → reconcile → hc PASS → convergence）；429 6/176=3.4% |
+| `backfeed-energization-reply` | 0.0492 | 跑 B `50479388143`（`0c37143`）in_progress | — | — | — | 需 > 0.0492 |
+| `shoring-design-verification` | 0.1311 | 跑 B `50479388143`（`0c37143`）in_progress | — | — | — | 需 > 0.1311 |
+
+- **当前 G1 判定：未测得（有效样本 0/2 改善）**。字面 4-sum = 1.027778 是算了 footing 1.0 的数，**不采信**。
+- 过 G1 的两条路：① 跑 B 两题都改善且过 §24.4；② `0c37143` 复测 footing（真 memo 评分 + 全链路 v4）或 worker 先修 gate（裸名解析 / 根级 `.docx` 桩抢位）。
+- 成本（flat list $3/$15）：footing $10.13（140 steps、prompt 2,942,075 / completion 86,888）；fill $7.79（178 steps、2,203,116 / 78,582）→ 均 $8.96。
+
 ## 3. 「稳定」的可执行定义（稳定性协议 S1–S5）
 
 官方是 3 次 × 56 hidden；方差来自三类：① 单题 0 分（最伤）；② 基础设施（429 / 超时 / 崩溃）；③ LLM judge 抖动。QA 每条都要证据：
@@ -75,6 +90,7 @@
 3. 成本只报 flat list 口径 + 原始 tokens；cached 折价只能写敏感性。
 4. 在 G5 未达成前，对外（writeup / 评论）不写「已具备夺冠水平」；只写事实数字。
 5. 0.50 是 dev 代理线，不是 hidden 56 的预测值。
+6. **不写「v4 让 footing 0.3871→1.0」**：run A 的 1.0 是 3,657 B fallback 桩（+ FINAL_MESSAGE）被评的，42,121 B 的 memo 没被 grader 读到；且那轮 footing 的 v4 只跑了 ledger，无 DA/audit/hc（见 §2.1）。
 
 ## 6. QA 的跟进（每次 sweep 回收后更新本文件 §2 的实际列）
 
