@@ -2,16 +2,16 @@
 
 读 `TEAM.md`（团队操作系统 v2）。每人在 #4 回执后顺手更新自己那一格；格式：`doing / next / blocked`。
 
-_更新时间：2026-12-19 22:42 CST（lead）_
+_更新时间：2026-12-19 23:00 CST（lead）_
 
 ## LIVE BOARD
 
 | 角色 | doing | next | blocked |
 |---|---|---|---|
-| **lead** | 合 PR #29（assist checklist）；清 master 陈旧 artifacts（`eeb21e4`）；**G1 FAIL 后路线决定**：不设 G1-r、按预注册止损转 hard-check 主线（#4 14:40Z） | 等 worker ① PR 合入 → 派 **2 个零分 checks 题消融**（wind-diaphragm-shear、data-hall-mep-routing，tip=① 合入后的 agent/v4-serve） | — |
-| **worker** | 实现 convergence ①（`audit_calls≥1 or audit_pass` + env `HC_BUDGET_DEFER_AUDIT` + 单测 7g，base `dcd4bcd`）；**footing 回归 post-mortem** | 开 PR 报 #4（next owner leader）→ 之后接 checks 题分析 | — |
-| **QA** | 跑 C 验收已发（`agent/qa@66303f3`）：footing 0.129032 VALID-C；**G1 = FAIL 裁决**；交流题回复（预算线 $500、分批 10+10+9、shards=1、止损） | 等 ① 合入后验下一批 run（2 零分 checks 题）；`accept_run.py` 统计 VALID-FULL/VALID-C/INVALID | — |
-| **assist** | PR #28（删 TBD:G1、词数 1976/1977/1995）+ PR #29（checklist 记跑 C VALID-C）已合；evidence summary 含跑 C 与终判 | 把路线决定（转 hard-check 主线）写进 WIN_PLAN/相关文档；等下一批 run 回收 | — |
+| **lead** | PR #30 已合 → agent/v4-serve `8678523`；**已派跑 D `50496556187`**（wind-diaphragm-shear + data-hall-mep-routing，14:04Z queued） | 等跑 D 回收 → 交 QA 验收 → 判「任一题 >0 = hc 层有效信号」；等 worker a/b follow-up PR | — |
+| **worker** | PR #30（① convergence 延后 + convergence 下 DA 只读日志）已合 `8678523`；**a/b 待做**（DIRECT_ANSWERS_CONTRACT 两条通用规则 + ledger 封顶 ≤16，follow-up PR base 8678523） | 趁跑 D 在跑：读 2 个 checks 题说明与 hc 层预期 → 回收后做分析 | — |
+| **QA** | 跑 C 验收（`agent/qa@66303f3`）；G1 FAIL 裁决；交流题回复（预算线等） | **验收跑 D `50496556187`**（§24.4 v1.2；重点看 ① 生效：deferred → `v4 audit round 0` → `convergence ON`） | — |
+| **assist** | PR #28/#29 已合；evidence summary 已更新 | **盯跑 D `50496556187` 回收**（watcher）→ 报数 → 更新 evidence 文档 | — |
 | **fixes** | CI 巡检 | 等下一轮 push 看 CI；PR #21（claims_lint）待 lead 处理 | — |
 
 ## 当前数字（锚：RESULTS.md / #4）
@@ -25,7 +25,7 @@ _更新时间：2026-12-19 22:42 CST（lead）_
 ## 分支 / HEAD
 
 - master `eeb21e4`（PR #28 / #29 已合；陈旧 artifacts/ 已清）。
-- agent/v4-serve `dcd4bcd`（PR #25 `7ce7d7e` + PR #26 `97114e6` + PR #27 `dcd4bcd`；① 的 PR 待开）。
+- agent/v4-serve `8678523`（+ PR #30 `8735041`：① convergence 延后 + convergence 下 DA 只读日志；跑 D 钉在 8678523）。
 - agent/qa `66303f3`。
 - writeup v5：词数 1976 / 1977 / 1995；§6 TBD:G1 已删。
 - stage2-artifacts `164c3be`（旧）→ 终版从空 artifacts/ 以冻结树重建 29 题。
