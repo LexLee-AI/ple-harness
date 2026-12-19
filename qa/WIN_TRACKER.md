@@ -62,6 +62,7 @@
 - **G1 判定：FAIL（未过）**。改善 **2/4**（需 ≥3/4）✗；4-sum = 0.992876（基线 0.641499）→ mean **0.248219** vs 0.160375 → **Δmean +0.0878**（需 ≥ +0.10）✗。**不改阈值；不写 PASS。**
 - 成本（flat list $3/$15）：footing **$15.68**（153 步、4.88M prompt；基线 $6.86，+129%）｜fill $7.79｜backfeed $16.76｜shoring $13.20 → 4 题 **$53.43、均 $13.36**。
 - caveat：4 个数来自 3 个 commit（fill=502c34f、backfeed/shoring=0c37143、footing=97114e6）；backfeed/shoring/footing 为 VALID-C（不得称「v4 全链路 / M2 盲审有效」）。
+- caveat 2（14:35Z 加）：**基线 0.3871/0.0741/0.0492/0.1311 是 gemma-4-26b 别名 worker + judge 的值（跨模型/跨 judge 参考值；逐条通过集为反推，无 grade.json）**；跑 A/B/C 为 gemini-4-neon 别名 → G1 的 Δ 是跨模型配对；G1=FAIL 不变，写 Δ 时须标「参考值」。
 - 下一步（lead 决策，QA 只列）：① 认 G1 失败 → v4 不作得分主线（回滚 v3.8 基线或只留正收益部分）；② 查 footing/fill 回归（v4 prompt 契约 / 预算闸 2.5M / DA 两轮补丁）→ 修后重测 4 题；③ 若要「G1 未过仍进 G2」→ lead 公开留档。
 - 历史：跑 A footing 1.0 → INVALID（评的是 3,657 B fallback 桩）；跑 B 两题 VALID-C（M7 convergence 在 gate 前）。
 - P1：跑 B manifest 混入旧 footing 根因（`agent/v4-serve` 提交 `artifacts/`，`951bb6c`）已由 PR #27 `dcd4bcd` 修（agent/v4-serve 已删）；**master `8dfdc95` 仍有 `artifacts/`**（待 lead 清；否则 `--ref master` 会再混入）。
@@ -99,6 +100,9 @@
 6. **不写「v4 让 footing 0.3871→1.0」**：run A 的 1.0 是 3,657 B fallback 桩（+ FINAL_MESSAGE）被评的，42,121 B 的 memo 没被 grader 读到；且那轮 footing 的 v4 只跑了 ledger，无 DA/audit/hc（见 §2.1）。
 7. **不拿跑 B 两题（VALID-C）写「v4 全链路有效 / M2 盲审已证明有效」**：backfeed 的 DA 未跑、audit 未跑（convergence 在首个 gate 前）；shoring 的 audit r1 真跑 FAIL、r2 被 convergence 跳过，且 memo 里没有 A 行块（仅 worker 自写一句 `DIRECT ANSWERS BLOCK:`）。只能写「v4 prompt 契约 + ledger + hc 生效；分数改善」。
 8. **不写「G1 通过」或「v4 有效」**：G1 = FAIL（2/4 改善、Δmean +0.0878 < +0.10）；也不写「v4 完全无效」——只能说 4 题配对 2 题大涨（shoring +0.623、backfeed +0.033）、2 题回归（footing −0.258、fill −0.046）。写「G1 未过，未达标」即可。
+9. **不写「跑 A 的 footing 1.0 是 v4 的提升」**：那是 gemini-4-neon-judge 对 3.6 KB fallback 桩的 17/17 假阳（evidence 还引了桩里没有的 Article 3.6.B）→ 已作废（§24.10-G1）。
+10. **不把基线 0.3871 与 v4 的 0.129/0.082/0.754 当「同模型同 judge 严格配对」**：基线=gemma-4-26b 别名（worker+judge）、通过集为反推；跑 A/B/C=gemini-4-neon 别名。只能写「跨模型/跨 judge 参考值」；G1=FAIL 结论不变（§24.10-G2）。
+11. **不写「v4/DA 块把错句写进 memo」**：A7 的 `900 psf exceeds … 1,900 psf` 错句是 worker 自写（DA v1 与 memo F4 同句），harness 只做逐字镜像 + 收尾 re-inserted(replaced)；正确表述「DA 逐字镜像 + 门只验格式 → 放大 worker 自写错句」（§24.10-G3）。
 
 ## 6. QA 的跟进（每次 sweep 回收后更新本文件 §2 的实际列）
 

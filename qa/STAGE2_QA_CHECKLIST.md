@@ -996,6 +996,26 @@ footing **$10.13** + fill **$7.79** = **$17.92、均 $8.96**（≤ G5 的 $15/�
 - P1：`agent/v4-serve@dcd4bcd` 顶层无 `artifacts/` ✓；kit `export._into_entry` 对缺失 artifacts/ 会 `root.mkdir(exist_ok=True)` + `read_manifest(root) or {"tasks": {}}`（空 manifest 重建）✓；跑 C manifest 只有 1 题 ✓。
 - **P1-b（lead/worker）**：**`origin/master`（`8dfdc95`）仍有 `artifacts/`**（`artifacts/manifest.json` created 2026-12-18T07:17:53Z；footing reward 0.0 / tree `0b21cbf0…` / run `lex-ple-harness-20261218-064216`）→ 任何 `--ref master` 的 eval 会再次混入；建议 master 也 `git rm -r artifacts`（或 v4-serve→master merge 时确认删除生效）。`origin/stage2-artifacts` 仍是旧 gemma 导出（终版重导出替换）。
 
+#### G. worker post-mortem（14:10Z，#4 7868271309）QA 复核 → 三条采信（附独立核对）；写入口径更正（2026-12-19 14:35Z）
+
+**G1. 跑 A `50463916023` footing 1.0 = 判分假象（作废原因补强）**
+- QA 既有（§24.8-C.2，已独立确认）：regrade3 的 candidate = 根级 3,657 B fallback 桩 + `FINAL_MESSAGE.md`，真 42,121 B memo 不在；前三轮 GRADER_FAILED。
+- worker 复核补充：`…/verifier/candidate/` 的 pdf.txt 为 3,680 chars、首行 `# Answer written by the harness fallback … Treat the numbers in it as unverified.`；`FINAL_MESSAGE.md` 3.4 KB；gemini-4-neon-judge 仍打 **17/17 = 62/62**，evidence 甚至写 `The memo invokes Article 3.6.B` / `sets the cited revision date…`——而桩文本 grep `3.6`/`S-101`/`740.5`/`liquid limit`/`5.42`/`Structural Engineer` **0 命中**。
+- QA 本轮重下 50463916023 日志失败（blob CDN TLS handshake timeout ×3）→ 「evidence 引文 vs grep 0 命中」细节**采信 worker 报告**（QA 未亲验）。**结论**：gemini-4-neon-judge 对 footing 有过一次 100% 假阳记录；跑 A 1.0 永久作废，writeup 只可写「judge 对 3.6KB fallback 桩打 17/17 的假阳（已作废）」。
+
+**G2. 基线 0.3871 是「跨模型 / 跨 judge 参考值」（QA 独立复核）**
+- `origin/stage2-artifacts:artifacts/manifest.json`：`model_api=google-cloud/gemma-4-26b`；footing `reward=0.387097`、`files` 只含 `filesystem/…docx`（a526bf29…，根级）；该分支 `grade.json` 0 条（无逐条评分）。`trajectory.json`：`agent.model_name=gemma-4-26b`、steps 69、prompt 2,027,225 / cached 1,755,072 / completion 52,024。run 50300299707 日志：`gemma-4-26b` / `gemma-4-26b-judge` 别名 → upstream `nvidia/nemotron-3.5-lightning-30b-a3b`。
+- 跑 A/B/C：`model_api=google-cloud/gemini-4-neon` + judge `gemini-4-neon-judge`（别名）。→ **worker 与 judge 别名/上游都换了**。基线 10/17 通过集 = worker 按基线 memo 原文 + 权重算术**反推**（QA 抽验基线 docx：`5.42`×4、`NOT VERIFIED`×1、`Structural Engineer of Record`×1、`Level-3`×3 命中；`3.6.B`/`S-101`/`740.5`/`liquid limit` 0 命中；7,723 chars 与记录一致）→ 采信为**参考值，非 grader 输出**。
+- 影响：G1 的「Δ」本身就是跨模型配对 → 写 writeup 时 0.3871 必须标「v3.8 基线（gemma-4-26b 别名；跨模型/跨 judge 参考值，逐条为反推）」；**G1 = FAIL 判定不变**。
+
+**G3. A7 错句归属（QA 独立核跑 C 日志，采信 worker）**
+- L56 worker 自建 `/tmp/ple/direct_answers.md`（A7 含 `The applied stress increase of 900 psf exceeds the preconsolidation pressure of 1,900 psf`）；同句在 worker 自己 memo 的 F4（L173 的 `old_f4` 即 `…the applied stress increase exceeds the preconsolidation pressure.`）；L162 verifier r1 点名 A7 FAIL → L170/L173 改 DA 与 memo F4 → L218 `v4 memo block: re-inserted (replaced) …`。
+- → 正确表述：**「DA 逐字镜像 worker 自写句；DA 门只验格式（ID/Basis/Confidence）不验事实 → 放大 worker 自写错句，多耗 1 轮 verifier（约 7–10 步）」**。不得写「v4/DA 块把错写进 memo」。终稿 §5 仍有同义措辞（r2 未再点名）。
+
+**G4. 分数差归因（QA 复核 grade.json 权重）**
+- 17 条权重和 62；跑 C passed = #6(3) + #10/#11/#12/#15/#16(各 1) = 8。相对基线 24：净丢 #5(10)/#7(2)/#9(2)/#13(1)/#14(4) = **19 分**，得 #6(3) → 24−19+3 = 8 ✓（与 worker 数一致）。
+- worker 归因：「全是 worker 这轮『不算固结→VERIFIED WITH COMMENT』一个判断的下游」= **post-mortem 归因（描述性）**；writeup 引用须标「worker post-mortem」。观察：跑 C v4 把交付物框成 24 条 DA 逐条答表（DA 合约 ~11.7 KB > memo 正文 8.5 KB），153 步中 23/45 条 bash 碰 direct_answers.md → 「v4 间接稀释深度」有据；「v4 直接改没分」无据。
+
 ---
 
 ## 25. 夺冠线（QA 预注册，2026-12-19 07:40Z）→ 全文 `qa/WIN_TRACKER.md`
