@@ -1040,6 +1040,18 @@ footing **$10.13** + fill **$7.79** = **$17.92、均 $8.96**（≤ G5 的 $15/�
 - **合入后抽验点**：`v4 ledger: n≤16`；convergence 下 `(convergence mode; log only, no patch)` 行（非 little-time-left 时）；`v4 audit round` 行仍为 VALID-FULL 必需。红线：a) 两条新规则只能写「已加通用合约规则，待跑验证」，**不能**写「已修好 footing 型问题」。
 - 跑 D `50496556187`（head `8678523`）：kit(0) 14:04:30Z 起 in_progress（~81min）→ 待回收验收。
 
+#### J. 跑 D `50496556187`（head `8678523`）回收前预判（QA 独立核代码；2026-12-19 14:20Z）→ 采信 worker 16:10Z 预分析三条
+
+- **① wind 无文本交付物 → audit 永不跑 → ① 的 defer 永不解除（预期副作用，非 bug）**：`PLAIN_TEXT_EXTS`（L1348）= md/markdown/txt/csv/tsv/json/py/tex/yaml/yml/rst/log **无 .zip**；`collect_audit_text` 只收 memo + 上述 + `.xlsx/.pdf`；空 → L5355 `v4 audit: skipped (no text deliverable)` → `save_ledger_state` → `return "skip"`；`audit_calls` 只在 audit 可解析后 +1 → 恒 0 → `hc_budget_deferred_reason()` 恒真 → **wind 的 token/elapsed budget convergence 不触发**，只剩 `verify_fails≥2` 或时间收尾。→ 跑 D 里 wind 若 >2.5M prompt 仍不 `convergence ON`：按预注册预期记，不判 INVALID；成本/时长超基线（113 步 / 6.4M）属 ① 的结构副作用，记 risk register。
+- **② DeckZones `T_GRID_INCOMPLETE` = 假阳性（代码路径已核）**：题面 fixture（`tests/test_v4_hardchecks.py` L44）`* DeckZones: one row per deck zone — zone_id, deck_code, capacity_plf, cost_usd.` → `_hc_row_rule()` 取 "deck zone"；`_hc_rule_columns()` tokens：deck→`deck_code`、zone→`zone_id` → rcols=[deck_code, zone_id] → `validate_truth` exp = n_distinct(deck_code)×n_distinct(zone_id)（2×2=4）> n_rows=2 → 报缺 2 行。→ 回收后若见该码按**假阳**记，并看它是否造成 hc bounce 浪费轮次。若 2 zone 共用同一 deck_code 则非假阳（逐条看表）。
+- **③ M3 文本来源**：`collect_audit_text(include_da=False)`（L5699），空 → `deliv = self.session.final_message or ""`（L5703）→ wind 的 M3 评**聊天末条**（非 design_basis.md）；MEP 的 M3 评 **solution.py 源码**。→ 回收后 `CF_*`/`DP_*` 先当假阳嫌疑逐条核。
+- **对 worker P-a/b/c 的 QA 意见**：
+  - **P-a**（DeckZones 假阳小修）：同意修（小改 + 单测）；等跑 D 回收后提 fix PR，**不碰 8678523**。
+  - **P-b**（zip-only 题永不 convergence）：不建议改 `collect_audit_text` 扫 zip（范围大）；更小方案 = defer 放行条件加一项「gate 已确定性跳过（no text deliverable）」的计数（如 `audit_skipped_no_text ≥ 1`），并在 convergence reason 里写明 `(audit skipped: no text deliverable)` 可追溯。属行为变更 → 需 lead 裁 + 跑前写进 #4 预注册；**不能中途改跑 D**。
+  - **P-c**（M3 fallback `final_message`）：同意「无交付文本时不评 M3」，且要显式 log `v4 hc: M3 skipped (no deliverable text)`；同样需 lead 裁。
+- **判读预注册（与 worker §3 一致）**：任一题 reward > 0 = hc 层有效信号；0 分 → 逐条看是否 register void（precision<0.60）/ schema gate / 未交文件 / 预算截断。回收时用 `qa/accept_run.py` + §24.4 v1.2。
+- 状态：跑 D `50496556187` kit(0) 14:04:30Z 起 in_progress（截至 14:20Z ~15min），其余 4 kit 秒过 skip。
+
 ---
 
 ## 25. 夺冠线（QA 预注册，2026-12-19 07:40Z）→ 全文 `qa/WIN_TRACKER.md`
