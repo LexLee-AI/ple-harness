@@ -131,6 +131,7 @@ def classify(log_text: str) -> tuple[str, dict, list[str]]:
   info["audit_call_failed"] = sum(1 for ln in lines if "v4 audit: call failed" in ln)
   info["audit_not_json"] = sum(1 for ln in lines if "reply was not a JSON object" in ln)
   info["audit_skipped_conv"] = sum(1 for ln in lines if "skipped (convergence mode)" in ln)
+  info["audit_skipped_time"] = sum(1 for ln in lines if "skipped (little time left)" in ln)
   info["convergence"] = next((mm.group(1) for ln in lines if (mm := RE_CONV.search(ln))), None)
   info["hc_pass"] = bool(any(RE_HCPASS.search(ln) for ln in lines))
   info["hc_fail"] = bool(any(RE_HCFAIL.search(ln) for ln in lines))
@@ -309,7 +310,7 @@ def main(argv: list[str]) -> int:
               f" | budget_deferred={lg.get('budget_deferred')}"
               f" memo={lg.get('memo')} audit_rounds={lg.get('audit_rounds')}")
         print(f"     convergence={lg.get('convergence')} hc_pass={lg.get('hc_pass')} hc_fail={lg.get('hc_fail')}"
-              f" audit_skip_conv={lg.get('audit_skipped_conv')}")
+              f" audit_skip_conv={lg.get('audit_skipped_conv')} audit_skip_time={lg.get('audit_skipped_time')}")
       if r.get("grade"):
         print(f"     grade={r['grade']}")
       if r.get("tokens") and "prompt" in r["tokens"]:
