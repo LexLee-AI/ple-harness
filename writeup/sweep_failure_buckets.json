@@ -1,0 +1,278 @@
+{
+ "runs": [
+  "nemotron-lightning-30b"
+ ],
+ "tasks": [
+  {
+   "run": "nemotron-lightning-30b",
+   "split": "?",
+   "task": "backfeed-energization-reply",
+   "score": 0.04918,
+   "criteria": 17,
+   "n_pass": 2,
+   "w_pass": 3.0,
+   "w_total": 61.0,
+   "w_fail": 58.0,
+   "by_class": {
+    "c": 56.0,
+    "d": 2.0
+   },
+   "deliverable_files": 1,
+   "deliverable_mib": 0.037,
+   "judge": "gemma-4-26b-judge"
+  },
+  {
+   "run": "nemotron-lightning-30b",
+   "split": "?",
+   "task": "emergency-spillway-check",
+   "score": 0.135135,
+   "criteria": 15,
+   "n_pass": 5,
+   "w_pass": 5.0,
+   "w_total": 37.0,
+   "w_fail": 32.0,
+   "by_class": {
+    "b": 1.0,
+    "c": 31.0
+   },
+   "deliverable_files": 1,
+   "deliverable_mib": 0.039,
+   "judge": "gemma-4-26b-judge"
+  },
+  {
+   "run": "nemotron-lightning-30b",
+   "split": "?",
+   "task": "engineers-estimate-check",
+   "score": 0.065217,
+   "criteria": 10,
+   "n_pass": 3,
+   "w_pass": 3.0,
+   "w_total": 46.0,
+   "w_fail": 43.0,
+   "by_class": {
+    "c": 43.0
+   },
+   "deliverable_files": 1,
+   "deliverable_mib": 0.038,
+   "judge": "gemma-4-26b-judge"
+  },
+  {
+   "run": "nemotron-lightning-30b",
+   "split": "?",
+   "task": "fill-compaction-acceptance",
+   "score": 0.074074,
+   "criteria": 28,
+   "n_pass": 7,
+   "w_pass": 8.0,
+   "w_total": 108.0,
+   "w_fail": 100.0,
+   "by_class": {
+    "b": 10.0,
+    "c": 78.0,
+    "d": 12.0
+   },
+   "deliverable_files": 2,
+   "deliverable_mib": 0.013,
+   "judge": "gemma-4-26b-judge"
+  },
+  {
+   "run": "nemotron-lightning-30b",
+   "split": "?",
+   "task": "fire-solve-convergence",
+   "score": 0.914729,
+   "criteria": 43,
+   "n_pass": 39,
+   "w_pass": 118.0,
+   "w_total": 129.0,
+   "w_fail": 11.0,
+   "by_class": {
+    "a": 7.0,
+    "c": 4.0
+   },
+   "deliverable_files": 1,
+   "deliverable_mib": 0.044,
+   "judge": "gemma-4-26b-judge"
+  },
+  {
+   "run": "nemotron-lightning-30b",
+   "split": "?",
+   "task": "fire-test-validation-memo",
+   "score": 0.201923,
+   "criteria": 48,
+   "n_pass": 16,
+   "w_pass": 42.0,
+   "w_total": 208.0,
+   "w_fail": 166.0,
+   "by_class": {
+    "a": 12.0,
+    "c": 154.0
+   },
+   "deliverable_files": 1,
+   "deliverable_mib": 0.044,
+   "judge": "gemma-4-26b-judge"
+  },
+  {
+   "run": "nemotron-lightning-30b",
+   "split": "?",
+   "task": "footing-settlement-verification",
+   "score": 0.387097,
+   "criteria": 17,
+   "n_pass": 10,
+   "w_pass": 24.0,
+   "w_total": 62.0,
+   "w_fail": 38.0,
+   "by_class": {
+    "b": 33.0,
+    "c": 2.0,
+    "d": 3.0
+   },
+   "deliverable_files": 1,
+   "deliverable_mib": 0.038,
+   "judge": "gemma-4-26b-judge"
+  },
+  {
+   "run": "nemotron-lightning-30b",
+   "split": "?",
+   "task": "landscape-sheet-revision",
+   "score": 0.025974,
+   "criteria": 18,
+   "n_pass": 2,
+   "w_pass": 2.0,
+   "w_total": 77.0,
+   "w_fail": 75.0,
+   "by_class": {
+    "c": 68.0,
+    "d": 7.0
+   },
+   "deliverable_files": 2,
+   "deliverable_mib": 0.013,
+   "judge": "gemma-4-26b-judge"
+  },
+  {
+   "run": "nemotron-lightning-30b",
+   "split": "?",
+   "task": "les-mesh-resolution",
+   "score": 0.268293,
+   "criteria": 14,
+   "n_pass": 4,
+   "w_pass": 22.0,
+   "w_total": 82.0,
+   "w_fail": 60.0,
+   "by_class": {
+    "a": 1.0,
+    "c": 59.0
+   },
+   "deliverable_files": 1,
+   "deliverable_mib": 0.038,
+   "judge": "gemma-4-26b-judge"
+  },
+  {
+   "run": "nemotron-lightning-30b",
+   "split": "?",
+   "task": "permission-to-operate-memo",
+   "score": 0.068182,
+   "criteria": 13,
+   "n_pass": 3,
+   "w_pass": 3.0,
+   "w_total": 44.0,
+   "w_fail": 41.0,
+   "by_class": {
+    "c": 41.0
+   },
+   "deliverable_files": 2,
+   "deliverable_mib": 0.074,
+   "judge": "gemma-4-26b-judge"
+  },
+  {
+   "run": "nemotron-lightning-30b",
+   "split": "?",
+   "task": "pre-application-capacity-response",
+   "score": 0.615385,
+   "criteria": 14,
+   "n_pass": 8,
+   "w_pass": 24.0,
+   "w_total": 39.0,
+   "w_fail": 15.0,
+   "by_class": {
+    "c": 5.0,
+    "d": 10.0
+   },
+   "deliverable_files": 1,
+   "deliverable_mib": 0.04,
+   "judge": "gemma-4-26b-judge"
+  },
+  {
+   "run": "nemotron-lightning-30b",
+   "split": "?",
+   "task": "shoring-design-verification",
+   "score": 0.131148,
+   "criteria": 30,
+   "n_pass": 7,
+   "w_pass": 16.0,
+   "w_total": 122.0,
+   "w_fail": 106.0,
+   "by_class": {
+    "c": 23.0,
+    "d": 83.0
+   },
+   "deliverable_files": 1,
+   "deliverable_mib": 0.041,
+   "judge": "gemma-4-26b-judge"
+  },
+  {
+   "run": "nemotron-lightning-30b",
+   "split": "?",
+   "task": "solar-supplemental-review",
+   "score": 0.051948,
+   "criteria": 22,
+   "n_pass": 2,
+   "w_pass": 4.0,
+   "w_total": 77.0,
+   "w_fail": 73.0,
+   "by_class": {
+    "c": 73.0
+   },
+   "deliverable_files": 1,
+   "deliverable_mib": 0.036,
+   "judge": "gemma-4-26b-judge"
+  },
+  {
+   "run": "nemotron-lightning-30b",
+   "split": "?",
+   "task": "solar-witness-test-package",
+   "score": 0.268657,
+   "criteria": 34,
+   "n_pass": 17,
+   "w_pass": 18.0,
+   "w_total": 67.0,
+   "w_fail": 49.0,
+   "by_class": {
+    "c": 47.0,
+    "d": 2.0
+   },
+   "deliverable_files": 57,
+   "deliverable_mib": 0.0,
+   "judge": "gemma-4-26b-judge"
+  }
+ ],
+ "class_weight": {
+  "a": 20.0,
+  "b": 44.0,
+  "c": 684.0,
+  "d": 119.0
+ },
+ "class_share": {
+  "c": 0.7889,
+  "d": 0.1373,
+  "b": 0.0507,
+  "a": 0.0231
+ },
+ "totals": {
+  "tasks": 14,
+  "criteria": 323,
+  "w_pass": 292.0,
+  "w_total": 1159.0,
+  "mean_score": 0.232639,
+  "zero_deliverable": 0
+ }
+}
