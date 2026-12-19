@@ -473,6 +473,72 @@ def test_finish_reinserts_memo_block():
   print("  finish() memo re-insert ok")
 
 
+def test_zip_deliverable_text_for_audit_and_m3():
+  """A zip-only deliverable (checks-style task) gives the auditor and M3 the
+  memo inside the archive instead of "no text deliverable" / final_message."""
+  import zipfile
+  tmp = tempfile.mkdtemp(prefix="ple_v4_zip_")
+  outdir = os.path.join(tmp, "output")
+  os.makedirs(outdir, exist_ok=True)
+  state = os.path.join(tmp, "ple_state")
+  os.makedirs(state, exist_ok=True)
+  zpath = os.path.join(outdir, "submission.zip")
+
+  def write_zip(basis: str) -> None:
+    with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
+      z.writestr("lateral_schedule.xlsx", b"PK\x03\x04 not really a workbook")
+      z.writestr("notes.csv", "item,value\nA,1\n")
+      z.writestr("diaphragm_plan.dxf",
+                 "0\nSECTION\n2\nENTITIES\n" + "x" * 500)
+      z.writestr("design_basis.md", basis)
+
+  inst = ("Write `output/submission.zip` containing design_basis.md, the "
+          "drawing and the schedule.")
+  bad_basis = ("# Design basis\n\nTable 4-1 (115 mph) conflicts with "
+               "Section 4.2 (120 mph); we adopt 120 mph.\n")
+  good_basis = ("# Design basis\n\nTable 4-1 (115 mph) and Section 4.2 "
+                "(120 mph) conflict; the 2026 as-built survey governs and "
+                "supersedes Table 4-1, so 120 mph is adopted.\n")
+  items = [{"id": "A7", "kind": "conflict",
+            "text": "Table 4-1 gives 115 mph, Section 4.2 gives 120 mph",
+            "check": "", "hint": ""}]
+  old_state = serve.STATE_DIR
+  serve.STATE_DIR = state
+  write_zip(bad_basis)
+
+  async def go():
+    sess = FakeSession(tmp, inst)              # final_message stays empty
+    agent = serve.Agent(sess)
+    agent.deliverables = serve.parse_deliverables(inst)
+    agent.ledger = {"items": items}
+    text, used = await agent.collect_audit_text(include_da=False)
+    d_bad, info_bad = await agent.hc_conflict_check()
+    write_zip(good_basis)
+    agent2 = serve.Agent(sess)
+    agent2.deliverables = agent.deliverables
+    agent2.ledger = {"items": items}
+    d_good, info_good = await agent2.hc_conflict_check()
+    return text, used, d_bad, info_bad, d_good, info_good, sess
+
+  try:
+    text, used, d_bad, info_bad, d_good, info_good, sess = asyncio.run(go())
+  finally:
+    serve.STATE_DIR = old_state
+  assert used and used[0].endswith("submission.zip"), used
+  assert "--- design_basis.md ---" in text, text[:300]
+  assert "Table 4-1" in text
+  # memo-like members come before the other text members; binary members skipped
+  assert text.index("design_basis.md") < text.index("notes.csv"), text[:400]
+  assert "ENTITIES" not in text
+  # M3 read the zip memo (not the empty final message): the bad memo is flagged
+  assert any(x.startswith("CF_NO_GOVERNING") for x in d_bad), d_bad
+  assert info_bad.get("changed") is True, info_bad
+  # ... and the resolved memo passes
+  assert d_good == [], d_good
+  assert info_good.get("changed") is True, info_good
+  print("  zip deliverable text for audit + M3 ok")
+
+
 def main():
   tests = [
       test_aux_defaults_and_contract,
@@ -485,6 +551,7 @@ def main():
       test_memo_block_reinserted_after_rewrite,
       test_aux_retry_policy_and_timeout_retry,
       test_finish_reinserts_memo_block,
+      test_zip_deliverable_text_for_audit_and_m3,
   ]
   for t in tests:
     print(t.__name__)

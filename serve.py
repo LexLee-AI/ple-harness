@@ -1774,6 +1774,59 @@ def _pdf_text(data: bytes) -> str | None:
   return p.stdout.decode("utf-8", "replace")
 
 
+_ZIP_TEXT_FIRST = (".md", ".markdown", ".txt", ".rst")
+_ZIP_TEXT_EXTS = tuple(PLAIN_TEXT_EXTS) + (".docx", ".xlsx", ".pdf")
+_ZIP_MEMBER_MAX_BYTES = 2 * 1024 * 1024
+_ZIP_MEMBER_MAX_CHARS = 24000
+_ZIP_TEXT_MAX_CHARS = 120000
+
+
+def _zip_text(data: bytes) -> str | None:
+  """Plain text of the text members inside a .zip deliverable.
+
+  A zip-only deliverable (e.g. `submission.zip` with a memo + workbooks +
+  drawings) is what checks-style tasks hand in; without this the auditor saw
+  no deliverable text at all and `v4 audit: skipped (no text deliverable)`
+  left M1b/M2 inert for those tasks.  Memo-like members (.md/.txt/.rst) are
+  read first so the cap never cuts them off; workbooks/pdfs follow; binary
+  members (dxf, png, ...) are skipped.  Member reads are bounded so a lying
+  header or a zip bomb cannot blow up memory.
+  """
+  try:
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+      infos = [i for i in z.infolist() if not i.is_dir()]
+      def _rank(i: zipfile.ZipInfo) -> tuple[int, str]:
+        ext = posixpath.splitext(i.filename.lower())[1]
+        return (0 if ext in _ZIP_TEXT_FIRST else 1, i.filename)
+      out: list[str] = []
+      total = 0
+      for info in sorted(infos, key=_rank):
+        ext = posixpath.splitext(info.filename.lower())[1]
+        if ext not in _ZIP_TEXT_EXTS or ext == ".zip":
+          continue
+        if info.file_size <= 0 or info.file_size > _ZIP_MEMBER_MAX_BYTES:
+          continue
+        try:
+          raw = z.open(info).read(_ZIP_MEMBER_MAX_BYTES + 1)
+        except Exception:  # pylint: disable=broad-except
+          continue
+        if len(raw) > _ZIP_MEMBER_MAX_BYTES:
+          continue
+        txt = extract_text(info.filename, raw)
+        if not txt or not txt.strip():
+          continue
+        txt = txt.strip()
+        if len(txt) > _ZIP_MEMBER_MAX_CHARS:
+          txt = txt[:_ZIP_MEMBER_MAX_CHARS] + " \u2026 [member truncated]"
+        out.append(f"--- {info.filename} ---\n{txt}")
+        total += len(txt)
+        if total >= _ZIP_TEXT_MAX_CHARS:
+          break
+  except Exception:  # pylint: disable=broad-except
+    return None
+  return "\n".join(out) if out else None
+
+
 def extract_text(path: str, data: bytes) -> str | None:
   """Extracts plain text from a deliverable file's bytes by extension."""
   ext = posixpath.splitext(str(path).lower())[1]
@@ -1785,6 +1838,8 @@ def extract_text(path: str, data: bytes) -> str | None:
     return _xlsx_text(data)
   if ext == ".pdf":
     return _pdf_text(data)
+  if ext == ".zip":
+    return _zip_text(data)
   return None
 
 
@@ -5104,7 +5159,9 @@ class Agent:
     """
     files = await self.list_deliverable_files()
     memo: str | None = await self.memo_target()
-    text_exts = tuple(set(MEMO_EXTS) | set(PLAIN_TEXT_EXTS) | {".xlsx", ".pdf"})
+    text_exts = tuple(
+        set(MEMO_EXTS) | set(PLAIN_TEXT_EXTS) | {".xlsx", ".pdf", ".zip"}
+    )
     others = [
         f["path"] for f in files
         if f["path"] != memo
