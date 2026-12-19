@@ -1,31 +1,33 @@
 # PLE harness entry — Stage 2 configuration.
-# Declares one of the eleven google-cloud/<id> models: google-cloud/gemini-4-neon.
-# Stage 2 evaluation injects the model endpoint, key and model id
-# (MODEL_NAME=<id>, MODEL_BASE_URL / OPENAI_BASE_URL, MODEL_API_KEY /
-# OPENAI_API_KEY) and blocks custom keys, external model servers and web
-# search; google-cloud entries carry no model_base_url and no key (kit/models.py,
-# docs/models.md). serve.py reads only those injected variables.
+# `model_api` names one of the eleven sponsored google-cloud/<id> models; the
+# Stage 2 evaluator injects the endpoint, key and id (MODEL_NAME=<id>,
+# MODEL_BASE_URL / OPENAI_BASE_URL, MODEL_API_KEY / OPENAI_API_KEY) and blocks
+# custom keys, external model servers and web search. google-cloud entries carry
+# no model_base_url and no key (kit/models.py, docs/models.md); serve.py reads
+# only the injected variables.
 #
-# Model choice (ple-bench.com leaderboard, 56 hidden test tasks, 2026-12-18):
-#   gemini-4-neon   0.507  <- chosen (highest of the 11 sponsored models)
-#   claude-opus-5-5 0.483
-#   gemini-4-carbon 0.468
-#   gemini-4-argon  0.406
-#   gemini-4-hydrogen 0.401
-#   gemini-3.8-flash  0.275
-# gemini-4-neon: 1,048,576-token context, 65,536 output tokens (thinking is
-# counted in them), $3 / $15 per M tokens on the Google Cloud price list.
+# The declared model is `google-cloud/gemma-4-26b` (Route A, frozen 2026-12-18).
+# Stage 2 alone is served that model and its judge; the harness reads only the
+# injected endpoint, key and id, so nothing here is model-specific. (The dev
+# loop swapped only the endpoint: an in-job LiteLLM proxy served the aliases
+# `gemma-4-26b` / `gemma-4-26b-judge` from nvidia/nemotron-3.5-lightning-30b-a3b
+# on the NVIDIA Build API - see writeup/WRITEUP.md.)
+#
+# For reference (ple-bench.com leaderboard, 56 hidden test tasks, 2026-12-18):
+#   gemini-4-neon 0.507 | claude-opus-5-5 0.483 | gemini-4-carbon 0.468
+#   gemini-4-argon 0.406 | gemini-4-hydrogen 0.401 | gemini-3.8-flash 0.275
 #
 # env: the model is free to finalists, but the Stage 2 score-vs-cost Pareto is
 # computed from token usage at list price, and the harness default
-# MAX_OUTPUT_TOKENS=32000 would let Gemini 4's thinking tokens eat the reply.
-#   MAX_OUTPUT_TOKENS 65536  - Gemini 4 maximum output.
-#   COMPACT_AT_TOKENS 200000 - keeps 65,536 output tokens plus estimation
-#                              error inside the 1M window while avoiding
-#                              needless lossy compactions.
-#   REASONING_EFFORT high    - Gemini 4's effective maximum (the gateway
-#                              default and the kit proxy both use high;
-#                              "max" thinks less on Argon and maps to high).
+# MAX_OUTPUT_TOKENS=32000 would cut long engineering answers short.
+#   MAX_OUTPUT_TOKENS 65536  - long engineering answers are not cut short;
+#                              serve.py clamps every request to the room the
+#                              server reports, so a smaller window is safe.
+#   COMPACT_AT_TOKENS 200000 - compaction trigger; serve.py lowers it once it
+#                              learns the server window (Agent.compact_at).
+#   REASONING_EFFORT high    - kept for hosted ids, where high is the effective
+#                              maximum; serve.py drops it if a server rejects it.
+
 name: lex-ple-harness
 model_api: google-cloud/gemma-4-26b
 install: >-
