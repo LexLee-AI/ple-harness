@@ -2543,6 +2543,16 @@ HC_REGISTER_ROW_CAP = 150
 HC_MAX_DEFECTS = 8
 HC_BUDGET_MINUTES = float(os.environ.get("HC_BUDGET_MINUTES", "90"))
 HC_BUDGET_PROMPT_TOKENS = int(os.environ.get("HC_BUDGET_PROMPT_TOKENS", "2500000"))
+# M7 gate: token/elapsed budget convergence is deferred until v4_gate has run
+# at least one audit call (audit_calls >= 1 or audit_pass).  Without it a long
+# task hits the token line before its first deliverable gate, convergence
+# turns on, and v4_gate skips (convergence and not audit_pass) -> no DA check,
+# no audit, M1b+M2 structurally inert (runs 50479388143, 50490260705).
+# Set HC_BUDGET_DEFER_AUDIT=0 to restore the legacy behaviour.
+HC_BUDGET_DEFER_AUDIT = (
+    os.environ.get("HC_BUDGET_DEFER_AUDIT", "1").strip().lower()
+    not in ("0", "false", "no", "off")
+)
 HC_CONVERGE_MAX_ROUNDS = int(os.environ.get("HC_CONVERGE_MAX_ROUNDS", "30"))
 BIT_HC = 128
 HC_CONTRACT_FILE = "contract.json"
@@ -4115,6 +4125,7 @@ class Agent:
     self.audit_last_round = -1  # the audit_round value the last audit ran at
     self.audit_calls = 0
     self.audit_pass = False
+    self._budget_defer_logged = False
     self.audit_log: list[dict[str, Any]] = []
     self.events: list[str] = []
     self._da_cache: dict[str, Any] = {}
@@ -4211,6 +4222,14 @@ class Agent:
         reason = self.hc_budget_reason()
         if reason:
           await self.enter_convergence(reason)
+        elif not self._budget_defer_logged:
+          deferred = self.hc_budget_deferred_reason()
+          if deferred:
+            self._budget_defer_logged = True
+            await self.session.log(
+                f"v4 hc: budget convergence deferred ({deferred}; waiting for"
+                f" first v4 audit call, audit_calls={self.audit_calls})"
+            )
       left = self.session.time_left()
       if left is not None and left < self.finish_margin:
         return await self.finish("Time is almost up.")
@@ -5270,6 +5289,21 @@ class Agent:
     if not (LEDGER_ENABLED and AUDIT_ROUNDS > 0):
       return "skip"
     if getattr(self, "convergence", False) and not self.audit_pass:
+      # QA Phase A (14:20Z): under convergence the audit call stays off, but
+      # the deterministic direct-answers parse is free and read-only, so log
+      # its verdict (the docx is NOT touched; nothing is patched or inserted).
+      if LEDGER_ENABLED and (self.ledger or {}).get("items"):
+        try:
+          await self.refresh_da_state()
+          da_defects = list(self._da_cache.get("defects") or [])
+          ok_da = bool(self._da_cache.get("ok"))
+          note = " (convergence mode; log only, no patch)"
+          await self.session.log(
+              ("v4 direct answers: ok" + note) if ok_da else
+              ("v4 direct answers: FAIL " + repr(da_defects[:5]) + note)[:600]
+          )
+        except Exception:  # pylint: disable=broad-except
+          pass
       await self.session.log("v4 audit: skipped (convergence mode)")
       return "skip"
     left = self.session.time_left()
@@ -5701,10 +5735,8 @@ class Agent:
       return None
     return max(0.0, (float(total) - float(left)) / 60.0)
 
-  def hc_budget_reason(self) -> str:
-    """M7 trigger: why convergence mode should switch on now ('' = no)."""
-    if self.verify_fails >= 2:
-      return f"verifier FAILED {self.verify_fails} times"
+  def _hc_budget_raw_reason(self) -> str:
+    """Token/elapsed M7 triggers alone (ignores the v4-audit-first gate)."""
     if self.cum_prompt_tokens >= HC_BUDGET_PROMPT_TOKENS:
       return (
           f"prompt tokens {self.cum_prompt_tokens} >= {HC_BUDGET_PROMPT_TOKENS}"
@@ -5713,6 +5745,27 @@ class Agent:
     if el is not None and el >= HC_BUDGET_MINUTES:
       return f"{el:.0f} min elapsed >= {HC_BUDGET_MINUTES:.0f} min"
     return ""
+
+  def hc_budget_deferred_reason(self) -> str:
+    """Raw budget trigger held back for the first v4 audit ('' = none held)."""
+    reason = self._hc_budget_raw_reason()
+    if (reason and HC_BUDGET_DEFER_AUDIT
+        and not (self.audit_calls >= 1 or self.audit_pass)):
+      return reason
+    return ""
+
+  def hc_budget_reason(self) -> str:
+    """M7 trigger: why convergence mode should switch on now ('' = no).
+
+    verify_fails >= 2 always fires.  The token/elapsed triggers only fire
+    once v4_gate has run at least one audit call (audit_calls >= 1) or the
+    audit passed; before that they are deferred (see HC_BUDGET_DEFER_AUDIT).
+    """
+    if self.verify_fails >= 2:
+      return f"verifier FAILED {self.verify_fails} times"
+    if self.hc_budget_deferred_reason():
+      return ""
+    return self._hc_budget_raw_reason()
 
   async def enter_convergence(self, reason: str) -> None:
     """M7: turns convergence mode on once (notice appended to the loop)."""
