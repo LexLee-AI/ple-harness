@@ -506,6 +506,24 @@ def test_truth_validation():
     ctx = {"expected_scenarios": 12, "magnitudes": True, "id_stats": {}}
     assert serve.validate_truth(spec, wind_snap(), ctx) == []
 
+    # "deck zone" is one entity (a zone that carries a deck), not the
+    # Cartesian product deck_code x zone_id: two zones on two different deck
+    # codes are two rows and must not be flagged as a missing grid.
+    assert serve._hc_rule_columns(
+        "one row per deck zone", ["zone_id", "deck_code"],
+        {"headers": ["zone_id", "deck_code"]}) == ["zone_id"]
+    assert serve._hc_rule_columns(
+        "one row per deck", ["zone_id", "deck_code"],
+        {"headers": ["zone_id", "deck_code"]}) == ["deck_code"]
+    sn = wind_snap()
+    for s in sn["files"]["lateral_schedule.xlsx"]["sheets"]:
+      if s["name"] == "DeckZones":
+        s["n_rows"] = 2
+        s["cols"]["zone_id"] = _col(["Z01", "Z02"], numeric=False)
+        s["cols"]["deck_code"] = _col(["D1", "D2"], numeric=False)
+    d = serve.validate_truth(spec, sn, ctx)
+    assert not any(x.startswith("T_GRID") for x in d), d
+
     # grid incomplete: ShearWalls 12 scenarios x 4 lines = 48, only 36 rows
     d = serve.validate_truth(spec, _snap_with("ShearWalls", n_rows=36), ctx)
     assert len(d) == 1 and d[0].startswith("T_GRID_INCOMPLETE"), d
