@@ -147,8 +147,9 @@ AUDIT_TEXT_CHARS = int(os.environ.get("AUDIT_TEXT_CHARS", "80000"))
 AUDIT_MIN_SECONDS = int(os.environ.get("AUDIT_MIN_SECONDS", "420"))
 AUDIT_BUDGET_SEC = int(os.environ.get("AUDIT_BUDGET_SEC", "180"))
 LEDGER_BUDGET_SEC = int(os.environ.get("LEDGER_BUDGET_SEC", "120"))
-LEDGER_MAX_TOKENS = int(os.environ.get("LEDGER_MAX_TOKENS", "1600"))
-AUDIT_MAX_TOKENS = int(os.environ.get("AUDIT_MAX_TOKENS", "2400"))
+LEDGER_MAX_TOKENS = int(os.environ.get("LEDGER_MAX_TOKENS", "6000"))
+AUDIT_MAX_TOKENS = int(os.environ.get("AUDIT_MAX_TOKENS", "6000"))
+AUX_RETRY_WAITS = (8.0, 20.0)  # extra 429 back-off on top of proxy retries
 LEDGER_INSTRUCTION_CHARS = 14000
 LEDGER_RECONCILE_ENABLED = os.environ.get("LEDGER_RECONCILE_ENABLED", "1") != "0"
 LEDGER_RECONCILE_MAX_NEW = 8
@@ -2054,7 +2055,7 @@ Rules for every line:
 - **If the record does not determine the item**, say so in the answer sentence: "The record does not establish X because ...". A wrong or vague line costs more than an honest "not determinable".
 - `Basis` must name a record you actually opened (file name plus section, clause, sheet/cell or page). Never cite a document you did not read.
 - `Confidence` is high / med / low. Use low when the basis is an inference.
-- The file is a review checklist, not a deliverable: keep it at `{da_path}` (create the folder if it does not exist), do not copy it into the output folder, and do not list it among your deliverables. A short `Direct answers` block is added at the top of your main memo from this file; your memo body must still contain the reasoning and the same answers in context - do not shorten the memo because of that block.
+- The file is a review checklist, not a deliverable: keep it at `{da_path}` (create the folder if it does not exist), do not copy it into the output folder, and do not list it among your deliverables. The file does not exist yet when you start: create it with write_file - do not try to read it first. A short `Direct answers` block is added at the top of your main memo from this file; your memo body must still contain the reasoning and the same answers in context - do not shorten the memo because of that block.
 - If the list grows (A{n+1} ...), answer the new items the same way and append them to `{da_path}`."""
 
 AUDITOR_SYSTEM = """You are the completeness auditor of an engineering-document harness. You see exactly two things and nothing else: the task instruction and the finished deliverable text. You have no tools. You do not know what the author intended, what they read, or what they meant to write.
@@ -3948,6 +3949,8 @@ class Agent:
     self.audit_log: list[dict[str, Any]] = []
     self.events: list[str] = []
     self._da_cache: dict[str, Any] = {}
+    # diagnostics of the latest aux call (finish reason, token usage, text size)
+    self.aux_last: dict[str, Any] = {}
     # v4 hard-check layer state (M6 contract, M4 register, M5 truth, M3
     # conflict discipline, M7 budget & convergence)
     self.hc_round = 0
@@ -4180,6 +4183,15 @@ class Agent:
             nudges, head = 0, ""
             continue
           self.bits |= BIT_VERIFIED
+        # v4 layer: the Direct answers block is inserted before the verifier,
+        # but a worker that rewrites the memo after a verifier FAIL drops it
+        # (2 of 4 tasks in the 2026-12-19 paired run).  Re-insert it once here,
+        # idempotently, before the final answer is accepted.
+        if (
+            (self.bits & BIT_LEDGER) and self.ledger
+            and self._da_cache.get("ok")
+        ):
+          await self.insert_memo_block(tag="re-inserted")
         if visible(reply.text) or nudges >= 2:
           return text or self.session.final_message
         nudges += 1  # only consecutive empty turns end the run
@@ -4517,29 +4529,73 @@ class Agent:
     left = self.session.time_left()
     if left is not None:
       timeout_sec = max(5.0, min(float(timeout_sec), left - self.finish_margin))
-    kw: dict[str, Any] = {"temperature": 0, "max_tokens": max_tokens}
-    for attempt in range(2):
+    deadline = time.monotonic() + float(timeout_sec)
+    # `reasoning_effort: "none"` stops a reasoning model from spending the
+    # whole max_tokens budget on hidden thinking: nemotron counts reasoning
+    # tokens in max_tokens, so max_tokens=1600/2400 returned finish=length
+    # with an empty content on every v4 call of the 2026-12-19 paired run.
+    kw: dict[str, Any] = {
+        "temperature": 0,
+        "max_tokens": max_tokens,
+        "reasoning_effort": "none",
+    }
+    waits = list(AUX_RETRY_WAITS)  # extra 429 back-off on top of proxy retries
+    cons = None
+    while True:
+      remaining = deadline - time.monotonic()
+      if remaining <= 1.0:
+        raise asyncio.TimeoutError("aux_complete budget exhausted")
       try:
         cons = await asyncio.wait_for(
             cli.chat.completions.create(
                 model=name, messages=messages, **kw
             ),
-            timeout_sec,
+            remaining,
         )
         break
       except openai.BadRequestError as exc:
         msg = str(exc).lower()
-        if attempt == 0 and "max_tokens" in msg and "max_completion_tokens" not in kw:
+        if "reasoning" in msg and "reasoning_effort" in kw:
+          kw.pop("reasoning_effort", None)
+          continue
+        if "max_tokens" in msg and "max_completion_tokens" not in kw:
           kw.pop("max_tokens", None)
           kw["max_completion_tokens"] = max_tokens
           continue
-        if attempt == 0 and "temperature" in msg:
+        if "temperature" in msg and "temperature" in kw:
           kw.pop("temperature", None)
           continue
         raise
+      except openai.RateLimitError:
+        if not waits or time.monotonic() + waits[0] >= deadline:
+          raise
+        await asyncio.sleep(waits.pop(0))
+        continue
     msg = cons.choices[0].message if cons.choices else None
+    finish = cons.choices[0].finish_reason if cons.choices else None
     text = (getattr(msg, "content", None) or "") if msg is not None else ""
-    return text, getattr(cons, "usage", None)
+    usage = getattr(cons, "usage", None)
+    cd = getattr(usage, "completion_tokens_details", None) if usage else None
+    self.aux_last = {
+        "model": name,
+        "finish": finish,
+        "raw_len": len(text),
+        "prompt_tokens": int(getattr(usage, "prompt_tokens", 0) or 0) if usage else 0,
+        "completion_tokens": int(getattr(usage, "completion_tokens", 0) or 0) if usage else 0,
+        "reasoning_tokens": int(getattr(cd, "reasoning_tokens", 0) or 0) if cd else 0,
+    }
+    return text, usage
+
+  def aux_meta(self) -> str:
+    """Compact diagnostics of the latest aux call for log lines."""
+    m = self.aux_last or {}
+    if not m:
+      return "no aux call"
+    return (
+        f"finish={m.get('finish')} raw_len={m.get('raw_len')} "
+        f"completion={m.get('completion_tokens')} "
+        f"reasoning={m.get('reasoning_tokens')}"
+    )
 
   async def report_aux(self, model: str, usage: Any) -> None:
     """Adds one auxiliary call's token usage to the task's reported usage."""
@@ -4571,11 +4627,13 @@ class Agent:
     ledger: dict[str, Any] | None = None
     notes: list[str] = []
     raw = ""
+    call_ok = False
     try:
       raw, usage = await self.aux_complete(
           ledger_messages(instruction), LEDGER_MAX_TOKENS, LEDGER_BUDGET_SEC,
           model=name,
       )
+      call_ok = True
       await self.report_aux(name, usage)
     except Exception as exc:  # pylint: disable=broad-except
       await self.session.log(
@@ -4594,10 +4652,19 @@ class Agent:
               LEDGER_MAX_TOKENS, LEDGER_BUDGET_SEC, model=name,
           )
           await self.report_aux(name, usage2)
-          ledger, notes2 = parse_ledger(raw2, instruction, slug)
-          notes = notes + notes2
+          if raw2:
+            ledger, notes2 = parse_ledger(raw2, instruction, slug)
+            notes = notes + notes2
+          else:
+            await self.session.log(
+                f"v4 ledger: retry returned empty content ({self.aux_meta()})"
+            )
         except Exception as exc:  # pylint: disable=broad-except
           await self.session.log(f"v4 ledger: retry failed ({str(exc)[:200]})")
+    elif call_ok:
+      await self.session.log(
+          f"v4 ledger: extraction returned empty content ({self.aux_meta()})"
+      )
     if ledger is None or not ledger.get("items"):
       ledger = fallback_ledger(instruction, slug)
       notes = notes + ["ledger_fallback"]
@@ -4752,7 +4819,7 @@ class Agent:
         order, AUDIT_TEXT_CHARS, da_text, reader=mem.get
     ), order
 
-  async def insert_memo_block(self) -> bool:
+  async def insert_memo_block(self, tag: str = "inserted") -> bool:
     """Copies the Direct answers block into the top of the main text memo.
 
     Only a loose .md/.txt/.docx memo is touched; archives (e.g. submission.zip)
@@ -4784,7 +4851,7 @@ class Agent:
     except Exception as exc:  # pylint: disable=broad-except
       await self.session.log(f"v4 memo block: write failed ({str(exc)[:160]})")
       return False
-    await self.session.log(f"v4 memo block: inserted after the title of {memo}")
+    await self.session.log(f"v4 memo block: {tag} after the title of {memo}")
     return True
 
   async def run_audit(self, text: str) -> dict[str, Any] | None:
@@ -4802,7 +4869,10 @@ class Agent:
       return None
     obj = parse_json_object(raw)
     if obj is None:
-      await self.session.log("v4 audit: reply was not a JSON object")
+      await self.session.log(
+          f"v4 audit: reply was not a JSON object"
+          f" (raw_len={len(raw)}, {self.aux_meta()})"
+      )
       return None
     audit = validate_audit(obj, instruction, text)
     if audit is None:
@@ -4834,6 +4904,10 @@ class Agent:
       return []
     reply = parse_json_object(raw)
     if reply is None:
+      await self.session.log(
+          f"v4 reconcile: reply was not a JSON object"
+          f" (raw_len={len(raw)}, {self.aux_meta()})"
+      )
       return []
     added, notes = reconcile_ledger_obj(
         self.ledger, reply, audit, self.session.instruction or ""
@@ -4907,35 +4981,40 @@ class Agent:
       return "skip"
     da_defects: list[str] = []
     n = len((self.ledger or {}).get("items") or [])
-    if n:
-      await self.refresh_da_state()
-      da_defects = list(self._da_cache.get("defects") or [])
-      ok_da = bool(self._da_cache.get("ok"))
-      await self.session.log(
-          "v4 direct answers: ok"
-          if ok_da else f"v4 direct answers: FAIL {da_defects[:5]!r}"[:600]
-      )
-      if not ok_da:
-        if self.audit_round < AUDIT_ROUNDS:
-          self.audit_round += 1
-          self.messages.append({
-              "role": "user",
-              "content": self.da_fix_prompt(da_defects) + "\n" + self.state_line(),
-          })
-          await self.audit_log_event(
-              f"direct answers: patch round {self.audit_round}/{AUDIT_ROUNDS}"
-          )
-          return "bounce"
-        # Rounds are used up and the direct answers still fail: per the lead
-        # ruling the auditor is only called once the DA check passes, so the
-        # layer stops here and the v3.8 verifier takes over.
-        await self.save_ledger_state()
+    if not n:
+      # No ledger -> no direct-answers contract was ever injected: the layer is
+      # inert for this task, so do not spend a blind-auditor call on it.
+      await self.session.log("v4 audit: skipped (no ledger; layer inert)")
+      await self.save_ledger_state()
+      return "skip"
+    await self.refresh_da_state()
+    da_defects = list(self._da_cache.get("defects") or [])
+    ok_da = bool(self._da_cache.get("ok"))
+    await self.session.log(
+        "v4 direct answers: ok"
+        if ok_da else f"v4 direct answers: FAIL {da_defects[:5]!r}"[:600]
+    )
+    if not ok_da:
+      if self.audit_round < AUDIT_ROUNDS:
+        self.audit_round += 1
+        self.messages.append({
+            "role": "user",
+            "content": self.da_fix_prompt(da_defects) + "\n" + self.state_line(),
+        })
         await self.audit_log_event(
-            "direct answers: final round reached; residual="
-            f"{format_da_defects(da_defects)[:300]}"
+            f"direct answers: patch round {self.audit_round}/{AUDIT_ROUNDS}"
         )
-        return "skip"
-      await self.insert_memo_block()
+        return "bounce"
+      # Rounds are used up and the direct answers still fail: per the lead
+      # ruling the auditor is only called once the DA check passes, so the
+      # layer stops here and the v3.8 verifier takes over.
+      await self.save_ledger_state()
+      await self.audit_log_event(
+          "direct answers: final round reached; residual="
+          f"{format_da_defects(da_defects)[:300]}"
+      )
+      return "skip"
+    await self.insert_memo_block()
     text, used = await self.collect_audit_text()
     if not text.strip():
       await self.session.log("v4 audit: skipped (no text deliverable)")

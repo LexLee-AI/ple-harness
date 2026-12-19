@@ -1,0 +1,311 @@
+#!/usr/bin/env python3
+"""Tests for the v4 aux-call fixes (2026-12-19 paired-run post-mortem).
+
+Covers:
+  * reasoning_effort="none" is sent with every aux call, with a 400 fallback
+    that drops the parameter (an endpoint that refuses it still works);
+  * a 429 on an aux call is retried with back-off instead of failing the layer;
+  * an empty-content reply (finish=length: reasoning ate max_tokens) is
+    surfaced in the harness log with finish/raw_len/completion/reasoning;
+  * LEDGER/AUDIT token caps default to 6000;
+  * v4_gate skips without calling the auditor when the ledger is empty;
+  * insert_memo_block(tag="re-inserted") restores a Direct answers block that
+    a worker rewrite dropped (idempotent when the block is already there).
+"""
+import asyncio
+import json
+import os
+import pathlib
+import sys
+import tempfile
+import threading
+import time
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                ".."))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import openai
+import serve
+from test_v4_rubric import FakeSession
+
+
+def _stub_gateway(script):
+  """Starts a stub OpenAI-compatible HTTP server.
+
+  `script` is either a callable (body, call_index) -> (status, payload) or
+  a list of such callables (the last entry repeats).  Returns (srv, bodies).
+  """
+  from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+  bodies = []
+
+  class H(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+      pass
+
+    def do_POST(self):
+      n = int(self.headers.get("Content-Length") or 0)
+      body = json.loads(self.rfile.read(n) or b"{}")
+      idx = len(bodies)
+      bodies.append(body)
+      if callable(script):
+        fn = script
+      else:
+        fn = script[min(idx, len(script) - 1)]
+      status, payload = fn(body, idx)
+      data = json.dumps(payload).encode()
+      self.send_response(status)
+      self.send_header("Content-Type", "application/json")
+      self.send_header("Content-Length", str(len(data)))
+      self.end_headers()
+      self.wfile.write(data)
+
+  srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+  threading.Thread(target=srv.serve_forever, daemon=True).start()
+  return srv, bodies
+
+
+def _ok(content, finish="stop", completion=7, reasoning=0):
+  return (200, {
+      "id": "c1", "object": "chat.completion", "created": 0,
+      "model": "m",
+      "choices": [{"index": 0, "finish_reason": finish, "message": {
+          "role": "assistant", "content": content}}],
+      "usage": {"prompt_tokens": 11, "completion_tokens": completion,
+                "total_tokens": 11 + completion,
+                "completion_tokens_details": {
+                    "reasoning_tokens": reasoning}},
+  })
+
+
+def _with_gateway(script, go):
+  srv, bodies = _stub_gateway(script)
+  old_client = serve.client
+  serve.client = openai.AsyncOpenAI(
+      base_url=f"http://127.0.0.1:{srv.server_address[1]}/v1",
+      api_key="sk-test", max_retries=0, timeout=30)
+  try:
+    return go(bodies)
+  finally:
+    serve.client = old_client
+    srv.shutdown()
+
+
+def test_aux_defaults_and_contract():
+  assert serve.LEDGER_MAX_TOKENS == 6000, serve.LEDGER_MAX_TOKENS
+  assert serve.AUDIT_MAX_TOKENS == 6000, serve.AUDIT_MAX_TOKENS
+  assert "does not exist yet" in serve.DIRECT_ANSWERS_CONTRACT
+  print("  aux defaults / contract ok")
+
+
+def test_aux_sends_reasoning_effort_none_and_falls_back():
+  tmp = tempfile.mkdtemp(prefix="ple_v4_auxfix_")
+  box = {}
+
+  def script(body, idx):
+    if idx == 0:
+      return (400, {"error": {
+          "message": "Unknown parameter: 'reasoning_effort'.",
+          "type": "invalid_request_error"}})
+    return _ok("{\"items\": []}")
+
+  async def go(bodies):
+    sess = FakeSession(tmp, "x")
+    agent = serve.Agent(sess)
+    text, usage = await agent.aux_complete(
+        [{"role": "system", "content": "s"},
+         {"role": "user", "content": "u"}], 120, 20)
+    box["bodies"] = list(bodies)
+    return agent, text, usage
+
+  agent, text, usage = _with_gateway(
+      script, lambda bodies: asyncio.run(go(bodies)))
+  assert json.loads(text) == {"items": []}, text
+  assert usage is not None and usage.completion_tokens == 7
+  # first request carried reasoning_effort="none"; the 400 fallback dropped it
+  b0, b1 = box["bodies"][0], box["bodies"][1]
+  assert b0.get("reasoning_effort") == "none", b0
+  assert "reasoning_effort" not in b1, b1
+  assert b1.get("max_tokens") == 120, b1
+  print("  aux reasoning_effort fallback ok")
+
+
+def test_aux_reasoning_effort_body_and_meta():
+  tmp = tempfile.mkdtemp(prefix="ple_v4_auxfix_")
+  box = {}
+
+  def script(body, idx):
+    return _ok("{\"ok\": 1}")
+
+  async def go(bodies):
+    sess = FakeSession(tmp, "x")
+    agent = serve.Agent(sess)
+    text, usage = await agent.aux_complete(
+        [{"role": "system", "content": "s"},
+         {"role": "user", "content": "u"}], 120, 20)
+    box["agent"] = agent
+    box["text"] = text
+    box["bodies"] = bodies
+    return text, usage
+
+  _with_gateway(script, lambda bodies: asyncio.run(go(bodies)))
+  body = box["bodies"][0]
+  assert body.get("reasoning_effort") == "none", body
+  assert body.get("max_tokens") == 120, body
+  assert box["agent"].aux_last["finish"] == "stop"
+  assert box["agent"].aux_last["raw_len"] == len(box["text"])
+  assert "finish=stop" in box["agent"].aux_meta()
+  print("  aux reasoning_effort body / aux_meta ok")
+
+
+def test_aux_429_retried():
+  tmp = tempfile.mkdtemp(prefix="ple_v4_auxfix_")
+  old_waits = serve.AUX_RETRY_WAITS
+  serve.AUX_RETRY_WAITS = (0.01, 0.01)
+  box = {}
+
+  def script(body, idx):
+    if idx < 2:
+      return (429, {"error": {"message": "Too Many Requests",
+                              "type": "throttling_error"}})
+    return _ok("{\"ok\": 2}")
+
+  async def go(bodies):
+    sess = FakeSession(tmp, "x")
+    agent = serve.Agent(sess)
+    out = await agent.aux_complete(
+        [{"role": "system", "content": "s"},
+         {"role": "user", "content": "u"}], 120, 20)
+    box["calls"] = len(bodies)
+    return out
+
+  try:
+    text, _ = _with_gateway(script, lambda bodies: asyncio.run(go(bodies)))
+  finally:
+    serve.AUX_RETRY_WAITS = old_waits
+  assert json.loads(text) == {"ok": 2}, text
+  assert box["calls"] == 3, box
+  print("  aux 429 retry ok")
+
+
+def test_empty_content_is_logged_and_fallback_used():
+  tmp = tempfile.mkdtemp(prefix="ple_v4_auxfix_")
+  inst = "State the acceptance basis for the slab compaction."
+  old_state = serve.STATE_DIR
+  serve.STATE_DIR = os.path.join(tmp, "ple_state")
+
+  def script(body, idx):
+    # reasoning ate the whole max_tokens budget -> content empty
+    return _ok("", finish="length", completion=2400, reasoning=2400)
+
+  async def go(bodies):
+    sess = FakeSession(tmp, inst)
+    agent = serve.Agent(sess)
+    agent.messages = [{"role": "user", "content": inst}]
+    led = await agent.extract_ledger()
+    return agent, led, sess
+
+  try:
+    agent, led, sess = _with_gateway(script, lambda b: asyncio.run(go(b)))
+  finally:
+    serve.STATE_DIR = old_state
+  assert led and led.get("source") == "code", led
+  logs = "\n".join(sess.logs)
+  assert "extraction returned empty content" in logs, logs
+  assert "finish=length" in logs and "raw_len=0" in logs, logs
+  assert "reasoning=2400" in logs, logs
+  assert "ledger_fallback" in logs, logs
+  print("  empty content logged + fallback ok")
+
+
+def test_v4_gate_no_ledger_skips_audit():
+  tmp = tempfile.mkdtemp(prefix="ple_v4_auxfix_")
+  old_state = serve.STATE_DIR
+  serve.STATE_DIR = os.path.join(tmp, "ple_state")
+  calls = {"aux": 0}
+
+  async def fake_aux(self, messages, max_tokens, timeout_sec, model=None):
+    calls["aux"] += 1
+    return "{}", None
+
+  async def go():
+    sess = FakeSession(tmp, "State the acceptance basis.")
+    agent = serve.Agent(sess)
+    orig = serve.Agent.aux_complete
+    serve.Agent.aux_complete = fake_aux
+    try:
+      out = await agent.v4_gate()
+    finally:
+      serve.Agent.aux_complete = orig
+    return out, sess
+
+  try:
+    out, sess = asyncio.run(go())
+  finally:
+    serve.STATE_DIR = old_state
+  assert out == "skip", out
+  assert calls["aux"] == 0, calls
+  assert any("no ledger" in s for s in sess.logs), sess.logs
+  print("  v4_gate no-ledger skip ok")
+
+
+def test_memo_block_reinserted_after_rewrite():
+  tmp = tempfile.mkdtemp(prefix="ple_v4_auxfix_")
+  outdir = os.path.join(tmp, "output")
+  os.makedirs(outdir, exist_ok=True)
+  memo = os.path.join(outdir, "memo.md")
+  inst = f"Write a verification memo to `{memo}`. State the acceptance basis."
+  pathlib.Path(memo).write_text("# Verification memo\n\nBody text.\n")
+  state = os.path.join(tmp, "ple_state")
+  os.makedirs(state, exist_ok=True)
+  pathlib.Path(state, "direct_answers.md").write_text(
+      "# Direct answers\n"
+      "A1: The slab meets acceptance. | Basis: R-1 3.2 | Confidence: high\n"
+  )
+  old_state = serve.STATE_DIR
+  serve.STATE_DIR = state
+
+  async def go():
+    sess = FakeSession(tmp, inst)
+    agent = serve.Agent(sess)
+    agent.ledger = {"items": [{"id": "A1"}]}
+    agent.bits |= serve.BIT_LEDGER
+    r1 = await agent.insert_memo_block()
+    r2 = await agent.insert_memo_block()             # idempotent: no-op
+    # the worker rewrites the memo after a verifier FAIL -> block is gone
+    pathlib.Path(memo).write_text("# Verification memo\n\nRewritten body.\n")
+    r3 = await agent.insert_memo_block(tag="re-inserted")
+    text = pathlib.Path(memo).read_text()
+    return r1, r2, r3, text, sess
+
+  try:
+    r1, r2, r3, text, sess = asyncio.run(go())
+  finally:
+    serve.STATE_DIR = old_state
+  assert r1 is True and r2 is False and r3 is True, (r1, r2, r3)
+  assert "## Direct answers" in text and text.index("## Direct answers") < text.index("Rewritten body.")
+  logs = "\n".join(sess.logs)
+  assert "inserted after the title" in logs, logs
+  assert "re-inserted after the title" in logs, logs
+  print("  memo block re-insert ok")
+
+
+def main():
+  tests = [
+      test_aux_defaults_and_contract,
+      test_aux_sends_reasoning_effort_none_and_falls_back,
+      test_aux_reasoning_effort_body_and_meta,
+      test_aux_429_retried,
+      test_empty_content_is_logged_and_fallback_used,
+      test_v4_gate_no_ledger_skips_audit,
+      test_memo_block_reinserted_after_rewrite,
+  ]
+  for t in tests:
+    print(t.__name__)
+    t()
+  print("all v4 aux-fix tests passed")
+
+
+if __name__ == "__main__":
+  main()
