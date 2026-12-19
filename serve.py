@@ -3076,8 +3076,12 @@ _CHANGE_RE = re.compile(
 
 def _hc_rule_columns(rule: str, cols: list[str], sheet: dict[str, Any]) -> list[str]:
   """Columns named by a sheet's 'one row per ...' rule (order kept)."""
+  # "deck zone" is one entity (a zone that carries a deck), not the Cartesian
+  # product deck_code x zone_id: a sheet with one row per deck zone has one
+  # row per zone even when two zones use two different deck codes.
+  low = re.sub(r"\bdeck\s+zone\b", "zone", (rule or "").lower())
   toks = [
-      t for t in re.findall(r"[a-z][a-z0-9_]+", (rule or "").lower())
+      t for t in re.findall(r"[a-z][a-z0-9_]+", low)
       if t not in _HC_RULE_STOP and len(t) >= 3
   ]
   hdrs = [h for h in (sheet.get("headers") or []) if h]
