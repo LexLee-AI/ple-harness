@@ -52,6 +52,11 @@
 
 ## 4. 权限与红线
 
+- **【最高红线·零自掏腰包】用户 12-20 17:05Z：「整个项目绝对不能让我掏钱」。**
+  - 只准用**免费**资源：NVIDIA Build 免费 key（不开 billing、不绑卡）、GitHub Actions（公开仓库免费额度）、Kaggle 免费算力。
+  - **禁止**：给任何账号开 billing / 绑卡 / 充值；付费 API（SiliconFlow 等一律禁）；付费 eval / 付费云。免费额度用完 → 调用失败/429 → 停下来报 lead，**绝不允许**换付费 key 或换付费通道。
+  - 项目里出现的 `$` 数字（如 $222.31 / $450 / $45 硬顶 / $56 最坏）**不是真花出去的钱**：只是按 gemini-4-neon 牌价（$3/$15 每 M token）做的**名义记账**，用来统一衡量 token 消耗、防跑飞、并和 Stage-2 成本口径对齐。任何报告不得把名义记账写成「已花费/已支付」。
+
 - **lead 独占**：merge `master`、`gh workflow run`（eval 一次只跑 1 个，NVIDIA 免费 key 429 限额）、改 `submission.yaml`/`serve.py` 的 master 版本（成员走自己分支+PR）、Kaggle 提交。
 - 成员在自己领域内**可自主决定下一步**（诊断、修、补测试、回收、更新文档），不需要等 lead 发话；跨领域或需要 lead 权限时在 #4 写 `request: …`。
 - 不改别人分支历史、不 force-push；不放密钥进 repo；大日志不进 git（放本机 `runs/`）。
