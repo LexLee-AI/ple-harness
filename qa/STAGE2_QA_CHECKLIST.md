@@ -939,6 +939,7 @@ footing **$10.13** + fill **$7.79** = **$17.92、均 $8.96**（≤ G5 的 $15/�
 - `ple-artifacts-50479388143-s0/manifest.json` tasks 3 个：第 3 个 `footing-settlement-verification` reward **0.0**、tree `0b21cbf0…`、run `lex-ple-harness-20261218-064216`、steps 21、prompt 496,519、cost $1.97 —— **不是本 run 产出**（`results.json` 只 2 题、score 0.418033）→ 从 G1 配对中剔除。
 - 根因：`agent/v4-serve@0c37143`（`502c34f` / `97114e6` 同样）**提交了 `artifacts/`**（commit `951bb6c`「dev artifacts: footing-settlement-verification」；`artifacts/manifest.json` created 2026-12-18T07:17:53Z，仅 footing 一条）→ workflow 在带 `artifacts/` 的 tree 上跑，新 manifest 按题合并，本轮没跑的 footing 旧条目被保留。跑 A 没暴露是因为它两题之一是 footing（被覆盖）。
 - 影响：`verify_artifacts.py --expect-tasks 29` C 项会因 `tasks[t].tree != harness.tree` 失败；29 题 sweep 全跑时被覆盖不显，**部分 run / 合并时必查**。
+- **实测**（13:15Z）：把跑 B artifacts 套进 master `tools/verify_artifacts.py --expect-tasks 2` → `FAIL C every task tree == manifest.harness.tree: stale: footing-settlement-verification`；而 `C2 dev task coverage` 把「3 of 2 dev task(s)」照打 ok → **陈旧条目靠 C 项拦，不靠 C2**（C2 只数下界）。
 - 修法（worker / lead）：从 `agent/v4-serve` 删除已提交 `artifacts/`（并 `.gitignore`），或 workflow 在 run 前 `rm -rf artifacts`；终版导出一律「空 `artifacts/` 重建」。QA 侧：G1 配对只用 `results.json` 的 2 题数字。
 
 #### F. G1 裁决（13:10Z）→ **条件待定（等跑 C `50490260705`，97114e6）**
