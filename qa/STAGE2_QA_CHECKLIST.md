@@ -1100,6 +1100,44 @@ footing **$10.13** + fill **$7.79** = **$17.92、均 $8.96**（≤ G5 的 $15/�
 
 ---
 
+#### N. 跑 D `50496556187`（@`8678523`：wind-diaphragm-shear + data-hall-mep-routing）§24.4 v1.2 正式验收 = **两题均 INVALID**；assist 4 问裁定（2026-12-19 16:30Z）
+
+**结论先行**：跑 D 工程链路干净（2/2 complete、tree 一致、dirty=false、无 429 污染、无 fallback/empty、无禁用行），但按 §24.4 v1.2 **wind = INVALID、data-hall = INVALID** → 两题分数（0.011111 / 0.0）**不得计入 G1–G4、不得写「v4 在新题上有效」**。lead 预注册判据「任一题 reward>0」字面满足（wind 0.011111），但只是边际观察：0.011111 = 0.4×p（p=1/36，唯一命中的 family 是 `F8_PIER_DRIFT`；`hard_rate=0`、`feasible_all=False`、`O=0` → 0.6 项拿不到）→ 记「方向性观察、非证据」。
+
+**run 级核对**（`gh run download 50496556187` → `ple-logs-50496556187` + `ple-artifacts-50496556187-s0` → 拼 `/tmp/qa_runD/bundle`；`python3 qa/accept_run.py /tmp/qa_runD/bundle --expect-tasks 2 --repo … --head 8678523 --json` rc=1）：
+- manifest：created `2026-12-19T15:34:35Z`、commit `86785237ed36…`、dirty **false**、model_api `google-cloud/gemini-4-neon`、tree `a216b7544f95bfee…`、n_files 77；两题 `tasks[t].tree == harness.tree` ✓（stale=0，无旧 artifacts 条目混入）。
+- results.json：2 题、`complete=true`、score 0.005556（= (0.011111+0)/2）、judge_model gemini-4-neon、tasks_revision `cff3e546…`。
+- 成本 **$120.27**（wind $57.11 + data-hall $63.16，flat list；prompt 共 37.90M，其中 cached 36.13M＝95.3%）。
+
+**逐题**：
+
+| 题 | reward | steps / prompt (completion) | 必备 1 `v4 ledger: n≥1 source=llm` | 必备 2 `v4 hc: PASS` | 禁用行 | 裁定 |
+|---|---|---|---|---|---|---|
+| `wind-diaphragm-shear` | 0.011111 | 425 / 17,639,867 (279,120) | ✗ L6 `v4 ledger: n=12 source=code notes=['ledger_unverified:1'…':6']` | ✗ 无 PASS：bounce 1/2 (L340) → 2/2 (L379) → L415 `v4 hc: rounds used up with 3 residual defect(s): R_PRECISION, T_GRID_INCOMPLETE, T_SCEN_COUNT` | 无 | **INVALID** |
+| `data-hall-mep-routing` | 0.0 | 413 / 20,263,478 (158,200) | ✓ L6 `v4 ledger: n=7 source=llm notes=['ledger_no_items', 'ledger_unverified:1',':2',':3',':5',':6']` | ✗ 无任何 `v4 hc:` 行（hc gate 从未跑） | 无 | **INVALID** |
+
+- wind 另核：`v4 audit: skipped (no text deliverable)` **×4**（L321/364/400/594；assist 写 ×3）→ `audit_calls` 恒 0 → budget defer 永不解除（L153 `budget convergence deferred (prompt tokens 2587265 >= 2500000; waiting for first v4 audit call, audit_calls=0)`）→ 只能靠 `verify_fails≥2`，但 verifier r1 FAIL（A7 900 psf）→ r2 PASS（`verifier: step budget used; verdict = PASS`）→ verify_fails=1 → **无 `v4 hc: convergence ON`** → 也不属 VALID-C。
+- wind 评分口径：`paper_score.json` `reward=0.011111`、`grader_reward=0.00030864`（= metrics.harness combined_score）、`note: O_raw=0 paid=0 feasible_all=False mean_h=0.0455`。reward 取 kit `paper_score.py` 重算（`0.4p+0.6[h=1]O'`），非 harness 问题；对外只写 0.011111 口径，不与 grader combined_score 混写。
+- data-hall 评分：`metrics.exec_status=ERR_VALIDATE`、`1046 schema/EXPRESS violations, first: Attribute not optional`（`model.ifc` 校验没过，0.7s）；reward 0.0 → **0 分归因是 IFC 校验不过，不是「没交文件」**。
+- 两题均 `model_api gemini-4-neon`（worker+judge 同别名）；与基线 0.3871（gemma-4-26b）**不可当同模型配对**（沿用 §24.10-G2 口径）。
+
+**assist 4 问（#4 7869918170）裁答**：
+1. **wind `ledger source=code` 是否直接 INVALID？** → **是**。§24.4 v1.2 必备 1 写明 `v4 ledger: n≥1 source=llm`。`source=code` 是 quote-verify 全不过后 `parse_ledger` 退回的代码抽取源（notes 6 条 `ledger_unverified:1..6`）；它不是 `ledger_fallback` 字面但也不是 llm 源 → 不满足必备 1。就算它满足，wind 也缺 `v4 hc: PASS` 且无 convergence 行（见上）→ 两处独立不过，**INVALID 无悬念**。
+2. **data-hall L524 convergence ON 后 0 条 v4 行是设计还是缺陷？** → **是设计（收敛轮数预算退出路径），不是 v4_gate 在收敛路径坏掉**。机制：`v4_gate()/hc_gate()` 只在 final-answer 分支（`if not reply.calls:` 内，8678523 ~L4254-4345）被调用；L524 后模型每轮都发 tool call（L525–L619：**29 bash + 1 write_file = 30 个 tool 轮**，每轮 `conv_rounds += 1`）→ 到 `HC_CONVERGE_MAX_ROUNDS`（默认 30，8678523 L2556）→ ~L4426-4433 `save_hc_state()` + `return await self.finish("Convergence round budget reached; delivering the current state.")` → `finish()` 直出（`complete(tool_choice="none")` → 末条文本 `Now let me do a final comprehensive verification:`，trajectory step 412；日志末 `{"type": "result", …}`）→ `ensure_deliverable→check_deliverables`（交付物在，无 fallback 桩，无 `deliverable fallback:` 行）→ `insert_memo_block`：`read_da_text` 7,880 B 有 → `memo_target` 无（deliverables=solution.py / model.ifc / reconciliation.json，无 .md/.txt/.docx memo）→ 静默 False（对应 step 410 read_file + step 411 exec）→ done。`finish()` **不调 v4_gate/hc_gate/verifier**；6h 时间预算未用尽（日志 `21600 s left` 起算）→ 非 time-up 截断。
+   - **真缺口（需 lead 裁 / worker 评估，非本 run 违规）**：conv-round cutoff 直接 finish 绕过 gate → 像 data-hall 这种「到 cutoff 时 hc gate 一次都没跑过」的题永远拿不到 `v4 hc: PASS` → 按 v1.2 必备 2 必 INVALID；且 L524 之后 30 轮把 prompt 从 15.03M 推到 20.26M（+5.2M，约 $15+）成本可观。可选修法：cutoff 前 log-only 跑一次 hc gate（不 bounce）、或 convergence 内允许一轮无 tool 回复走 gate。
+3. **wind `audit skipped (no text deliverable)` ×3？** → 实测 **×4**（L321/364/400/594）。是 `8678523` 设计（`PLAIN_TEXT_EXTS` L1348 无 `.zip`，`collect_audit_text` 不收 zip）→ 不在 §24.4 禁用列表（禁用只列 `call failed` / `skipped (no parsable reply)` / `reply was not a JSON object`）。PR #38（`5b95ea3`；lead 称合后 tip `64f7f8e`，QA 未独立核 tip）已给 zip 文本 → **zip-only 题要验 audit 路径必须在 ≥PR#38 tip 复测**；`8678523` 上 wind 既无 audit round 也无 convergence 行（见上）→ 既不能 VALID-FULL 也不能 VALID-C。
+4. **data-hall aux 首答 `finish=length`（completion=6000，len=23,677）算不算 §24.4 异常？** → **不算**。`aux_complete`（8678523 L4761-4880）只对 429/timeout/connection/5xx 记 retry（`retries` 只计这些；4 行 aux 全 `retries=0`）；`finish=length` 只记日志照原样返回文本。`extract_ledger`（L4905）在 `parse_ledger` 失败（半截 JSON）时自己再发一次「只回 JSON」→ 第 2 次 `finish=stop len=14627 completion=3581` → `n=7 source=llm` → 属设计内恢复路径。**观察项（非违规）**：`LEDGER_MAX_TOKENS=6000` 对 MEP 这类长指令偏紧（首答撞 cap，写 23.7k chars 被截，白烧 6000 completion tokens）；worker 可选把 cap 提 8k。
+   - §24.4 v1.1 #1 复核：429 残余 wind 4/423=0.95%、data-hall 0/411=0% ≤5% ✓；aux `retries=0`（wind 2 行、data-hall 4 行）✓；禁用行两日志 grep 0 ✓。
+
+**W1–W3 与杂项（QA 判读）**：
+- wind `M4 register: rows=36 verified=10 wrong=26 precision_est=0.2778 defects=1`（L332/375/411）；checker metrics `register.precision=0.8095`、`rows_filed=21`、`wrong_rows=4`、`neutral_rows=9` → **precision_est 0.2778 vs checker 0.8095 不符（W3 成立）**：harness M4 用 36 行 / 26 错当分母，grader register 只判 21 行（另 9 neutral）→ 两套口径不同源。**连带风险（优先级高）**：hc 的 `R_PRECISION` defect 由 M4 `precision_est<0.6` 推出 → 若按 grader 口径 0.8095≥0.6，则 `R_PRECISION` 疑为假阳，进而 2 次 bounce + `rounds used up` 全由它触发；`T_GRID_INCOMPLETE` = DeckZones 假阳（§24.10-K，PR #36 已修）；剩下 **`T_SCEN_COUNT` 待 worker 判真/假**。若 `T_SCEN_COUNT` 也为假阳，则修 M4 口径后 wind 本应 hc PASS → 值得在修口后复测。
+- wind `M5 truth: defects=2 ['T_GRID_INCOMPLETE','T_SCEN_COUNT']`（L338/377/413）；`M3 conflict: items=[] defects=0`；`M6 contract` files 5 个 ✓。
+- data-hall 另有：L215 `budget convergence deferred (prompt tokens 2569909 >= 2500000; waiting for first v4 audit call, audit_calls=0)` → 首轮 audit 跑出（L517 `v4 audit round 1: FAIL missing=['R9','R10','R11','R13'] unverified=['R2'] partial=['R5'] (7 requirements, 1 files)`，gate-path `v4 direct answers: ok` L508）→ L524 `v4 hc: convergence ON (prompt tokens 15033183 >= 2500000)`。**PR #30/#33 的 defer 机制在本 run 实证生效**（对比跑 B 是 gate 首行 skip）。
+- 两题 manifest `steps` 字段为空（manifest 层未写 steps/prompt_tokens；以 trajectory.final_metrics 为准：wind 425、data-hall 413，与 accept_run 一致）。
+- **「单次 run 噪声 vs 复测」QA 观点**：分两类看——① **定性破约**（wind `source=code`、无 `v4 hc: PASS`、data-hall 无 `v4 hc:` 行、429/fallback）是确定性代码路径的产物，换一次 run 同 tip 同题会复现，**不能用「单次噪声」解释，也不能靠复测碰运气**，只能改代码/口径后复测验证；② **定量分差**（如 footing 0.129 vs 0.387、wind 1/36）才是噪声区：grader 对同一 submission 是确定性的，抖动来自 worker 轨迹 → 单次 run 只写点估计，不作 Δ 结论；G1/G2 这类配对闸必须同 tree 同 model_alias 复测并取多次的 median/worst。**复测顺序**：先修能确定性解释的问题（M4 口径、DeckZones 假阳、zip audit、conv-cutoff gate），再同 tip 复测；否则只是重复得到 INVALID。
+- **成本止损口径（答 lead 13:40Z 问）**：run B 均价 $14.98 是短题（gate 前就 convergence）的低估；run D 显示长题单价 $57–63。建议：单题硬 cap prompt ≤12M / $45（超线强制收敛），sweep 总硬顶 **$450**、预警线 **$300**；触发任一即停：累计花费 ≥$450；单题出现 429 >3% 或禁用行；INVALID 率 >15%；烧到 50% 预算时 usable <50%。更稳的是**两段式**：先 10 题 pilot（cap $250，看 INVALID 率与均分）→ 过线再跑余 19 题（cap $450）。
+
+
 ---
 
 ## 25. 夺冠线（QA 预注册，2026-12-19 07:40Z）→ 全文 `qa/WIN_TRACKER.md`

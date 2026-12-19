@@ -103,6 +103,9 @@
 9. **不写「跑 A 的 footing 1.0 是 v4 的提升」**：那是 gemini-4-neon-judge 对 3.6 KB fallback 桩的 17/17 假阳（evidence 还引了桩里没有的 Article 3.6.B）→ 已作废（§24.10-G1）。
 10. **不把基线 0.3871 与 v4 的 0.129/0.082/0.754 当「同模型同 judge 严格配对」**：基线=gemma-4-26b 别名（worker+judge）、通过集为反推；跑 A/B/C=gemini-4-neon 别名。只能写「跨模型/跨 judge 参考值」；G1=FAIL 结论不变（§24.10-G2）。
 11. **不写「v4/DA 块把错句写进 memo」**：A7 的 `900 psf exceeds … 1,900 psf` 错句是 worker 自写（DA v1 与 memo F4 同句），harness 只做逐字镜像 + 收尾 re-inserted(replaced)；正确表述「DA 逐字镜像 + 门只验格式 → 放大 worker 自写错句」（§24.10-G3）。
+12. **不写「跑 D 的 wind 0.011111 是 v4 在新题上的有效提升」**：跑 D `50496556187` @`8678523` 两题按 §24.4 v1.2 均 **INVALID**（wind：`ledger n=12 source=code` + 无 `v4 hc: PASS` 且无 convergence 行；data-hall：`ledger n=7 source=llm` ✓ 但无任何 `v4 hc:` 行）→ 两题分数（0.011111 / 0.0）不得计入 G1–G4。只能说「预注册判据『任一题>0』字面满足＝0.4×1/36（唯一命中 F8_PIER_DRIFT），属边际观察、非证据」（§24.10-N）。
+13. **不写「data-hall 0 分是没交付/超时/门坏了」**：0 分＝`ERR_VALIDATE`（`model.ifc` 1046 schema/EXPRESS violations）；也不是 gate 坏：L524 `convergence ON` 后 30 个 tool 轮用尽 `HC_CONVERGE_MAX_ROUNDS` → `finish()` 直出（不走 gate）→ 所以 0 条 v4 行（§24.10-N）。
+14. **不写「跑 D 说明 v4 链路失效」**：PR #30/#33 的 budget defer 在 data-hall 实证生效（defer → audit round 1 跑出 FAIL → convergence ON）；两题 429 残余 0.95%/0%、aux retries 全 0、无禁用行、tree 一致。失效的是**有效性口径**（ledger source / 缺 hc PASS），不是工程链路。
 
 ## 6. QA 的跟进（每次 sweep 回收后更新本文件 §2 的实际列）
 
