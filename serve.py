@@ -1353,6 +1353,15 @@ _DA_HEADER_RE = re.compile(r"^\s{0,3}#{1,6}\s*Direct\s+answers\b.*$", re.I)
 _DA_LINE_RE = re.compile(
     r"^\s*(?:[-*+]\s+)?(?:\*\*|__)?\s*A\s*(\d+)\s*(?:\*\*|__)?\s*[:：]\s*(.*)$"
 )
+# A .docx paragraph that IS the Direct answers heading (whole paragraph, not a
+# sentence that merely mentions the words).  `docx_block_insert` uses this so
+# that a memo whose prose says "DIRECT ANSWERS BLOCK: Item 048 ... is
+# VERIFIED" still gets the block inserted: a whole-text substring test treated
+# that sentence as "block already present" and silently skipped the insert
+# (50479388143 shoring: memo had no Direct answers block in the end).
+_DOCX_DA_HEAD_RE = re.compile(
+    r"^\s*(?:#+\s*)?direct\s+answers(?:\s+block)?\s*[:：]?\s*$", re.I
+)
 LEDGER_FALLBACK_RE = re.compile(
     r"\b(must|state|report|recomput|identify|explain|recommend|approv|reject"
     r"|resolv|reconcil|deliver|submit|provide|include|list|give)"
@@ -2351,6 +2360,13 @@ def docx_block_insert(data: bytes, lines: list[str]) -> bytes | None:
   The block goes after the first Heading/Title paragraph (or the first
   paragraph when the memo has no styled title); returns None when the block is
   already present or the file is not a readable .docx.
+
+  "Already present" means a paragraph that IS the heading (`Direct answers` /
+  `Direct answers block`, whole paragraph) followed by at least one `A<n>:`
+  paragraph — not a sentence in the body that merely mentions the words
+  (e.g. "DIRECT ANSWERS BLOCK: Item 048 ... is VERIFIED"), which used to
+  suppress the insert silently.  A bare heading with no `A<n>:` lines under
+  it gets the lines added right below it (never a second heading).
   """
   if not lines:
     return None
@@ -2360,24 +2376,36 @@ def docx_block_insert(data: bytes, lines: list[str]) -> bytes | None:
       if "word/document.xml" not in names:
         return None
       xml = zin.read("word/document.xml").decode("utf-8", "replace")
-      if re.search(
-          r"Direct\s+answers", re.sub(r"<[^>]+>", "", xml), re.I
-      ):
-        return None
       paras = list(re.finditer(r"<w:p[ >].*?</w:p>", xml, re.S))
       if not paras:
         return None
-      target = paras[0]
-      for m in paras:
-        if re.search(
-            r'<w:pStyle[^>]*w:val="[^"]*(Heading|Title)[^"]*"', m.group(0)
-        ):
-          target = m
-          break
-      added = _w_para("Direct answers", bold=True) + "".join(
-          _w_para(line) for line in lines
+      texts = [
+          html.unescape(re.sub(r"<[^>]+>", "", m.group(0))) for m in paras
+      ]
+      hi = next(
+          (i for i, t in enumerate(texts) if _DOCX_DA_HEAD_RE.match(t.strip())),
+          None,
       )
-      at = target.end()
+      if hi is not None:
+        j = hi + 1
+        while j < len(texts) and not texts[j].strip():
+          j += 1
+        if j < len(texts) and _DA_LINE_RE.match(texts[j].strip()):
+          return None                      # heading + A<n>: lines = present
+        added = "".join(_w_para(line) for line in lines)
+        at = paras[hi].end()
+      else:
+        target = paras[0]
+        for m in paras:
+          if re.search(
+              r'<w:pStyle[^>]*w:val="[^"]*(Heading|Title)[^"]*"', m.group(0)
+          ):
+            target = m
+            break
+        added = _w_para("Direct answers", bold=True) + "".join(
+            _w_para(line) for line in lines
+        )
+        at = target.end()
       xml2 = xml[:at] + added + xml[at:]
       out = io.BytesIO()
       with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zout:
@@ -2450,11 +2478,19 @@ def docx_block_replace(data: bytes, lines: list[str]) -> bytes | None:
       texts = [
           html.unescape(re.sub(r"<[^>]+>", "", m.group(0))) for m in paras
       ]
+      # Prefer a paragraph that IS the heading; fall back to the first
+      # paragraph that mentions the words (a block written by the worker).
       i0 = next(
           (i for i, t in enumerate(texts)
-           if re.search(r"Direct\s+answers", t, re.I)),
+           if _DOCX_DA_HEAD_RE.match(t.strip())),
           None,
       )
+      if i0 is None:
+        i0 = next(
+            (i for i, t in enumerate(texts)
+             if re.search(r"Direct\s+answers", t, re.I)),
+            None,
+        )
       if i0 is None:
         return None
       old: list[str] = []
@@ -5102,6 +5138,10 @@ class Agent:
         new_text = md_block_insert(src, lines)
       new = new_text.encode("utf-8") if new_text is not None else None
     if new is None:
+      await self.session.log(
+          f"v4 memo block: {tag} no-op (block already in sync, or no anchor"
+          f" for it in {memo})"
+      )
       return False
     try:
       await self.session.write_file(memo, new)
