@@ -1,6 +1,6 @@
 # Kaggle submission text pack — lex-ple-harness Writeup (v3.8, 29/29 sweep)
 
-Source of truth: `writeup/WRITEUP.md` (body = 1991 words counting the H1; the Project Description body pasted into Kaggle is 1972 words, 1973 with the 40-char SHA line; hard limit 2,000).
+Source of truth: `writeup/WRITEUP.md` (body = 1995 words counting the H1; the Project Description body pasted into Kaggle is 1976 words, 1977 with the 40-char SHA line; hard limit 2,000).
 Everything below is copy-paste material for the Kaggle **Writeup** form.
 Do not edit the numbers here by hand: edit `WRITEUP.md`; §4 below is a verbatim copy of its body
 (without the H1 title) and must be re-copied if `WRITEUP.md` changes.
@@ -41,8 +41,8 @@ the captions keep the figure numbers used in the text (Figure 2 = failure decomp
 | (4) | `figures/run_table.png` | Table 1 — The 29-task dev sweep (numbers verbatim from RESULTS_S2.md): task, grading, reward, steps, prompt tokens (M), cached %, completion tokens (k); summary row mean reward 0.1354, 3,100 steps, 191.5 M prompt. |
 
 Table 1 is an image so the word count does not depend on how the editor counts table cells
-(body = 1991 words counting the H1; without H1 the pasted description body is 1972 words,
-1973 with the 40-char SHA line).
+(body = 1995 words counting the H1; without H1 the pasted description body is 1976 words,
+1977 with the 40-char SHA line).
 The older ablation figures stay in `figures/` as `ablation_*.png` (runs 1–13); they are not in the
 gallery and are referenced only through `RESULTS.md`.
 
@@ -85,7 +85,7 @@ Our dev loop keeps that contract and swaps only the endpoint. An in-job LiteLLM 
 
 ## 4. Dev set versus held-out set
 
-All numbers come from the 29 public tasks. Ablation runs 1–13 were graded by hard checks or by the public rubrics with `deepseek-ai/DeepSeek-V3.2` as judge; the 29-task sweep uses the worker's own model as judge (alias `gemma-4-26b-judge`). The 56 held-out tasks are graded by the official judge (Claude Opus 5.5) and are never probed: dev scores are directional evidence about the harness, not an estimate of the leaderboard. The shipped `artifacts/` are the sweep's 29 trees — `kit artifacts` reads 29/29 usable and `verify_artifacts.py` passes; disclosed warning: the sweep ran the `stage2-artifacts` checkout's harness (tree `9d3af53`, serve.py `68f39326`) while submitted `5888e0a` adds three later serve.py commits (MCP contract + deliverable fallback, reasoning-only cut-off, 400-DEGRADED retry), so the harness changed after the artifacts were made — and were not generated on the declared model (§6): Stage 2 alone is served the official `google-cloud/gemma-4-26b` and its judge, so the harness, not the checkpoint, is what we claim. The sets differ in task mix, judge and rubric visibility.
+All numbers come from the 29 public tasks. Ablation runs 1–13 were graded by hard checks or by the public rubrics with `deepseek-ai/DeepSeek-V3.2` as judge; the 29-task sweep uses the worker's own model as judge (alias `gemma-4-26b-judge`). The 56 held-out tasks are graded by the official judge (Claude Opus 5.5) and are never probed: dev scores are directional evidence about the harness, not an estimate of the leaderboard. The shipped `artifacts/` are the sweep's 29 trees — `kit artifacts` reads 29/29 usable and `verify_artifacts.py` passes; disclosed warning: the sweep ran the `stage2-artifacts` checkout's harness (tree `9d3af53`, serve.py `68f39326`); submitted `5888e0a` adds three later serve.py commits (MCP contract + deliverable fallback, reasoning-only cut-off, 400-DEGRADED retry). The artifacts were not generated on the declared model (§6) — Stage 2 alone is served `google-cloud/gemma-4-26b` and its judge — so the harness, not the checkpoint, is what we claim. The sets differ in task mix, judge and rubric visibility.
 
 ## 5. Compliance evidence: the official `kit check`
 
@@ -108,11 +108,11 @@ The same container then ran a dev task end to end (`50279656136`). Its egress lo
 
 **Table 1.** The 29-task dev sweep (sweep harness `9d3af53`): reward, steps, prompt tokens (91.9% cached), completion tokens, from `RESULTS_S2.md`.
 
-**The sweep.** All 29 tasks end with usable artifacts. Mean reward 0.1354, 23 non-zero, 6 zero. Rubric tasks (14) average 0.2326 — all fourteen non-zero, best 0.9147 (`fire-solve-convergence`), 0.6154 (`pre-application`), 0.3871 (`footing`) — hard checks (12) 0.0472, checks-judge (3) 0.0350; the six zeros are all hard-graded.
+**The sweep.** All 29 tasks end with usable artifacts. Mean reward 0.1354, 23 non-zero, 6 zero. Rubric tasks (14) average 0.2326 — all non-zero, best 0.9147 (`fire-solve-convergence`) — hard checks (12) 0.0472, checks-judge (3) 0.0350; the six zeros are all hard-graded.
 
 **Ablation (runs 1–13, earlier builds; table in `RESULTS.md`).** v1 died with no submission. v2 (nudge + gate) produced a 40.7 kB `submission.zip` but register precision 0.20 → 0.000; v3 added the verifier and ledger. `footing` moved 0.0968 (5/17) → 0.2419 (9/17) once wrap-up made the verifier conclude and the worker prompt demanded cross-checking. `les` fell 0.305 → 0.146 despite two FAIL rounds with a real recomputation (D* 3.76 vs 3.74231 m). `engineers-estimate` cost most, 0.0652 (3/46): 160 steps, 84 min, 3.78 M tokens. `fire-test` shows the output-contract fix: 0.2163 (13/48) → 0.2356 (26/48) when 9 files were collected from `/app/files/output`. Run 13 stopped at 21 steps by a temporary token guard. Single trials, ±0.05–0.15 judge noise: directional, not causal.
 
-**Cross-model comparison.** Dev artifacts were not generated by the declared `google-cloud/gemma-4-26b`. Runs 2–12 ran `deepseek-ai/DeepSeek-V3.2` (SiliconFlow), run 13 `zai-org/GLM-5.2`; the 29-task sweep runs `nvidia/nemotron-3.5-lightning-30b-a3b` for worker and judge alike on the NVIDIA Build hosted API (personal key); the judge reaches the same model via the `gemma-4-26b-judge` alias of the in-job LiteLLM proxy (openai backend). The declared model runs only on the official Stage-2 server. With harness, tasks, budget and judge fixed, we vary only the model id — also available: `qwen/qwen4-35b-a3b`, `nvidia/nemotron-3-ultra-550b-a55b` (tool-call verified) — and report paired per-task scores, Δmean and win/loss/tie; `footing` is the one pair so far (0.242 → 0.387).
+**Cross-model comparison.** Dev artifacts were not generated by the declared `google-cloud/gemma-4-26b`. Runs 2–12 ran `deepseek-ai/DeepSeek-V3.2` (SiliconFlow), run 13 `zai-org/GLM-5.2`. The 29-task sweep and the model replay use the NVIDIA Build hosted API (personal key), worker and judge on the same model — `nvidia/nemotron-3.5-lightning-30b-a3b` for the sweep, `qwen/qwen4-35b-a3b` for the replay — the judge via the `gemma-4-26b-judge` alias of the in-job LiteLLM proxy (openai backend); the declared model runs only on the official Stage-2 server. With harness, tasks, budget and judge fixed, only the model id changes. Paired on four rubric tasks (Nemotron → qwen): `footing` 0.387 → 0.839, `fill-compaction` 0.074 → 0.259, `backfeed` 0.049 → 0.164, `shoring` 0.131 → 0.402; mean 0.160 → 0.416 (Δ +0.256), 4 wins, 0 losses, 0 ties.
 
 ## 7. Walkthrough: `fire-test-validation-memo` — engineer vs agent
 
@@ -158,7 +158,7 @@ Kaggle form checklist (all 6 must be green before *Submit* enables):
 - [ ] Subtitle (≤140, filled — 129 chars)
 - [ ] Card and Thumbnail Image (`writeup/cover_560x280.png`)
 - [ ] Submission Track (selected)
-- [ ] Project Description (pasted; the form counter must read ≤2,000 words — body is 1972 words without the H1 / SHA line, 1991 counting the H1; Table 1 is the image `figures/run_table.png`, no markdown table in the text)
+- [ ] Project Description (pasted; the form counter must read ≤2,000 words — body is 1976 words without the H1 / SHA line, 1995 counting the H1; Table 1 is the image `figures/run_table.png`, no markdown table in the text)
 - [ ] Project Links (`https://github.com/ijok86037-cyber/ple-harness`)
 
 Content checks before the lead presses Submit:
@@ -166,5 +166,5 @@ Content checks before the lead presses Submit:
 - [ ] That commit has `submission.yaml` (`model_api: google-cloud/gemma-4-26b`), `serve.py`, LICENSE, and the `stage2-artifacts` branch @ `164c3be` carries the 29 unpacked `artifacts/` trees (`manifest.json` tasks=29, mean 0.1354; `kit artifacts` 29/29; `verify_artifacts.py --expect-tasks 29` PASS).
 - [x] `submission.yaml` header comments fixed to Route A (`google-cloud/gemma-4-26b`) in PR #12; env kept at 65536 / 200000 / high and fix the comment before submitting.
 - [ ] Dev judge model is stated in the text: worker and judge are both `nvidia/nemotron-3.5-lightning-30b-a3b` on the NVIDIA Build hosted API (judge via the `gemma-4-26b-judge` alias of the in-job LiteLLM proxy); the declared `google-cloud/gemma-4-26b` runs only on the official Stage-2 server (§4, §6).
-- [ ] If the cross-model qwen runs (50426084506: footing + fill-compaction; 50426095348: backfeed + shoring) land, their four-task table goes into §6 and the word count is re-checked (≤2,000).
+- [x] Cross-model qwen runs landed (50426084506: footing 0.8387, fill-compaction 0.2593; 50426095348: backfeed 0.1639, shoring 0.4016); four-pair table in §6 (Nemotron 0.160 → qwen 0.416, 4-0-0); word count re-checked: 1995 counting H1 (limit 2,000).
 - [ ] Do not click Submit until the lead says so.
