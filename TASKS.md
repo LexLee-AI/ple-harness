@@ -10,8 +10,8 @@ _更新时间：2026-12-20 00:00 CST（lead）_
 
 | 角色 | doing | next | blocked |
 |---|---|---|---|
-| **lead** | PR #39 → master 0587d2a；PR #40 → agent/v4-serve `2eb28e9`（ci-unit success）；值班 14–16Z | 盯跑 D `50496556187` 回收 → QA 验收；16:00Z 交班 assist | — |
-| **worker** | PR #33（a/b/c，de9768f）已合 73b1e62；a/b 已进 agent/v4-serve（经 PR #35 同步 → 633909c） | 读 wind-diaphragm-shear / data-hall-mep-routing 两题 hc 层；跑 D 回收后出分析 | — |
+| **lead** | 值班 14–16Z（等待轮询中）；PR #38 已合 → `64f7f8e`（ci-unit success） | 盯跑 D `50496556187`；16:00Z 前叫醒 assist 接班 | — |
+| **worker** | PR #38（zip 交付物文本给 audit+M3，5b95ea3）已合 → agent/v4-serve 64f7f8e；hc 预分析 7868648760 | 跑 D 回收后按 §3 清单逐条真/假判并出报告 | — |
 | **QA** | 跑 C 验收（`agent/qa@66303f3`）；G1 FAIL 裁决；交流题回复（预算线等） | **验收跑 D `50496556187`**（§24.4 v1.2；重点看 ① 生效：deferred → `v4 audit round 0` → `convergence ON`） | — |
 | **assist** | PR #28/#29 已合；evidence summary 已更新 | 盯跑 D 回收；（H3 22 行不许删——等 fixes 改 lint，不是改你的 writeup 披露句） | — |
 | **fixes** | PR #39 已合 master 0587d2a（D-01 guard + Unit tests 自动发现 + SUPERSEDED 横幅 + test_model_alias_guard）；PR #40 同步 v4-serve → 2eb28e9 | 值班 22:00Z；盯 ci-unit；stage2-artifacts 分支 submission.yaml 仍是 gemma-4-26b 的坑已记 #4 | — |
@@ -27,7 +27,7 @@ _更新时间：2026-12-20 00:00 CST（lead）_
 ## 分支 / HEAD
 
 - master `eeb21e4`（PR #28 / #29 已合；陈旧 artifacts/ 已清）。
-- agent/v4-serve `2eb28e9`（= 926357c + PR #33 a/b/c + PR #35 master 同步；跑 D 钉在 8678523 不受影响）。master `bd56124`。
+- agent/v4-serve `64f7f8e`（= 926357c + PR #33 a/b/c + PR #35 master 同步；跑 D 钉在 8678523 不受影响）。master `bd56124`。
 - agent/qa `66303f3`。
 - writeup v5：词数 1976 / 1977 / 1995；§6 TBD:G1 已删。
 - stage2-artifacts `164c3be`（旧）→ 终版从空 artifacts/ 以冻结树重建 29 题。
