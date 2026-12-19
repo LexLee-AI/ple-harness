@@ -938,6 +938,21 @@ footing **$10.13** + fill **$7.79** = **$17.92、均 $8.96**（≤ G5 的 $15/�
 - 按 v1.2：跑 B **backfeed = VALID-C**、**shoring = VALID-C**；跑 A fill = VALID-FULL 类推（DA ok + audit r1/r2 + memo inserted，convergence 在 hc 之后）。
 - **已对齐（lead 13:25Z 同意；已落 `WIN_TRACKER` §3）**：S3 的「无 `v4 audit: skipped`」「无单题 steps >150」字面与 M7 convergence / v4 步数膨胀冲突（跑 B backfeed 194 步 + `skipped (convergence mode)`）→ S3 改为「无 `audit: skipped (no parsable reply)` / `audit: call failed`；`v4 hc: convergence ON` 次数单独上报（不列零容忍）；单题 steps 线 300（或按 2.5M token 预算线判）」。
 
+##### D2. §24.4 修订 **v1.3**（hc verdict 接受式；**公开声明，第三次修订**，2026-12-19 17:05Z，QA）
+- **理由**：v1.2 必备写死「出现 `v4 hc:` 至少一轮且 `v4 hc: PASS`」。PR #41 落地 `wrap_up_gates()`（convergence 轮数帽 / 预算硬顶出口前的**只读门**）后，收敛出口的 hc 终局 verdict 有两种新形态、都不是 PASS 字样：① `v4 hc: convergence mode - N defect(s) logged (no bounce): <codes>`（convergence 下只记日志、不 bounce）；② 非收敛 bounce 轮次耗尽时 `v4 hc: rounds used up with N residual defect(s): <codes>`（跑 D wind L415 即是）。若仍锁死 `PASS` 字面，则「长题打到 cutoff」与「bounce 2 轮仍有残留缺陷」的 run 一律 INVALID → 和 v1.2 要修的「字面不可达」是同一个毛病；而且把「hc 是否零缺陷」混进「run 是否有效」是口径错误——有效性只看**门有没有在最终交付物上真跑过、留下可判读的终局 verdict**；是否 PASS 是报告口径，不是 validity 条件。
+- **v1.3（只替换 v1.2 必备 1 里的 hc 子句；ledger / 禁用行 / 分层标签均不变）**：
+  1. **必备（替换）**：`v4 ledger: n≥1 source=llm`（不得 `ledger_fallback` / `empty` / `inert`）；**`v4 hc:` 门在最终交付物上至少执行一轮并有当轮门体证据行 `v4 hc M6 contract:` + `v4 hc M4 register:`（无 `v4 wrap-up: hc_gate failed` / `v4 hc M* failed`）**，且日志含下列**终局 verdict 行**之一：
+     - (a) `v4 hc: PASS (round N/M)`；
+     - (b) `v4 hc: convergence mode - N defect(s) logged (no bounce): <codes>`（N≥1；须在 `v4 hc: convergence ON (…)` 之后出现）；
+     - (c) `v4 hc: rounds used up with N residual defect(s): <codes>`（N≥1；非收敛模式）。
+     不得有 `v4 audit: call failed` / `skipped (no parsable reply)` / `reply was not a JSON object`；不得出现 `v4 hc: FAIL` 行。
+  2. **分层**：
+     - `VALID-FULL`：另含 `v4 direct answers: ok` + `v4 memo block: inserted`（或 docx 内含完整 DA 块）+ `v4 audit round …: PASS|FAIL`（≥1 轮）→ 可作「v4 全链路有效（含 M2 盲审）」论据。**书面主张「v4 hc 通过 / hc 零缺陷」必须对应 (a)**；(b)/(c) 只能写「hc: N defect(s)（log-only / 轮次耗尽）」。
+     - `VALID-C`（converged / hard-capped）：满足 1 且日志有 `v4 hc: convergence ON (…)`（原因须为 budget/token、**hard cap（prompt tokens ≥ 12M）**、verify_fails≥2；非 429、非 little time left）→ **分数可计入 G1–G4**；hc verdict 接受 (a)/(b)/(c)；若为 (b)/(c)，报告分数时必须并列 `hc: N defect(s) at cutoff`，**不得**用于主张「M2 盲审 / 全链路 v4 有效 / hc 通过」。
+     - `INVALID`：其余（如：无终局 verdict 行、只有 `convergence ON` 没有 hc verdict、verdict 行出现但无 M6/M4 门体行、`v4 hc: skipped (little time left)`、`v4 hc M* failed`、ledger 非 llm 源）。
+- **按 v1.3**：跑 D wind 仍 **INVALID**（ledger `source=code`；且无 convergence ON 行，EXHAUSTED 也不能让它进 VALID-C）；data-hall 仍 **INVALID**（无任何 hc verdict 行）。`qa/accept_run.py` 已同步（`hc_verdict` ∈ PASS/CONV_LOGGED/EXHAUSTED，`hc_gate_ran` = M6+M4 行；合成日志 7 例自测通过）。
+- **生效边界**：只对 ≥ `1ae0759`（PR #43）/ ≥ `9770d91`（PR #41 wrap-up）的新 tip 派出的 run 适用；旧 run 的分类结果不变（wind/data-hall 结论不变）。
+
 #### E. P1：manifest 混入旧 footing（同 `50446891987`；根因已定位到 commit）
 - `ple-artifacts-50479388143-s0/manifest.json` tasks 3 个：第 3 个 `footing-settlement-verification` reward **0.0**、tree `0b21cbf0…`、run `lex-ple-harness-20261218-064216`、steps 21、prompt 496,519、cost $1.97 —— **不是本 run 产出**（`results.json` 只 2 题、score 0.418033）→ 从 G1 配对中剔除。
 - 根因：`agent/v4-serve@0c37143`（`502c34f` / `97114e6` 同样）**提交了 `artifacts/`**（commit `951bb6c`「dev artifacts: footing-settlement-verification」；`artifacts/manifest.json` created 2026-12-18T07:17:53Z，仅 footing 一条）→ workflow 在带 `artifacts/` 的 tree 上跑，新 manifest 按题合并，本轮没跑的 footing 旧条目被保留。跑 A 没暴露是因为它两题之一是 footing（被覆盖）。
@@ -1137,6 +1152,18 @@ footing **$10.13** + fill **$7.79** = **$17.92、均 $8.96**（≤ G5 的 $15/�
 - **「单次 run 噪声 vs 复测」QA 观点**：分两类看——① **定性破约**（wind `source=code`、无 `v4 hc: PASS`、data-hall 无 `v4 hc:` 行、429/fallback）是确定性代码路径的产物，换一次 run 同 tip 同题会复现，**不能用「单次噪声」解释，也不能靠复测碰运气**，只能改代码/口径后复测验证；② **定量分差**（如 footing 0.129 vs 0.387、wind 1/36）才是噪声区：grader 对同一 submission 是确定性的，抖动来自 worker 轨迹 → 单次 run 只写点估计，不作 Δ 结论；G1/G2 这类配对闸必须同 tree 同 model_alias 复测并取多次的 median/worst。**复测顺序**：先修能确定性解释的问题（M4 口径、DeckZones 假阳、zip audit、conv-cutoff gate），再同 tip 复测；否则只是重复得到 INVALID。
 - **成本止损口径（答 lead 13:40Z 问）**：run B 均价 $14.98 是短题（gate 前就 convergence）的低估；run D 显示长题单价 $57–63。建议：单题硬 cap prompt ≤12M / $45（超线强制收敛），sweep 总硬顶 **$450**、预警线 **$300**；触发任一即停：累计花费 ≥$450；单题出现 429 >3% 或禁用行；INVALID 率 >15%；烧到 50% 预算时 usable <50%。更稳的是**两段式**：先 10 题 pilot（cap $250，看 INVALID 率与均分）→ 过线再跑余 19 题（cap $450）。
 
+
+#### O. PR #43（`agent/prompt-hard-cap` @ `1ae0759`，base `9770d91`）QA 抽验 = **LGTM / 点头**；差异点裁定（prompt-only 硬顶可接受，cost 分支不阻 pilot）+ §24.4 **v1.3** hc verdict 口径（2026-12-19 17:05Z）
+
+- 变更：`serve.py` +36、`tests/test_v4_rubric.py` +148（group 7j `test_prompt_hard_cap`）、`analysis/V4_HARDCHECK_IMPL.md` +22。`PROMPT_HARD_CAP_TOKENS`（env，默认 12,000,000；0 关）两处检查：**主循环顶**（下一次 `complete()` 前，覆盖 aux 把计数推过线；`run()` ~L4449）+ **`complete()` 返回后**（~L4467）。触发 → `prompt_cap_exit(reason)`：未 convergence 先 `enter_convergence("prompt tokens N >= hard cap M")` → `wrap_up_gates()`（v4_gate 只读：DA 日志 + `v4 audit: skipped (convergence mode)`；`hc_gate(force=True)`：M6→M4→M5→M3 → `v4 hc: PASS` 或 `v4 hc: convergence mode - N defect(s) logged (no bounce): <codes>`；verifier 记 skipped）→ `save_hc_state()` → `finish("The token budget for this task is used up.")`。
+- **QA 实测**（worktree `/tmp/qa_pr43` @ `1ae0759`）：
+  - 单测：`test_v4_rubric.py`（含 7j `group 7j prompt hard cap stop-loss exit ok`）→ all passed；`test_v4_hardchecks.py` → all passed；`test_v4_aux_fix.py` → all passed。
+  - env：unset → 12000000；`0` → 0（关）；`500000` → 500000；`12000000` → 12000000。
+  - 7j 断言：post-complete 越线（2 次 worker call 后停：`v4 hc: convergence ON (prompt tokens 600 >= hard cap 500)`、`v4 direct answers: FAIL … (convergence mode; log only, no patch)`、`v4 audit: skipped (convergence mode)`、`v4 hc: convergence mode - … (no bounce)`、`verifier: skipped …`、无 `v4 hc: bounce`、无 hard-check patch 进 messages、hardchecks.json 有 convergence event）；pre-call 越线（0 次 worker call，直接 wrap-up + finish）。
+  - 代码核对：`cum_prompt_tokens` 在 `record()`（worker call L7042）与 `report_aux()`（aux L5127）都累加 → 两处闸覆盖 worker + aux 花费 ✓；`hc_budget_reason()`/`_hc_budget_raw_reason()`/defer 未改动，硬顶在 defer 段之后独立触发（**不受 defer 约束** ✓）；已 convergence 时不重复 `enter_convergence`（无第二条 ON 行），仍走 `wrap_up_gates()` ✓。
+- **差异点裁定（答 assist 16:43Z）**：**接受 prompt-only 近似作为 pilot 的 operative 止损闸，PR #43 可合；`HC_HARD_COST_USD` 成本分支不阻 pilot 派发。** 依据：12M prompt = $36；completion 按跑 D 比例外推（wind 279k@17.6M、data-hall 158k@20.3M）cap 时 ≈ 100–250k → $1.5–3.8 → 单题 ≈ **$38–41**；破 $45 需 completion > 600k（C/P > 5%，跑 D 实测 1.58% / 0.78%）→ 理论可越、实际不现实。**条件**：① cost 硬顶作为 follow-up（worker 在下一次碰 `serve.py` 的 PR 里加 4 行：`cum_prompt/1e6*3 + cum_completion/1e6*15 >= 45` 即 prompt_cap_exit；不单独开 PR 拖延 pilot）；② env 名以实为准：真实 env 是 `PROMPT_HARD_CAP_TOKENS`（默认已 12M，派发不设也生效）；lead 裁定/派发单里的 `HC_HARD_PROMPT_TOKENS` 名字不生效（值同、无功能影响，文档改字面即可）；③ pilot 盯盘加一条：任一题 `completion > 400k` 或 `C/P > 3%` → 记下，回收后评估是否立刻补 cost 分支。
+- **§24.4 v1.3（见 §D2）**：cutoff 时的 `v4 hc: convergence mode - N defect(s) logged (no bounce): <codes>`（无 PASS 字样）**接受为有效终局 hc verdict**（形态 (b)，仅 VALID-C 口径）；`v4 hc: rounds used up with N residual defect(s)` 形态 (c) 亦接受；两者都必须有当轮 `v4 hc M6 contract:` + `v4 hc M4 register:` 门体行；书面「hc 通过」仍只对应 (a) `v4 hc: PASS`；报告 (b)/(c) 必须并列 `hc: N defect(s) at cutoff`。`qa/accept_run.py` 已同步（`hc_verdict` / `hc_gate_ran`，合成 7 例自测通过；跑 D 判读不变：wind/data-hall 仍 INVALID）。
+- **合入后抽验点（pilot 回收时看）**：hard-cap 触发的题日志应有 `v4 hc: convergence ON (prompt tokens N >= hard cap 12000000)` → `v4 direct answers: … (convergence mode; log only, no patch)` → `v4 audit: skipped (convergence mode)` → `v4 hc M6/M4/…` → `v4 hc: PASS (round …)` 或 `v4 hc: convergence mode - N defect(s) logged (no bounce): …` → `verifier: skipped (convergence round cap; wrap-up is log-only)` → `done after N request(s)`；且 `cum_prompt` 停在 ~12.0–12.4M（越线那次调用的 prompt 整体计入后即停）。
 
 ---
 
