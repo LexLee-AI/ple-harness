@@ -6,13 +6,16 @@ Offline and deterministic; ci-unit runs it on the repo tree through tests/test_w
   W1  word budget    Project Description <= 2000 words INCLUDING the 40-char SHA line, and the
                      WRITEUP body counting its H1 also stays <= 2000.
   W2  pack sync      the KAGGLE_PACK.md §4 description block == WRITEUP.md body minus the H1
-                     (exactly what `python3 writeup/sync_pack.py` would write), and every
+                     (exactly what `python3 writeup/sync_pack.py` would write; in FINAL state the
+                     40-hex SHA line is allowed as the first line on top of that), and every
                      `body = N words` / `our body is N words` figure quoted in KAGGLE_PACK.md
                      matches the real count.
-  W3  SHA template   KAGGLE_PACK.md still carries a `<...SHA_40 ...>` template placeholder
-                     and no 40-hex SHA was pasted as the first line of the §4 block (the SHA is
-                     added at paste time on top of the final commit; a pasted stale SHA is a
-                     submission bug).
+  W3  SHA line      two legal states of KAGGLE_PACK.md:
+                     TEMPLATE (draft tree) - a `<...SHA_40 ...>` template placeholder is present
+                       and the §4 block starts with the team line (not a bare SHA);
+                     FINAL (paste time, after the submitted commit is frozen) - the real 40-hex
+                       SHA line is the first line of the §4 block and the placeholder is removed.
+                     The SHA line adds 1 word (1976 -> 1977) and is counted by W1.
   W4  claims_lint    `python3 tools/claims_lint.py <root>` exits 0 (skipped with --skip-claims-lint).
 
 Usage: python3 tools/writeup_gate.py [--root DIR] [--skip-claims-lint]
@@ -104,8 +107,20 @@ def run_gate(root: Path, skip_claims_lint: bool = False) -> int:
     except ValueError:
         print("W2  pack sync     FAIL  KAGGLE_PACK.md is missing the BEGIN/END DESCRIPTION markers")
         return 1
-    expected = "\n" + desc
-    sync_ok = block == expected
+    first_line = block.lstrip("\n").split("\n", 1)[0].strip()
+    final_sha = first_line if HEX40.match(first_line) else ""
+    placeholder = SHA40_PLACEHOLDER.search(ptext) is not None
+    # TEMPLATE state (draft tree): §4 block == "\n" + WRITEUP body minus H1 (what sync_pack.py writes).
+    # FINAL state (paste-time, after the submitted commit is frozen): the real 40-hex SHA line is
+    # prepended as the first line of §4, the template placeholder is removed, everything else equal.
+    expected_plain = "\n" + desc
+    expected_final = ("\n" + final_sha + "\n" + desc) if final_sha else None
+    if final_sha and block == expected_final:
+        state, expected, sync_ok = "FINAL", expected_final, True
+    else:
+        state, expected, sync_ok = "TEMPLATE", expected_plain, block == expected_plain
+        if final_sha:
+            state = "FINAL?"
     quoted = [int(x) for x in QUOTED_BODY_WORDS.findall(ptext)]
     quoted_ok = bool(quoted) and all(n == wc["body_words"] for n in quoted)
     w2_ok = sync_ok and quoted_ok
@@ -120,26 +135,26 @@ def run_gate(root: Path, skip_claims_lint: bool = False) -> int:
             if a != b:
                 detail.append(f"first diff line {i + 1}: pack={a[:60]!r} vs writeup={b[:60]!r}")
                 break
-        detail.append("run: python3 writeup/sync_pack.py")
+        if state == "FINAL?":
+            detail.append("§4 starts with a 40-hex SHA line but is neither [SHA line + WRITEUP body-H1] nor [WRITEUP body-H1]")
+        else:
+            detail.append("run: python3 writeup/sync_pack.py")
     if not quoted_ok:
         detail.append(f"quoted 'body = N words' {quoted} != real {wc['body_words']}")
-    print(f"W2  pack sync     {'OK' if w2_ok else 'FAIL'}  §4 block {'==' if sync_ok else '!='} "
+    print(f"W2  pack sync     {'OK' if w2_ok else 'FAIL'}  [{state}] §4 block {'==' if sync_ok else '!='} "
           f"WRITEUP body-H1; quoted counts {quoted or 'none'}" + ("  | " + "; ".join(detail) if detail else ""))
     ok &= w2_ok
 
-    # ---- W3: SHA template --------------------------------------------------------------
-    template_ok = SHA40_PLACEHOLDER.search(ptext) is not None
-    first_pack_line = block.strip("\n").split("\n", 1)[0].strip()
-    stale_sha = bool(HEX40.match(first_pack_line))
-    w3_ok = template_ok and not stale_sha
-    d3 = []
-    if not template_ok:
-        d3.append("template placeholder <...SHA_40 ...> missing from KAGGLE_PACK.md")
-    if stale_sha:
-        d3.append(f"a 40-hex SHA is already the first line of the §4 block: {first_pack_line}")
-    print(f"W3  sha template  {'OK' if w3_ok else 'FAIL'}  marker={'present' if template_ok else 'MISSING'}; "
-          f"§4 first line {'is a bare 40-hex SHA' if stale_sha else 'is not a bare SHA'}"
-          + ("  | " + "; ".join(d3) if d3 else ""))
+    # ---- W3: SHA line / template -------------------------------------------------------
+    if state == "FINAL":
+        w3_ok = not placeholder
+        w3_detail = (f"finalized: top SHA line = {final_sha}; placeholder "
+                     + ("STILL PRESENT in KAGGLE_PACK.md (remove it)" if placeholder else "removed"))
+    else:
+        w3_ok = placeholder and not final_sha
+        w3_detail = (f"template: placeholder {'present' if placeholder else 'MISSING'}; "
+                     f"§4 first line {'is bare 40-hex' if final_sha else 'is not a bare SHA'}")
+    print(f"W3  sha line      {'OK' if w3_ok else 'FAIL'}  {w3_detail}")
     ok &= w3_ok
 
     # ---- W4: claims_lint ---------------------------------------------------------------

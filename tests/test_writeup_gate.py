@@ -5,8 +5,9 @@ Stage 1 full-marks contract (#4 7872320014) hard rules, enforced on every push b
      counting its H1 also <= 2000);
   W2 KAGGLE_PACK.md §4 description block == WRITEUP.md body minus the H1, and the quoted
      `body = N words` figure matches the real count;
-  W3 KAGGLE_PACK.md carries a `<...SHA_40 ...>` template placeholder and no bare 40-hex SHA
-     was pasted as the first line of §4;
+  W3 KAGGLE_PACK.md is in one of two legal SHA states: TEMPLATE (a `<...SHA_40 ...>` placeholder
+     is present, §4 starts with the team line) or FINAL (the real 40-hex SHA line is the first
+     line of §4 and the placeholder is removed);
   W4 tools/claims_lint.py exits 0.
 
 Run: ../.venv/bin/python tests/test_writeup_gate.py   (stdlib only; also works with system python3)
@@ -31,7 +32,7 @@ def load_gate_module():
 
 def build_fixture(tmp: pathlib.Path, *, title="# Title words", desc="alpha beta gamma", quoted=None,
                   template="<FINAL_MASTER_SHA_40 — git rev-parse origin/master at paste time>",
-                  pack_desc=None, stub_rc=0, with_lint=True):
+                  pack_desc=None, final_sha=None, stub_rc=0, with_lint=True):
   (tmp / "writeup").mkdir(parents=True, exist_ok=True)
   (tmp / "tools").mkdir(parents=True, exist_ok=True)
   (tmp / "writeup" / "WRITEUP.md").write_text(
@@ -39,8 +40,10 @@ def build_fixture(tmp: pathlib.Path, *, title="# Title words", desc="alpha beta 
       encoding="utf-8")
   body_words = len((title + "\n" + desc).split())
   q = body_words if quoted is None else quoted
-  block = "\n" + (desc if pack_desc is None else pack_desc) + "\n"
-  pack = ("# pack\n\n" + template + "\n\nSource of truth: `WRITEUP.md` (body = " + str(q) + " words counting the H1).\n\n"
+  block_body = desc if pack_desc is None else pack_desc
+  block = ("\n" + final_sha + "\n" + block_body + "\n") if final_sha else ("\n" + block_body + "\n")
+  pack = ("# pack\n\n" + (template + "\n\n" if template else "")
+          + "Source of truth: `WRITEUP.md` (body = " + str(q) + " words counting the H1).\n\n"
           "<!-- BEGIN DESCRIPTION -->" + block + "<!-- END DESCRIPTION -->\n")
   (tmp / "writeup" / "KAGGLE_PACK.md").write_text(pack, encoding="utf-8")
   if with_lint:
@@ -104,20 +107,40 @@ def test_body_with_h1_over_limit_fails():
   print("ok   test_body_with_h1_over_limit_fails")
 
 
-def test_stale_sha_pasted_in_pack_fails():
+def test_finalized_state_passes():
+  sha = "436701135f13321b4ce55524f397fadcbfd007bf"
   with tempfile.TemporaryDirectory() as d:
-    sha = "577bf333f57948ade9529081be665b82827aa086"
-    fx = build_fixture(pathlib.Path(d), desc=sha + "\nalpha beta gamma", pack_desc=sha + "\nalpha beta gamma")
+    fx = build_fixture(pathlib.Path(d), desc="alpha beta gamma", final_sha=sha, template=None)
     rc, out = run_gate(fx)
-    assert rc == 1 and "W3  sha template  FAIL" in out and "bare 40-hex SHA" in out, (rc, out)
-  print("ok   test_stale_sha_pasted_in_pack_fails")
+    assert rc == 0 and "[FINAL]" in out and ("finalized: top SHA line = " + sha) in out, (rc, out)
+  print("ok   test_finalized_state_passes")
+
+
+def test_finalized_with_placeholder_left_fails():
+  sha = "436701135f13321b4ce55524f397fadcbfd007bf"
+  with tempfile.TemporaryDirectory() as d:
+    fx = build_fixture(pathlib.Path(d), desc="alpha beta gamma", final_sha=sha)  # template kept on purpose
+    rc, out = run_gate(fx)
+    assert rc == 1 and "W3  sha line      FAIL" in out and "STILL PRESENT" in out, (rc, out)
+  print("ok   test_finalized_with_placeholder_left_fails")
+
+
+def test_finalized_block_drift_fails():
+  sha = "436701135f13321b4ce55524f397fadcbfd007bf"
+  with tempfile.TemporaryDirectory() as d:
+    # SHA line prepended, but the body under it drifted from WRITEUP.md
+    fx = build_fixture(pathlib.Path(d), desc="alpha beta gamma", pack_desc="alpha beta DELTA",
+                       final_sha=sha, template=None)
+    rc, out = run_gate(fx)
+    assert rc == 1 and "W2  pack sync     FAIL" in out and "[FINAL?]" in out, (rc, out)
+  print("ok   test_finalized_block_drift_fails")
 
 
 def test_missing_template_marker_fails():
   with tempfile.TemporaryDirectory() as d:
-    fx = build_fixture(pathlib.Path(d), template="(no placeholder here — SHA was filled by hand)")
+    fx = build_fixture(pathlib.Path(d), template=None)  # draft tree, no placeholder, no SHA line
     rc, out = run_gate(fx)
-    assert rc == 1 and "W3  sha template  FAIL" in out and "SHA_40" in out, (rc, out)
+    assert rc == 1 and "W3  sha line      FAIL" in out and "placeholder MISSING" in out, (rc, out)
   print("ok   test_missing_template_marker_fails")
 
 
@@ -171,7 +194,9 @@ if __name__ == "__main__":
   test_over_budget_with_sha_line_fails()
   test_exact_boundary_passes()
   test_body_with_h1_over_limit_fails()
-  test_stale_sha_pasted_in_pack_fails()
+  test_finalized_state_passes()
+  test_finalized_with_placeholder_left_fails()
+  test_finalized_block_drift_fails()
   test_missing_template_marker_fails()
   test_quoted_body_count_mismatch_fails()
   test_missing_markers_fails()
