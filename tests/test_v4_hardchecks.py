@@ -751,12 +751,24 @@ def test_convergence_and_m7():
         assert ag.hc_budget_reason() == ""
         sess.limits = {"exec_timeout_sec": 600, "agent_timeout_sec": 6000}
         sess.seconds = 600            # (6000 - 600) / 60 = 90 min
+        # M7 gate (2026-12-19): the token/elapsed budget triggers are deferred
+        # until v4_gate ran at least one audit call (audit_calls >= 1 or
+        # audit_pass); verify_fails >= 2 is not deferred.
+        assert ag.hc_budget_reason() == ""
+        assert "min elapsed" in ag.hc_budget_deferred_reason()
+        ag.audit_calls = 1
         r = ag.hc_budget_reason()
         assert "min elapsed" in r, r
+        assert ag.hc_budget_deferred_reason() == ""
+        ag.audit_calls = 0
         sess.seconds = 3000           # 50 min
         assert ag.hc_budget_reason() == ""
         ag.cum_prompt_tokens = serve.HC_BUDGET_PROMPT_TOKENS
+        assert ag.hc_budget_reason() == ""
+        assert "prompt tokens" in ag.hc_budget_deferred_reason()
+        ag.audit_pass = True
         assert "prompt tokens" in ag.hc_budget_reason()
+        ag.audit_pass = False
         ag.cum_prompt_tokens = 0
         ag.verify_fails = 2
         assert "verifier FAILED" in ag.hc_budget_reason()

@@ -1569,6 +1569,191 @@ def test_docx_block_insert_skips_prose_mention():
 
 
 # --------------------------------------------------------------------------
+# group 7g: M7 budget convergence is deferred until the first v4 audit call
+# (run B/C: >2.5M-token tasks entered convergence before their first gate,
+#  v4_gate skipped on convergence -> no DA check, no audit at all); and under
+#  convergence the deterministic DA parse is still logged (QA Phase A, log
+#  only: the deliverable is not touched).
+# --------------------------------------------------------------------------
+def _run_conv_scripted(tmp, *, defer):
+  """Runs Agent.run() with HARDCHECK on, a scripted worker, and a token
+  counter that crosses HC_BUDGET_PROMPT_TOKENS right after the first call."""
+  outs = os.path.join(tmp, "output")
+  os.makedirs(outs, exist_ok=True)
+  memo = os.path.join(outs, "memo.md")
+  da_path = os.path.join(tmp, "ple_state", "direct_answers.md")
+  inst = (
+      f"Write a verification memo to `{memo}`.\n"
+      "State which benchmark elevation governs. Recompute D* from the design"
+      " fire.\n"
+  )
+  sess = FakeSession(tmp, inst, seconds=3600)
+  state = {"worker": 0, "verifier": 0, "aux": [], "memo_mid": None,
+           "hc_gate_calls": 0}
+  old = (serve.AUDIT_ROUNDS, serve.HARDCHECK_ENABLED, serve.HC_ROUNDS,
+         serve.STATE_DIR, serve.HC_BUDGET_DEFER_AUDIT)
+  serve.AUDIT_ROUNDS = 2
+  serve.HARDCHECK_ENABLED = True
+  serve.HC_ROUNDS = 2
+  serve.HC_BUDGET_DEFER_AUDIT = defer
+  serve.STATE_DIR = os.path.join(tmp, "ple_state")
+
+  def write_first():
+    return make_reply(calls=[
+        ("write_file", {"path": memo, "content": V4_MEMO}),
+        ("write_file", {"path": da_path, "content": V4_DA}),
+    ])
+
+  worker = [
+      write_first,
+      lambda: make_reply("Done: output/memo.md and direct_answers.md written."),
+      lambda: make_reply("Patched: added the missing D* discussion."),
+  ]
+  audit_script = [v4_audit_reply(True)]
+
+  async def fake_complete(self, tool_choice="auto", reserve=None, head=None):
+    first = self.messages[0]["content"]
+    if "independent verifier" in first:
+      reply = V4_VERIFIER_SCRIPT[state["verifier"] % len(V4_VERIFIER_SCRIPT)]()
+      state["verifier"] += 1
+    else:
+      if state["worker"] == 2 and state["memo_mid"] is None:
+        state["memo_mid"] = pathlib.Path(memo).read_text()
+      reply = worker[min(state["worker"], len(worker) - 1)]()
+      state["worker"] += 1
+    self.prompt_tokens = 100
+    self.total_tokens += 100
+    # the long-task condition: the token meter is over the M7 line from the
+    # very first completion on (run B: 5.29M, run C: 4.88M prompt tokens)
+    self.cum_prompt_tokens = serve.HC_BUDGET_PROMPT_TOKENS + 1
+    return reply
+
+  async def fake_aux(self, messages, max_tokens, timeout_sec, model=None):
+    sysmsg = messages[0]["content"]
+    if "requirements clerk" in sysmsg:
+      state["aux"].append("ledger")
+      return V4_LEDGER_REPLY, None
+    if "completeness auditor" in sysmsg:
+      state["aux"].append("audit")
+      reply = audit_script.pop(0) if audit_script else v4_audit_reply(False)
+      return reply, None
+    if "reconcile two checklists" in sysmsg:
+      state["aux"].append("reconcile")
+      return json.dumps({"map": [
+          {"auditor": "R1", "ledger": "A1"}, {"auditor": "R2", "ledger": "A2"},
+      ], "new": []}), None
+    state["aux"].append("other")
+    return "{}", None
+
+  async def spy_hc(self):
+    state["hc_gate_calls"] += 1
+    return "pass"
+
+  orig_c, orig_a = serve.Agent.complete, serve.Agent.aux_complete
+  orig_hc = serve.Agent.hc_gate
+
+  async def main():
+    agent = serve.Agent(sess)
+    serve.Agent.complete = fake_complete
+    serve.Agent.aux_complete = fake_aux
+    serve.Agent.hc_gate = spy_hc
+    try:
+      out = await agent.run()
+    finally:
+      serve.Agent.complete = orig_c
+      serve.Agent.aux_complete = orig_a
+      serve.Agent.hc_gate = orig_hc
+      (serve.AUDIT_ROUNDS, serve.HARDCHECK_ENABLED, serve.HC_ROUNDS,
+       serve.STATE_DIR, serve.HC_BUDGET_DEFER_AUDIT) = old
+    return agent, out
+
+  agent, out = asyncio.run(main())
+  return agent, out, sess, memo, state
+
+
+def test_budget_convergence_deferred_until_first_audit():
+  # ---- 7g-0: unit - the gate is audit_calls >= 1 or audit_pass ---------
+  tmp0 = tempfile.mkdtemp(prefix="ple_v4_rc_7g0_")
+  sess0 = FakeSession(tmp0, "x", seconds=3600)
+  ag0 = serve.Agent(sess0)
+  assert serve.HC_BUDGET_DEFER_AUDIT is True   # new default
+  ag0.cum_prompt_tokens = serve.HC_BUDGET_PROMPT_TOKENS + 10
+  assert ag0.hc_budget_reason() == ""
+  assert "prompt tokens" in ag0.hc_budget_deferred_reason()
+  ag0.cum_prompt_tokens = 0
+  sess0.limits = {"exec_timeout_sec": 600, "agent_timeout_sec": 6000}
+  sess0.seconds = 600                       # 90 min elapsed
+  assert ag0.hc_budget_reason() == ""
+  assert "min elapsed" in ag0.hc_budget_deferred_reason()
+  ag0.verify_fails = 2                      # never deferred
+  assert "verifier FAILED" in ag0.hc_budget_reason()
+  ag0.verify_fails = 0
+  ag0.audit_calls = 1                       # one audit call lifts the gate
+  assert "min elapsed" in ag0.hc_budget_reason()
+  assert ag0.hc_budget_deferred_reason() == ""
+  ag0.audit_calls = 0
+  ag0.audit_pass = True                     # a passed audit does too
+  assert "min elapsed" in ag0.hc_budget_reason()
+  ag0.audit_pass = False
+  old_flag = serve.HC_BUDGET_DEFER_AUDIT
+  try:
+    serve.HC_BUDGET_DEFER_AUDIT = False     # kill switch: legacy behaviour
+    assert "min elapsed" in ag0.hc_budget_reason()
+    assert ag0.hc_budget_deferred_reason() == ""
+  finally:
+    serve.HC_BUDGET_DEFER_AUDIT = old_flag
+
+  # ---- 7g-1: default - token line crossed first, yet the audit still runs
+  tmp = tempfile.mkdtemp(prefix="ple_v4_rc_7g1_")
+  agent, out, sess, memo, state = _run_conv_scripted(tmp, defer=True)
+  assert out and (out.startswith("Done") or out.startswith("Patched")), out
+  # the first gate ran the real v4 layer: ledger -> DA ok -> audit round 0
+  assert state["aux"][:3] == ["ledger", "audit", "reconcile"], state["aux"]
+  assert state["aux"].count("audit") == 1, state["aux"]
+  assert agent.audit_calls == 1 and agent.audit_pass is False
+  assert agent.audit_round == 1
+  assert any(s.startswith("v4 audit round 0: FAIL missing=['R2']")
+             for s in sess.logs), sess.logs[-8:]
+  # the deferral was logged once, before the audit, and convergence came on
+  # only after that audit call
+  def _idx(needle):
+    return next(i for i, s in enumerate(sess.logs) if needle in s)
+  deferred_logs = [s for s in sess.logs if "budget convergence deferred" in s]
+  assert len(deferred_logs) == 1, deferred_logs
+  assert "waiting for first v4 audit call" in deferred_logs[0]
+  i_def = _idx("budget convergence deferred")
+  i_aud = _idx("v4 audit round 0")
+  i_conv = _idx("v4 hc: convergence ON (prompt tokens")
+  assert i_def < i_aud < i_conv, (i_def, i_aud, i_conv)
+  # once convergence is on, v4_gate skips the auditor but still logs the
+  # deterministic DA verdict (Phase A: log only - no patch, no docx write)
+  conv_line = ("v4 direct answers: ok (convergence mode; log only, no patch)")
+  assert any(s == conv_line for s in sess.logs), [s for s in sess.logs if "direct answers" in s]
+  assert sum(s.startswith("v4 audit: skipped (convergence mode)") for s in sess.logs) == 1
+  assert sum(s.startswith("v4 direct answers: ok") for s in sess.logs) == 2
+  # the deliverable was not rewritten while convergence was on: the memo seen
+  # when the patched answer arrived equals the final memo (the end-of-run
+  # re-insert swaps the block with identical DA text)
+  assert state["memo_mid"] is not None
+  assert pathlib.Path(memo).read_text() == state["memo_mid"]
+  assert state["memo_mid"].count("## Direct answers") == 1
+  assert state["memo_mid"].count("A1: The 2026-03 as-built survey governs") == 1
+
+  # ---- 7g-2: kill switch (=0) restores the legacy inert behaviour ------
+  tmp2 = tempfile.mkdtemp(prefix="ple_v4_rc_7g2_")
+  agent2, out2, sess2, memo2, state2 = _run_conv_scripted(tmp2, defer=False)
+  assert out2 and (out2.startswith("Done") or out2.startswith("Patched")), out2
+  assert state2["aux"].count("audit") == 0, state2["aux"]
+  assert agent2.audit_calls == 0 and agent2.audit_pass is False
+  assert not any(s.startswith("v4 audit round") for s in sess2.logs), sess2.logs[-8:]
+  assert not any("budget convergence deferred" in s for s in sess2.logs), sess2.logs[-8:]
+  assert any(s.startswith("v4 hc: convergence ON (prompt tokens") for s in sess2.logs)
+  assert any(s == conv_line for s in sess2.logs), [s for s in sess2.logs if "direct answers" in s]
+  assert any(s.startswith("v4 audit: skipped (convergence mode)") for s in sess2.logs)
+  print("  group 7g budget convergence deferral + convergence DA log ok")
+
+
+# --------------------------------------------------------------------------
 def main():
   tests = [
       test_parse_ledger_formats,
@@ -1585,6 +1770,7 @@ def main():
       test_memo_block_replace_syncs_with_da_state,
       test_gate_resolves_output_dir_and_safe_fallback,
       test_docx_block_insert_skips_prose_mention,
+      test_budget_convergence_deferred_until_first_audit,
       test_aux_complete_http,
   ]
   for t in tests:
