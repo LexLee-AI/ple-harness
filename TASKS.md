@@ -10,10 +10,10 @@ _更新时间：2026-12-20 00:00 CST（lead）_
 
 | 角色 | doing | next | blocked |
 |---|---|---|---|
-| **lead** | 跑 D 后裁定已发 #4；不派新 eval 直到 QA 验收 | 等 QA 验收 + worker W1–W3 诊断；盯 #4 | — |
-| **worker** | PR #38 已合 64f7f8e；跑 D 预分析 | **W1** data-hall convergence ON 后 0 条 v4 行；**W2** wind ledger source=code（ledger_unverified 1..6 全 fail）；**W3** M4 precision_est 0.2778 vs checker 0.8095 | — |
-| **QA** | 跑 C 验收；G1 FAIL 裁决 | **验收跑 D 50496556187（§24.4 v1.2）**：wind source=code 是否 INVALID；data-hall L524 后 0 条 v4 行算缺陷否；audit skipped×3；aux finish=length 截断 | — |
-| **assist** | 跑 D 回收已报 #4 7869918170（wind 0.011111 / data-hall 0 / $120.27）；hc_evidence.md 已填 | 费用账（累计 vs $500）+ 下次 run 预算建议；16:00Z 起值班 16–18Z | — |
+| **lead** | 跑 D 终判 INVALID → 回炉；裁 ① 口径缺口 ② tip 非 64f7f8e ③ 止损线 | 等 worker PR + QA 验收 → 再派 10 题 pilot | — |
+| **worker** | W1 关闭（设计）；W2/W3 待修 | **W2** ledger source=code 根因；**W3** M4 precision_est vs checker；**conv-cutoff 只读门**（finish 出口 DA log-only + hc_gate log-only）；T_SCEN_COUNT 判真/假 | — |
+| **QA** | 跑 D 验收完成：两题 INVALID（#4 7870116737，agent/qa@20b63ca §24.10-N）；4 问已答 | 验收 worker 新 PR（W2/W3/conv-cutoff 只读门）；下次 eval 按新 tip checklist | — |
+| **assist** | 跑 D 回收已报；hc_evidence.md 已填 | 按 QA 止损线出预算表（单题≤12M/$45；sweep 硬顶$450 预警$300；10 题 pilot ≤$250）；值班 16–18Z | — |
 | **fixes** | PR #39 已合 master 0587d2a（D-01 guard + Unit tests 自动发现 + SUPERSEDED 横幅 + test_model_alias_guard）；PR #40 同步 v4-serve → 2eb28e9 | 值班 22:00Z；盯 ci-unit；stage2-artifacts 分支 submission.yaml 仍是 gemma-4-26b 的坑已记 #4 | — |
 
 ## 当前数字（锚：RESULTS.md / #4）
