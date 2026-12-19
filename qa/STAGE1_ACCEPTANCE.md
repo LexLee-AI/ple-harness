@@ -38,7 +38,7 @@
 | ID | 检查点 | QA 怎么验 | 产出要求 |
 |---|---|---|---|
 | **G0-1** | Writeup ≤2000 词（含顶部 SHA 行；「up to 2,000」+「under 2,000」双措辞 → 按硬上限 2000 判，目标 ≤1995 留边际） | `qa/stage1_check.py` G0-1：三口径 (a) WRITEUP.md 含 H1 `split()`；(b) KAGGLE_PACK Description 块；(c) (b)+SHA 行。三者 max ≤2000 | 三数写进验收评论；并注明 `sync_pack.py` 的 `body = N words` 口径**含 H1**，不等于 Kaggle 粘贴字数 |
-| **G0-2** | Writeup 顶部 40 位 `git rev-parse HEAD` SHA + Project Links 填 repo URL；该 commit 真实存在且 = 送审 commit | `stage1_check.py` G0-2（顶部 12 行正则 `[0-9a-f]{40}`，且 KAGGLE_PACK 无 `<FINAL_MASTER_SHA…>` 占位）；`git cat-file -t <sha>` = commit；`git rev-parse HEAD` 相等 | SHA 行必须是真 40-hex；占位符 `<…>` 一律 ❌ |
+| **G0-2** | Writeup 顶部 40 位 `git rev-parse HEAD` SHA + Project Links 填 repo URL；该 commit 真实存在且 = 送审 commit | `stage1_check.py` G0-2（顶部 12 行正则 `[0-9a-f]{40}`，且 KAGGLE_PACK 无任意 `<…SHA_40…>` 占位，含 `SUBMITTED_COMMIT_SHA_40`）；`git cat-file -t <sha>` = commit；`git rev-parse HEAD` 相等。**两态约定（PR #48）**：TEMPLATE=草稿树留占位符；FINAL=§4 块首行贴真 40-hex 且删占位符（词数 1976→1977）。FINAL 态另须核：该 SHA 指向的 commit 在远端可达，且在该 commit 上 `kit check`/`kit artifacts` rc=0 | SHA 行必须是真 40-hex；占位符 `<…>` 一律 ❌ |
 | **G0-3** | `submission.yaml` `model_api` ∈ 11 个 `google-cloud/<id>`；全稿只声明**一个**目标 `model_api` | G0-3 读 `submission.yaml`；正文检索 `model_api` / 其他 `google-cloud/` 声明 | 当前= `google-cloud/gemini-4-neon` |
 | **G0-4** | 该 commit 根含 `submission.yaml`、`serve.py` 或 `harness.py`、Apache-2.0/MIT `LICENSE`、unpacked `artifacts/`（≤512 MiB、≤10,000 文件、无 LFS/symlink） | G0-4/G0-5；`uv run python -m kit check` + `kit artifacts` rc=0（fixes 出包记录，QA 复核日志） | 出包候选 commit 上跑，不在 master 上跑 |
 | **G0-5** | Kaggle 表单已 **Submit**（非草稿；「Un-submitted drafts are not judged」）+ Media Gallery cover（560×280）+ 3 图已上传并插入正文 | 提交后 Kaggle 页面截图/回执；cover dims 检查（R5-3b）；KAGGLE_PACK §3 清单 | 首次提交后可反复重交迭代 |
