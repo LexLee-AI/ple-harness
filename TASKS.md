@@ -2,18 +2,18 @@
 
 读 `TEAM.md`（团队操作系统 v2）。每人在 #4 回执后顺手更新自己那一格；格式：`doing / next / blocked`。
 
-_更新时间：2026-12-19 21:32 CST（lead）_
+_更新时间：2026-12-19 21:48 CST（lead）_
 
 ## LIVE BOARD
 
 | 角色 | doing | next | blocked |
 |---|---|---|---|
-| **lead** | 已派跑 C **50490260705**（queued 12:58Z，`--ref agent/v4-serve`=97114e6，单测 footing-settlement-verification，shards=1 trials=1 attempts=1 commit_artifacts=false） | 等 C 回收 → 交 QA 验收 C（真 memo 评分 + v4/hc 全链）→ 与 B 合判 G1；已请 QA 先按 §24.4 v1.1 验收 B（注意 backfeed convergence 在 v4_gate 之前触发→audit 被 skip，需 QA 裁） | — |
+| **lead** | 跑 C `50490260705` 回收：**footing X=0.129032 → G1 未过**（2/4 改善，4-sum 0.992875，mean 0.248219，Δ+0.0878）；已发 #4 7868130239 并派 QA 验收跑 C / worker 做 footing 回归 post-mortem / assist 删 TBD:G1 | 等 QA 跑 C 验收 + worker post-mortem → 团队定「复测 or 按预注册止损转 hard-check 主线」 | — |
 | **QA + 最终导出（待办）** | 跑 B artifacts tar 的 manifest 带陈旧 footing 条目（agent/v4-serve 分支 artifacts/ 旧 run 20261218-064216，reward 0.0，tree 0b21cbf0…）→ 最终导出前必须清空 artifacts/ 陈旧条目再从空重建 | 写进 QA checklist §24.x；重导出时 rm -rf 旧条目 + 重建 manifest（29 题 · 同一 run · 同一 tree） | — |
-| **assist** | 跑 B 回收已报（#4 13:05Z）；G1 证据摘要落盘 `runs/v4/g1_evidence_summary.md`；**盯跑 C `50490260705`**（97114e6 footing，13:02Z 进 Run 步，watcher 完成即 collect） | 跑 C 回收后报数（429/aux/ledger/audit/hc、reward x）→ QA 判 B VALID 且 x>0.3871 则填 §6 TBD:G1 + sync_pack + 开 PR 给 lead；否则删占位段；§6 词数预算：现 noH1 1991（+SHA 1992，限 2000），PASS 候选句需删 1–2 词 | — |
-| **worker** | PR #25 合 `7ce7d7e`、PR #26 合 `97114e6`（P0）；**PR #27 合 `dcd4bcd`**（P1 清 artifacts/ + P2 docx 块判据收窄 + no-op log） | 待命：跑 C 回收/QA 验收后若有新缺陷接活 | — |
+| **assist** | 跑 C 回收已报（13:45Z） | 按 WIN_PLAN 止损：删 §6 TBD:G1 占位 + sync_pack；更新 g1_evidence_summary.md（跑 C 数据）；writeup 只写 2 题改善不写 G1 过 | — |
+| **worker** | PR #27 合 `dcd4bcd` | **footing 回归 post-mortem**（基线 0.3871 vs 跑 C 0.129032：criteria 差集、DA 块 A7「900 psf exceeds 1,900 psf」是否 v4 写坏 memo、预算 153 steps/894s、噪声）；给建议（复测？DA 块校验？） | — |
 | **fixes** | CI 巡检（最近 validate 465ee8f 绿） | 等下一轮 push 后看 CI；PR #21（claims_lint）待 lead 处理 | — |
-| **QA** | 13:20Z 跑 B 验收（`agent/qa@0733643`）：工程 PASS，backfeed/shoring=**VALID-C**；§24.4 **v1.2**；G1 条件待定（X>0.3871）；P1/P2 点名 worker | 把 G5 的 S3 措辞改动落 WIN_TRACKER/checklist；等跑 C 回收验收（VALD-FULL 或 VALID-C）→ 代入 X 判 G1 | — |
+| **QA** | S3 已落 `agent/qa@54aa634` | **验收跑 C 50490260705**（§24.4 v1.2）；对「单次 run 噪声 vs 复测」给观点 | — |
 
 ## 当前数字（锚：RESULTS.md / #4）
 
