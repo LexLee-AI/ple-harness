@@ -115,6 +115,17 @@ def _stub_bin(tmp: pathlib.Path, avail: str):
       "#!/bin/bash\n"
       'echo "docker $@" >> "$FAKE_DOCKER_LOG"\n'
       'if [ "$1" = "system" ]; then echo "TYPE TOTAL ACTIVE SIZE RECLAIMABLE"; fi\n'
+      'if [ "$1" = "image" ] && [ "$2" = "ls" ]; then\n'
+      '  printf "harbor-env-task1:latest|sha256:ccc\\nplebench-task-foo:abc|sha256:bbb\\nnginx:latest|sha256:aaa\\n"\n'
+      'fi\n'
+      'if [ "$1" = "image" ] && [ "$2" = "inspect" ]; then\n'
+      '  case "$*" in\n'
+      '    *Created*) echo "2026-12-19T00:00:00Z";;\n'
+      '    *plebench-task-foo*) echo "sha256:bbb";;\n'
+      '    *harbor-env-task1*) echo "sha256:ccc";;\n'
+      '    *) echo "sha256:aaa";;\n'
+      '  esac\n'
+      'fi\n'
       "exit 0\n",
       encoding="utf-8")
   du = bin_dir / "du"
@@ -176,7 +187,11 @@ def test_disk_guard_hard_threshold_prunes_old_unused_images():
   rc, out, calls = run_disk_guard("3000")
   assert rc == 0, out
   assert "soft threshold:" in out and "hard threshold:" in out, out
-  assert "image prune -af --filter until=10m" in calls, calls
+  assert "docker image rm harbor-env-task1:latest" in calls, calls
+  assert "removing unused image older than 10m: harbor-env-task1:latest" in out, out
+  assert "docker image rm plebench-task-foo" not in calls, calls
+  assert "removing unused image older than 10m: plebench-task-foo" not in out, out
+  assert "docker image prune -af --filter" not in calls, calls
   assert "system df" in calls, calls
   print("ok   test_disk_guard_hard_threshold_prunes_old_unused_images")
 

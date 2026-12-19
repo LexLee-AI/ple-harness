@@ -360,6 +360,30 @@ jobs:
               }
               system_df() { docker system df 2>&1 | sed 's/^/[disk-guard system-df] /' || true; }
               df_h() { df -h / 2>&1 | sed 's/^/[disk-guard df-h] /' || true; }
+              prune_old_unused_images() {
+                # Remove unused tagged images older than MAX_AGE_MIN, EXCEPT
+                # plebench-task-*: kit's stage_tasks() prebuilds those BEFORE
+                # harbor starts, and a later task's verifier Dockerfile does
+                # `FROM plebench-task-<task>:<hash>`; deleting one would break
+                # a pending verifier. Other task/verifier images are built at
+                # trial time (no prebuild) and are safe once unused.
+                local used now cutoff rt id full created epoch
+                used=$(docker ps -aq 2>/dev/null | xargs -r docker inspect -f '{{.Image}}' 2>/dev/null | sort -u)
+                now=$(date +%s); cutoff=$((MAX_AGE_MIN * 60))
+                while IFS='|' read -r rt id; do
+                  [ -n "$rt" ] || continue
+                  case "$rt" in plebench-task-*|'<none>:'*) continue;; esac
+                  full=$(docker image inspect -f '{{.Id}}' "$rt" 2>/dev/null || true)
+                  [ -n "$full" ] || continue
+                  if printf '%s\n' "$used" | grep -qx "$full"; then continue; fi
+                  created=$(docker image inspect -f '{{.Created}}' "$rt" 2>/dev/null || true)
+                  epoch=$(date -d "$created" +%s 2>/dev/null || echo 0)
+                  if [ "$epoch" -gt 0 ] && [ $((now - epoch)) -ge "$cutoff" ]; then
+                    log "removing unused image older than ${MAX_AGE_MIN}m: $rt ($full, created=$created)"
+                    docker image rm "$rt" >/dev/null 2>&1 || true
+                  fi
+                done < <(docker image ls --format '{{.Repository}}:{{.Tag}}|{{.ID}}' 2>/dev/null || true)
+              }
               log "baseline: runner_temp=${RUNNER_TEMP:-} workspace=${GITHUB_WORKSPACE:-}"
               df_h
               system_df
@@ -383,9 +407,9 @@ jobs:
                   log "after soft prune: avail=${avail}MB"; system_df; du_top
                   if [ "$avail" -lt "$HARD_MB" ] && [ $((now - LAST_HARD)) -ge "$COOLDOWN" ]; then
                     LAST_HARD=$now
-                    log "hard threshold: docker image prune -af --filter until=${MAX_AGE_MIN}m (unused images older than ${MAX_AGE_MIN}m only)"
+                    log "hard threshold: remove unused non-plebench-task images older than ${MAX_AGE_MIN}m (protect plebench-task-* prebuilds)"
                     du_top
-                    docker image prune -af --filter "until=${MAX_AGE_MIN}m" >/dev/null 2>&1 || true
+                    prune_old_unused_images
                     system_df; df_h; du_top
                     avail=$(avail_mb)
                     case "$avail" in ''|*[!0-9]*) avail=999999;; esac
