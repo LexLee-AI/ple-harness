@@ -1575,9 +1575,25 @@ def test_docx_block_insert_skips_prose_mention():
 #  convergence the deterministic DA parse is still logged (QA Phase A, log
 #  only: the deliverable is not touched).
 # --------------------------------------------------------------------------
-def _run_conv_scripted(tmp, *, defer):
+V4_DA_ONLY_A1 = (
+    "# Direct answers\n"
+    "A1: The 2026-03 as-built survey governs because it is the later signed"
+    " revision. | Basis: R-204 cover sheet \u00a71.2 | Confidence: high\n"
+)
+
+
+def _run_conv_scripted(tmp, *, defer, variant="plain"):
   """Runs Agent.run() with HARDCHECK on, a scripted worker, and a token
-  counter that crosses HC_BUDGET_PROMPT_TOKENS right after the first call."""
+  counter that crosses HC_BUDGET_PROMPT_TOKENS right after the first call.
+
+  variant:
+    "plain"        - DA ok at the first gate -> audit round 0 -> convergence.
+    "repair"       - backfeed/shoring type: first DA misses A2 -> DA patch
+                     round 1 -> DA ok -> audit round 1 -> convergence.
+    "conv_da_fail" - audit round 0 bounced, convergence ON, then the worker
+                     breaks direct_answers.md; the convergence DA parse must
+                     only log FAIL and must not bounce the worker again.
+  """
   outs = os.path.join(tmp, "output")
   os.makedirs(outs, exist_ok=True)
   memo = os.path.join(outs, "memo.md")
@@ -1588,7 +1604,7 @@ def _run_conv_scripted(tmp, *, defer):
       " fire.\n"
   )
   sess = FakeSession(tmp, inst, seconds=3600)
-  state = {"worker": 0, "verifier": 0, "aux": [], "memo_mid": None,
+  state = {"worker": 0, "verifier": 0, "aux": [], "memo_last": None,
            "hc_gate_calls": 0}
   old = (serve.AUDIT_ROUNDS, serve.HARDCHECK_ENABLED, serve.HC_ROUNDS,
          serve.STATE_DIR, serve.HC_BUDGET_DEFER_AUDIT)
@@ -1598,18 +1614,40 @@ def _run_conv_scripted(tmp, *, defer):
   serve.HC_BUDGET_DEFER_AUDIT = defer
   serve.STATE_DIR = os.path.join(tmp, "ple_state")
 
-  def write_first():
+  def write_first(da=V4_DA):
     return make_reply(calls=[
         ("write_file", {"path": memo, "content": V4_MEMO}),
-        ("write_file", {"path": da_path, "content": V4_DA}),
+        ("write_file", {"path": da_path, "content": da}),
     ])
 
-  worker = [
-      write_first,
-      lambda: make_reply("Done: output/memo.md and direct_answers.md written."),
-      lambda: make_reply("Patched: added the missing D* discussion."),
-  ]
-  audit_script = [v4_audit_reply(True)]
+  if variant == "plain":
+    worker = [
+        write_first,
+        lambda: make_reply("Done: output/memo.md and direct_answers.md written."),
+        lambda: make_reply("Patched: added the missing D* discussion."),
+    ]
+    audit_script = [v4_audit_reply(True)]
+  elif variant == "repair":
+    worker = [
+        lambda: write_first(V4_DA_ONLY_A1),
+        lambda: make_reply("Done: output/memo.md and direct_answers.md written."),
+        lambda: make_reply(calls=[
+            ("write_file", {"path": da_path, "content": V4_DA})]),
+        lambda: make_reply("Fixed: direct_answers.md now has A1 and A2."),
+        lambda: make_reply("Patched: added the missing D* discussion."),
+    ]
+    audit_script = [v4_audit_reply(True)]
+  elif variant == "conv_da_fail":
+    worker = [
+        write_first,
+        lambda: make_reply("Done: output/memo.md and direct_answers.md written."),
+        lambda: make_reply(calls=[
+            ("write_file", {"path": da_path, "content": V4_DA_ONLY_A1})]),
+        lambda: make_reply("Final answer: memo and direct answers are ready."),
+    ]
+    audit_script = [v4_audit_reply(True)]
+  else:
+    raise ValueError(variant)
 
   async def fake_complete(self, tool_choice="auto", reserve=None, head=None):
     first = self.messages[0]["content"]
@@ -1617,8 +1655,11 @@ def _run_conv_scripted(tmp, *, defer):
       reply = V4_VERIFIER_SCRIPT[state["verifier"] % len(V4_VERIFIER_SCRIPT)]()
       state["verifier"] += 1
     else:
-      if state["worker"] == 2 and state["memo_mid"] is None:
-        state["memo_mid"] = pathlib.Path(memo).read_text()
+      # snapshot the deliverable as it stands at the last worker call (i.e.
+      # after convergence came on): nothing later may change it except the
+      # end-of-run block re-insert, which swaps in identical DA text
+      if state["worker"] >= 2:
+        state["memo_last"] = pathlib.Path(memo).read_text()
       reply = worker[min(state["worker"], len(worker) - 1)]()
       state["worker"] += 1
     self.prompt_tokens = 100
@@ -1734,10 +1775,10 @@ def test_budget_convergence_deferred_until_first_audit():
   # the deliverable was not rewritten while convergence was on: the memo seen
   # when the patched answer arrived equals the final memo (the end-of-run
   # re-insert swaps the block with identical DA text)
-  assert state["memo_mid"] is not None
-  assert pathlib.Path(memo).read_text() == state["memo_mid"]
-  assert state["memo_mid"].count("## Direct answers") == 1
-  assert state["memo_mid"].count("A1: The 2026-03 as-built survey governs") == 1
+  assert state["memo_last"] is not None
+  assert pathlib.Path(memo).read_text() == state["memo_last"]
+  assert state["memo_last"].count("## Direct answers") == 1
+  assert state["memo_last"].count("A1: The 2026-03 as-built survey governs") == 1
 
   # ---- 7g-2: kill switch (=0) restores the legacy inert behaviour ------
   tmp2 = tempfile.mkdtemp(prefix="ple_v4_rc_7g2_")
@@ -1750,6 +1791,73 @@ def test_budget_convergence_deferred_until_first_audit():
   assert any(s.startswith("v4 hc: convergence ON (prompt tokens") for s in sess2.logs)
   assert any(s == conv_line for s in sess2.logs), [s for s in sess2.logs if "direct answers" in s]
   assert any(s.startswith("v4 audit: skipped (convergence mode)") for s in sess2.logs)
+
+  # ---- 7g-3: backfeed/shoring type - first gate runs DA (one repair
+  # round) and audit round 1; convergence comes on only after that audit ---
+  tmp3 = tempfile.mkdtemp(prefix="ple_v4_rc_7g3_")
+  agent3, out3, sess3, memo3, state3 = _run_conv_scripted(
+      tmp3, defer=True, variant="repair")
+  assert out3 and out3.startswith("Patched"), out3
+  assert state3["aux"][:3] == ["ledger", "audit", "reconcile"], state3["aux"]
+  assert state3["aux"].count("audit") == 1, state3["aux"]
+  assert agent3.audit_calls == 1 and agent3.audit_pass is False
+  assert agent3.audit_round == 2, agent3.audit_round  # DA patch 1/2 + audit patch 2/2
+  assert state3["worker"] == 5, state3["worker"]
+
+  def _idx3(needle):
+    return next(i for i, s in enumerate(sess3.logs) if needle in s)
+  i_def = _idx3("budget convergence deferred")
+  i_daf = _idx3("v4 direct answers: FAIL ['DA_ID_MISSING: A2 has no line']")
+  i_dap = _idx3("v4 direct answers: patch round 1/2")
+  i_daok = next(i for i, s in enumerate(sess3.logs)
+                if s == "v4 direct answers: ok")
+  i_aud = _idx3("v4 audit round 1: FAIL missing=['R2']")
+  i_conv = _idx3("v4 hc: convergence ON (prompt tokens")
+  assert i_def < i_daf < i_dap < i_daok < i_aud < i_conv, (
+      i_def, i_daf, i_dap, i_daok, i_aud, i_conv)
+  assert len([s for s in sess3.logs if "budget convergence deferred" in s]) == 1
+  # convergence-mode DA log after the audit; no second audit, no bounce
+  assert any(s == conv_line for s in sess3.logs), [s for s in sess3.logs if "direct answers" in s]
+  assert sum(s.startswith("v4 audit: skipped (convergence mode)") for s in sess3.logs) == 1
+  assert not any(s.startswith("v4 audit round 2") for s in sess3.logs), sess3.logs[-8:]
+  assert pathlib.Path(memo3).read_text() == state3["memo_last"]
+  assert state3["memo_last"].count("## Direct answers") == 1
+  assert state3["memo_last"].count("A2: D* equals 3.74 m") == 1
+
+  # ---- 7g-4: convergence ON + DA FAIL -> log only, never bounce ---------
+  tmp4 = tempfile.mkdtemp(prefix="ple_v4_rc_7g4_")
+  agent4, out4, sess4, memo4, state4 = _run_conv_scripted(
+      tmp4, defer=True, variant="conv_da_fail")
+  assert out4 and out4.startswith("Final answer"), out4
+  assert state4["aux"][:3] == ["ledger", "audit", "reconcile"], state4["aux"]
+  assert state4["aux"].count("audit") == 1, state4["aux"]
+  assert agent4.audit_calls == 1 and agent4.audit_round == 1
+  assert state4["worker"] == 4, state4["worker"]
+  # audit round 0 -> patch round 1/2 -> convergence ON, then the worker broke
+  # direct_answers.md; the convergence gate logged the FAIL and let the
+  # verifier take over (no DA patch prompt, audit_round unchanged, no bounce)
+  def _idx4(needle):
+    return next(i for i, s in enumerate(sess4.logs) if needle in s)
+  i_aud4 = _idx4("v4 audit round 0: FAIL missing=['R2']")
+  i_conv4 = _idx4("v4 hc: convergence ON (prompt tokens")
+  i_fail4 = _idx4("v4 direct answers: FAIL ['DA_ID_MISSING: A2 has no line']"
+                  " (convergence mode; log only, no patch)")
+  assert i_aud4 < i_conv4 < i_fail4, (i_aud4, i_conv4, i_fail4)
+  assert not any(s.startswith("v4 direct answers: patch round") for s in sess4.logs), sess4.logs
+  assert sum(s.startswith("v4 direct answers: FAIL") for s in sess4.logs) == 1
+  assert sum(s.startswith("v4 audit: skipped (convergence mode)") for s in sess4.logs) == 1
+  # the worker answered exactly 4 times: w0 write, w1 Done, w2 break DA (tool
+  # call only), w3 final text -> it was not bounced back for another patch
+  assert state4["worker"] == 4
+  assert not any("[direct answers round" in str(m.get("content", ""))
+                 for m in agent4.messages), "a DA patch prompt was appended"
+  # the only round-1 prompt is the audit patch (not a DA patch)
+  assert sum("[direct answers round" in str(m.get("content", ""))
+             for m in agent4.messages) == 0
+  assert sum("completeness auditor read your deliverable" in str(m.get("content", ""))
+             for m in agent4.messages) == 1
+  assert state4["memo_last"] is not None
+  assert pathlib.Path(memo4).read_text() == state4["memo_last"]
   print("  group 7g budget convergence deferral + convergence DA log ok")
 
 
