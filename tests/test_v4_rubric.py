@@ -1267,6 +1267,188 @@ def test_aux_complete_http():
 
 
 # --------------------------------------------------------------------------
+# group 7e: the deliverable gate resolves `output/` for a bare deliverable
+# name, and the fallback never writes a text stub under a real (non-text)
+# deliverable's own name.  50463916023 footing: the instruction names the memo
+# as a bare `Thelbridge_Verification_Memo_Item051_BlockC.docx`, the model wrote
+# it to output/, the gate looked only at the bare name -> 2 rejects ->
+# ensure_deliverable() wrote a 3.6 KB `.docx` text stub at the root, and the
+# grader scored that stub instead of the 42 KB memo in output/.
+# --------------------------------------------------------------------------
+FOOTING_MEMO_NAME = "Thelbridge_Verification_Memo_Item051_BlockC.docx"
+FOOTING_TAIL = (
+    "Use the attached memorandum form and keep its sections. Write it from"
+    " Rahul Nimkar, Geotechnical Reviewer, to Adrian Vance, Project Engineer,"
+    " copied to Rachel Marlbeck. Save it as " + FOOTING_MEMO_NAME
+)
+
+
+def test_gate_resolves_output_dir_and_safe_fallback():
+  # ---- 1a: a bare deliverable name is found at output/<name> ------------
+  tmp = tempfile.mkdtemp(prefix="ple_v4_gatefix_")
+  inst = "Do the job.\n\n" + FOOTING_TAIL
+  sess = FakeSession(tmp, inst, seconds=3600)
+  agent = serve.Agent(sess)
+  assert agent.deliverables == [FOOTING_MEMO_NAME], agent.deliverables
+  assert agent.output_contract == [], agent.output_contract
+  outs = os.path.join(tmp, "output")
+  os.makedirs(outs, exist_ok=True)
+  memo = os.path.join(outs, FOOTING_MEMO_NAME)
+  pathlib.Path(memo).write_bytes(b"PK\x03\x04" + b"m" * 2048)
+  ok, detail = asyncio.run(agent.check_deliverables())
+  assert ok is True, detail
+  assert "(at " in detail and memo in detail and "bytes" in detail, detail
+  # list_deliverable_files() (memo_target / audit text) resolves it too
+  files = asyncio.run(agent.list_deliverable_files())
+  assert [f["path"] for f in files] == [os.path.realpath(memo)], files
+
+  # ---- 1b: run(): gate passes, no stub, no reject ------------------------
+  tmp2 = tempfile.mkdtemp(prefix="ple_v4_gatefix_run_")
+  outs2 = os.path.join(tmp2, "output")
+  os.makedirs(outs2, exist_ok=True)
+  memo2 = os.path.join(outs2, FOOTING_MEMO_NAME)
+  sess2 = FakeSession(tmp2, "Do the job.\n\n" + FOOTING_TAIL, seconds=3600)
+  state = {"worker": 0, "gates": []}
+  old = (serve.AUDIT_ROUNDS, serve.HARDCHECK_ENABLED, serve.HC_ROUNDS,
+         serve.VERIFY_ROUNDS, serve.STATE_DIR)
+  serve.AUDIT_ROUNDS = 2
+  serve.HARDCHECK_ENABLED = True
+  serve.HC_ROUNDS = 2
+  serve.VERIFY_ROUNDS = 0  # isolated: the gate path is what is under test
+  serve.STATE_DIR = os.path.join(tmp2, "ple_state")
+  payload = "# Footing memo\n\nReal memo body written by the worker.\n"
+
+  def worker_replies():
+    return [
+        make_reply(calls=[("write_file", {
+            "path": "output/" + FOOTING_MEMO_NAME, "content": payload})]),
+        make_reply("Done: the memo is saved."),
+    ]
+
+  script = worker_replies()
+
+  async def fake_complete(self, tool_choice="auto", reserve=None, head=None):
+    reply = script[min(state["worker"], len(script) - 1)]
+    state["worker"] += 1
+    self.prompt_tokens = 100
+    self.total_tokens += 100
+    return reply
+
+  async def spy_v4(self):
+    state["gates"].append(("v4", self.gate_attempts,
+                           bool(self.bits & serve.BIT_DELIVERABLE)))
+    return "pass"
+
+  async def spy_hc(self):
+    state["gates"].append(("hc", self.gate_attempts,
+                           bool(self.bits & serve.BIT_DELIVERABLE)))
+    return "pass"
+
+  orig_c = serve.Agent.complete
+  orig_v4, orig_hc = serve.Agent.v4_gate, serve.Agent.hc_gate
+
+  async def main():
+    a = serve.Agent(sess2)
+    serve.Agent.complete = fake_complete
+    serve.Agent.v4_gate = spy_v4
+    serve.Agent.hc_gate = spy_hc
+    try:
+      return a, await a.run()
+    finally:
+      serve.Agent.complete = orig_c
+      serve.Agent.v4_gate = orig_v4
+      serve.Agent.hc_gate = orig_hc
+      (serve.AUDIT_ROUNDS, serve.HARDCHECK_ENABLED, serve.HC_ROUNDS,
+       serve.VERIFY_ROUNDS, serve.STATE_DIR) = old
+
+  agent2, out = asyncio.run(main())
+  assert state["worker"] == 2, state
+  assert agent2.gate_attempts == 0, agent2.gate_attempts
+  rejects = [s for s in sess2.logs if "deliverable gate rejected" in s]
+  assert rejects == [], rejects
+  fbs = [s for s in sess2.logs if "deliverable fallback" in s]
+  assert fbs == [], fbs
+  # no root-level stub under the real memo's name; the real memo is intact
+  assert not os.path.exists(os.path.join(tmp2, FOOTING_MEMO_NAME))
+  assert pathlib.Path(memo2).read_text() == payload
+  assert agent2.bits & serve.BIT_DELIVERABLE
+  assert state["gates"] == [("v4", 0, True), ("hc", 0, True)], state["gates"]
+  assert out.startswith("Done"), out
+
+  # ---- 1c: nothing written -> fallback goes to <stem>.md, not <name>.docx
+  tmp3 = tempfile.mkdtemp(prefix="ple_v4_gatefix_fb_")
+  sess3 = FakeSession(tmp3, "Do the job.\n\n" + FOOTING_TAIL, seconds=3600)
+  agent3 = serve.Agent(sess3)
+  assert agent3.fallback_target() == FOOTING_MEMO_NAME[:-5] + ".md", (
+      agent3.fallback_target())
+  cwd = os.getcwd()
+  try:
+    os.chdir(tmp3)
+    ok3 = asyncio.run(agent3.ensure_deliverable("The memo: D* equals 3.74 m."))
+  finally:
+    os.chdir(cwd)
+  assert ok3 is True
+  assert not os.path.exists(os.path.join(tmp3, FOOTING_MEMO_NAME))
+  fb = os.path.join(tmp3, FOOTING_MEMO_NAME[:-5] + ".md")
+  assert os.path.exists(fb), os.listdir(tmp3)
+  txt = pathlib.Path(fb).read_text()
+  assert txt.startswith("# Answer written by the harness fallback"), txt[:80]
+  assert "3.74" in txt
+  assert any("deliverable fallback: wrote" in s and "verified" in s
+             for s in sess3.logs), sess3.logs
+
+  # ---- 1d: an existing non-empty fallback file is kept, never overwritten
+  tmp4 = tempfile.mkdtemp(prefix="ple_v4_gatefix_keep_")
+  fb4 = os.path.join(tmp4, FOOTING_MEMO_NAME[:-5] + ".md")
+  pathlib.Path(fb4).write_text("my own working notes")
+  sess4 = FakeSession(tmp4, "Do the job.\n\n" + FOOTING_TAIL, seconds=3600)
+  agent4 = serve.Agent(sess4)
+  cwd = os.getcwd()
+  try:
+    os.chdir(tmp4)
+    ok4 = asyncio.run(agent4.ensure_deliverable("stub text that must not land"))
+  finally:
+    os.chdir(cwd)
+  assert ok4 is True
+  assert pathlib.Path(fb4).read_text() == "my own working notes"
+  assert any("kept existing" in s for s in sess4.logs), sess4.logs
+  assert not os.path.exists(os.path.join(tmp4, FOOTING_MEMO_NAME))
+
+  # ---- 1e: plain-text paths and directory contracts keep their old target
+  plain = serve.Agent(FakeSession(
+      tempfile.mkdtemp(prefix="ple_v4_gatefix_txt_"),
+      "Write the file `output/answer.txt` holding the result.", 3600))
+  assert plain.fallback_target().endswith("output/answer.txt"), (
+      plain.fallback_target())
+  dtmp = tempfile.mkdtemp(prefix="ple_v4_gatefix_dir_")
+  dirt = serve.Agent(FakeSession(
+      dtmp, "Do it.\n\n## Where to put your answer\n\nSave the files under"
+      " `output/` in this workspace.", 3600))
+  assert dirt.deliverables[0] == dtmp.rstrip("/") + "/output", dirt.deliverables
+  assert dirt.fallback_target() == dtmp.rstrip("/") + "/output/answer.md", (
+      dirt.fallback_target())
+
+  # ---- 1f: the nudge sees a bare name that lives in output/ -------------
+  if serve.DELIVERABLE_NUDGE_AT:
+    ntmp = tempfile.mkdtemp(prefix="ple_v4_gatefix_nudge_")
+    nsess = FakeSession(ntmp, "Do the job.\n\n" + FOOTING_TAIL, seconds=3600)
+    nagent = serve.Agent(nsess)
+    nagent.tool_rounds = serve.DELIVERABLE_NUDGE_AT[0]
+    nagent.messages = [{"role": "tool", "content": "wrote file"}]
+    os.makedirs(os.path.join(ntmp, "output"), exist_ok=True)
+    pathlib.Path(os.path.join(ntmp, "output", FOOTING_MEMO_NAME)).write_text(
+        "memo")
+    asyncio.run(nagent.nudge_deliverable())
+    assert nagent.deliverable_nudges == 0, nagent.messages[-1]
+    pathlib.Path(os.path.join(ntmp, "output", FOOTING_MEMO_NAME)).unlink()
+    asyncio.run(nagent.nudge_deliverable())
+    assert nagent.deliverable_nudges == 1
+    assert "[harness] No deliverable file exists yet" in nagent.messages[-1][
+        "content"]
+  print("  group 7e gate output/ resolution + safe fallback ok")
+
+
+# --------------------------------------------------------------------------
 def main():
   tests = [
       test_parse_ledger_formats,
@@ -1281,6 +1463,7 @@ def main():
       test_gate_exhausted_runs_v4_and_hc_gates,
       test_audit_last_round_skip_when_prev_missing_empty,
       test_memo_block_replace_syncs_with_da_state,
+      test_gate_resolves_output_dir_and_safe_fallback,
       test_aux_complete_http,
   ]
   for t in tests:
