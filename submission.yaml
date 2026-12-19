@@ -10,11 +10,13 @@
 # the Route A gemma-4-26b freeze). It is rank 1 of the eleven sponsored models on
 # the hidden-test leaderboard (0.507 +/- 0.003) and cheaper than claude-opus-5-5
 # ($3/$15 vs $4/$20 per M): it dominates opus on the score-cost axis.
-# Stage 2 alone is served that model and its judge; the harness reads only the
-# injected endpoint, key and id, so nothing here is model-specific. (The dev
-# loop swapped only the endpoint: an in-job LiteLLM proxy served the aliases
+# Stage 2 serves the declared model to the harness; rubric tasks are graded by
+# the official judge (Claude Opus 5.5, eval/README.md). The harness reads only
+# the injected endpoint, key and id, so nothing here is model-specific. (The
+# dev loop swaps only the endpoint: an in-job LiteLLM proxy serves the aliases
 # `gemini-4-neon` / `gemini-4-neon-judge` from nvidia/nemotron-3.5-lightning-30b-a3b
-# on the NVIDIA Build API - see writeup/WRITEUP.md.)
+# on the NVIDIA Build API, with `-f model_alias=gemini-4-neon` - see
+# writeup/WRITEUP.md.)
 #
 # For reference (ple-bench.com leaderboard, 56 hidden test tasks, 2026-12-18):
 #   gemini-4-neon 0.507 | claude-opus-5-5 0.483 | gemini-4-carbon 0.468
@@ -23,13 +25,16 @@
 # env: the model is free to finalists, but the Stage 2 score-vs-cost Pareto is
 # computed from token usage at list price, and the harness default
 # MAX_OUTPUT_TOKENS=32000 would cut long engineering answers short.
-#   MAX_OUTPUT_TOKENS 65536  - long engineering answers are not cut short;
-#                              serve.py clamps every request to the room the
-#                              server reports, so a smaller window is safe.
-#   COMPACT_AT_TOKENS 200000 - compaction trigger; serve.py lowers it once it
-#                              learns the server window (Agent.compact_at).
-#   REASONING_EFFORT high    - kept for hosted ids, where high is the effective
-#                              maximum; serve.py drops it if a server rejects it.
+#   MAX_OUTPUT_TOKENS 65536  - Gemini 4's maximum output (docs/models.md); the
+#                              harness default 32000 would cut long answers
+#                              short. serve.py clamps each request to the room
+#                              the learned window leaves, so a smaller window is
+#                              safe.
+#   COMPACT_AT_TOKENS 200000 - compaction trigger, an upper bound: serve.py
+#                              only lowers it when the learned window cannot
+#                              hold it plus the output ceiling (Agent.compact_at).
+#   REASONING_EFFORT high    - the Gemini 4 thinking level (models.md); serve.py
+#                              drops it if a server rejects it.
 
 name: lex-ple-harness
 model_api: google-cloud/gemini-4-neon

@@ -2264,17 +2264,20 @@ class Agent:
   def compact_at(self) -> int:
     """Returns the prompt token threshold at which to trigger compaction.
 
+    `COMPACT_AT_TOKENS` is an upper bound: the threshold also has to leave room
+    for the requested output inside a known context window, and should never
+    fall below a quarter of the window (that would compact a conversation that
+    still fits comfortably).
+
     Returns:
-      `COMPACT_AT_TOKENS`, or a lower threshold when the known context window
-      requires more room for output.
+      The compaction threshold in prompt tokens.
     """
     if not self.context_window:
       return COMPACT_AT_TOKENS
     room = min(self.output_ceiling, self.context_window // 2)
-    return max(
-        self.context_window // 4,
-        min(COMPACT_AT_TOKENS, self.context_window - room - CONTEXT_MARGIN),
-    )
+    fits = self.context_window - room - CONTEXT_MARGIN
+    floor = min(COMPACT_AT_TOKENS, self.context_window // 4)
+    return max(floor, min(COMPACT_AT_TOKENS, fits))
 
   def estimate_prompt_tokens(self) -> int:
     """Estimates prompt token count at four JSON characters per token.
