@@ -144,6 +144,7 @@ def main():
       "COMPACT_AT_TOKENS": "180000",
       # v3.8 wire contract only; the v4 rubric layer has its own suite
       "LEDGER_ENABLED": "0",
+      "HARDCHECK_ENABLED": "0",
   })
   proc = subprocess.Popen([sys.executable, os.path.join(ROOT, "serve.py")],
                           cwd=ROOT, env=env, stdout=subprocess.PIPE,

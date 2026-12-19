@@ -642,7 +642,9 @@ def _run_scripted(tmp, *, audit_replies, worker_script, audit_rounds=2,
   rec_script = list(reconcile_replies or [])
   old_rounds = serve.AUDIT_ROUNDS
   old_state = serve.STATE_DIR
+  old_hc = serve.HARDCHECK_ENABLED
   serve.AUDIT_ROUNDS = audit_rounds
+  serve.HARDCHECK_ENABLED = False  # rubric-layer suite: hard-checks off
   serve.STATE_DIR = os.path.join(tmp, "ple_state")
 
   async def fake_complete(self, tool_choice="auto", reserve=None, head=None):
@@ -688,6 +690,7 @@ def _run_scripted(tmp, *, audit_replies, worker_script, audit_rounds=2,
       serve.Agent.aux_complete = orig_a
       serve.AUDIT_ROUNDS = old_rounds
       serve.STATE_DIR = old_state
+      serve.HARDCHECK_ENABLED = old_hc
     return agent, out
 
   agent, out = asyncio.run(main())

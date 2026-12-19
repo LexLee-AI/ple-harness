@@ -289,6 +289,7 @@ def main():
       # scripted model; the v4 rubric layer has its own suite
       # (tests/test_v4_rubric.py) and its state dir is kept in the workdir
       "LEDGER_ENABLED": "0",
+      "HARDCHECK_ENABLED": "0",
       "PLE_STATE_DIR": os.path.join(workdir, ".ple_state"),
   })
   start = time.time()

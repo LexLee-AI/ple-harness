@@ -2347,6 +2347,1559 @@ def docx_block_insert(data: bytes, lines: list[str]) -> bytes | None:
 
 
 
+# ===========================================================================
+# v4 hard-check layer (M6 output contract, M4 register precision-first,
+# M5 truth alignment, M3 conflict & disposition discipline, M7 budget gate).
+# Harness-only, deterministic, no task-specific strings; see
+# analysis/V4_PLAN.md section 2 and analysis/V4_HARDCHECK_IMPL.md.
+# Off when HARDCHECK_ENABLED=0 or HC_ROUNDS=0.
+# ===========================================================================
+HARDCHECK_ENABLED = os.environ.get("HARDCHECK_ENABLED", "1") != "0"
+HC_ROUNDS = int(os.environ.get("HC_ROUNDS", "2"))          # 0 = layer off
+HC_MIN_SECONDS = int(os.environ.get("HC_MIN_SECONDS", "240"))
+HC_PROBE_TIMEOUT = int(os.environ.get("HC_PROBE_TIMEOUT", "120"))
+HC_CORPUS_TIMEOUT = int(os.environ.get("HC_CORPUS_TIMEOUT", "180"))
+HC_SCRIPT_TIMEOUT = int(os.environ.get("HC_SCRIPT_TIMEOUT", "240"))
+HC_SCRIPT_RUN = os.environ.get("HC_SCRIPT_RUN", "1") != "0"
+HC_DOC_MAX_BYTES = int(os.environ.get("HC_DOC_MAX_BYTES", str(6 * 1024 * 1024)))
+HC_DOC_MAX_FILES = int(os.environ.get("HC_DOC_MAX_FILES", "400"))
+HC_REGISTER_PRECISION_FLOOR = float(
+    os.environ.get("HC_REGISTER_PRECISION_FLOOR", "0.60")
+)
+HC_REGISTER_MAX_CLAUSES = 3
+HC_REGISTER_MAX_NUMBERS = 8
+HC_REGISTER_MAX_PROSE = 300
+HC_REGISTER_ROW_CAP = 150
+HC_MAX_DEFECTS = 8
+HC_BUDGET_MINUTES = float(os.environ.get("HC_BUDGET_MINUTES", "90"))
+HC_BUDGET_PROMPT_TOKENS = int(os.environ.get("HC_BUDGET_PROMPT_TOKENS", "2500000"))
+HC_CONVERGE_MAX_ROUNDS = int(os.environ.get("HC_CONVERGE_MAX_ROUNDS", "30"))
+BIT_HC = 128
+HC_CONTRACT_FILE = "contract.json"
+HC_REGISTER_FILE = "register_check.json"
+HC_TRUTH_FILE = "truth_check.json"
+HC_STATE_FILE = "hardchecks.json"
+HC_PROBE_SCRIPT = "hc_probe.py"
+HC_CORPUS_SCRIPT = "hc_corpus.py"
+HC_REGISTER_SCRIPT = "hc_register.py"
+
+HC_NUMBER_WORDS = {
+    "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
+    "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11,
+    "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15,
+    "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19,
+    "twenty": 20,
+}
+HC_FILE_EXTS = (
+    ".xlsx", ".dxf", ".md", ".pdf", ".csv", ".py", ".zip", ".json",
+    ".docx", ".txt", ".ifc",
+)
+HC_TEXT_DOC_EXTS = (
+    ".pdf", ".docx", ".xlsx", ".xlsm", ".csv", ".txt", ".md", ".json",
+    ".dxf", ".ifc", ".ply", ".tsv", ".rst", ".log", ".yml", ".yaml",
+    ".html", ".htm", ".xml", ".doc",
+)
+# Column-head synonyms used only to map a "one row per ..." phrase to the
+# column that holds the key (e.g. "global axis" -> `direction`).
+HC_COL_SYNONYMS = {
+    "axis": ("direction", "dir"), "direction": ("direction", "dir"),
+    "zone": ("zone",), "pier": ("pier", "panel"), "chord": ("chord",),
+    "line": ("line",), "scenario": ("scenario", "case"), "case": ("scenario", "case"),
+    "station": ("station", "frac"), "level": ("level",), "item": ("item",),
+    "face": ("face",), "location": ("location",), "key": ("key",),
+    "sheet": ("sheet",), "panel": ("panel", "pier"), "mark": ("panel", "mark"),
+}
+HC_STOP_TOKENS = {
+    "wind", "seismic", "lateral", "gravity", "global", "the", "a", "an", "of",
+    "each", "every", "all", "per", "row", "one", "for", "and", "or", "with",
+}
+
+
+def _hc_base(path: str) -> str:
+  """Basename of a path (trailing slashes stripped)."""
+  return posixpath.basename(str(path or "").rstrip("/"))
+
+
+def _hc_key(text: Any) -> str:
+  """Header/sheet key: lowercase, non-alphanumerics collapsed to `_`."""
+  return re.sub(r"[^a-z0-9]+", "_", str(text or "").strip().lower()).strip("_")
+
+
+def _hc_word_num(word: str) -> int | None:
+  w = str(word or "").strip().lower()
+  if w.isdigit():
+    return int(w)
+  return HC_NUMBER_WORDS.get(w)
+
+
+def _hc_paragraphs(text: str) -> list[str]:
+  """Unwraps hard-wrapped text: headings/bullets/numbered items start a line."""
+  out: list[str] = []
+  buf: list[str] = []
+
+  def flush() -> None:
+    if buf:
+      out.append(" ".join(buf).strip())
+      buf.clear()
+
+  for raw in (text or "").splitlines():
+    s = raw.strip()
+    if not s:
+      flush()
+      continue
+    if (
+        s.startswith("#")
+        or re.match(r"^(?:\*\*|\*|-|\u2022)\s*\S", s)
+        or re.match(r"^\d+[.)]\s+\S", s)
+    ):
+      flush()
+      buf.append(s)
+      continue
+    buf.append(s)
+  flush()
+  return [p for p in out if p]
+
+
+_HC_DELIVER_HEAD = re.compile(
+    r"^#{1,4}\s*\**(?:what you must deliver|what to deliver|deliverables?\b|"
+    r"expected output|what you deliver|what you are asked to produce|"
+    r"output format|what to hand (?:in|over))",
+    re.I,
+)
+_HC_ENTRY_BOLD = re.compile(
+    r"^\*\*\s*(?:\d+\s*[.)]\s*)?`?([\w./\-]+\.(?:xlsx|dxf|md|pdf|csv|py|zip"
+    r"|json|docx|txt|ifc))`?\s*\*\*\s*(.*)$",
+    re.I,
+)
+_HC_ENTRY_HEAD = re.compile(
+    r"^#{2,4}\s*(?:\d+\s*[.)]\s*)?`?([\w./\-]+\.(?:xlsx|dxf|md|pdf|csv|py|zip"
+    r"|json|docx|txt|ifc))`?\s*(?:[\u2014\-:]\s*)?(.*)$",
+    re.I,
+)
+_HC_ENTRY_NUMBOLD = re.compile(
+    r"^\d+\s*[.)]\s*\*\*\s*`?([\w./\-]+\.(?:xlsx|dxf|md|pdf|csv|py|zip"
+    r"|json|docx|txt|ifc))`?\s*\*\*\s*[\u2014\-:]?\s*(.*)$",
+    re.I,
+)
+_HC_ENTRY_BULLET = re.compile(
+    r"^[*-]\s+(?:\*\*)?`?([\w./\-]+\.(?:xlsx|dxf|md|pdf|csv|py|zip|json|docx"
+    r"|txt|ifc))`?(?:\*\*)?\s*(?:[\u2014\-:]\s*)?(.*)$",
+    re.I,
+)
+
+
+def _hc_deliverable_section(instruction: str) -> str:
+  """Returns the deliverable-contract section of the instruction (or "")."""
+  paras = _hc_paragraphs(instruction or "")
+  start, level = None, 0
+  for i, p in enumerate(paras):
+    if not p.startswith("#"):
+      continue
+    m = re.match(r"^(#{1,4})\s*(.*)$", p)
+    if start is None:
+      if _HC_DELIVER_HEAD.match(p):
+        start, level = i, len(m.group(1))
+      continue
+    if len(m.group(1)) <= level and not _HC_DELIVER_HEAD.match(p):
+      return "\n".join(paras[start:i])
+  if start is not None:
+    return "\n".join(paras[start:])
+  return ""
+
+
+def _hc_extract_columns(text: str) -> list[str]:
+  """First run of backticked identifiers in `text` -> column-name list."""
+  toks = [(m.start(), m.end(), m.group(1)) for m in re.finditer(r"`([^`\n]{1,300})`", text)]
+  runs: list[list[str]] = []
+  cur: list[str] = []
+  last = -1
+  for s, e, val in toks:
+    if cur and re.fullmatch(r"[\s,;]*(?:and)?[\s,;]*", text[last:s] or ""):
+      cur.append(val)
+    else:
+      if cur:
+        runs.append(cur)
+      cur = [val]
+    last = e
+  if cur:
+    runs.append(cur)
+  for run in runs:
+    items: list[str] = []
+    for piece in run:
+      items += [x.strip().strip("`").strip() for x in piece.split(",")]
+    items = [x for x in items if x]
+    if len(items) >= 2 and all(
+        re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", x) for x in items
+    ):
+      return items
+  return []
+
+
+def _hc_row_rule(text: str) -> str:
+  """Extracts the 'one row per ...' phrase of a sheet description."""
+  m = re.search(r"one row (?:per|for each|for every)\s+(.+?)(?:\.\s|\.$|;|$)", text, re.I)
+  if not m:
+    return ""
+  rr = m.group(1).split("\u2014")[0]
+  rr = re.sub(r"[*`]", "", rr).strip().strip(",;:").strip()
+  rr = re.split(r",\s*(?:summing|each|with|where|all|and the)\b", rr, flags=re.I)[0]
+  return rr[:80].strip()
+
+
+def _hc_parse_sheets(paras: list[str]) -> list[dict[str, Any]]:
+  """Parses `* `Sheet`: ... `col, col` ...` bullets of a workbook entry."""
+  sheets: list[dict[str, Any]] = []
+  for p in paras:
+    m = re.match(
+        r"^[*-]\s+(?:`([^`]{1,40})`|\*\*([^*]{1,40})\*\*)\s*[:\uff1a\u2014\-]\s*(.*)$",
+        p,
+    )
+    if not m:
+      continue
+    sname = (m.group(1) or m.group(2)).strip()
+    if not re.fullmatch(r"[A-Za-z][\w \-]{0,39}", sname):
+      continue
+    rest = m.group(3)
+    cols = _hc_extract_columns(rest)
+    if len(cols) < 2:
+      continue
+    sheets.append({
+        "name": sname, "key": _hc_key(sname), "columns": cols,
+        "row_rule": _hc_row_rule(p),
+    })
+  return sheets
+
+
+def _hc_parse_register_sheets(body: str) -> list[dict[str, Any]]:
+  """Parses 'sheet `Register`, columns `a, b, ...`' from a register entry."""
+  m = re.search(r"\bsheet\s+`?([A-Za-z][\w \-]{0,30})`?", body, re.I)
+  sname = m.group(1).strip() if m else "Register"
+  sname = re.sub(r"\b(?:with|columns?|has|whose)\b.*$", "", sname, flags=re.I).strip()
+  tail = body[m.end():] if m else body
+  cols = _hc_extract_columns(tail)
+  if len(cols) < 2:
+    m2 = re.search(r"columns?\s*:?\s*(.+)$", body, re.I | re.S)
+    if m2:
+      cols = _hc_extract_columns(m2.group(1))
+  if len(cols) < 2:
+    return []
+  return [{
+      "name": sname or "Register", "key": _hc_key(sname or "Register"),
+      "columns": cols, "row_rule": _hc_row_rule(body),
+  }]
+
+
+def _hc_role(name: str, ext: str, body: str) -> str:
+  low = name.lower()
+  if ext == ".xlsx":
+    if "register" in low or re.search(r"\bsheet\s+`?register`?\b", body, re.I):
+      return "register"
+    return "workbook"
+  if ext in (".md", ".txt"):
+    return "memo"
+  if ext == ".pdf":
+    return "pdf"
+  if ext == ".dxf":
+    return "drawing"
+  if ext == ".py":
+    return "script"
+  if ext == ".zip":
+    return "archive"
+  return "file"
+
+
+def _hc_runtime_sec(text: str) -> int | None:
+  """'run headless in 300 s' / 'within 120 seconds' -> 300 / 120."""
+  m = re.search(
+      r"(?:run|runs|running|runtime|within|finish(?:es)?\s+(?:in|within)|"
+      r"under)\b[^.]{0,40}?(\d{2,4})\s*(?:s\b|sec\b|secs\b|seconds\b)",
+      text or "", re.I,
+  )
+  if m:
+    v = int(m.group(1))
+    if 5 <= v <= 7200:
+      return v
+  return None
+
+
+def _hc_file_from_entry(
+    entry: dict[str, Any], block: str, instruction: str = ""
+) -> dict[str, Any]:
+  """One contract file record from a scanned deliverable entry."""
+  name = _hc_base(entry["name"])
+  ext = posixpath.splitext(name)[1].lower()
+  para_text = "\n".join([entry.get("lead") or ""] + list(entry.get("body") or []))
+  f: dict[str, Any] = {
+      "name": name, "ext": ext, "role": _hc_role(name, ext, para_text),
+      "lead": (entry.get("lead") or "")[:200],
+      "_body_chars": len(para_text),
+  }
+  if f["role"] == "register":
+    f["sheets"] = _hc_parse_register_sheets(para_text)
+  elif f["role"] == "workbook":
+    f["sheets"] = _hc_parse_sheets(entry.get("body") or [])
+    m = re.search(r"\b(\w+)\s+(?:work)?sheets\b", para_text, re.I)
+    if m and _hc_word_num(m.group(1)):
+      f["sheet_count"] = _hc_word_num(m.group(1))
+  if f["role"] == "script":
+    whole = (block or "") + "\n" + (instruction or "")
+    f["runtime_sec"] = (
+        _hc_runtime_sec(para_text) or _hc_runtime_sec(block)
+        or _hc_runtime_sec(instruction)
+    )
+    f["argv_output"] = "sys.argv[1]" in whole
+    m = re.search(r"default\s+`?([\w./\-]+\.\w+)`?", block)
+    if m:
+      f["default_output"] = _hc_base(m.group(1))
+    f["deps"] = [f"{a}=={b}" for a, b in re.findall(
+        r"`?([A-Za-z][A-Za-z0-9_]+)==([\d.]+)`?", whole)]
+  return f
+
+
+def parse_contract_spec(instruction: str) -> dict[str, Any]:
+  """M6: parses the instruction's deliverable contract (files/sheets/columns).
+
+  Returns `{"archive": name|None, "files": [...], "source": head of the
+  section}`.  An empty `files` list means no contract was found (the
+  hard-check layer then skips M6/M5 for this task).
+  """
+  block = _hc_deliverable_section(instruction or "")
+  spec: dict[str, Any] = {"archive": None, "files": [], "source": block[:240]}
+  if not block:
+    return spec
+  m = re.search(r"`?([\w./\-]+\.zip)`?", block, re.I)
+  if m:
+    spec["archive"] = _hc_base(m.group(1))
+  paras = block.splitlines()
+  entries: list[dict[str, Any]] = []
+  cur: dict[str, Any] | None = None
+  for p in paras:
+    if p.startswith("#") and _HC_DELIVER_HEAD.match(p):
+      continue
+    mm = (
+        _HC_ENTRY_BOLD.match(p) or _HC_ENTRY_NUMBOLD.match(p)
+        or _HC_ENTRY_HEAD.match(p) or _HC_ENTRY_BULLET.match(p)
+    )
+    if mm:
+      cur = {"name": mm.group(1), "lead": (mm.group(2) or "").strip(), "body": []}
+      entries.append(cur)
+      continue
+    if cur is not None:
+      cur["body"].append(p)
+  files: list[dict[str, Any]] = []
+  seen: set[str] = set()
+  for e in entries:
+    f = _hc_file_from_entry(e, block, instruction)
+    if f["role"] == "archive" or f["name"].lower() in seen:
+      continue
+    if f["role"] in ("workbook", "register") and not f.get("sheets"):
+      # A bare file name with neither lead text nor a description is not a
+      # contract entry.
+      if len((f.get("lead") or "").strip()) < 3 and f.get("_body_chars", 0) < 60:
+        continue
+    seen.add(f["name"].lower())
+    files.append(f)
+  if not files:
+    # Fallback: plain paragraph naming a file, e.g. "One self-contained Python
+    # script at `output/solution.py` that ... writes ... sys.argv[1]".
+    span = re.search(
+        r"(?:script|program|code|file|module|tool)\b[^.]{0,120}?"
+        r"`([\w./\-]+\.(?:py|xlsx|md|pdf|dxf|csv|json|txt))`",
+        block, re.I,
+    )
+    if span:
+      name = _hc_base(span.group(1))
+      ext = posixpath.splitext(name)[1].lower()
+      f = {"name": name, "ext": ext, "role": _hc_role(name, ext, block),
+           "lead": block[:160], "shorthand": True}
+      if ext == ".py":
+        whole = block + "\n" + (instruction or "")
+        f["runtime_sec"] = _hc_runtime_sec(instruction) or _hc_runtime_sec(block)
+        f["argv_output"] = "sys.argv[1]" in whole
+        mm = re.search(r"default\s+`?([\w./\-]+\.\w+)`?", block)
+        if mm:
+          f["default_output"] = _hc_base(mm.group(1))
+        f["deps"] = [f"{a}=={b}" for a, b in re.findall(
+            r"`?([A-Za-z][A-Za-z0-9_]+)==([\d.]+)`?", whole)]
+      files.append(f)
+  spec["files"] = files
+  return spec
+
+
+def _hc_expected_scenarios(instruction: str) -> int | None:
+  """'twelve wind scenarios' -> 12 (used for the M5 scenario-count check)."""
+  hits: list[int] = []
+  for w in re.findall(
+      r"\b(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|"
+      r"twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|"
+      r"twenty)\s+(?:[a-z][a-z-]*\s+){0,2}scenarios?\b",
+      instruction or "", re.I,
+  ):
+    n = _hc_word_num(w)
+    if n and 1 <= n <= 60:
+      hits.append(n)
+  return max(hits) if hits else None
+
+
+def _hc_find_file(snap: dict[str, Any], name: str) -> dict[str, Any] | None:
+  """Snapshot record for a contract file name (matched on basename)."""
+  files = snap.get("files") or {}
+  return files.get(_hc_base(name).lower())
+
+
+def _hc_sheet_map(frec: dict[str, Any]) -> dict[str, dict[str, Any]]:
+  return {s.get("key") or _hc_key(s.get("name")): s for s in frec.get("sheets") or []}
+
+
+def validate_contract(spec: dict[str, Any], snap: dict[str, Any]) -> list[str]:
+  """M6: deliverable contract defects (missing file/sheet/column, empty...)."""
+  defects: list[str] = []
+  if not spec:
+    return defects
+  arch = spec.get("archive")
+  if arch:
+    arec = _hc_find_file(snap, arch)
+    if arec is None:
+      hints = ", ".join(sorted((snap.get("files") or {}).keys())[:6]) or "(none)"
+      defects.append(
+          f"C_MISSING_ARCHIVE: 交付路径下找不到 `{arch}`（现有文件: {hints}）"
+      )
+      return defects
+    if arec.get("zip_ok") is False or arec.get("error"):
+      defects.append(
+          f"C_BAD_ARCHIVE: `{arch}` 不是可读的 zip 压缩包（{str(arec.get('error') or 'zip_ok=False')[:100]}）"
+      )
+      return defects
+  for f in spec.get("files") or []:
+    name = f["name"]
+    e = _hc_find_file(snap, name)
+    if e is None:
+      where = f"`{arch}` 中" if arch else "交付路径下"
+      defects.append(f"C_MISSING_FILE: {where}缺 `{name}`")
+      continue
+    if e.get("error"):
+      defects.append(f"C_BAD_FILE: `{name}` 无法解析（{str(e.get('error'))[:100]}）")
+      continue
+    if int(e.get("size") or 0) <= 0:
+      defects.append(f"C_EMPTY_FILE: `{name}` 是空文件")
+      continue
+    role = f.get("role")
+    if role in ("workbook", "register"):
+      sheets = _hc_sheet_map(e)
+      actual = [s.get("name") for s in e.get("sheets") or []]
+      want_n = f.get("sheet_count")
+      if want_n and len(actual) < int(want_n):
+        defects.append(
+            f"C_SHEET_COUNT: `{name}` 应有 {want_n} 张工作表，实有 {len(actual)} 张（{', '.join(str(a) for a in actual[:12])}）"
+        )
+      for sh in f.get("sheets") or []:
+        sk = sh["key"]
+        s = sheets.get(sk)
+        if s is None:
+          defects.append(
+              f"C_MISSING_SHEET: `{name}` 缺工作表 `{sh['name']}`（现有: {', '.join(str(a) for a in actual[:14])}）"
+          )
+          continue
+        hdr = set(s.get("headers") or [])
+        missing = [c for c in sh["columns"] if _hc_key(c) not in hdr]
+        if missing:
+          defects.append(
+              f"C_MISSING_COLUMN: `{name}`/`{sh['name']}` 缺列 {', '.join(missing[:8])}（现有表头: {', '.join((s.get('headers') or [])[:14])}）"
+          )
+        if int(s.get("n_rows") or 0) == 0:
+          defects.append(f"C_EMPTY_SHEET: `{name}`/`{sh['name']}` 没有数据行")
+    elif role == "pdf":
+      magic = str(e.get("magic") or "")
+      if not magic.startswith("%PDF"):
+        defects.append(f"C_BAD_PDF: `{name}` 不是合法 PDF（magic={magic[:8]!r}）")
+    elif role == "drawing":
+      if int(e.get("size") or 0) < 200:
+        defects.append(f"C_BAD_DXF: `{name}` 过小（{e.get('size')} bytes），不像一张图")
+      elif e.get("dxf_ok") is False:
+        defects.append(f"C_BAD_DXF: `{name}` 不是可解析的 ASCII DXF（缺 SECTION/ENTITIES 段）")
+    elif role == "memo":
+      if int(e.get("chars") or 0) < 40:
+        defects.append(f"C_EMPTY_MEMO: `{name}` 内容过短（{e.get('chars')} 字符）")
+    elif role == "script":
+      if int(e.get("size") or 0) < 120:
+        defects.append(f"C_TOO_SMALL: 脚本 `{name}` 过小（{e.get('size')} bytes）")
+  return defects[:HC_MAX_DEFECTS]
+
+
+def format_hc_defects(defects: list[str]) -> str:
+  """Numbered defect list for the hard-check patch prompt."""
+  return "\n".join(f"{i}. {d}" for i, d in enumerate(defects[:HC_MAX_DEFECTS], 1))
+
+
+# ===========================================================================
+# v4 hard-checks: M5 truth alignment, M4 register verdict, M3 conflict
+# discipline, prompts.
+# ===========================================================================
+_HC_TEXT_DOC_EXTS = (
+    ".pdf", ".docx", ".xlsx", ".xlsm", ".csv", ".txt", ".md", ".json",
+    ".dxf", ".ifc", ".tsv", ".rst", ".log", ".yml", ".yaml", ".html", ".htm",
+    ".xml", ".doc",
+)
+_HC_RULE_STOP = set(
+    "the a an each every all per one row rows for and or of to in on with its "
+    "their it this that is are be as at by from into over under".split()
+)
+_HC_RULE_SYN = {
+    "axis": "direction", "dir": "direction", "zone": "zone_id",
+    "wall": "line", "case": "scenario", "chord": "chord_id",
+    "collector": "chord_id", "pier": "pier_id", "station": "station_frac",
+    "report": "station_frac", "mesh": "level", "cost": "item",
+    "deck": "deck_code",
+}
+_HC_KEY_WORDS = set(
+    "scenario line direction level panel location face case zone chord pier "
+    "station item".split()
+)
+_HC_SIGN_EXEMPT = (
+    "delta", "offset", "elev", "slope", "dx", "dy", "change", "drop", "diff",
+    "defect", "deficit",
+)
+_GOVERN_RE = re.compile(
+    r"\b(govern\w*|supersed\w*|as[- ]built|latest|controls?|precedence|"
+    r"prevail\w*|current revision|void\w*|replace\w*|takes? priority|"
+    r"authoritative|rules?)\b",
+    re.I,
+)
+_CONFLICT_RE = re.compile(
+    r"\b(conflict\w*|discrepan\w*|disagree\w*|differ\w*|varies|versus|vs\.?|"
+    r"rather than|instead of|supersed\w*|contradict\w*|inconsistent|"
+    r"mismatch\w*|two different|both say)\b",
+    re.I,
+)
+_DECISION_RE = re.compile(
+    r"\b(approv\w*|reject\w*|conditional(?:ly)?|not approved|deny|denied|"
+    r"accept\w*|recommend\w*|no objection|concur\w*|declin\w*|decline|"
+    r"declined)\b",
+    re.I,
+)
+_BASIS_RE = re.compile(
+    r"(\u00a7\s*\d|\b(sec(?:tion)?\.?|clause|table|tab\.?|rev(?:ision)?|"
+    r"article|art\.?|para(?:graph)?)\s*[A-Z]?\d|\b[A-Z]{1,6}-\d{2,}\b|"
+    r"\b\d+(?:\.\d+)+\b|\bp\.?\s*\d+)",
+    re.I,
+)
+_CHANGE_RE = re.compile(
+    r"\b(would change|would alter|would reverse|would flip|revisit|"
+    r"reconsider|conditional (?:on|upon)|provided that|unless|subject to|"
+    r"only if|if the .{0,60}(?:changes?|shows?|is|were)|"
+    r"changes? (?:this|the) (?:conclusion|verdict|outcome|recommendation))\b",
+    re.I,
+)
+
+
+def _hc_rule_columns(rule: str, cols: list[str], sheet: dict[str, Any]) -> list[str]:
+  """Columns named by a sheet's 'one row per ...' rule (order kept)."""
+  toks = [
+      t for t in re.findall(r"[a-z][a-z0-9_]+", (rule or "").lower())
+      if t not in _HC_RULE_STOP and len(t) >= 3
+  ]
+  hdrs = [h for h in (sheet.get("headers") or []) if h]
+  out: list[str] = []
+  for t in toks:
+    syn = _HC_RULE_SYN.get(t)
+    h = ""
+    # exact header first, then the exact synonym header, then prefix / suffix
+    if t in hdrs:
+      h = t
+    elif syn and syn in hdrs:
+      h = syn
+    else:
+      cands = [
+          x for x in hdrs
+          if x == t + "s" or x.startswith(t + "_") or x.endswith("_" + t)
+          or ("_" + t + "_") in x
+      ]
+      if not cands and syn:
+        cands = [
+            x for x in hdrs
+            if x.startswith(syn + "_") or x.endswith("_" + syn)
+            or ("_" + syn + "_") in x
+        ]
+      if cands:
+        cands.sort(key=lambda x: (0 if x.startswith(syn or t) else 1, len(x)))
+        h = cands[0]
+    if h and h not in out:
+      out.append(h)
+  return out
+
+
+def _hc_is_key_col(h: str) -> bool:
+  if h == "scenario" or h.endswith("_id"):
+    return True
+  return h in _HC_KEY_WORDS
+
+
+def validate_truth(
+    spec: dict[str, Any], snap: dict[str, Any], ctx: dict[str, Any] | None = None
+) -> list[str]:
+  """M5: row-grid completeness, cross-sheet key consistency, scenarios,
+  signs, fractions, placeholder density and id grounding."""
+  ctx = ctx or {}
+  defects: list[str] = []
+  files = (snap or {}).get("files") or {}
+  scen = int(ctx.get("expected_scenarios") or 0)
+  magnitudes = bool(ctx.get("magnitudes"))
+  id_stats = ctx.get("id_stats") or {}
+  for f in (spec or {}).get("files") or []:
+    if f.get("role") not in ("workbook", "register"):
+      continue
+    rec = _hc_find_file(snap, f["name"])
+    if not rec or not rec.get("sheets"):
+      continue
+    by_key = _hc_sheet_map(rec)
+    name = f["name"]
+    masters: dict[str, dict[str, Any]] = {}
+    for sh in f.get("sheets") or []:
+      s = by_key.get(sh["key"])
+      if s is None or int(s.get("n_rows") or 0) == 0:
+        continue
+      n_rows = int(s.get("n_rows") or 0)
+      cols = s.get("cols") or {}
+      hdrs = s.get("headers") or []
+      # --- placeholder density -------------------------------------------
+      cells = n_rows * max(1, len(hdrs))
+      if cells and int(s.get("placeholders") or 0) / cells >= 0.30:
+        defects.append(
+            f"T_PLACEHOLDER: `{name}`/`{sh['name']}` 有 {s.get('placeholders')}/{cells} 个空/占位单元格（≥30%）— 占位符会被判整包零分或该行无效"
+        )
+      # --- scenario count -------------------------------------------------
+      if scen and "scenario" in cols:
+        nd = int(cols["scenario"].get("n_distinct") or 0)
+        if nd and nd != scen:
+          defects.append(
+              f"T_SCEN_COUNT: `{name}`/`{sh['name']}` 的 scenario 只有 {nd} 个不同的取值，题面要求 {scen} 个工况"
+          )
+      # --- one-row-per rule -> cartesian grid ----------------------------
+      rule = sh.get("row_rule") or ""
+      rcols = _hc_rule_columns(rule, sh.get("columns") or [], s)
+      if len(rcols) >= 2:
+        exp = 1
+        for c in rcols:
+          exp *= max(1, int(cols.get(c, {}).get("n_distinct") or 0))
+        if 0 < exp <= 4000:
+          if n_rows < exp:
+            defects.append(
+                f"T_GRID_INCOMPLETE: `{name}`/`{sh['name']}` 按规则「{rule[:70]}」应为 {' × '.join(rcols)} 全组合 = {exp} 行，实际只有 {n_rows} 行（缺 {exp - n_rows} 行）"
+            )
+          elif n_rows > exp:
+            defects.append(
+                f"T_GRID_DUPE: `{name}`/`{sh['name']}` 按规则「{rule[:70]}」应为 {' × '.join(rcols)} 全组合 = {exp} 行，实际有 {n_rows} 行（多 {n_rows - exp} 行，疑重复或维度取值不一致）"
+            )
+      elif len(rcols) == 1:
+        nd = int(cols.get(rcols[0], {}).get("n_distinct") or 0)
+        if nd and n_rows != nd:
+          defects.append(
+              f"T_GRID_DUPE: `{name}`/`{sh['name']}` 规则「{rule[:60]}」要求每个 {rcols[0]} 一行：{nd} 个取值却有 {n_rows} 行"
+          )
+      # --- signs / fractions ---------------------------------------------
+      for h, cs in cols.items():
+        if magnitudes and int(cs.get("n_neg") or 0) > 0 and not any(k in h for k in _HC_SIGN_EXEMPT):
+          defects.append(
+              f"T_SIGN: `{name}`/`{sh['name']}` 列 `{h}` 有 {cs.get('n_neg')} 个负值，题面要求按 magnitudes（正值）报"
+          )
+        if (h.endswith("_frac") or h == "frac" or "fraction" in h) and cs.get("numeric"):
+          mn, mx = cs.get("min"), cs.get("max")
+          if mn is not None and mx is not None and (float(mn) < -1e-9 or float(mx) > 1.0001):
+            defects.append(
+                f"T_FRAC: `{name}`/`{sh['name']}` 列 `{h}` 取值 [{mn}, {mx}] 不在 [0,1] 分数范围（或应写成百分比）"
+            )
+      # --- shared key catalogue ------------------------------------------
+      for h in hdrs:
+        if not _hc_is_key_col(h):
+          continue
+        nd = int(cols.get(h, {}).get("n_distinct") or 0)
+        if 2 <= nd <= 60 and n_rows == nd:
+          cur = masters.get(h)
+          if cur is None or nd > int(cur["cols"][h]["n_distinct"]):
+            masters[h] = s
+    # --- cross-sheet key subset ------------------------------------------
+    for h, master in masters.items():
+      mv = set((master.get("cols") or {})[h].get("distinct") or [])
+      if not mv or len(mv) > 60:
+        continue
+      for s in rec.get("sheets") or []:
+        if s is master:
+          continue
+        cs = (s.get("cols") or {}).get(h)
+        if not cs:
+          continue
+        vals = set(cs.get("distinct") or [])
+        missing = sorted(v for v in mv if v not in vals)
+        if missing and cs.get("n_distinct", 0) < len(mv):
+          defects.append(
+              f"T_REF: `{name}`/`{s['name']}` 的 `{h}` 只用了 {cs.get('n_distinct')}/{len(mv)} 个取值（缺 {', '.join(missing[:8])}；母线见 `{master['name']}`）— 每个 {h} 都要覆盖"
+          )
+  # --- id grounding against the corpus -----------------------------------
+  for label, st in id_stats.items():
+    if not isinstance(st, dict):
+      continue
+    n = int(st.get("n") or 0)
+    if n >= 2 and int(st.get("sup") or 0) > 0 and int(st.get("gov") or 0) == 0:
+      defects.append(
+          f"T_STALE_IDS: 交付物列 `{label}` 的 {n} 个取值只在 superseded/被替代文档里出现（例: {', '.join(st.get('sup_examples') or [])}），governing 文档里 0 次 — 先用 governing 模型的 id/数量重算"
+      )
+  return defects[:HC_MAX_DEFECTS]
+
+
+def conflict_discipline_check(
+    text: str, ledger_items: list[dict[str, Any]] | None
+) -> list[str]:
+  """M3: every ledger conflict / disposition item must be resolved in the text
+  with (governing source + resolution), (verdict + clause basis + what would
+  change it)."""
+  defects: list[str] = []
+  low = (text or "").strip().lower()
+  if not low or not ledger_items:
+    return defects
+  for it in ledger_items:
+    kind = str(it.get("kind") or "").lower()
+    iid = str(it.get("id") or "?")
+    body = " ".join(
+        str(it.get(k) or "") for k in ("text", "check", "hint")
+    ).lower()
+    if kind == "conflict":
+      if not (_GOVERN_RE.search(body) or _GOVERN_RE.search(low)):
+        defects.append(
+            f"CF_NO_GOVERNING: 台账冲突项 {iid} 只说数字不一致，没说哪份文件 governs（要写出两边的数值、governing 文件/修订及其优先级依据、采用值/解决方式、对答案的影响）: {str(it.get('text') or '')[:80]}"
+        )
+      elif not (_CONFLICT_RE.search(body) or _CONFLICT_RE.search(low)):
+        defects.append(
+            f"CF_NO_CONFLICT: 台账冲突项 {iid} 记为 conflict，但正文没有把两个矛盾数值并排写出并说明取舍: {str(it.get('text') or '')[:80]}"
+        )
+    elif kind == "disposition":
+      both = body + " " + low
+      if not (_DECISION_RE.search(body) or _DECISION_RE.search(low)):
+        defects.append(
+            f"DP_NO_DECISION: 台账处置项 {iid} 没有明确 approve / reject / conditional（不得只有描述）: {str(it.get('text') or '')[:80]}"
+        )
+      elif not (_BASIS_RE.search(both)):
+        defects.append(
+            f"DP_NO_BASIS: 台账处置项 {iid} 的结论没有引用所依据的 clause / 文件编号 / 表号"
+        )
+      elif not (_CHANGE_RE.search(both)):
+        defects.append(
+            f"DP_NO_CHANGE: 台账处置项 {iid} 没有写 'what would change this conclusion'（条件：批准前提 / 什么新信息会翻转结论）"
+        )
+  return defects[:HC_MAX_DEFECTS]
+
+
+def _hc_collect_id_queries(
+    spec: dict[str, Any], snap: dict[str, Any]
+) -> dict[str, list[str]]:
+  """Id-like columns in the workbook deliverables worth grounding in the
+  corpus (short, distinct 2..60)."""
+  out: dict[str, list[str]] = {}
+  for f in (spec or {}).get("files") or []:
+    if f.get("role") not in ("workbook", "register"):
+      continue
+    rec = _hc_find_file(snap, f["name"])
+    if not rec:
+      continue
+    for s in rec.get("sheets") or []:
+      cols = s.get("cols") or {}
+      for h, cs in cols.items():
+        if not (_hc_is_key_col(h) or h in ("panel", "line", "chord_id", "zone_id")):
+          continue
+        vals = [str(v) for v in (cs.get("distinct") or [])]
+        nd = int(cs.get("n_distinct") or 0)
+        if 2 <= nd <= 60 and 0 < len(vals) <= 60:
+          label = h if h not in out else f"{h}@{s.get('name')}"
+          out.setdefault(label, vals)
+  return out
+
+
+def _hc_register_defects(
+    out: dict[str, Any] | None, floor: float | None = None
+) -> list[str]:
+  """M4 verdict: precision-first register gate."""
+  defects: list[str] = []
+  if not out:
+    return defects
+  if out.get("error"):
+    defects.append(f"R_UNREADABLE: register 无法检查（{str(out['error'])[:100]}）")
+    return defects
+  rows = int(out.get("rows") or 0)
+  if rows == 0:
+    defects.append(
+        "R_EMPTY: constraint_register 没有任何数据行（空表 => precision 0 => 整表作废，p=0）"
+    )
+    return defects
+  fl = float(floor if floor is not None else (out.get("floor") or HC_REGISTER_PRECISION_FLOOR))
+  wrong = int(out.get("wrong") or 0)
+  verified = int(out.get("verified") or 0)
+  pe = float(out.get("precision_est") if out.get("precision_est") is not None else 1.0)
+  br = out.get("by_reason") or {}
+  makeup = ", ".join(f"{k}={v}" for k, v in sorted(br.items()))
+  susp = "; ".join(
+      f"r{s.get('row')}:{s.get('reason')}({s.get('document', '')}/{s.get('clause', '')})"
+      for s in (out.get("suspects") or [])[:8]
+  )
+  if pe < fl:
+    defects.append(
+        f"R_PRECISION: register 估计精度 {pe:.2f} 低于地板 {fl:.2f}（verified {verified} / wrong {wrong}；构成 {makeup}）— 按规则 precision 低于 {fl:.2f} 整表作废、p 归零。必须立即删改不可逐字验证的行（document 不在资料里 / 出自 superseded 文档 / clause 在文档里找不到 / 数字不在该文档 printed numbers ±2% 内），宁缺毋滥。可疑行: {susp}"
+    )
+  elif wrong >= max(2, int(0.10 * (verified + wrong))):
+    defects.append(
+        f"R_SUSPECT: register 有 {wrong} 行不可逐字验证（precision_est {pe:.2f}；构成 {makeup}）— 先修/删这些行再补正确的行。可疑行: {susp}"
+    )
+  fm = [k for k in ("too_many_clauses", "too_many_numbers") if br.get(k)]
+  if fm:
+    defects.append(
+        f"R_FORMAT: {sum(int(br[k]) for k in fm)} 行超出单行上限（≤{HC_REGISTER_MAX_CLAUSES} 个 clause、≤{HC_REGISTER_MAX_NUMBERS} 个数字、要求叙述 ≤{HC_REGISTER_MAX_PROSE} 字符），拆行或删减"
+    )
+  return defects[:HC_MAX_DEFECTS]
+
+
+def _hc_now() -> str:
+  return time.strftime("%H:%M:%SZ", time.gmtime())
+
+
+def hc_fix_prompt(defects: list[str], round_no: int, total: int) -> str:
+  """Patch prompt sent back to the worker on a hard-check bounce."""
+  head = (
+      f"[harness hard-check] round {round_no}/{total} — {len(defects)} "
+      "mechanical defect(s) found in the deliverables on disk. Fix them in "
+      "place now (rewrite the affected files), then continue:\n"
+  )
+  tail = (
+      "\nRules: only the deliverable files on disk count; keep the required "
+      "file names, sheet names and column headers exactly; do not add extra "
+      "files; after fixing, end your turn with a one-line completion note."
+  )
+  return head + format_hc_defects(defects) + tail
+
+
+HC_CONVERGE_NOTICE = (
+    "[harness] Convergence mode is on. Stop new analysis and stop opening new "
+    "lines of investigation. From here on only three kinds of actions are "
+    "allowed: (1) patch the existing deliverables on disk against the "
+    "numbered defects and the requirement ledger items still open; (2) make "
+    "sure a complete, parseable deliverable set is on disk; (3) finish with a "
+    "short honest summary. Do not start new analyses."
+)
+
+M3_CONTRACT = (
+    "Conflict & disposition discipline: whenever two source documents "
+    "disagree, state both values side by side, say which document governs "
+    "and why (revision date / as-built / supersedes clause), which value you "
+    "adopt, and the effect on the answers. Every recommendation or "
+    "disposition must say approve / reject / conditional, cite the clause it "
+    "rests on, and state what would change the conclusion."
+)
+
+
+# ===========================================================================
+# v4 hard-check container scripts (written to the state dir and run with the
+# task container's python3; stdlib first, openpyxl / pymupdf / pdfplumber when
+# present).  They only read: the deliverables and the project document corpus.
+# ===========================================================================
+_HC_PRELUDE = r'''
+import io, json, math, os, re, subprocess, zipfile
+
+PLACEHOLDER = re.compile(r"^\s*(tbd|tba|to be (determined|advised)|n/?a|xx+|\?+|-+|none|todo|<fill[^>]*>|nan|inf)\s*$", re.I)
+
+
+def norm(h):
+    return re.sub(r"[^a-z0-9]+", "_", str(h or "").strip().lower()).strip("_")
+
+
+def _xml_sheets(data):
+    import xml.etree.ElementTree as ET
+    NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+    R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+    z = zipfile.ZipFile(io.BytesIO(data))
+    names = set(z.namelist())
+    shared = []
+    if "xl/sharedStrings.xml" in names:
+        root = ET.fromstring(z.read("xl/sharedStrings.xml"))
+        for si in root.findall(NS + "si"):
+            shared.append("".join(t.text or "" for t in si.iter(NS + "t")))
+    wb = ET.fromstring(z.read("xl/workbook.xml"))
+    rels = {}
+    if "xl/_rels/workbook.xml.rels" in names:
+        rr = ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))
+        for rel in rr:
+            rels[rel.get("Id")] = rel.get("Target")
+    out = []
+    for sh in wb.iter(NS + "sheet"):
+        nm = sh.get("name") or ""
+        tgt = rels.get(sh.get(R + "id"), "") or ""
+        tgt = tgt.lstrip("/")
+        if tgt and not tgt.startswith("xl/"):
+            tgt = "xl/" + tgt
+        if tgt not in names:
+            continue
+        root = ET.fromstring(z.read(tgt))
+        rows = []
+        for row in root.iter(NS + "row"):
+            cells = {}
+            for c in row.findall(NS + "c"):
+                ref = c.get("r") or ""
+                col = 0
+                for ch in ref:
+                    if ch.isalpha():
+                        col = col * 26 + (ord(ch.upper()) - 64)
+                    else:
+                        break
+                t = c.get("t")
+                v = c.find(NS + "v")
+                if t == "s" and v is not None and v.text is not None:
+                    try:
+                        idx = int(v.text)
+                        val = shared[idx] if idx < len(shared) else ""
+                    except Exception:
+                        val = ""
+                elif t == "inlineStr":
+                    is_el = c.find(NS + "is")
+                    val = "".join(x.text or "" for x in is_el.iter(NS + "t")) if is_el is not None else ""
+                else:
+                    val = v.text if v is not None else None
+                cells[col] = val
+            if cells:
+                rows.append([cells.get(i) for i in range(1, max(cells) + 1)])
+            else:
+                rows.append([])
+        out.append((nm, rows))
+    return out
+
+
+def read_sheets(data):
+    try:
+        import openpyxl
+        wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True, read_only=True)
+        out = []
+        for ws in wb.worksheets:
+            rows = [list(r) for r in ws.iter_rows(values_only=True)]
+            out.append((ws.title, rows))
+        try:
+            wb.close()
+        except Exception:
+            pass
+        return out, ""
+    except Exception as e:
+        try:
+            return _xml_sheets(data), ""
+        except Exception as e2:
+            return [], "xlsx unreadable: %s / %s" % (str(e)[:70], str(e2)[:70])
+
+
+def _num_or_none(v):
+    if v is None or isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    s = str(v).strip().replace(",", "").replace("$", "")
+    if not s or PLACEHOLDER.match(s):
+        return None
+    m = re.match(r"^[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?", s)
+    if not m:
+        return None
+    try:
+        return float(m.group(0))
+    except ValueError:
+        return None
+
+
+def analyze_sheet(name, rows):
+    rows = [list(r) for r in rows]
+    while rows and all(c in (None, "") for c in rows[-1]):
+        rows.pop()
+    key = norm(name)
+    if not rows:
+        return {"name": name, "key": key, "headers": [], "n_rows": 0, "placeholders": 0, "cols": {}, "dup_headers": []}
+    hi = 0
+    for i, r in enumerate(rows[:5]):
+        if sum(1 for c in r if c not in (None, "")) >= 2:
+            hi = i
+            break
+    raw_h = [str(c).strip() if c not in (None, "") else "" for c in rows[hi]]
+    seen, headers, dups = {}, [], []
+    for h in raw_h:
+        k = norm(h)
+        if not k:
+            continue
+        if k in seen:
+            dups.append(k)
+        seen[k] = seen.get(k, 0) + 1
+        headers.append(k)
+    body = [r for r in rows[hi + 1:] if any(c not in (None, "") for c in r)]
+    n = len(body)
+    cols, ph_total = {}, 0
+    for ci, h in enumerate(headers):
+        if h in cols:
+            continue
+        distinct, nulls, neg, nnum = [], 0, 0, 0
+        mn = mx = None
+        for r in body:
+            v = r[ci] if ci < len(r) else None
+            if v is None or (isinstance(v, str) and (not v.strip() or PLACEHOLDER.match(v))):
+                nulls += 1
+                continue
+            fv = _num_or_none(v)
+            if fv is not None:
+                nnum += 1
+                if fv < 0:
+                    neg += 1
+                if mn is None or fv < mn:
+                    mn = fv
+                if mx is None or fv > mx:
+                    mx = fv
+            s = str(v).strip()
+            if len(s) > 40:
+                s = s[:40]
+            if s not in distinct:
+                distinct.append(s)
+        ph_total += nulls
+        cols[h] = {"n_distinct": len(distinct), "distinct": sorted(distinct)[:30],
+                   "n_null": nulls, "n_neg": neg, "min": mn, "max": mx,
+                   "numeric": bool(n and nnum == n - nulls and nnum > 0)}
+    return {"name": name, "key": key, "headers": headers, "n_rows": n,
+            "placeholders": ph_total, "dup_headers": sorted(set(dups)), "cols": cols}
+
+
+def extract_text(path):
+    ext = os.path.splitext(path)[1].lower()
+    try:
+        if ext == ".pdf":
+            try:
+                import fitz
+                d = fitz.open(path)
+                t = "\n".join(p.get_text() for p in d)
+                d.close()
+                if t.strip():
+                    return t
+            except Exception:
+                pass
+            try:
+                import pdfplumber
+                with pdfplumber.open(path) as pdf:
+                    t = "\n".join((p.extract_text() or "") for p in pdf.pages)
+                if t.strip():
+                    return t
+            except Exception:
+                pass
+            try:
+                r = subprocess.run(["pdftotext", "-layout", path, "-"], capture_output=True, timeout=30)
+                if r.stdout.strip():
+                    return r.stdout.decode("utf-8", "replace")
+            except Exception:
+                pass
+            return re.sub(r"[^\x20-\x7e\n]+", " ", open(path, "rb").read().decode("latin1", "replace"))
+        if ext == ".docx":
+            z = zipfile.ZipFile(path)
+            xml = z.read("word/document.xml").decode("utf-8", "replace")
+            xml = re.sub(r"</w:p>", "\n", xml)
+            return re.sub(r"<[^>]+>", "", xml)
+        if ext in (".xlsx", ".xlsm"):
+            z = zipfile.ZipFile(path)
+            out = []
+            for n in z.namelist():
+                if n.startswith("xl/") and n.endswith(".xml"):
+                    x = z.read(n).decode("utf-8", "replace")
+                    out += re.findall(r"<t[^>]*>(.*?)</t>", x, flags=re.S)
+                    out += re.findall(r"<v[^>]*>(.*?)</v>", x, flags=re.S)
+            return " ".join(out)
+        return open(path, "rb").read().decode("utf-8", "replace")
+    except Exception:
+        return ""
+
+
+def doc_flags(rel, name, text):
+    p = (rel + "/" + name).lower().replace("_", " ").replace("-", " ")
+    head = text[:1800].lower().replace("_", " ")
+    sup = any(w in p for w in ("archive", "superseded", "obsolete", " void", "/void", "old ", " draft", "not for construction"))
+    if not sup:
+        sup = bool(re.search(r"(superseded|obsolete|not for construction|\bvoid\b|do not use|record only|cancelled)", head))
+    as_built = bool(re.search(r"as ?built|field verified|measured|point cloud|scan|federated model|laser", p + " " + head[:500]))
+    yrs = [int(y) for y in re.findall(r"(?<!\d)(19[5-9]\d|20[0-4]\d)(?!\d)", name + " " + text[:500])]
+    rev = ""
+    m = re.search(r"rev(?:ision)?[ ._-]*([a-z0-9]{1,2})\b", name.lower())
+    if m:
+        rev = m.group(1)
+    return {"superseded": sup, "as_built": as_built, "year": max(yrs) if yrs else 0, "rev": rev}
+
+
+def walk_docs(roots, state_dir, max_files=400, max_bytes=6 * 1024 * 1024):
+    exts = (".pdf", ".docx", ".xlsx", ".xlsm", ".csv", ".txt", ".md", ".json", ".dxf",
+            ".ifc", ".ply", ".tsv", ".rst", ".log", ".yml", ".yaml", ".html", ".htm", ".xml", ".doc")
+    state = os.path.realpath(state_dir) if state_dir else ""
+    seen, out = set(), []
+    for root in roots or []:
+        if not root or not os.path.isdir(root):
+            continue
+        base_depth = root.rstrip("/").count(os.sep)
+        for d, dirs, files in os.walk(root):
+            dirs[:] = sorted(x for x in dirs if not x.startswith(".")
+                             and x not in ("__pycache__", "node_modules", "output", "templates", "template"))
+            if d.rstrip("/").count(os.sep) - base_depth >= 5:
+                dirs[:] = []
+            for fn in sorted(files):
+                if fn.startswith("."):
+                    continue
+                if os.path.splitext(fn)[1].lower() not in exts:
+                    continue
+                p = os.path.join(d, fn)
+                rp = os.path.realpath(p)
+                if rp in seen or (state and (rp == state or rp.startswith(state + os.sep))):
+                    continue
+                try:
+                    if os.path.getsize(rp) > max_bytes:
+                        continue
+                except OSError:
+                    continue
+                seen.add(rp)
+                out.append((p, d, fn))
+                if len(out) >= max_files:
+                    return out
+    return out
+'''
+
+HC_PROBE_PY = r'''#!/usr/bin/env python3
+"""PLE v4 hard-check probe (M6/M5 snapshot of the deliverables)."""
+''' + _HC_PRELUDE + r'''
+def analyze_file(base, data, src):
+    ext = os.path.splitext(base)[1].lower()
+    rec = {"base": base, "from": src, "size": len(data), "ext": ext}
+    if ext in (".xlsx", ".xlsm"):
+        sheets, err = read_sheets(data)
+        rec["sheets"] = [analyze_sheet(n, rows) for n, rows in sheets]
+        if err:
+            rec["error"] = err
+    elif ext == ".pdf":
+        rec["magic"] = data[:5].decode("latin1", "replace")
+    elif ext in (".md", ".txt", ".csv"):
+        t = data.decode("utf-8", "replace")
+        rec["chars"] = len(t)
+        rec["lines"] = t.count("\n") + 1
+    elif ext == ".dxf":
+        t = data[:400000].decode("latin1", "replace").upper()
+        rec["dxf_ok"] = ("SECTION" in t and "ENTITIES" in t)
+    elif ext == ".py":
+        t = data.decode("utf-8", "replace")
+        rec["chars"] = len(t)
+        rec["has_argv1"] = ("argv[1]" in t)
+        rec["has_main"] = ("def main" in t or "__main__" in t)
+    return rec
+
+
+def main():
+    cfg = json.loads(os.environ.get("PLE_HC_IN") or "{}")
+    out_path = cfg["out"]
+    cwd = os.getcwd()
+    files, dirs = {}, []
+    for p in (cfg.get("deliverables") or [])[:8]:
+        rp = p if os.path.isabs(p) else os.path.join(cwd, p)
+        if not os.path.exists(rp):
+            continue
+        if os.path.isdir(rp):
+            dirs.append(rp)
+            n = 0
+            base_depth = rp.rstrip("/").count(os.sep)
+            for d, dd, ff in os.walk(rp):
+                dd[:] = sorted(x for x in dd if not x.startswith(".") and x != "__pycache__")
+                if d.rstrip("/").count(os.sep) - base_depth >= 3:
+                    dd[:] = []
+                for fn in sorted(ff):
+                    if fn.startswith("."):
+                        continue
+                    fp = os.path.join(d, fn)
+                    try:
+                        sz = os.path.getsize(fp)
+                    except OSError:
+                        continue
+                    b = fn.lower()
+                    if b in files or sz > 2 * 1024 * 1024:
+                        continue
+                    if os.path.splitext(b)[1].lower() in (".xlsx", ".xlsm", ".pdf", ".md", ".txt", ".csv", ".dxf", ".py", ".json"):
+                        try:
+                            files[b] = analyze_file(b, open(fp, "rb").read(), "loose:" + fp)
+                            n += 1
+                        except Exception:
+                            pass
+                    if n >= 60:
+                        break
+            continue
+        b = os.path.basename(rp).lower()
+        try:
+            size = os.path.getsize(rp)
+        except OSError:
+            continue
+        if os.path.splitext(b)[1].lower() == ".zip":
+            rec = {"base": b, "from": "loose:" + rp, "size": size, "ext": ".zip",
+                   "entries": 0, "zip_ok": False}
+            try:
+                z = zipfile.ZipFile(rp)
+                rec["zip_ok"] = True
+                for m in z.infolist():
+                    if m.is_dir() or m.file_size > 8 * 1024 * 1024:
+                        continue
+                    mb = os.path.basename(m.filename.rstrip("/")).lower()
+                    if not mb:
+                        continue
+                    rec["entries"] += 1
+                    if mb in files or mb == b:
+                        continue
+                    try:
+                        files[mb] = analyze_file(mb, z.read(m), "archive:" + b)
+                    except Exception as exc:
+                        files[mb] = {"base": mb, "from": "archive:" + b, "size": 0, "error": "unreadable member: %s" % str(exc)[:60]}
+                try:
+                    z.close()
+                except Exception:
+                    pass
+            except Exception as exc:
+                rec["error"] = "bad zip: %s" % str(exc)[:80]
+            files[b] = rec
+        else:
+            try:
+                files[b] = analyze_file(b, open(rp, "rb").read(), "loose:" + rp)
+            except Exception as exc:
+                files[b] = {"base": b, "from": "loose:" + rp, "size": size, "error": str(exc)[:80]}
+    with open(out_path, "w") as f:
+        json.dump({"files": files, "dirs": dirs}, f)
+
+
+if __name__ == "__main__":
+    main()
+'''
+
+HC_CORPUS_PY = r'''#!/usr/bin/env python3
+"""PLE v4 hard-check corpus scan (M5): governing-document flags + id hits."""
+''' + _HC_PRELUDE + r'''
+def main():
+    cfg = json.loads(os.environ.get("PLE_HC_IN") or "{}")
+    out_path = cfg["out"]
+    roots = cfg.get("roots") or []
+    docs = []
+    texts = []
+    for p, d, fn in walk_docs(roots, cfg.get("state_dir") or "", int(cfg.get("max_files") or 400),
+                              int(cfg.get("max_bytes") or 6 * 1024 * 1024)):
+        t = extract_text(p)
+        rel = os.path.relpath(d, roots[0]) if roots else d
+        fl = doc_flags(rel, fn, t)
+        docs.append({"name": fn, "rel": rel[:120], "chars": len(t), **fl})
+        texts.append((fn, t.lower(), fl["superseded"]))
+    id_stats = {}
+    for label, queries in (cfg.get("id_queries") or {}).items():
+        gov = sup = none = 0
+        sup_ex, gov_ex, none_ex = [], [], []
+        for q in queries[:24]:
+            ql = str(q).strip().lower()
+            if not ql:
+                continue
+            pat = re.compile(r"(?<![a-z0-9])" + re.escape(ql) + r"(?![a-z0-9])")
+            g = s = False
+            for fn, low, is_sup in texts:
+                if ql not in low:
+                    continue
+                if not pat.search(low):
+                    continue
+                if is_sup:
+                    s = True
+                else:
+                    g = True
+                if g and s:
+                    break
+            if g:
+                gov += 1
+                if len(gov_ex) < 4:
+                    gov_ex.append(ql)
+            elif s:
+                sup += 1
+                if len(sup_ex) < 6:
+                    sup_ex.append(ql)
+            else:
+                none += 1
+                if len(none_ex) < 6:
+                    none_ex.append(ql)
+        id_stats[label] = {"n": gov + sup + none, "gov": gov, "sup": sup, "none": none,
+                           "sup_examples": sup_ex, "gov_examples": gov_ex, "none_examples": none_ex}
+    quotes = []
+    for fn, low, is_sup in texts:
+        for m in re.finditer(r"[^.\n]{0,90}(?:supersed\w*|in lieu of|voids?\b)[^.\n]{0,90}", low):
+            q = " ".join(m.group(0).split())
+            if 20 <= len(q) <= 200 and len(quotes) < 8:
+                quotes.append(fn + ": " + q)
+    with open(out_path, "w") as f:
+        json.dump({"docs": docs[:80], "n_docs": len(docs), "id_stats": id_stats, "quotes": quotes}, f)
+
+
+if __name__ == "__main__":
+    main()
+'''
+
+HC_REGISTER_PY = r'''#!/usr/bin/env python3
+"""PLE v4 hard-check register verifier (M4): quote-verifies every register row."""
+''' + _HC_PRELUDE + r'''
+STOPW = {"document", "documents", "doc", "the", "and", "for", "of", "rev", "revision", "pdf",
+         "xlsx", "dxf", "docx", "csv", "table", "section", "clause", "report", "study", "plan", "file"}
+CLAUSE_WORDS = re.compile(r"\b(par|para|paragraph|clause|section|sec|art|article|item|table|tab|note|no|part|general|div|division|appendix|app|figure|fig|chapter|ch|subsection|rev)\b")
+
+
+def norm_clause(s):
+    s = (s or "").lower()
+    s = CLAUSE_WORDS.sub(" ", s)
+    s = re.sub(r"[^a-z0-9.()/ \-]+", " ", s)
+    return " ".join(s.split())
+
+
+def norm_doc_text(s):
+    return re.sub(r"[^a-z0-9.()/\-]+", " ", (s or "").lower())
+
+
+def numbers_in(*fields):
+    out = []
+    for f in fields:
+        txt = str(f or "")
+        txt = re.sub(r"\b[A-Za-z]{1,6}-[A-Za-z0-9]{1,4}(-[A-Za-z0-9]{1,3})?\b", " ", txt)
+        txt = re.sub(r"\b\d{2}[\s.\-]\d{2}[\s.\-]\d{2}\b", " ", txt)
+        txt = re.sub(r"\b0\d{5}\b", " ", txt)
+        txt = re.sub(r"\b(19|20)\d{2}\b", " ", txt)
+        txt = re.sub(r"\b(29\s*cfr|ufc)\s*[\d.\-]+", " ", txt, flags=re.I)
+        for m in re.finditer(r"[-+]?\d*\.?\d+(?:e[-+]?\d+)?", txt, re.I):
+            try:
+                v = float(m.group(0))
+            except ValueError:
+                continue
+            if math.isfinite(v):
+                out.append(v)
+    return out
+
+
+def close(a, b, rel=0.02, abs_=1e-6):
+    if a == b:
+        return True
+    return abs(a - b) <= max(abs_, rel * max(abs(a), abs(b)))
+
+
+def resolve_doc(cit, docs):
+    n = " ".join(re.findall(r"[a-z0-9]+", str(cit or "").lower()))
+    if not n:
+        return None
+    nc = n.replace(" ", "")
+    toks = [t for t in n.split() if len(t) >= 3 and t not in STOPW]
+    best, best_score = None, 0
+    for d in docs:
+        k = d["key"]
+        score = 0
+        if k and nc and (nc in k or (k in nc and len(k) >= 6)) and len(k) >= 4:
+            score = 60 + len(k)
+        elif len(nc) >= 6 and nc in d.get("alnum", ""):
+            score = 50 + len(nc)
+        elif toks:
+            hit = sum(1 for t in toks if any(t == x or (len(t) >= 4 and (x.startswith(t) or t.startswith(x))) for x in d["tokens"]))
+            if hit and hit / len(toks) >= 0.6:
+                score = int(100 * hit / len(toks)) + 10 * hit
+        if score > best_score:
+            best, best_score = d, score
+    return best
+
+
+def find_register(cfg, cwd):
+    reg = cfg.get("register") or {}
+    fname = (reg.get("file") or "constraint_register.xlsx").lower()
+    arch = cfg.get("archive")
+    data, label = None, ""
+    def in_zip(zp):
+        try:
+            z = zipfile.ZipFile(zp)
+            for m in z.infolist():
+                mb = os.path.basename(m.filename.rstrip("/")).lower()
+                if mb == fname or ("register" in mb and mb.endswith(".xlsx")):
+                    return z.read(m), mb
+        except Exception:
+            return None, ""
+        return None, ""
+    for p in (cfg.get("deliverables") or [])[:8]:
+        rp = p if os.path.isabs(p) else os.path.join(cwd, p)
+        if os.path.isfile(rp) and os.path.splitext(rp)[1].lower() == ".zip":
+            data, label = in_zip(rp)
+            if data:
+                break
+        elif os.path.isfile(rp) and os.path.basename(rp).lower() == fname:
+            data, label = open(rp, "rb").read(), fname
+            break
+    if data is None:
+        return None, label
+    return data, label
+
+
+def main():
+    cfg = json.loads(os.environ.get("PLE_HC_IN") or "{}")
+    out_path = cfg["out"]
+    cwd = os.getcwd()
+    data, label = find_register(cfg, cwd)
+    out = {"rows": 0, "verified": 0, "wrong": 0, "precision_est": 1.0,
+           "floor": float(cfg.get("floor") or 0.6), "by_reason": {}, "suspects": [],
+           "docs": 0, "error": ""}
+    if not data:
+        out["error"] = "register workbook not found"
+        with open(out_path, "w") as f:
+            json.dump(out, f)
+        return
+    sheets, err = read_sheets(data)
+    if err:
+        out["error"] = err
+    want_sheet = (cfg.get("register") or {}).get("sheet") or "register"
+    ws = None
+    for nm, rows in sheets:
+        if norm(nm) == norm(want_sheet):
+            ws = rows
+            break
+    if ws is None and sheets:
+        ws = sheets[0][1]
+    if ws is None:
+        out["error"] = "no worksheets"
+        with open(out_path, "w") as f:
+            json.dump(out, f)
+        return
+    rows = [list(r) for r in ws]
+    while rows and all(c in (None, "") for c in rows[-1]):
+        rows.pop()
+    hi = 0
+    for i, r in enumerate(rows[:5]):
+        if sum(1 for c in r if c not in (None, "")) >= 2:
+            hi = i
+            break
+    hdr = [norm(c) for c in rows[hi]]
+    def find_col(*names):
+        for nm in names:
+            for i, h in enumerate(hdr):
+                if h == nm or h.startswith(nm + "_") or h.endswith("_" + nm) or (nm in h and len(nm) > 3):
+                    return i
+        return None
+    ci = {"document": find_col("document", "doc", "source", "reference"),
+          "clause": find_col("clause", "section", "provision", "citation"),
+          "requirement": find_col("requirement", "text", "description", "statement"),
+          "value": find_col("value", "limit"),
+          "units": find_col("units", "unit"),
+          "items": find_col("items", "item", "applies", "applies_to")}
+    if ci["document"] is None or ci["clause"] is None:
+        # positional fallback: the contract's column list or first columns
+        cols = (cfg.get("register") or {}).get("columns") or []
+        idx = {norm(c): i for i, c in enumerate(cols)}
+        for k, alts in (("document", ("document", "doc")), ("clause", ("clause", "section")),
+                        ("requirement", ("requirement",)), ("value", ("value",)),
+                        ("units", ("units", "unit")), ("items", ("items", "applies_to", "applies"))):
+            for a in alts:
+                if a in idx:
+                    ci[k] = idx[a]
+                    break
+    def cell(r, key):
+        i = ci.get(key)
+        if i is None or i >= len(r) or r[i] is None:
+            return ""
+        return str(r[i]).strip()
+    body = [r for r in rows[hi + 1:] if any(c not in (None, "") for c in r)]
+    # corpus
+    docs = []
+    for p, d, fn in walk_docs(cfg.get("roots") or [], cfg.get("state_dir") or "",
+                              int(cfg.get("max_files") or 400), int(cfg.get("max_bytes") or 6 * 1024 * 1024)):
+        t = extract_text(p)
+        rel = os.path.relpath(d, (cfg.get("roots") or [d])[0]) if cfg.get("roots") else d
+        fl = doc_flags(rel, fn, t)
+        low = t.lower()
+        key = re.sub(r"[^a-z0-9]+", "", fn.lower())
+        toks = [x for x in re.findall(r"[a-z0-9]+", fn.lower()) if len(x) >= 2]
+        ndt = norm_doc_text(low)
+        docs.append({"name": fn, "key": key, "tokens": toks, "superseded": fl["superseded"],
+                     "norm": ndt, "compact": re.sub(r"\s+", "", ndt), "low": low,
+                     "alnum": re.sub(r"[^a-z0-9]+", "", low),
+                     "nums": [float(x) for x in re.findall(r"[-+]?\d*\.?\d+", low.replace(",", ""))][:60000]})
+    out["docs"] = len(docs)
+    max_clauses = int(cfg.get("max_clauses") or 3)
+    max_numbers = int(cfg.get("max_numbers") or 8)
+    max_prose = int(cfg.get("max_prose") or 300)
+    by_reason, suspects = {}, []
+    verified = 0
+    wrong = 0
+    total = 0
+    def add(reason, i, row, detail=""):
+        by_reason[reason] = by_reason.get(reason, 0) + 1
+        if len(suspects) < 15:
+            suspects.append({"row": i + 1, "document": row.get("document", "")[:40],
+                             "clause": row.get("clause", "")[:30], "reason": reason,
+                             "detail": detail[:90]})
+    for i, r in enumerate(body):
+        row = {k: cell(r, k) for k in ("document", "clause", "requirement", "value", "units", "items")}
+        if not any(row[k] for k in ("document", "clause", "value", "requirement")):
+            continue
+        total += 1
+        if total > int(cfg.get("row_cap") or 150):
+            break
+        clauses = [c for c in re.split(r"[;,/|]|\band\b", row["clause"]) if c.strip()]
+        nums = numbers_in(row["value"], row["requirement"])
+        reason = None
+        detail = ""
+        if not row["document"]:
+            reason = "nodoc"
+        else:
+            doc = resolve_doc(row["document"], docs)
+            if doc is None:
+                reason = "nodoc"
+                detail = "document not in corpus"
+            elif doc["superseded"]:
+                reason = "superseded"
+                detail = doc["name"]
+            elif len(clauses) > max_clauses:
+                reason = "too_many_clauses"
+                detail = "%d clauses" % len(clauses)
+            elif len(nums) > max_numbers:
+                reason = "too_many_numbers"
+                detail = "%d numbers" % len(nums)
+            else:
+                okc = False
+                for c in clauses:
+                    ncl = norm_clause(c)
+                    if len(ncl.strip(" .()-")) < 1:
+                        continue
+                    pat = r"(?<![a-z0-9])" + re.escape(ncl) + r"(?![a-z0-9])"
+                    if re.search(pat, doc["norm"]):
+                        okc = True
+                        break
+                    ncc = re.sub(r"\s+", "", ncl)
+                    if len(ncc) >= 3 and ncc in doc.get("compact", ""):
+                        okc = True
+                        break
+                if not okc:
+                    reason = "noclause"
+                    detail = "clause not found in " + doc["name"][:40]
+                elif nums:
+                    bad = None
+                    dn = doc["nums"]
+                    for v in nums:
+                        hit = any(close(v, a) for a in dn) or any(close(v * 100.0, a) for a in dn) or any(close(v / 100.0, a) for a in dn)
+                        if not hit:
+                            bad = v
+                            break
+                    if bad is not None:
+                        reason = "badnum"
+                        detail = "number %g not printed in %s" % (bad, doc["name"][:30])
+                if reason is None and len(row["requirement"]) > max_prose:
+                    reason = "prose"
+                    detail = "requirement prose %d chars" % len(row["requirement"])
+        if reason in (None, "prose"):
+            verified += 1
+        else:
+            wrong += 1
+            add(reason, i, row, detail)
+    out.update({"rows": total, "verified": verified, "wrong": wrong,
+                "precision_est": round(verified / max(1, verified + wrong), 4),
+                "by_reason": by_reason, "suspects": suspects})
+    with open(out_path, "w") as f:
+        json.dump(out, f)
+
+
+if __name__ == "__main__":
+    main()
+'''
+
+
 class Agent:
   """Manages the conversation, tool execution, and context compaction loop."""
 
@@ -2395,6 +3948,22 @@ class Agent:
     self.audit_log: list[dict[str, Any]] = []
     self.events: list[str] = []
     self._da_cache: dict[str, Any] = {}
+    # v4 hard-check layer state (M6 contract, M4 register, M5 truth, M3
+    # conflict discipline, M7 budget & convergence)
+    self.hc_round = 0
+    self.hc_last_round = -1
+    self.hc_pass = False
+    self.hc_contract: dict[str, Any] | None = None
+    self.hc_snapshot: dict[str, Any] | None = None
+    self.hc_corpus: dict[str, Any] = {}
+    self.hc_corpus_done = False
+    self.hc_log: list[dict[str, Any]] = []
+    self.hc_last: dict[str, Any] = {}
+    self.convergence = False
+    self.conv_rounds = 0
+    self.verify_fails = 0
+    self.cum_prompt_tokens = 0
+    self.cum_completion_tokens = 0
 
   def state_line(self) -> str:
     """One-line summary of the bit ledger for harness-injected messages."""
@@ -2406,6 +3975,7 @@ class Agent:
         (BIT_NUDGED, "nudged"),
         (BIT_LEDGER, "ledger"),
         (BIT_AUDITED, "audited"),
+        (BIT_HC, "hardchecked"),
     )
     on = ",".join(n for b, n in names if self.bits & b) or "none"
     line = (
@@ -2419,6 +3989,16 @@ class Agent:
           f"; [ledger] n={n} (A1..A{n}); direct answers REQUIRED"
           f" (direct_answers.md at {self.state_path(DA_FILE)} + memo top)."
           f" Next unanswered: {self._next_unanswered()}"
+      )
+    if getattr(self, "convergence", False):
+      line += (
+          f"; [conv] ON (round {self.conv_rounds}/{HC_CONVERGE_MAX_ROUNDS})"
+          " - patch the existing deliverables only, no new analysis"
+      )
+    elif HARDCHECK_ENABLED and HC_ROUNDS > 0:
+      line += (
+          f"; [hc] round {self.hc_round}/{HC_ROUNDS}"
+          + (" pass" if self.hc_pass else "")
       )
     return line
 
@@ -2453,6 +4033,10 @@ class Agent:
     # head: the text of an answer cut off at the output limit
     nudges, head = 0, ""
     while True:
+      if HARDCHECK_ENABLED and HC_ROUNDS > 0 and not self.convergence:
+        reason = self.hc_budget_reason()
+        if reason:
+          await self.enter_convergence(reason)
       left = self.session.time_left()
       if left is not None and left < self.finish_margin:
         return await self.finish("Time is almost up.")
@@ -2541,6 +4125,14 @@ class Agent:
             if await self.v4_gate() == "bounce":
               nudges, head = 0, ""
               continue
+          # v4 hard-check layer (deterministic, harness-only): M6 contract ->
+          # M4 register -> M5 truth -> M3 conflict discipline, before the
+          # v3.8 verifier.  A bounce re-enters the worker loop; a pass (or
+          # spent rounds) falls through to the verifier.
+          if HARDCHECK_ENABLED and HC_ROUNDS > 0:
+            if await self.hc_gate() == "bounce":
+              nudges, head = 0, ""
+              continue
         elif self.deliverables and self.gate_attempts >= DELIVERABLE_GATE_ATTEMPTS:
           # The gate is used up and the model still answers with no file: store
           # what it did produce so the task is not a guaranteed zero.
@@ -2560,6 +4152,7 @@ class Agent:
               + ("PASS" if passed else f"FAIL {issues!r}"[:800])
           )
           if not passed:
+            self.verify_fails += 1
             self.messages.append({
                 "role": "user",
                 "content": (
@@ -2576,6 +4169,14 @@ class Agent:
                     + self.state_line()
                 ),
             })
+            # M7: two verifier FAILs force convergence mode.
+            if (
+                HARDCHECK_ENABLED and HC_ROUNDS > 0
+                and self.verify_fails >= 2 and not self.convergence
+            ):
+              await self.enter_convergence(
+                  f"verifier FAILED {self.verify_fails} times"
+              )
             nudges, head = 0, ""
             continue
           self.bits |= BIT_VERIFIED
@@ -2614,6 +4215,13 @@ class Agent:
       if (self.bits & BIT_LEDGER) and self.ledger:
         await self.refresh_da_state()
       await self.nudge_deliverable()
+      if HARDCHECK_ENABLED and HC_ROUNDS > 0 and self.convergence:
+        self.conv_rounds += 1
+        if self.conv_rounds >= HC_CONVERGE_MAX_ROUNDS:
+          await self.save_hc_state()
+          return await self.finish(
+              "Convergence round budget reached; delivering the current state."
+          )
 
   async def check_deliverables(self) -> tuple[bool, str]:
     """Checks the deliverable paths parsed from the instruction, in-container.
@@ -2941,6 +4549,8 @@ class Agent:
     ct = int(getattr(usage, "completion_tokens", 0) or 0)
     details = getattr(usage, "prompt_tokens_details", None)
     cached = int(getattr(details, "cached_tokens", 0) or 0)
+    self.cum_prompt_tokens += pt
+    self.cum_completion_tokens += ct
     self.total_tokens += pt + ct
     await self.session.usage(model, pt, ct, cached)
 
@@ -3284,6 +4894,9 @@ class Agent:
     """
     if not (LEDGER_ENABLED and AUDIT_ROUNDS > 0):
       return "skip"
+    if getattr(self, "convergence", False) and not self.audit_pass:
+      await self.session.log("v4 audit: skipped (convergence mode)")
+      return "skip"
     left = self.session.time_left()
     if left is not None and left <= AUDIT_MIN_SECONDS:
       await self.session.log("v4 audit: skipped (little time left)")
@@ -3380,6 +4993,440 @@ class Agent:
         "audit: final round reached; residual missing="
         f"{summary['missing'][:8]}"
     )
+    return "pass"
+
+# --- v4 hard-check layer hooks (M6 contract, M4 register, M5 truth, M3
+#     conflict & disposition discipline, M7 budget & convergence gate) ---
+
+  async def hc_run_script(
+      self, script_name: str, body: str, cfg: dict[str, Any], timeout: int
+  ) -> dict[str, Any] | None:
+    """Runs a hard-check helper script in the task container.
+
+    The script text is written to the state dir, run with the container's
+    `python3`, and the JSON it leaves at `cfg["out"]` is parsed and returned
+    (None on any failure).
+    """
+    spath = self.state_path(script_name)
+    out_name = script_name + ".out.json"
+    cfg = dict(cfg)
+    cfg.setdefault("state_dir", STATE_DIR)
+    cfg["out"] = self.state_path(out_name)
+    await self.write_state(script_name, body)
+    cmd = (
+        "PLE_HC_IN=" + shlex.quote(json.dumps(cfg, ensure_ascii=False))
+        + " python3 " + shlex.quote(spath) + " >/dev/null 2>&1"
+    )
+    try:
+      res = await self.session.exec(cmd, timeout_sec=timeout)
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.session.log(
+          f"v4 hc: {script_name} exec failed ({str(exc)[:140]})"
+      )
+      return None
+    raw = await self.read_state(out_name)
+    if not raw or not raw.strip():
+      tail = ""
+      if isinstance(res, dict):
+        tail = str(res.get("output") or "")[-160:]
+      await self.session.log(
+          f"v4 hc: {script_name} produced no output (rc="
+          f"{res.get('exit_code') if isinstance(res, dict) else '?'} {tail})"
+      )
+      return None
+    try:
+      data = json.loads(raw)
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.session.log(
+          f"v4 hc: {script_name} output is not JSON ({str(exc)[:120]})"
+      )
+      return None
+    return data if isinstance(data, dict) else None
+
+  def hc_candidate_roots(self) -> list[str]:
+    """Directories that may hold the project document corpus (read-only)."""
+    roots: list[str] = []
+    wd = (getattr(self.session, "workdir", "") or "").rstrip("/")
+    if wd:
+      roots.append(wd)
+    for p in (self.deliverables or [])[:8]:
+      if not str(p).startswith("/"):
+        continue
+      d = posixpath.dirname(str(p).rstrip("/"))
+      if posixpath.basename(d).lower() == "output":
+        d = posixpath.dirname(d)
+      if d and d not in roots and not any(
+          d == r or d.startswith(r + "/") for r in roots
+      ):
+        roots.append(d)
+    return roots[:4]
+
+  def hc_floor(self) -> float:
+    """Register precision floor: the instruction's own number, else default."""
+    m = re.search(
+        r"precision[^.]{0,80}?\bbelow\b\D{0,8}?([0-9]*\.?[0-9]+)",
+        self.session.instruction or "", re.I,
+    )
+    if m:
+      try:
+        v = float(m.group(1))
+        if 0.2 <= v <= 0.95:
+          return v
+      except ValueError:
+        pass
+    return HC_REGISTER_PRECISION_FLOOR
+
+  async def hc_probe(self) -> dict[str, Any] | None:
+    """Read-only snapshot of the deliverables (xlsx sheets, files, flags)."""
+    if self.hc_snapshot is not None:
+      return self.hc_snapshot
+    cfg = {"deliverables": list(self.deliverables or [])[:8]}
+    data = await self.hc_run_script(
+        HC_PROBE_SCRIPT, HC_PROBE_PY, cfg, HC_PROBE_TIMEOUT
+    )
+    if data is None or not isinstance(data.get("files"), dict):
+      return None
+    self.hc_snapshot = data
+    return data
+
+  async def hc_contract_check(self) -> tuple[list[str], dict[str, Any]]:
+    """M6: parse the instruction's output contract and validate the files."""
+    if self.hc_contract is None:
+      try:
+        self.hc_contract = parse_contract_spec(self.session.instruction or "")
+      except Exception as exc:  # pylint: disable=broad-except
+        await self.session.log(
+            f"v4 hc M6: contract parse failed ({str(exc)[:140]})"
+        )
+        self.hc_contract = {}
+    spec = self.hc_contract or {}
+    info: dict[str, Any] = {
+        "files": [f.get("name") for f in spec.get("files") or []],
+        "archive": spec.get("archive"),
+        "codes": [],
+    }
+    if not spec.get("files") and not spec.get("archive"):
+      return [], info
+    snap = await self.hc_probe()
+    if not snap:
+      return [], info
+    try:
+      defects = validate_contract(spec, snap)
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.session.log(f"v4 hc M6: validate failed ({str(exc)[:140]})")
+      return [], info
+    info["codes"] = sorted({d.split(":", 1)[0] for d in defects})
+    await self.hc_save_contract(spec, snap, defects)
+    return defects, info
+
+  async def hc_save_contract(
+      self, spec: dict[str, Any], snap: dict[str, Any], defects: list[str]
+  ) -> None:
+    """Writes the parsed contract + M6 verdict to the state dir."""
+    try:
+      slim = {"archive": spec.get("archive"), "files": []}
+      for f in spec.get("files") or []:
+        slim["files"].append({
+            "name": f.get("name"), "role": f.get("role"),
+            "sheet_count": f.get("sheet_count"),
+            "runtime_sec": f.get("runtime_sec"), "deps": f.get("deps"),
+            "sheets": [
+                {"name": s.get("name"), "columns": s.get("columns"),
+                 "row_rule": s.get("row_rule")}
+                for s in (f.get("sheets") or [])
+            ],
+        })
+      await self.write_state(HC_CONTRACT_FILE, json.dumps({
+          "contract": slim, "defects": defects,
+          "snapshot_files": sorted((snap.get("files") or {}).keys()),
+      }, ensure_ascii=False)[:180000])
+    except Exception:  # pylint: disable=broad-except
+      pass
+
+  async def hc_register_check(
+      self, spec: dict[str, Any]
+  ) -> tuple[list[str], dict[str, Any]]:
+    """M4: quote-verify every constraint_register row against the corpus."""
+    reg = None
+    for f in (spec or {}).get("files") or []:
+      if f.get("role") == "register":
+        reg = f
+        break
+    if reg is None:
+      return [], {}
+    snap = self.hc_snapshot or {}
+    if snap and _hc_find_file(snap, reg["name"]) is None:
+      return [], {}  # M6 already reports the missing archive / file
+    sheet = ""
+    cols: list[str] = []
+    for sh in reg.get("sheets") or []:
+      if not sheet:
+        sheet = str(sh.get("name") or "")
+        cols = list(sh.get("columns") or [])
+      if sh.get("key") == "register":
+        sheet = str(sh.get("name") or "")
+        cols = list(sh.get("columns") or [])
+        break
+    cfg = {
+        "archive": spec.get("archive") or "",
+        "deliverables": list(self.deliverables or [])[:8],
+        "roots": self.hc_candidate_roots(),
+        "register": {"file": reg["name"], "sheet": sheet or "Register",
+                     "columns": cols},
+        "floor": self.hc_floor(),
+        "max_clauses": HC_REGISTER_MAX_CLAUSES,
+        "max_numbers": HC_REGISTER_MAX_NUMBERS,
+        "max_prose": HC_REGISTER_MAX_PROSE,
+        "row_cap": HC_REGISTER_ROW_CAP,
+        "max_files": HC_DOC_MAX_FILES,
+        "max_bytes": HC_DOC_MAX_BYTES,
+    }
+    out = await self.hc_run_script(
+        HC_REGISTER_SCRIPT, HC_REGISTER_PY, cfg, HC_SCRIPT_TIMEOUT
+    )
+    if out is None:
+      return [], {"error": "script_failed"}
+    await self.write_state(
+        HC_REGISTER_FILE, json.dumps(out, ensure_ascii=False)[:120000]
+    )
+    return _hc_register_defects(out, cfg["floor"]), out
+
+  async def hc_truth_check(
+      self, spec: dict[str, Any], snap: dict[str, Any]
+  ) -> tuple[list[str], dict[str, Any]]:
+    """M5: row-grid, key coverage, scenarios, signs and id grounding."""
+    instruction = self.session.instruction or ""
+    ctx: dict[str, Any] = {
+        "expected_scenarios": _hc_expected_scenarios(instruction),
+        "magnitudes": bool(
+            re.search(r"\bas\s+\*{0,2}magnitudes\*{0,2}\b", instruction, re.I)
+        ),
+        "id_stats": {},
+    }
+    queries = _hc_collect_id_queries(spec, snap)
+    if queries and not self.hc_corpus_done:
+      cfg = {
+          "roots": self.hc_candidate_roots(),
+          "id_queries": queries,
+          "max_files": HC_DOC_MAX_FILES,
+          "max_bytes": HC_DOC_MAX_BYTES,
+      }
+      corpus = await self.hc_run_script(
+          HC_CORPUS_SCRIPT, HC_CORPUS_PY, cfg, HC_CORPUS_TIMEOUT
+      )
+      self.hc_corpus = corpus or {}
+      self.hc_corpus_done = True
+      try:
+        await self.write_state(
+            "hc_corpus.json",
+            json.dumps(
+                {k: v for k, v in self.hc_corpus.items() if k != "docs"},
+                ensure_ascii=False,
+            )[:60000],
+        )
+      except Exception:  # pylint: disable=broad-except
+        pass
+    ctx["id_stats"] = (self.hc_corpus or {}).get("id_stats") or {}
+    defects: list[str] = []
+    try:
+      defects = validate_truth(spec, snap, ctx)
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.session.log(f"v4 hc M5: validate failed ({str(exc)[:140]})")
+      defects = []
+    await self.write_state(
+        HC_TRUTH_FILE,
+        json.dumps({"defects": defects, "ctx": ctx}, ensure_ascii=False)[:120000],
+    )
+    return defects, ctx
+
+  async def hc_conflict_check(self) -> tuple[list[str], dict[str, Any]]:
+    """M3: ledger conflict / disposition items must be resolved in the text."""
+    items = (self.ledger or {}).get("items") or []
+    rel = [
+        it for it in items
+        if str(it.get("kind") or "").lower() in ("conflict", "disposition")
+    ]
+    if not rel:
+      return [], {}
+    text = ""
+    try:
+      text, _used = await self.collect_audit_text()
+    except Exception:  # pylint: disable=broad-except
+      text = ""
+    if not (text or "").strip():
+      text = self.session.final_message or ""
+    if not (text or "").strip():
+      return [], {"items": [it.get("id") for it in rel]}
+    return conflict_discipline_check(text, rel), {
+        "items": [it.get("id") for it in rel]
+    }
+
+  def hc_elapsed_minutes(self) -> float | None:
+    """Minutes elapsed since the task started (None when unknown)."""
+    limits = getattr(self.session, "limits", None) or {}
+    total = limits.get("agent_timeout_sec")
+    left = self.session.time_left()
+    if not isinstance(total, (int, float)) or total <= 0 or left is None:
+      return None
+    return max(0.0, (float(total) - float(left)) / 60.0)
+
+  def hc_budget_reason(self) -> str:
+    """M7 trigger: why convergence mode should switch on now ('' = no)."""
+    if self.verify_fails >= 2:
+      return f"verifier FAILED {self.verify_fails} times"
+    if self.cum_prompt_tokens >= HC_BUDGET_PROMPT_TOKENS:
+      return (
+          f"prompt tokens {self.cum_prompt_tokens} >= {HC_BUDGET_PROMPT_TOKENS}"
+      )
+    el = self.hc_elapsed_minutes()
+    if el is not None and el >= HC_BUDGET_MINUTES:
+      return f"{el:.0f} min elapsed >= {HC_BUDGET_MINUTES:.0f} min"
+    return ""
+
+  async def enter_convergence(self, reason: str) -> None:
+    """M7: turns convergence mode on once (notice appended to the loop)."""
+    if self.convergence:
+      return
+    self.convergence = True
+    self.conv_rounds = 0
+    self.messages.append({
+        "role": "user",
+        "content": HC_CONVERGE_NOTICE + "\n" + self.state_line(),
+    })
+    self.hc_log.append(
+        {"t": _hc_now(), "event": "convergence", "reason": reason}
+    )
+    await self.session.log(f"v4 hc: convergence ON ({reason})")
+    await self.save_hc_state()
+
+  async def save_hc_state(self) -> None:
+    """Writes the hard-check ledger (hardchecks.json) to the state dir."""
+    try:
+      data = {
+          "enabled": bool(HARDCHECK_ENABLED),
+          "rounds": HC_ROUNDS,
+          "round": self.hc_round,
+          "pass": self.hc_pass,
+          "convergence": self.convergence,
+          "conv_rounds": self.conv_rounds,
+          "verify_fails": self.verify_fails,
+          "cum_prompt_tokens": self.cum_prompt_tokens,
+          "cum_completion_tokens": self.cum_completion_tokens,
+          "last": self.hc_last,
+          "log": self.hc_log[-40:],
+      }
+      await self.write_state(HC_STATE_FILE, json.dumps(data, ensure_ascii=False))
+    except Exception:  # pylint: disable=broad-except
+      pass
+
+  async def hc_gate(self) -> str:
+    """Runs M6 -> M4 -> M5 -> M3 after the rubric gate, before the verifier.
+
+    Zero defects sets BIT_HC and returns "pass".  With defects and rounds
+    left it appends one numbered patch prompt and returns "bounce"; once the
+    rounds are spent the residual defects are logged and the verifier takes
+    over ("pass").
+    """
+    if not HARDCHECK_ENABLED or HC_ROUNDS <= 0:
+      return "skip"
+    left = self.session.time_left()
+    if left is not None and left <= HC_MIN_SECONDS:
+      await self.session.log("v4 hc: skipped (little time left)")
+      return "skip"
+    if self.hc_pass:
+      return "pass"
+    if self.hc_round > HC_ROUNDS or self.hc_last_round == self.hc_round:
+      return "skip"
+    self.hc_last_round = self.hc_round
+    self.hc_snapshot = None  # deliverables may have changed since last pass
+    defects: list[str] = []
+    spec: dict[str, Any] = {}
+    # M6: output contract
+    try:
+      d6, info6 = await self.hc_contract_check()
+      spec = self.hc_contract or {}
+      defects += d6
+      await self.session.log(
+          f"v4 hc M6 contract: files={info6.get('files')} archive="
+          f"{info6.get('archive')} defects={len(d6)} {info6.get('codes') or ''}"
+      )
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.session.log(f"v4 hc M6 failed ({str(exc)[:160]})")
+    snap = self.hc_snapshot
+    # M4: register precision-first
+    try:
+      d4, info4 = await self.hc_register_check(spec)
+      defects += d4
+      await self.session.log(
+          f"v4 hc M4 register: rows={info4.get('rows')} verified="
+          f"{info4.get('verified')} wrong={info4.get('wrong')} "
+          f"precision_est={info4.get('precision_est')} defects={len(d4)}"
+      )
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.session.log(f"v4 hc M4 failed ({str(exc)[:160]})")
+    # M5: truth alignment
+    if snap:
+      try:
+        d5, _ctx5 = await self.hc_truth_check(spec, snap)
+        defects += d5
+        await self.session.log(
+            f"v4 hc M5 truth: defects={len(d5)} "
+            f"{[d.split(':', 1)[0] for d in d5]}"
+        )
+      except Exception as exc:  # pylint: disable=broad-except
+        await self.session.log(f"v4 hc M5 failed ({str(exc)[:160]})")
+    # M3: conflict & disposition discipline
+    try:
+      d3, info3 = await self.hc_conflict_check()
+      defects += d3
+      await self.session.log(
+          f"v4 hc M3 conflict: items={info3.get('items') or []} "
+          f"defects={len(d3)}"
+      )
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.session.log(f"v4 hc M3 failed ({str(exc)[:160]})")
+    defects = defects[:HC_MAX_DEFECTS]
+    self.hc_last = {
+        "round": self.hc_round, "defects": defects,
+        "codes": [d.split(":", 1)[0] for d in defects],
+    }
+    if not defects:
+      self.hc_pass = True
+      self.bits |= BIT_HC
+      self.hc_log.append(
+          {"t": _hc_now(), "event": "pass", "round": self.hc_round}
+      )
+      await self.session.log(
+          f"v4 hc: PASS (round {self.hc_round}/{HC_ROUNDS})"
+      )
+      await self.save_hc_state()
+      return "pass"
+    if self.hc_round < HC_ROUNDS:
+      self.hc_round += 1
+      self.messages.append({
+          "role": "user",
+          "content": hc_fix_prompt(defects, self.hc_round, HC_ROUNDS)
+          + "\n" + self.state_line(),
+      })
+      self.hc_log.append({
+          "t": _hc_now(), "event": "bounce", "round": self.hc_round,
+          "codes": self.hc_last["codes"],
+      })
+      await self.session.log(
+          f"v4 hc: bounce {self.hc_round}/{HC_ROUNDS} ({len(defects)} "
+          f"defect(s): {', '.join(self.hc_last['codes'][:8])})"
+      )
+      await self.save_hc_state()
+      return "bounce"
+    self.hc_log.append({
+        "t": _hc_now(), "event": "residual", "round": self.hc_round,
+        "codes": self.hc_last["codes"],
+    })
+    await self.session.log(
+        f"v4 hc: rounds used up with {len(defects)} residual defect(s): "
+        f"{', '.join(self.hc_last['codes'][:8])}"
+    )
+    await self.save_hc_state()
     return "pass"
 
   async def verify(self) -> tuple[bool, list[str], str]:
@@ -4149,6 +6196,8 @@ class Agent:
       self.prompt_tokens = self.estimate_prompt_tokens()
       return
     self.prompt_tokens = reply.usage.prompt_tokens or 0
+    self.cum_prompt_tokens += reply.usage.prompt_tokens or 0
+    self.cum_completion_tokens += reply.usage.completion_tokens or 0
     self.total_tokens += (reply.usage.prompt_tokens or 0) + (
         reply.usage.completion_tokens or 0
     )
