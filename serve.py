@@ -188,7 +188,7 @@ AUDIT_TEXT_CHARS = int(os.environ.get("AUDIT_TEXT_CHARS", "80000"))
 AUDIT_MIN_SECONDS = int(os.environ.get("AUDIT_MIN_SECONDS", "420"))
 AUDIT_BUDGET_SEC = int(os.environ.get("AUDIT_BUDGET_SEC", "180"))
 LEDGER_BUDGET_SEC = int(os.environ.get("LEDGER_BUDGET_SEC", "120"))
-LEDGER_MAX_TOKENS = int(os.environ.get("LEDGER_MAX_TOKENS", "6000"))
+LEDGER_MAX_TOKENS = int(os.environ.get("LEDGER_MAX_TOKENS", "8000"))
 AUDIT_MAX_TOKENS = int(os.environ.get("AUDIT_MAX_TOKENS", "6000"))
 # aux retries: at most AUX_MAX_RETRIES on 429 / timeout / connection / 5xx,
 # with these waits (10s, 30s, 30s), only while the call deadline has room.

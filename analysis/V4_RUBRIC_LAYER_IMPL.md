@@ -187,3 +187,10 @@ A full `kit check` needs Docker / a live upstream: dispatch `ple-kit.yml`
 * Tests: `tests/test_v4_rubric.py` adds group 7h
   (`test_ledger_grounding_markdown_and_retry`) and group 7i
   (`test_convergence_wrap_up_gates`).
+* **`LEDGER_MAX_TOKENS` default 6000 -> 8000** (env-overridable). In data-hall
+  the first extractor reply hit the 6000-token cap (`finish=length`,
+  completion=6000, len=23677); the truncated JSON made `parse_json_object`
+  latch onto the first balanced inner item object and `parse_ledger` report
+  `ledger_no_items`, so the retry ran (aux#2 `finish=stop`, completion=3581,
+  n=7 `source=llm`). 8000 lets one reply finish instead of paying a retry.
+  `tests/test_v4_aux_fix.py` asserts the new default.
