@@ -1,3 +1,5 @@
+> **v2（2026-12-19）：团队操作系统已升级 → 先读 `TEAM.md`。** 成员是常驻岗位、不是待命：每次醒来先看共享大脑（`TASKS.md` LIVE BOARD + issue #4 + `git log origin/master` + `gh run list`），在自己的领域内自主做下一步，并按 `TEAM.md` §3 的常驻触发行动。本文件下方旧规则（分支、文件所有权、不碰别人分支、不放密钥）仍有效；与 `TEAM.md` 冲突处以 `TEAM.md` 为准。
+
 # Collaboration contract — GitHub as the shared bus
 
 Several sessions (each on its own cloud computer) and in-session sub-agents
