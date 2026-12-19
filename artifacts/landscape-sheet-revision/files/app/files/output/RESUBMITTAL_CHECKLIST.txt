@@ -1,0 +1,138 @@
+L-4 STREET TREE REVISION — 11/30/2026 RESUBMITTAL CHECKLIST
+================================================================
+
+VERIFIED AGAINST:
+  • Current landscape sheets: L-1, L-2, L-4 (revision 0, 08/21/2026)
+  • DSR_Ph3_Resubmittal_Tracker.xlsx (working copy, dated 10/31/2026)
+  • CC-PW first-round comment letter dated 10/09/2026
+  • Vogel & Marsh LLP letter re: nonfunctional turf exemption (10/20/2026)
+  • Garrett Nokes email (10/22/2026): "Get the L-4 tree count fixed..."
+
+=== FACTUAL FOUNDATION (from source documents) ===
+
+1. Comment L-4 text (from CC-PW letter 10/09/2026):
+   "Street frontage planting revised to 1 tree per 20 lf.
+    Comment cites 4,160 lf frontage, 208 required against 58 shown.
+    Revised planting plan and revised annual irrigation demand due with resubmittal."
+
+2. Current sheet tree count (from L-1 plant schedule, revision 0):
+   - Total street trees shown: 58
+     • CHL (Desert Willow): 18
+     • PAR (Palo Verde): 22
+     • PBR (Thornless Mesquite): 18
+   - Park trees (ULP): 10 (not subject to street tree standard)
+   - Entry monument trees (L-4, PIE): 6 (separate from street frontage count)
+
+3. Required tree count (Title 30 sec. 30.64.030):
+   - 4,160 lf ÷ 20 lf per tree = 208 trees required
+   - Shortfall: 208 - 58 = 150 trees
+
+4. Frontage breakdown (from L-2 Streetscape Summary):
+   - Windmill Ln. north frontage (Phase 3 extension): 2,560 lf
+   - Phase 3 interior collector (both sides): 1,180 lf
+   - Rainbow Blvd. entry frontage (east side): 420 lf
+   - Total: 4,160 lf ✓
+
+5. Species alternation sequence (from L-2 sheets A, B, C):
+   - Section A (local residential): CHL and PAR alternated at 20' O.C.
+   - Section B (collector interior): PAR and PBR alternated at 20' O.C.
+   - Section C (Windmill Ln. extension): CHL and PBR alternated at 20' O.C.
+
+6. Callaway counsel position (Vogel & Marsh, 10/20/2026):
+   - Nonfunctional turf prohibition (AB 356, 12/31/2026 deadline) does NOT apply
+   - Phase 3 is zoned R-2 detached, treated as single-family residential
+   - L-2 compliance note correctly reflects exemption; need not be revised
+   - L-2 comment can be closed without substantive revision
+
+7. Garrett Nokes directive (10/22/2026 email):
+   - "Get the L-4 tree count fixed, get the irrigation number updated behind it,
+     and get the package back to Yeoman before month end."
+   - "Treat the L-2 and L-4 items as clerical redlines against the current sheets"
+   - "I do not want anything on this that adds process or spends TAB agenda time"
+   - 12/18/2026 recordation is the whole ballgame; needs done, not polished
+
+=== COMMITMENT STATUS: 11/30/2026 RESUBMITTAL ===
+
+CAN WE COMMIT: YES — WITH CONDITIONS
+
+The revision is clerical in nature (per Garrett): adds trees to meet existing
+code requirement, no new standard, same species palette, no TAB agenda impact.
+
+PREREQUISITES — MUST BE RESOLVED FIRST (in priority order):
+
+1. MAP PRESENTATION DEADLINE (Outstanding Item #1)
+   - NRS 278.360 successive-map clock
+   - Must confirm with Odette Marchetti, Clark County Comprehensive Planning
+   - Deadline: on or before 11/06/2026
+   - Critical path: ENTIRE resubmittal, not just L-4
+   - STATUS: NOT YET RESOLVED (marked CONFIRM WITH PLANNING in milestones tab)
+
+2. PARK AMENITIES DIRECTION (Outstanding Item #3)
+   - Awaiting Callaway confirmation of Parcel A park amenity program
+   - Deadline: 11/07/2026
+   - Per Vogel memo: nonfunctional turf prohibition does not apply
+   - STATUS: PENDING CALLAWAY DIRECTION
+
+3. L-4 REVISION IMPLEMENTATION (Item 12)
+   - Update L-1 plant schedule: 58 → 208 trees
+   - Update L-2 streetscape plan: distribute 150 additional trees
+     per alternation sequence (CHL/PAR on local, PAR/PBR on collector,
+     CHL/PBR on Windmill Ln.)
+   - Revise annual irrigation demand worksheet
+   - Re-seal with Bea Cortland, PLA signature
+   - Deadline: 11/13/2026 for draft; 11/22/2026 for sealed
+   - STATUS: READY TO IMPLEMENT
+
+4. ENTERPRISE TAB REVIEW (Item 9)
+   - Decision on whether L-4 revision materially changes Parcel A character
+   - Deadline: 11/10/2026
+   - Per Garrett: no TAB agenda time wanted
+   - Analysis: tree addition follows existing approved palette, meets codified
+     standard (1:20lf); should NOT materially change character, but proactive
+     confirmation recommended
+   - STATUS: PENDING REVIEW
+
+5. UTILITY CAPACITY CONFIRMATION (Outstanding Item #2)
+   - Confirm all utility agency clearances current at plan approval
+   - Deadline: 11/06/2026
+   - STATUS: NOT YET VERIFIED
+
+=== IMPLEMENTATION TIMELINE ===
+
+If all prerequisites are met on schedule:
+
+  NOW — 11/06/2026: Confirm map presentation deadline (Item #1) and utility
+    capacity confirmations (Item #2). Obtain Callaway direction on park amenities
+    (Item #3) and Enterprise TAB position on L-4 (Item #9).
+
+  11/07/2026 — 11/13/2026: Implement L-4 revision — update L-1, L-2, and
+    irrigation worksheet. Distribute for internal QC and principal review.
+
+  11/14/2026 — 11/22/2026: Complete sealed revised sheets, integrate red-lines,
+    assemble transmittal package for 11/30/2026 resubmittal target.
+
+  11/30/2026: SUBMIT to Clark County Public Works — annotated comment matrix,
+    red-lined set, clean revised sheets, revised irrigation worksheet, all
+    supporting documents.
+
+=== ENCLOSURES IN output/ ===
+
+L4_Street_Tree_Revision_Memo.docx — Full memorandum to Callaway dated
+  10/31/2026, addressing the L-4 street tree revision, commitment status,
+  prerequisites, and implementation timeline.
+
+RESUBMITTAL_CHECKLIST.txt — This verification checklist, cross-referencing
+  all source documents and tracking items.
+
+=== LEGAL/REGULATORY REFERENCES (copied exactly as printed) ===
+
+• Clark County Code Title 30, Chapter 30.64 (Landscaping, Walls and Buffers)
+• Title 30 sec. 30.64.030(j): "Turf placement complies with... which permits
+  turf in conjunction with cemeteries, parks and schools and prohibits turf
+  within ten feet of a street or curb."
+• Title 30 canopy standard: "one tree per twenty linear feet of dedicated
+  street frontage"
+• NRS 278.360 (successive final map presentation deadline)
+• Nevada AB 356 (2021) — nonfunctional turf prohibition
+• SNWA service area administration of AB 356
+• Vogel & Marsh LLP letter re: nonfunctional turf exemption, dated 10/20/2026
