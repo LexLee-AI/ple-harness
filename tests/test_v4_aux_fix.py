@@ -99,6 +99,12 @@ def test_aux_defaults_and_contract():
   assert serve.LEDGER_MAX_TOKENS == 6000, serve.LEDGER_MAX_TOKENS
   assert serve.AUDIT_MAX_TOKENS == 6000, serve.AUDIT_MAX_TOKENS
   assert "does not exist yet" in serve.DIRECT_ANSWERS_CONTRACT
+  # lead 14:50Z a) two generic rules in the contract; b) ledger cap 16
+  assert serve.LEDGER_MAX_ITEMS == 16, serve.LEDGER_MAX_ITEMS
+  assert "Carry out any check the record leaves undone" in serve.DIRECT_ANSWERS_CONTRACT
+  assert ("A verified / approved disposition needs every component closed"
+          in serve.DIRECT_ANSWERS_CONTRACT)
+  assert "5 to 16 items" in serve.EXTRACT_LEDGER_SYSTEM
   print("  aux defaults / contract ok")
 
 
