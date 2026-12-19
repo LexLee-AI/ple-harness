@@ -905,6 +905,7 @@ footing **$10.13** + fill **$7.79** = **$17.92、均 $8.96**（≤ G5 的 $15/�
 ### 24.9 跑 B `50479388143` 验收（head `0c37143`，2026-12-19 13:10Z）→ 工程 PASS；两题 **VALID-C（converged）**；G1 = 条件待定（等跑 C）
 
 #### A. 形式核验（全过）
+- 工具：`python3 qa/accept_run.py <bundle> --expect-tasks N --repo <git repo>` 一键出本节 A/B/C/E 的 §24.4 v1.2 裁决 + grade/成本（QA 用跑 B bundle 回归：backfeed/shoring=VALID-C、陈旧 footing 标 `STALE`；单测 VALID-FULL 分支通过）。
 - run `50479388143` **success**，11:02:17Z→12:51:58Z（1h49m49s）；`results.json`：`score=0.418033`、`complete=true`、2/2 measured、`tasks_revision=cff3e546…`、`judge_model=gemini-4-neon`（grade.json：`gemini-4-neon-judge`）；run 目录 `lex-ple-harness-20261219-111457`。
 - 快照：`harness.model_api=google-cloud/gemini-4-neon`；`commit=0c3714333cadc33d1a66d51c2894ebaf758ca4e0`；`dirty=false`；`harness.tree=979dbd52024270b63d84e0285d9052bcf1e5cd2e51e3db4fe0c7f26b7933977d` —— QA 用 `verify_artifacts` 同算法独立复算 `git ls-tree -r 0c37143` = **同值**；两题 `tasks[t].tree` = 同值。
 - 题集：**实际评测 2 题** = {`backfeed-energization-reply`, `shoring-design-verification`}（G1 4 题子集）；trials=1。（manifest tasks 多出 1 个陈旧 footing → 见 E，按 `results.json` 判题集 ✓。）
