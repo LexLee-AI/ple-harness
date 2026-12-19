@@ -1,0 +1,893 @@
+"""Unit + scripted-loop tests for the v4 hard-check layer (M3-M7).
+
+Groups (analysis/V4_PLAN.md section 2, analysis/V4_HARDCHECK_IMPL.md):
+  1. parse_contract_spec (wind-like, roof-like, script-like, empty)
+  2. validate_contract (M6 missing / bad files, sheets, columns, kinds)
+  3. HC_PROBE_PY on real xlsx + zip + loose dir (container helper script)
+  4. HC_REGISTER_PY on a synthetic corpus + register (M4 reasons, verdicts)
+  5. validate_truth (M5 grid, scenario, sign, frac, placeholder, ref, stale)
+  6. conflict_discipline_check (M3)
+  7. hc_gate round controller (bounce -> pass, rounds spent, inert, time)
+  8. M7 budget / convergence (reason, enter_convergence, run() integration)
+
+Run:  python tests/test_v4_hardchecks.py   (from the repo root, in the venv)
+"""
+
+import asyncio
+import copy
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+os.environ.setdefault("MODEL_NAME", "deepseek-ai/DeepSeek-V3.2")
+os.environ.setdefault("MODEL_BASE_URL", "https://example.invalid/v1")
+os.environ.setdefault("MODEL_API_KEY", "dummy")
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import serve  # noqa: E402
+from test_v4_rubric import FakeSession, make_reply  # noqa: E402
+
+WIND_INST = """# Wind diaphragm shear
+
+## What you must deliver
+
+Write **`output/submission.zip`** containing exactly these five files.
+
+**1. `lateral_schedule.xlsx`** — nine worksheets.
+
+* `DeckZones`: one row per deck zone — `zone_id, deck_code, capacity_plf, cost_usd`.
+* `ShearWalls`: one row per wind scenario per wall line — `scenario, line, line_load_plf, reaction_kips`.
+* `Drift`: one row per wind scenario per global axis — `scenario, direction, deflection_in`.
+* `Cost`: one row per cost item — `item, quantity, total_usd`.
+
+**2. `diaphragm_plan.dxf`**
+
+**3. `constraint_register.xlsx`** — sheet `Register`, columns `document, clause, requirement, value, units, items`
+
+**4. `calculations.pdf`**
+
+**5. `design_basis.md`**
+
+## Scoring
+
+Check the twelve wind scenarios on every wall line. Report all results as
+**magnitudes**. A register whose precision falls below 0.60 is voided entirely.
+"""
+
+ROOF_INST = """## Deliverable
+
+Write one file, `output/submission.zip`, containing at its root:
+
+### 1. `deck_design.xlsx` — the design (sheet names and column headers exactly as below)
+
+* **Zones**: `zone_id`, `x0_ft`, `y0_ft`, `x1_ft`
+* **BOM**: `item`, `quantity`, `unit`
+
+### 2. `constraint_register.xlsx` — the requirements you designed to
+
+Sheet `Register` with columns `document`, `clause`, `value`, `applies_to`
+"""
+
+MEP_INST = """## Expected output
+
+One self-contained Python script at `output/solution.py` that builds the model
+and writes one IFC4 file to `sys.argv[1]` (default `output/model.ifc`).
+
+## Constraints
+
+The script must run headless in 300 s, deterministically, with no network.
+Use `ifcopenshell==0.8.4` (+ numpy only).
+"""
+
+SMALL_INST = """Write the package to `output/submission.zip`.
+
+## What you must deliver
+
+Write **`output/submission.zip`** containing exactly these two files:
+
+**1. `notes.xlsx`** — two worksheets.
+* `Items`: one row per item — `item_id, value, units`.
+* `Totals`: one row per item — `item_id, total_usd`.
+
+**2. `basis.md`** — the basis memo.
+"""
+
+SHEET_COLS = {
+    "DeckZones": ["zone_id", "deck_code", "capacity_plf", "cost_usd"],
+    "ShearWalls": ["scenario", "line", "line_load_plf", "reaction_kips"],
+    "Drift": ["scenario", "direction", "deflection_in"],
+    "Cost": ["item", "quantity", "total_usd"],
+}
+
+
+def build_notes_xlsx(good=True, path=None):
+    """notes.xlsx (Items + optional Totals) written with openpyxl."""
+    import openpyxl
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Items"
+    ws.append(["item_id", "value", "units"])
+    ws.append(["I01", 1.5, "ft"])
+    ws.append(["I02", 2.0, "ft"])
+    if good:
+        ws2 = wb.create_sheet("Totals")
+        ws2.append(["item_id", "total_usd"])
+        ws2.append(["I01", 10])
+        ws2.append(["I02", 20])
+    if path:
+      wb.save(path)
+      return path
+    bio = io.BytesIO()
+    wb.save(bio)
+    return bio.getvalue()
+
+
+def build_small_zip(path, good=True):
+    memo = (
+        b"# Basis\n\nThe basis memo states the method, the inputs and the "
+        b"result of the calculation in full sentences.\n"
+    )
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+      z.writestr("notes.xlsx", build_notes_xlsx(good=good))
+      z.writestr("basis.md", memo)
+    return path
+
+
+def _sheet(name, headers, n_rows, cols=None, **kw):
+    d = {
+        "name": name, "key": serve._hc_key(name), "headers": list(headers),
+        "n_rows": n_rows, "placeholders": 0, "dup_headers": [],
+        "cols": cols or {},
+    }
+    for h in headers:
+      d["cols"].setdefault(h, {
+          "n_distinct": max(1, n_rows), "distinct": [], "n_null": 0,
+          "n_neg": 0, "min": 0.0, "max": 1.0, "numeric": True,
+      })
+    d.update(kw)
+    return d
+
+
+def _col(vals, numeric=True, neg=0, mn=0.0, mx=1.0):
+    return {
+        "n_distinct": len(set(vals)), "distinct": sorted(set(vals))[:30],
+        "n_null": 0, "n_neg": neg, "min": mn, "max": mx, "numeric": numeric,
+    }
+
+
+def wind_snap():
+    """A valid M6/M5 snapshot for WIND_INST."""
+    sheets = []
+    for name, cols in SHEET_COLS.items():
+      if name == "DeckZones":
+        cols_d = {
+            "zone_id": _col(["Z01", "Z02", "Z03", "Z04", "Z05", "Z06"], numeric=False),
+            "deck_code": _col(["D1"], numeric=False),
+            "capacity_plf": _col(["100", "110", "120", "130", "140", "150"], mn=100, mx=150),
+            "cost_usd": _col(["10", "20", "30", "40", "50", "60"], mn=10, mx=60),
+        }
+        sheets.append(_sheet(name, cols, 6, cols_d))
+      elif name == "ShearWalls":
+        cols_d = {
+            "scenario": _col([f"S{i:02d}" for i in range(1, 13)], numeric=False),
+            "line": _col(["N", "S", "E", "W"], numeric=False),
+            "line_load_plf": _col(["100", "110"], mn=100, mx=110),
+            "reaction_kips": _col(["10", "20"], mn=10, mx=20),
+        }
+        sheets.append(_sheet(name, cols, 48, cols_d))
+      elif name == "Drift":
+        cols_d = {
+            "scenario": _col([f"S{i:02d}" for i in range(1, 13)], numeric=False),
+            "direction": _col(["EW", "NS"], numeric=False),
+            "deflection_in": _col(["0.1", "0.2"], mn=0.1, mx=0.2),
+        }
+        sheets.append(_sheet(name, cols, 24, cols_d))
+      else:  # Cost
+        cols_d = {
+            "item": _col(["A", "B", "C", "D"], numeric=False),
+            "quantity": _col(["1", "2", "3", "4"], mn=1, mx=4),
+            "total_usd": _col(["10", "20", "30", "40"], mn=10, mx=40),
+        }
+        sheets.append(_sheet(name, cols, 4, cols_d))
+    for extra in ("ChordSchedule", "Piers", "Chords", "Diaphragm", "Convergence"):
+      sheets.append(_sheet(extra, ["id"], 2, {"id": _col(["A", "B"], numeric=False)}))
+    return {"files": {
+        "submission.zip": {"base": "submission.zip", "size": 5000, "ext": ".zip",
+                           "zip_ok": True, "entries": 5},
+        "lateral_schedule.xlsx": {"base": "lateral_schedule.xlsx", "size": 9000,
+                                  "ext": ".xlsx", "sheets": sheets},
+        "constraint_register.xlsx": {"base": "constraint_register.xlsx", "size": 5000,
+                                     "ext": ".xlsx", "sheets": [
+            _sheet("Register", ["document", "clause", "requirement", "value",
+                                "units", "items"], 5)]},
+        "diaphragm_plan.dxf": {"base": "diaphragm_plan.dxf", "size": 5000,
+                               "ext": ".dxf", "dxf_ok": True},
+        "calculations.pdf": {"base": "calculations.pdf", "size": 5000,
+                             "ext": ".pdf", "magic": "%PDF-1.7"},
+        "design_basis.md": {"base": "design_basis.md", "size": 5000,
+                            "ext": ".md", "chars": 2500},
+    }}
+
+
+def _snap_with(sheet_name, **kw):
+    sn = wind_snap()
+    for s in sn["files"]["lateral_schedule.xlsx"]["sheets"]:
+      if s["name"] == sheet_name:
+        s.update(kw)
+    return sn
+
+
+# ---------------------------------------------------------------------------
+# Group 1: parse_contract_spec
+# ---------------------------------------------------------------------------
+
+def test_parse_contract():
+    spec = serve.parse_contract_spec(WIND_INST)
+    assert spec["archive"] == "submission.zip", spec
+    names = [f["name"] for f in spec["files"]]
+    assert names == ["lateral_schedule.xlsx", "diaphragm_plan.dxf",
+                     "constraint_register.xlsx", "calculations.pdf",
+                     "design_basis.md"], names
+    roles = {f["name"]: f["role"] for f in spec["files"]}
+    assert roles == {
+        "lateral_schedule.xlsx": "workbook", "diaphragm_plan.dxf": "drawing",
+        "constraint_register.xlsx": "register", "calculations.pdf": "pdf",
+        "design_basis.md": "memo",
+    }, roles
+    wb = spec["files"][0]
+    assert wb["sheet_count"] == 9, wb.get("sheet_count")
+    smap = {s["name"]: s for s in wb["sheets"]}
+    assert set(smap) == set(SHEET_COLS), set(smap)
+    assert smap["ShearWalls"]["columns"] == SHEET_COLS["ShearWalls"]
+    assert "scenario" in smap["ShearWalls"]["row_rule"]
+    assert "wall line" in smap["ShearWalls"]["row_rule"]
+    reg = spec["files"][2]
+    assert reg["sheets"][0]["columns"] == [
+        "document", "clause", "requirement", "value", "units", "items"]
+    assert serve._hc_expected_scenarios(WIND_INST) == 12
+
+    roof = serve.parse_contract_spec(ROOF_INST)
+    rnames = [f["name"] for f in roof["files"]]
+    assert rnames == ["deck_design.xlsx", "constraint_register.xlsx"], rnames
+    rwb = roof["files"][0]
+    assert [s["name"] for s in rwb["sheets"]] == ["Zones", "BOM"]
+    assert rwb["sheets"][0]["columns"] == ["zone_id", "x0_ft", "x1_ft"] or \
+        rwb["sheets"][0]["columns"] == ["zone_id", "x0_ft", "y0_ft", "x1_ft"]
+    assert roof["files"][1]["sheets"][0]["columns"] == [
+        "document", "clause", "value", "applies_to"]
+
+    mep = serve.parse_contract_spec(MEP_INST)
+    assert mep["archive"] is None
+    assert [f["name"] for f in mep["files"]] == ["solution.py"]
+    sc = mep["files"][0]
+    assert sc["role"] == "script" and sc["runtime_sec"] == 300, sc
+    assert sc["deps"] == ["ifcopenshell==0.8.4"], sc.get("deps")
+    assert sc["argv_output"] is True and sc["default_output"] == "model.ifc"
+
+    empty = serve.parse_contract_spec("Write a memo about the weather.")
+    assert empty["files"] == [] and empty["archive"] is None
+    assert serve._hc_expected_scenarios("ten wind scenarios") == 10
+    assert serve._hc_expected_scenarios("no cases") is None
+    print("  group 1 parse_contract_spec ok")
+
+
+# ---------------------------------------------------------------------------
+# Group 2: validate_contract (M6)
+# ---------------------------------------------------------------------------
+
+def test_validate_contract():
+    spec = serve.parse_contract_spec(WIND_INST)
+    sn = wind_snap()
+    assert serve.validate_contract(spec, sn) == []
+
+    d = serve.validate_contract(spec, {"files": {}})
+    assert len(d) == 1 and d[0].startswith("C_MISSING_ARCHIVE"), d
+
+    bad = wind_snap()
+    bad["files"]["submission.zip"] = {"zip_ok": False, "error": "bad zip", "size": 10}
+    d = serve.validate_contract(spec, bad)
+    assert len(d) == 1 and d[0].startswith("C_BAD_ARCHIVE"), d
+
+    # missing workbook + missing memo
+    sn2 = wind_snap()
+    sn2["files"].pop("lateral_schedule.xlsx")
+    d = serve.validate_contract(spec, sn2)
+    assert len(d) == 1 and d[0].startswith("C_MISSING_FILE") and "lateral_schedule" in d[0], d
+    sn2.pop("design_basis.md", None)
+    sn2["files"].pop("design_basis.md")
+    d = serve.validate_contract(spec, sn2)
+    assert any(x.startswith("C_MISSING_FILE") and "design_basis" in x for x in d), d
+
+    # sheet count + missing sheet + missing column + empty sheet
+    sn3 = wind_snap()
+    wb = sn3["files"]["lateral_schedule.xlsx"]
+    sheets = wb["sheets"]
+    drift = [s for s in sheets if s["name"] == "Drift"][0]
+    drift["n_rows"] = 0
+    for s in sheets:
+      if s["name"] == "ShearWalls":
+        s["headers"] = ["scenario", "line", "line_load_plf"]  # drops reaction_kips
+    wb["sheets"] = [s for s in sheets if s["name"] != "Cost"]
+    d = serve.validate_contract(spec, sn3)
+    codes = [x.split(":", 1)[0] for x in d]
+    assert "C_SHEET_COUNT" in codes and "C_MISSING_SHEET" in codes, d
+    assert "C_MISSING_COLUMN" in codes and "C_EMPTY_SHEET" in codes, d
+
+    # pdf / dxf / memo
+    sn4 = wind_snap()
+    sn4["files"]["calculations.pdf"]["magic"] = "HTML"
+    sn4["files"]["diaphragm_plan.dxf"] = {"size": 20, "ext": ".dxf"}
+    sn4["files"]["design_basis.md"]["chars"] = 3
+    d = serve.validate_contract(spec, sn4)
+    assert [x.split(":", 1)[0] for x in d] == ["C_BAD_DXF", "C_BAD_PDF", "C_EMPTY_MEMO"], d
+    sn4 = wind_snap()
+    sn4["files"]["diaphragm_plan.dxf"]["dxf_ok"] = False
+    d = serve.validate_contract(spec, sn4)
+    assert len(d) == 1 and d[0].startswith("C_BAD_DXF"), d
+
+    # script entry (mep): too small
+    mep = serve.parse_contract_spec(MEP_INST)
+    d = serve.validate_contract(mep, {"files": {"solution.py": {"size": 10, "ext": ".py"}}})
+    assert len(d) == 1 and d[0].startswith("C_TOO_SMALL"), d
+    d = serve.validate_contract(mep, {"files": {"solution.py": {"size": 900, "ext": ".py"}}})
+    assert d == [], d
+    print("  group 2 validate_contract ok")
+
+
+# ---------------------------------------------------------------------------
+# Group 3: HC_PROBE_PY
+# ---------------------------------------------------------------------------
+
+def _run_py_script(body, cfg, tmp):
+    spath = os.path.join(tmp, "_probe.py")
+    with open(spath, "w") as f:
+      f.write(body)
+    env = dict(os.environ)
+    env["PLE_HC_IN"] = json.dumps(cfg)
+    p = subprocess.run([sys.executable, spath], cwd=tmp, env=env,
+                       capture_output=True, text=True, timeout=120)
+    assert p.returncode == 0, p.stderr[-600:]
+    return json.load(open(cfg["out"]))
+
+
+def test_probe_script():
+    tmp = tempfile.mkdtemp(prefix="ple_hc_probe_")
+    out = os.path.join(tmp, "output")
+    os.makedirs(out)
+    import openpyxl
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Items"
+    ws.append(["item_id", "value", "units"])
+    ws.append(["I01", 1.5, "ft"])
+    ws.append(["I02", -2.0, None])
+    ws.append(["I03", "TBD", "ft"])
+    ws2 = wb.create_sheet("Totals")
+    ws2.append(["item_id", "total_usd"])
+    ws2.append(["I01", 10])
+    ws2.append(["I02", 20])
+    wb.save(os.path.join(out, "notes.xlsx"))
+    with open(os.path.join(out, "memo.md"), "w") as f:
+      f.write("# Memo\n\n" + "word " * 40 + "\n")
+    with open(os.path.join(out, "plan.dxf"), "w") as f:
+      f.write("0\nSECTION\n2\nHEADER\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n"
+              + "0\nLINE\n" * 30 + "0\nENDSEC\n0\nEOF\n")
+    with open(os.path.join(out, "calcs.pdf"), "wb") as f:
+      f.write(b"%PDF-1.4\n% fake\n")
+    zpath = os.path.join(out, "submission.zip")
+    with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
+      z.write(os.path.join(out, "notes.xlsx"), "notes.xlsx")
+      z.write(os.path.join(out, "memo.md"), "memo.md")
+
+    # (i) a zip deliverable
+    cfg = {"out": os.path.join(tmp, "probe_zip.json"),
+           "deliverables": ["output/submission.zip"]}
+    data = _run_py_script(serve.HC_PROBE_PY, cfg, tmp)
+    files = data["files"]
+    assert "submission.zip" in files and files["submission.zip"]["zip_ok"] is True, files.keys()
+    assert files["submission.zip"]["entries"] == 2
+    rec = files["notes.xlsx"]
+    smap = {s["name"]: s for s in rec["sheets"]}
+    assert set(smap) == {"Items", "Totals"}, set(smap)
+    items = smap["Items"]
+    assert items["headers"] == ["item_id", "value", "units"], items["headers"]
+    assert items["n_rows"] == 3, items["n_rows"]
+    assert items["cols"]["value"]["n_neg"] == 1, items["cols"]["value"]
+    assert items["cols"]["value"]["min"] == -2.0 and items["cols"]["value"]["max"] == 1.5
+    assert items["placeholders"] == 2, items["placeholders"]
+    assert items["cols"]["item_id"]["n_distinct"] == 3
+    assert smap["Totals"]["n_rows"] == 2
+    assert files["memo.md"]["chars"] > 100
+
+    # (ii) a loose output directory
+    cfg = {"out": os.path.join(tmp, "probe_dir.json"), "deliverables": ["output"]}
+    data = _run_py_script(serve.HC_PROBE_PY, cfg, tmp)
+    f2 = data["files"]
+    assert {"notes.xlsx", "memo.md", "plan.dxf", "calcs.pdf"} <= set(f2), f2.keys()
+    assert f2["plan.dxf"]["dxf_ok"] is True
+    assert f2["calcs.pdf"]["magic"].startswith("%PDF")
+    assert f2["notes.xlsx"]["sheets"][0]["n_rows"] == 3
+    print("  group 3 HC_PROBE_PY ok")
+
+
+# ---------------------------------------------------------------------------
+# Group 4: HC_REGISTER_PY + _hc_register_defects (M4)
+# ---------------------------------------------------------------------------
+
+def test_register_analysis():
+    tmp = tempfile.mkdtemp(prefix="ple_hc_reg_")
+    proj = os.path.join(tmp, "project")
+    os.makedirs(os.path.join(proj, "archive"))
+    with open(os.path.join(proj, "EOR-NDDC-A2-S01.md"), "w") as f:
+      f.write(
+          "# Structural criteria EOR-NDDC-A2-S01\n\n"
+          "4.1 Exposure Category: C. Enclosure classification: enclosed.\n"
+          "4.2 Velocity pressure: q = 0.00256 Kz Kzt Kd Ke V^2 with V = 115 mph"
+          " and Kd = 1.25, base shear 115 plf.\n"
+          "4.3 Roof live load 20 psf.\n"
+      )
+    with open(os.path.join(proj, "NDDC-AHJ-014.md"), "w") as f:
+      f.write("AHJ-1 Minimum parapet anchorage 0.60 klf per plan review.\n")
+    with open(os.path.join(proj, "archive", "EOR-OLD-01.md"), "w") as f:
+      f.write("3.2 Wind speed 140 mph. Superseded by EOR-NDDC-A2-S01.\n")
+
+    import openpyxl
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Register"
+    ws.append(["document", "clause", "requirement", "value", "units", "items"])
+    rows = [
+        ["EOR-NDDC-A2-S01", "4.1", "Exposure Category", "C", "", "all wall lines"],
+        ["EOR-NDDC-A2-S01", "4.1", "Enclosure classification", "enclosed", "", "lateral"],
+        ["NDDC-AHJ-014", "AHJ-1", "Parapet anchorage", "0.60", "klf", "parapets"],
+        ["EOR-NDDC-A2-S01", "9.9", "Ghost clause", "115", "", "all"],
+        ["EOR-NDDC-A2-S01", "4.2", "Velocity", "999", "psf", "all"],
+        ["XYZ-000", "4.1", "Unknown document", "115", "", "all"],
+        ["EOR-OLD-01", "3.2", "Wind speed", "140", "mph", "all"],
+        ["EOR-NDDC-A2-S01", "4.1", "Too many numbers", "1 2 3 4 5 6 7 8 9", "", "all"],
+    ]
+    for r in rows:
+      ws.append(r)
+    out = os.path.join(tmp, "output")
+    os.makedirs(out)
+    zpath = os.path.join(out, "submission.zip")
+    bio = io.BytesIO()
+    wb.save(bio)
+    with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
+      z.writestr("constraint_register.xlsx", bio.getvalue())
+    state = os.path.join(tmp, "ple_state")
+    os.makedirs(state)
+    cfg = {
+        "out": os.path.join(tmp, "reg.json"), "state_dir": state,
+        "archive": "submission.zip", "deliverables": ["output/submission.zip"],
+        "roots": [tmp],
+        "register": {"file": "constraint_register.xlsx", "sheet": "Register",
+                     "columns": ["document", "clause", "requirement", "value",
+                                 "units", "items"]},
+        "floor": 0.60, "max_clauses": 3, "max_numbers": 8, "max_prose": 300,
+        "row_cap": 150, "max_files": 50, "max_bytes": 2 * 1024 * 1024,
+    }
+    res = _run_py_script(serve.HC_REGISTER_PY, cfg, tmp)
+    assert res["rows"] == 8, res
+    assert res["verified"] == 3, res
+    assert res["wrong"] == 5, res
+    br = res["by_reason"]
+    assert br.get("noclause") == 1 and br.get("badnum") == 1, br
+    assert br.get("nodoc") == 1 and br.get("superseded") == 1, br
+    assert br.get("too_many_numbers") == 1, br
+    assert abs(res["precision_est"] - 3 / 8) < 0.001, res["precision_est"]
+    assert len(res["suspects"]) == 5
+    reasons = {s["reason"] for s in res["suspects"]}
+    assert reasons == {"noclause", "badnum", "nodoc", "superseded", "too_many_numbers"}
+
+    d = serve._hc_register_defects(res, 0.60)
+    assert d[0].startswith("R_PRECISION"), d
+    assert any(x.startswith("R_FORMAT") for x in d), d
+    d2 = serve._hc_register_defects(res, 0.20)
+    assert any(x.startswith("R_SUSPECT") for x in d2), d2
+    assert serve._hc_register_defects({"rows": 0}, 0.6)[0].startswith("R_EMPTY")
+    assert serve._hc_register_defects(None) == []
+    assert serve._hc_register_defects({"error": "register workbook not found"})[0].startswith("R_UNREADABLE")
+    print("  group 4 register analysis ok")
+
+
+# ---------------------------------------------------------------------------
+# Group 5: validate_truth (M5)
+# ---------------------------------------------------------------------------
+
+def test_truth_validation():
+    spec = serve.parse_contract_spec(WIND_INST)
+    ctx = {"expected_scenarios": 12, "magnitudes": True, "id_stats": {}}
+    assert serve.validate_truth(spec, wind_snap(), ctx) == []
+
+    # grid incomplete: ShearWalls 12 scenarios x 4 lines = 48, only 36 rows
+    d = serve.validate_truth(spec, _snap_with("ShearWalls", n_rows=36), ctx)
+    assert len(d) == 1 and d[0].startswith("T_GRID_INCOMPLETE"), d
+    assert "48" in d[0] and "36" in d[0]
+
+    # grid dupe: Drift 12 x 2 = 24, 30 rows
+    d = serve.validate_truth(spec, _snap_with("Drift", n_rows=30), ctx)
+    assert len(d) == 1 and d[0].startswith("T_GRID_DUPE"), d
+
+    # scenario count
+    sn = wind_snap()
+    for s in sn["files"]["lateral_schedule.xlsx"]["sheets"]:
+      if s["name"] == "Drift":
+        s["cols"]["scenario"] = _col([f"S{i:02d}" for i in range(1, 12)], numeric=False)
+        s["n_rows"] = 22
+    d = serve.validate_truth(spec, sn, ctx)
+    assert any(x.startswith("T_SCEN_COUNT") for x in d), d
+
+    # negative value when the instruction asks for magnitudes
+    sn = wind_snap()
+    for s in sn["files"]["lateral_schedule.xlsx"]["sheets"]:
+      if s["name"] == "DeckZones":
+        s["cols"]["cost_usd"]["n_neg"] = 1
+    d = serve.validate_truth(spec, sn, ctx)
+    assert len(d) == 1 and d[0].startswith("T_SIGN"), d
+    assert serve.validate_truth(spec, sn, dict(ctx, magnitudes=False)) == []
+
+    # placeholder density
+    d = serve.validate_truth(spec, _snap_with("Cost", placeholders=6), ctx)
+    assert any(x.startswith("T_PLACEHOLDER") for x in d), d
+
+    # fraction out of range
+    fspec = {"archive": None, "files": [{
+        "name": "a.xlsx", "role": "workbook",
+        "sheets": [{"name": "W", "key": "w", "columns": ["x_frac"], "row_rule": ""}],
+    }]}
+    fsnap = {"files": {"a.xlsx": {"sheets": [
+        _sheet("W", ["x_frac"], 4, {"x_frac": _col(["1", "2"], mn=-0.1, mx=1.2)}),
+    ]}}}
+    d = serve.validate_truth(fspec, fsnap, {})
+    assert len(d) == 1 and d[0].startswith("T_FRAC"), d
+
+    # cross-sheet key coverage (master Schedule 4 chords, Forces uses 2)
+    mspec = {"archive": None, "files": [{
+        "name": "m.xlsx", "role": "workbook",
+        "sheets": [
+            {"name": "Schedule", "key": "schedule", "columns": ["chord_id"], "row_rule": ""},
+            {"name": "Forces", "key": "forces", "columns": ["scenario", "chord_id"],
+             "row_rule": "one row per scenario per chord"},
+        ],
+    }]}
+    msnap = {"files": {"m.xlsx": {"sheets": [
+        _sheet("Schedule", ["chord_id"], 4, {
+            "chord_id": _col(["CH01", "CH02", "CH03", "CH04"], numeric=False)}),
+        _sheet("Forces", ["scenario", "chord_id"], 3, {
+            "scenario": _col(["W1", "W2"], numeric=False),
+            "chord_id": _col(["CH01", "CH02"], numeric=False)}),
+    ]}}}
+    d = serve.validate_truth(mspec, msnap, {})
+    codes = [x.split(":", 1)[0] for x in d]
+    assert "T_REF" in codes and "T_GRID_INCOMPLETE" in codes, d
+    ref = [x for x in d if x.startswith("T_REF")][0]
+    assert "CH03" in ref and "CH04" in ref, ref
+
+    # stale ids: only in superseded documents
+    d = serve.validate_truth(spec, wind_snap(), dict(ctx, id_stats={
+        "chord_id": {"n": 4, "gov": 0, "sup": 2, "none": 2,
+                     "sup_examples": ["CH05", "CH06"], "gov_examples": [],
+                     "none_examples": ["CH07", "CH08"]},
+    }))
+    assert len(d) == 1 and d[0].startswith("T_STALE_IDS"), d
+    assert "CH05" in d[0]
+    # some hit in a governing doc -> no defect
+    d = serve.validate_truth(spec, wind_snap(), dict(ctx, id_stats={
+        "chord_id": {"n": 4, "gov": 2, "sup": 1, "none": 1,
+                     "sup_examples": ["CH05"], "gov_examples": ["CH01"], "none_examples": []},
+    }))
+    assert d == [], d
+    print("  group 5 validate_truth ok")
+
+
+# ---------------------------------------------------------------------------
+# Group 6: conflict_discipline_check (M3)
+# ---------------------------------------------------------------------------
+
+def test_conflict_discipline():
+    items = [
+        {"id": "A1", "kind": "conflict",
+         "text": "Table 4-1 gives 115 mph, Section 4.2 gives 120 mph", "check": "", "hint": ""},
+        {"id": "A2", "kind": "disposition",
+         "text": "Recommend approving the alternate deck detail", "check": "", "hint": ""},
+        {"id": "A3", "kind": "disposition",
+         "text": "The alternate deck detail", "check": "", "hint": ""},
+        {"id": "A4", "kind": "question", "text": "What is the wind speed?", "check": "", "hint": ""},
+    ]
+    bad = "# Memo\nWe adopt 120 mph. The alternate deck detail is fine.\n"
+    d = serve.conflict_discipline_check(bad, items)
+    codes = [x.split(":", 1)[0] for x in d]
+    assert "CF_NO_GOVERNING" in codes, d
+    assert "DP_NO_BASIS" in codes, d
+    assert "DP_NO_DECISION" in codes, d
+    assert not any(x.startswith("CF_NO_CONFLICT") for x in d), d
+    # the plain question item is ignored; one defect per item (first missing)
+    assert len(d) == 3, d
+    # decision + clause basis present, but no "what would change this"
+    d = serve.conflict_discipline_check(
+        "Approve the alternate deck detail per Section 5.4.2.",
+        [{"id": "A5", "kind": "disposition",
+          "text": "Approve the alternate deck detail", "check": "", "hint": ""}])
+    assert len(d) == 1 and d[0].startswith("DP_NO_CHANGE"), d
+    good = (
+        "# Memo\nTable 4-1 (115 mph) and Section 4.2 (120 mph) conflict; the "
+        "2026 as-built survey governs and supersedes Table 4-1, so 120 mph is "
+        "adopted. Disposition A2: approve the alternate deck detail per "
+        "Section 5.4.2; this conclusion would change if the revised calcs "
+        "show 115 mph. Disposition A3: conditional approval of the alternate "
+        "deck detail per Table 7-2, provided that the anchorage check passes."
+    )
+    assert serve.conflict_discipline_check(good, items) == []
+    assert serve.conflict_discipline_check("", items) == []
+    assert serve.conflict_discipline_check(bad, []) == []
+    # a conflict item that never says which source governs
+    d = serve.conflict_discipline_check("We adopt 120 mph.", [items[0]])
+    assert len(d) == 1 and d[0].startswith("CF_NO_GOVERNING"), d
+    # "(115 vs 120) conflict" wording satisfies CF_NO_CONFLICT
+    d = serve.conflict_discipline_check(
+        "The two values conflict (115 vs 120); the latest revision governs, "
+        "so 120 is adopted.", [items[0]])
+    assert d == [], d
+    print("  group 6 conflict_discipline ok")
+
+
+# ---------------------------------------------------------------------------
+# Group 7: hc_gate round controller
+# ---------------------------------------------------------------------------
+
+def _hc_env(tmp):
+    os.makedirs(os.path.join(tmp, "output"), exist_ok=True)
+    os.makedirs(os.path.join(tmp, "ple_state"), exist_ok=True)
+    return tmp
+
+
+def test_hc_gate_round_controller():
+    old = (serve.HC_ROUNDS, serve.HC_MIN_SECONDS, serve.STATE_DIR, serve.HARDCHECK_ENABLED)
+    try:
+      serve.HARDCHECK_ENABLED = True
+      serve.HC_ROUNDS = 2
+      serve.HC_MIN_SECONDS = 240
+      tmp = _hc_env(tempfile.mkdtemp(prefix="ple_hc_gate_"))
+      serve.STATE_DIR = os.path.join(tmp, "ple_state")
+      zpath = os.path.join(tmp, "output", "submission.zip")
+      build_small_zip(zpath, good=False)
+      sess = FakeSession(tmp, SMALL_INST, seconds=3600)
+
+      async def main():
+        ag = serve.Agent(sess)
+        r1 = await ag.hc_gate()
+        assert r1 == "bounce", r1
+        assert ag.hc_round == 1 and not ag.hc_pass
+        msg = ag.messages[-1]["content"]
+        assert msg.startswith("[harness hard-check] round 1/2"), msg[:80]
+        assert "C_MISSING_SHEET" in msg and "Totals" in msg, msg[:800]
+        assert "[hc] round 1/2" in ag.state_line(), ag.state_line()
+        st = json.loads(open(os.path.join(serve.STATE_DIR, "hardchecks.json")).read())
+        assert st["round"] == 1 and st["pass"] is False
+        assert st["log"][0]["event"] == "bounce"
+        assert any("v4 hc: bounce 1/2" in l for l in sess.logs), sess.logs
+
+        build_small_zip(zpath, good=True)
+        r2 = await ag.hc_gate()
+        assert r2 == "pass", r2
+        assert ag.hc_pass and (ag.bits & serve.BIT_HC)
+        assert "hardchecked" in ag.state_line() and "pass" in ag.state_line()
+        st = json.loads(open(os.path.join(serve.STATE_DIR, "hardchecks.json")).read())
+        assert st["pass"] is True and st["round"] == 1
+        assert st["log"][-1]["event"] == "pass"
+        assert st["last"]["codes"] == []
+        assert any("v4 hc: PASS" in l for l in sess.logs)
+        assert any("v4 hc M6 contract: files=" in l for l in sess.logs)
+        assert any("v4 hc M4 register:" in l for l in sess.logs)
+        assert any("v4 hc M5 truth: defects=0" in l for l in sess.logs)
+        # a passing gate is sticky
+        assert await ag.hc_gate() == "pass"
+
+        # ---- rounds exhausted: HC_ROUNDS=1 -> one bounce, then residual pass
+        serve.HC_ROUNDS = 1
+        tmp2 = _hc_env(tempfile.mkdtemp(prefix="ple_hc_gate2_"))
+        serve.STATE_DIR = os.path.join(tmp2, "ple_state")
+        build_small_zip(os.path.join(tmp2, "output", "submission.zip"), good=False)
+        sess2 = FakeSession(tmp2, SMALL_INST, seconds=3600)
+        ag2 = serve.Agent(sess2)
+        assert await ag2.hc_gate() == "bounce"
+        assert ag2.hc_round == 1
+        r = await ag2.hc_gate()
+        assert r == "pass" and ag2.hc_pass is False, r
+        st2 = json.loads(open(os.path.join(serve.STATE_DIR, "hardchecks.json")).read())
+        assert st2["log"][-1]["event"] == "residual", st2["log"]
+        assert any("rounds used up" in l for l in sess2.logs), sess2.logs
+        assert await ag2.hc_gate() == "skip"
+
+        # ---- layer inert: HC_ROUNDS=0
+        serve.HC_ROUNDS = 0
+        ag3 = serve.Agent(sess2)
+        assert await ag3.hc_gate() == "skip"
+        assert ag3.hc_round == 0 and ag3.messages == []
+
+        # ---- little time left -> skip
+        serve.HC_ROUNDS = 2
+        sess3 = FakeSession(tmp2, SMALL_INST, seconds=100)
+        ag4 = serve.Agent(sess3)
+        assert await ag4.hc_gate() == "skip"
+        assert any("little time left" in l for l in sess3.logs), sess3.logs
+
+        # ---- HARDCHECK_ENABLED=False -> skip
+        serve.HARDCHECK_ENABLED = False
+        sess4 = FakeSession(tmp2, SMALL_INST, seconds=3600)
+        assert await serve.Agent(sess4).hc_gate() == "skip"
+      asyncio.run(main())
+    finally:
+      serve.HC_ROUNDS, serve.HC_MIN_SECONDS, serve.STATE_DIR, serve.HARDCHECK_ENABLED = old
+    print("  group 7 hc_gate round controller ok")
+
+
+# ---------------------------------------------------------------------------
+# Group 8: M7 budget & convergence
+# ---------------------------------------------------------------------------
+
+def test_convergence_and_m7():
+    old = (serve.HC_ROUNDS, serve.HC_MIN_SECONDS, serve.STATE_DIR, serve.HARDCHECK_ENABLED,
+           serve.HC_CONVERGE_MAX_ROUNDS, serve.VERIFY_ROUNDS, serve.LEDGER_ENABLED,
+           serve.AUDIT_ROUNDS)
+    try:
+      serve.HARDCHECK_ENABLED = True
+      serve.HC_ROUNDS = 2
+      serve.HC_MIN_SECONDS = 240
+      serve.AUDIT_ROUNDS = 0
+      tmp = _hc_env(tempfile.mkdtemp(prefix="ple_hc_m7_"))
+      serve.STATE_DIR = os.path.join(tmp, "ple_state")
+      sess = FakeSession(tmp, SMALL_INST, seconds=3600)
+
+      async def part_a():
+        ag = serve.Agent(sess)
+        assert ag.hc_budget_reason() == ""
+        sess.limits = {"exec_timeout_sec": 600, "agent_timeout_sec": 6000}
+        sess.seconds = 600            # (6000 - 600) / 60 = 90 min
+        r = ag.hc_budget_reason()
+        assert "min elapsed" in r, r
+        sess.seconds = 3000           # 50 min
+        assert ag.hc_budget_reason() == ""
+        ag.cum_prompt_tokens = serve.HC_BUDGET_PROMPT_TOKENS
+        assert "prompt tokens" in ag.hc_budget_reason()
+        ag.cum_prompt_tokens = 0
+        ag.verify_fails = 2
+        assert "verifier FAILED" in ag.hc_budget_reason()
+        ag.verify_fails = 0
+        sess.limits = {"exec_timeout_sec": 600}
+        sess.seconds = 3600
+
+        # enter_convergence appends one notice, state_line reflects it
+        before = len(ag.messages)
+        await ag.enter_convergence("unit test")
+        assert ag.convergence and ag.conv_rounds == 0
+        assert len(ag.messages) == before + 1
+        assert "Convergence mode is on" in ag.messages[-1]["content"]
+        assert "[conv] ON" in ag.state_line(), ag.state_line()
+        await ag.enter_convergence("again")
+        assert len(ag.messages) == before + 1
+        assert any("convergence ON" in l for l in sess.logs), sess.logs
+      asyncio.run(part_a())
+
+      # ---- full run(): hard-check bounce, worker fixes the zip, gate passes
+      serve.VERIFY_ROUNDS = 0
+      serve.LEDGER_ENABLED = False
+      tmp1 = _hc_env(tempfile.mkdtemp(prefix="ple_hc_run1_"))
+      serve.STATE_DIR = os.path.join(tmp1, "ple_state")
+      z1 = os.path.join(tmp1, "output", "submission.zip")
+      build_small_zip(z1, good=False)
+
+      async def part_b():
+        sess1 = FakeSession(tmp1, SMALL_INST, seconds=3600)
+        ag = serve.Agent(sess1)
+        state = {"n": 0}
+
+        async def fake_complete(self, tool_choice="auto", reserve=None, head=None):
+          state["n"] += 1
+          n = state["n"]
+          self.prompt_tokens = 100
+          self.total_tokens += 100
+          if n == 1:
+            return make_reply(calls=[("bash", {"command": "ls output"})])
+          if n == 2:
+            return make_reply("Wrote the package to output/submission.zip.")
+          if n == 3:
+            build_small_zip(z1, good=True)
+            return make_reply(calls=[("bash", {"command": "ls -la output"})])
+          return make_reply("Wrote the package to output/submission.zip.")
+
+        orig = serve.Agent.complete
+        serve.Agent.complete = fake_complete
+        try:
+          out = await ag.run()
+        finally:
+          serve.Agent.complete = orig
+        assert state["n"] == 4, state["n"]
+        assert ag.hc_round == 1 and ag.hc_pass is True, (ag.hc_round, ag.hc_pass)
+        assert ag.bits & serve.BIT_HC
+        assert any("[harness hard-check]" in (m.get("content") or "")
+                   for m in ag.messages if m.get("role") == "user")
+        assert out == "Wrote the package to output/submission.zip.", out
+        st = json.loads(open(os.path.join(serve.STATE_DIR, "hardchecks.json")).read())
+        assert st["pass"] is True and st["round"] == 1
+      asyncio.run(part_b())
+
+      # ---- full run(): verify_fails >= 2 turns convergence on; the
+      #      convergence round budget ends the run via finish()
+      serve.HC_CONVERGE_MAX_ROUNDS = 2
+      tmp2 = _hc_env(tempfile.mkdtemp(prefix="ple_hc_run2_"))
+      serve.STATE_DIR = os.path.join(tmp2, "ple_state")
+      build_small_zip(os.path.join(tmp2, "output", "submission.zip"), good=True)
+
+      async def part_c():
+        sess2 = FakeSession(tmp2, SMALL_INST, seconds=3600)
+        ag = serve.Agent(sess2)
+        state = {"n": 0, "finish": 0}
+
+        async def fake_complete(self, tool_choice="auto", reserve=None, head=None):
+          if tool_choice == "none":
+            state["finish"] += 1
+            return make_reply("Final summary text.")
+          state["n"] += 1
+          self.prompt_tokens = 100
+          self.total_tokens += 100
+          if state["n"] == 1:
+            self.verify_fails = 2   # what two verifier FAILs leave behind
+          return make_reply(calls=[("bash", {"command": "true"})])
+
+        orig = serve.Agent.complete
+        serve.Agent.complete = fake_complete
+        try:
+          out = await ag.run()
+        finally:
+          serve.Agent.complete = orig
+        assert ag.convergence is True
+        assert ag.conv_rounds == 2, ag.conv_rounds
+        assert out == "Final summary text.", out
+        assert any("Convergence mode is on" in (m.get("content") or "")
+                   for m in ag.messages if m.get("role") == "user")
+        assert any("convergence ON" in l for l in sess2.logs), sess2.logs
+        assert state["finish"] == 1
+        st = json.loads(open(os.path.join(serve.STATE_DIR, "hardchecks.json")).read())
+        assert st["convergence"] is True and st["conv_rounds"] == 2
+      asyncio.run(part_c())
+    finally:
+      (serve.HC_ROUNDS, serve.HC_MIN_SECONDS, serve.STATE_DIR, serve.HARDCHECK_ENABLED,
+       serve.HC_CONVERGE_MAX_ROUNDS, serve.VERIFY_ROUNDS, serve.LEDGER_ENABLED,
+       serve.AUDIT_ROUNDS) = old
+    print("  group 8 convergence & M7 ok")
+
+
+TESTS = [
+    ("parse_contract_spec", test_parse_contract),
+    ("validate_contract", test_validate_contract),
+    ("probe_script", test_probe_script),
+    ("register_analysis", test_register_analysis),
+    ("truth_validation", test_truth_validation),
+    ("conflict_discipline", test_conflict_discipline),
+    ("hc_gate_round_controller", test_hc_gate_round_controller),
+    ("convergence_and_m7", test_convergence_and_m7),
+]
+
+if __name__ == "__main__":
+    failed = 0
+    for name, fn in TESTS:
+      print(f"test_{name}")
+      try:
+        fn()
+      except AssertionError as exc:
+        failed += 1
+        import traceback
+        traceback.print_exc()
+        print(f"  FAIL {name}: {exc}")
+    if failed:
+      print(f"{failed} group(s) FAILED")
+      sys.exit(1)
+    print("all v4 hard-check tests passed")
