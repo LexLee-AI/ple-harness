@@ -111,6 +111,47 @@ TOKEN_BUDGET = int(os.environ.get("TOKEN_BUDGET", "0") or "0")
 # arrives while no deliverable exists (or the zip is unreadable) and send the
 # model back to produce one. 0 = off.
 DELIVERABLE_GATE_ATTEMPTS = int(os.environ.get("DELIVERABLE_GATE_ATTEMPTS", "2"))
+# Extensions a plain-text fallback may keep as-is.  Any other deliverable
+# extension (.docx, .xlsx, .pdf, .zip, ...) gets a sibling `<stem>.md` instead:
+# the payload is text, and a text stub under the real deliverable's own name
+# sits exactly where a grader's Output Dependencies look for the real file
+# (50463916023 footing: a 3,657 B .docx stub at the root shadowed the 42 KB
+# memo that sat in output/).
+FALLBACK_TEXT_EXTS = (".md", ".txt", ".markdown")
+# Deliverable path resolution shared by check_deliverables(),
+# list_deliverable_files() and nudge_deliverable(): a bare file name (or a
+# relative path) is looked up as given, then under output/ (and the other
+# common output dirs), then anywhere below the workspace by exact basename.
+# Models often write the file the instruction names to `output/<name>` even
+# when the instruction gives no directory (50463916023 footing: the gate did
+# not see output/<name> -> two rejects -> root-level .docx fallback stub).
+# Runs with the task container's cwd = session.workdir; returns absolute paths.
+DELIVERABLE_RESOLVE_PY = '''import os
+def resolve_deliverable(p):
+    if os.path.exists(p):
+        return os.path.abspath(p)
+    if os.path.isabs(p):
+        return None
+    for sub in ("output", "deliverables", "outputs"):
+        q = os.path.join(sub, p)
+        if os.path.exists(q):
+            return os.path.abspath(q)
+    base = os.path.basename(os.path.normpath(p))
+    if not base or base in (".", ".."):
+        return None
+    hits = []
+    for root, dirs, files in os.walk("."):
+        dirs[:] = sorted(x for x in dirs if not x.startswith(".") and x not in ("__pycache__", "node_modules"))
+        if root.count(os.sep) >= 4:
+            dirs[:] = []
+        if base in files:
+            hits.append(os.path.join(root, base))
+    if not hits:
+        return None
+    hits.sort(key=lambda x: (x.count(os.sep), x))
+    return os.path.abspath(hits[0])
+'''
+
 # Verifier self-check (ported from the plan-verify sample): before a final
 # answer is accepted, an independent read-only verifier reads the task and the
 # deliverable and either passes it or returns a numbered defect list that is
@@ -4339,7 +4380,10 @@ class Agent:
     """Checks the deliverable paths parsed from the instruction, in-container.
 
     A deliverable counts as usable when the file exists, is non-empty, and (for
-    `.zip` files) opens as a valid zip archive.
+    `.zip` files) opens as a valid zip archive.  A path is resolved as given,
+    then under `output/` (and `deliverables/`, `outputs/`), then anywhere below
+    the workspace by exact basename (`DELIVERABLE_RESOLVE_PY`), so a bare
+    `memo.docx` is found at `output/memo.docx`.
 
     Returns:
       (ok, detail): whether at least one usable deliverable exists, and a short
@@ -4353,28 +4397,32 @@ class Agent:
         + shlex.quote(json.dumps(self.deliverables[:6]))
         + " python3 - <<'PY'\n"
         "import json, os, zipfile\n"
+        + DELIVERABLE_RESOLVE_PY +
         "paths = json.loads(os.environ['PLE_DELIVERABLE_PATHS'])\n"
         "out = []\n"
         "for p in paths:\n"
-        "    if os.path.exists(p):\n"
-        "        if os.path.isdir(p):\n"
-        "            n, b = 0, 0\n"
-        "            for root, _, files in os.walk(p):\n"
-        "                for fn in files:\n"
-        "                    try: sz = os.path.getsize(os.path.join(root, fn))\n"
-        "                    except OSError: continue\n"
-        "                    if sz > 0: n += 1; b += sz\n"
-        "            out.append({'path': p, 'dir': True, 'n_files': n, 'size': b})\n"
-        "            continue\n"
-        "        d = {'path': p, 'size': os.path.getsize(p)}\n"
-        "        if p.lower().endswith('.zip'):\n"
-        "            try:\n"
-        "                z = zipfile.ZipFile(p)\n"
-        "                d['files'] = z.namelist()[:40]\n"
-        "                d['bad'] = z.testzip()\n"
-        "            except Exception as e:\n"
-        "                d['zip_error'] = str(e)[:200]\n"
-        "        out.append(d)\n"
+        "    rp = resolve_deliverable(p)\n"
+        "    if rp is None:\n"
+        "        continue\n"
+        "    if os.path.isdir(rp):\n"
+        "        n, b = 0, 0\n"
+        "        for root, _, files in os.walk(rp):\n"
+        "            for fn in files:\n"
+        "                try: sz = os.path.getsize(os.path.join(root, fn))\n"
+        "                except OSError: continue\n"
+        "                if sz > 0: n += 1; b += sz\n"
+        "        out.append({'path': p, 'resolved': rp, 'dir': True,"
+        " 'n_files': n, 'size': b})\n"
+        "        continue\n"
+        "    d = {'path': p, 'resolved': rp, 'size': os.path.getsize(rp)}\n"
+        "    if rp.lower().endswith('.zip'):\n"
+        "        try:\n"
+        "            z = zipfile.ZipFile(rp)\n"
+        "            d['files'] = z.namelist()[:40]\n"
+        "            d['bad'] = z.testzip()\n"
+        "        except Exception as e:\n"
+        "            d['zip_error'] = str(e)[:200]\n"
+        "    out.append(d)\n"
         "print(json.dumps(out))\n"
         "PY"
     )
@@ -4390,23 +4438,26 @@ class Agent:
     for d in info:
       size = int(d.get("size", 0))
       name = os.path.basename(str(d.get("path", "")).rstrip("/")) or str(d.get("path"))
+      rp = str(d.get("resolved") or "")
+      label = f"{name}/" if d.get("dir") else name
+      at = "" if not rp or rp == str(d.get("path") or "") else f" (at {rp})"
       if d.get("dir"):
         nf = int(d.get("n_files", 0))
         if nf > 0:
           good = True
-          notes.append(f"{name}/: {nf} file(s), {size} bytes")
+          notes.append(f"{label}{at}: {nf} file(s), {size} bytes")
         else:
-          notes.append(f"{name}/: directory exists but holds no non-empty file")
+          notes.append(f"{label}{at}: directory exists but holds no non-empty file")
         continue
       if d.get("zip_error"):
-        notes.append(f"{name}: {size} bytes, unreadable zip ({d['zip_error']})")
+        notes.append(f"{name}{at}: {size} bytes, unreadable zip ({d['zip_error']})")
       elif d.get("bad"):
-        notes.append(f"{name}: {size} bytes, corrupt zip member {d['bad']}")
+        notes.append(f"{name}{at}: {size} bytes, corrupt zip member {d['bad']}")
       elif size <= 0:
-        notes.append(f"{name}: empty file")
+        notes.append(f"{name}{at}: empty file")
       else:
         good = True
-        note = f"{name}: {size} bytes"
+        note = f"{name}{at}: {size} bytes"
         if d.get("files"):
           note += f", {len(d['files'])} entries: " + ", ".join(d["files"][:12])
         notes.append(note)
@@ -4419,6 +4470,14 @@ class Agent:
     extension and does not end in a slash); otherwise puts `answer.md` inside
     the first directory the instruction names.
 
+    A concrete path keeps its name only when it is already a plain-text
+    document (`.md` / `.txt` / `.markdown`).  For any other extension
+    (`.docx`, `.xlsx`, `.pdf`, `.zip`, ...) the fallback goes to a sibling
+    `<stem>.md`: the payload is text, and a text stub under the real
+    deliverable's own name sits exactly where a grader's Output Dependencies
+    look for the real file (50463916023 footing: a 3.6 KB `.docx` stub at the
+    root shadowed the 42 KB memo in output/).
+
     Returns:
       An absolute or workdir-relative path, or None when the instruction names
       no deliverable at all.
@@ -4429,19 +4488,26 @@ class Agent:
       if not q:
         continue
       if re.search(r"\.[A-Za-z0-9]{1,8}$", q) and not p.endswith("/"):
-        return p
+        stem, ext = posixpath.splitext(q)
+        if ext.lower() in FALLBACK_TEXT_EXTS:
+          return q
+        return stem + ".md"
       dirs.append(q)
     if dirs:
       return dirs[0] + "/answer.md"
     return None
 
   async def ensure_deliverable(self, text: str = "") -> bool:
-    """Writes one best-effort deliverable when the task requires files and none exists.
+    """Writes one best-effort fallback deliverable when the task requires files
+    and none exists.
 
     A run that answers well but leaves the requested file missing scores zero,
     so before the run ends this writes whatever the model did produce (its final
-    summary, or a short note plus the last visible answer) to the most likely
-    deliverable path, then reads the file back to confirm it is non-empty.
+    summary, or a short note plus the last visible answer) to the fallback path
+    from `fallback_target()` -- never to a real deliverable's own name when
+    that extension is not plain text (see `fallback_target`), and never over an
+    existing non-empty file -- then reads the file back to confirm it is
+    non-empty.
 
     Args:
       text: Text to store, usually the model's final summary.
@@ -4462,6 +4528,29 @@ class Agent:
     target = self.fallback_target()
     if not target:
       return False
+    # keep a real file that already sits at the fallback path: the stub is
+    # only for "nothing was written", never a replacement for the model's own
+    # content.
+    try:
+      cur = await self.session.read_file(target)
+    except Exception:  # pylint: disable=broad-except
+      cur = b""
+      try:
+        r = await self.session.exec(
+            f"test -s {shlex.quote(target)} && echo NONEMPTY || true"
+        )
+        if "NONEMPTY" in (r.get("output") or ""):
+          await self.session.log(
+              f"deliverable fallback: kept existing {target} (non-empty)"
+          )
+          return True
+      except Exception:  # pylint: disable=broad-except
+        pass
+    if cur and cur.strip():
+      await self.session.log(
+          f"deliverable fallback: kept existing {target} ({len(cur)} bytes)"
+      )
+      return True
     body = visible(text or "") or visible(self.session.final_message or "")
     body = body.strip()
     if not body:
@@ -4510,12 +4599,20 @@ class Agent:
     if self.deliverable_nudges >= len(DELIVERABLE_NUDGE_AT):
       return
     try:
-      checks = " ; ".join(
-          f"test -e {json.dumps(p)} && echo YES {json.dumps(p)}"
-          for p in self.deliverables[:6]
+      cmd = (
+          "PLE_DELIVERABLE_PATHS="
+          + shlex.quote(json.dumps(self.deliverables[:6]))
+          + " python3 - <<'PY'\n"
+          "import json, os\n"
+          + DELIVERABLE_RESOLVE_PY +
+          "paths = json.loads(os.environ['PLE_DELIVERABLE_PATHS'])\n"
+          "print('YES' if any(resolve_deliverable(p) for p in paths) else 'NO')\n"
+          "PY"
       )
-      res = await self.session.exec(checks)
-      present = bool(res.get("output", "").strip())
+      res = await self.session.exec(cmd)
+      present = any(
+          ln.strip() == "YES" for ln in (res.get("output") or "").splitlines()
+      )
     except Exception:  # pylint: disable=broad-except
       return
     if present:
@@ -4850,8 +4947,10 @@ class Agent:
     """Lists the non-empty files under the deliverable paths, newest first.
 
     Runs one python3 snippet in the task container; hidden directories, the
-    state dir and files over 4 MB are skipped.  Returns dicts with `path`,
-    `size`, `mtime` (newest first, at most 200 entries).
+    state dir and files over 4 MB are skipped.  A relative / bare-name
+    deliverable is resolved with `DELIVERABLE_RESOLVE_PY` (as given, then
+    `output/<p>`, then by exact basename below the workspace).  Returns dicts
+    with `path`, `size`, `mtime` (newest first, at most 200 entries).
     """
     if not self.deliverables:
       return []
@@ -4861,6 +4960,7 @@ class Agent:
         + " PLE_STATE_DIR=" + shlex.quote(STATE_DIR)
         + " python3 - <<'PY'\n"
         "import json, os\n"
+        + DELIVERABLE_RESOLVE_PY +
         "paths = json.loads(os.environ['PLE_DELIVERABLE_PATHS'])\n"
         "state = os.path.realpath(os.environ.get('PLE_STATE_DIR') or '/tmp/ple')\n"
         "out, seen = [], set()\n"
@@ -4874,13 +4974,15 @@ class Agent:
         "        return\n"
         "    if not os.path.isfile(rp) or st.st_size <= 0: return\n"
         "    seen.add(rp)\n"
-        "    out.append([p, st.st_size, st.st_mtime])\n"
+        "    out.append([rp, st.st_size, st.st_mtime])\n"
         "for root in paths:\n"
-        "    if os.path.isfile(root):\n"
-        "        add(root); continue\n"
-        "    if not os.path.isdir(root): continue\n"
-        "    base = root.rstrip('/').count(os.sep)\n"
-        "    for d, dirs, files in os.walk(root):\n"
+        "    rp = resolve_deliverable(root)\n"
+        "    if not rp: continue\n"
+        "    if os.path.isfile(rp):\n"
+        "        add(rp); continue\n"
+        "    if not os.path.isdir(rp): continue\n"
+        "    base = rp.rstrip('/').count(os.sep)\n"
+        "    for d, dirs, files in os.walk(rp):\n"
         "        dirs[:] = sorted(x for x in dirs if not x.startswith('.')"
         " and x not in ('__pycache__', 'node_modules'))\n"
         "        if d.rstrip('/').count(os.sep) - base >= 3: dirs[:] = []\n"
