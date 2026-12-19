@@ -897,6 +897,107 @@ def test_round_controller():
 
 
 # --------------------------------------------------------------------------
+# group 7b: gate-exhausted path still runs v4_gate + hc_gate (0c37143)
+# --------------------------------------------------------------------------
+def test_gate_exhausted_runs_v4_and_hc_gates():
+  """Two gate rejects -> ensure_deliverable fallback -> v4_gate + hc_gate run.
+
+  Run 50463916023 (footing): the deliverable gate rejected the final answer
+  twice, then `elif gate_attempts >= DELIVERABLE_GATE_ATTEMPTS` stored the
+  fallback and fell straight into the verifier: the v4/hc gates lived inside
+  the gate-passed branch only (ledger n=15, but no DA / audit / hc line).
+  0c37143 moved both gates behind the sticky BIT_DELIVERABLE check.
+  """
+  tmp = tempfile.mkdtemp(prefix="ple_v4_gate_exh_")
+  outs = os.path.join(tmp, "output")
+  os.makedirs(outs, exist_ok=True)
+  memo = os.path.join(outs, "memo.md")
+  inst = (
+      f"Write a verification memo to `{memo}`.\n"
+      "State which benchmark elevation governs. Recompute D* from the design"
+      " fire.\n"
+  )
+  sess = FakeSession(tmp, inst, seconds=3600)
+  state = {"worker": 0, "verifier": 0, "gates": [], "aux": []}
+  old = (serve.AUDIT_ROUNDS, serve.HARDCHECK_ENABLED, serve.HC_ROUNDS,
+         serve.STATE_DIR)
+  serve.AUDIT_ROUNDS = 2
+  serve.HARDCHECK_ENABLED = True
+  serve.HC_ROUNDS = 2
+  serve.STATE_DIR = os.path.join(tmp, "ple_state")
+
+  async def fake_complete(self, tool_choice="auto", reserve=None, head=None):
+    first = self.messages[0]["content"]
+    if "independent verifier" in first:
+      reply = V4_VERIFIER_SCRIPT[state["verifier"] % len(V4_VERIFIER_SCRIPT)]()
+      state["verifier"] += 1
+    else:
+      # the worker never writes a file: every final answer is text only
+      reply = make_reply("Done: the memo is written to output/memo.md.")
+      state["worker"] += 1
+    self.prompt_tokens = 100
+    self.total_tokens += 100
+    return reply
+
+  async def fake_aux(self, messages, max_tokens, timeout_sec, model=None):
+    sysmsg = messages[0]["content"]
+    if "requirements clerk" in sysmsg:
+      state["aux"].append("ledger")
+      return V4_LEDGER_REPLY, None
+    state["aux"].append("other")
+    return "{}", None
+
+  async def spy_v4(self):
+    state["gates"].append(("v4", self.gate_attempts,
+                           bool(self.bits & serve.BIT_DELIVERABLE)))
+    return "pass"
+
+  async def spy_hc(self):
+    state["gates"].append(("hc", self.gate_attempts,
+                           bool(self.bits & serve.BIT_DELIVERABLE)))
+    return "pass"
+
+  orig_c, orig_a = serve.Agent.complete, serve.Agent.aux_complete
+  orig_v4, orig_hc = serve.Agent.v4_gate, serve.Agent.hc_gate
+
+  async def main():
+    agent = serve.Agent(sess)
+    serve.Agent.complete = fake_complete
+    serve.Agent.aux_complete = fake_aux
+    serve.Agent.v4_gate = spy_v4
+    serve.Agent.hc_gate = spy_hc
+    try:
+      out = await agent.run()
+    finally:
+      serve.Agent.complete = orig_c
+      serve.Agent.aux_complete = orig_a
+      serve.Agent.v4_gate = orig_v4
+      serve.Agent.hc_gate = orig_hc
+      (serve.AUDIT_ROUNDS, serve.HARDCHECK_ENABLED, serve.HC_ROUNDS,
+       serve.STATE_DIR) = old
+    return agent, out
+
+  agent, out = asyncio.run(main())
+  # two gate rejects, then the third final answer takes the exhausted path
+  assert state["worker"] == 3, state
+  assert agent.gate_attempts == 2, agent.gate_attempts
+  rejects = [s for s in sess.logs if "deliverable gate rejected final answer" in s]
+  assert len(rejects) == 2, [s[:120] for s in rejects]
+  # the fallback deliverable was written and verified
+  assert getattr(agent, "_fallback_done", False) is True
+  assert os.path.exists(memo) and os.path.getsize(memo) > 0
+  assert pathlib.Path(memo).read_text().startswith("# Answer written by the harness fallback")
+  # both gates were reached on the exhausted path, with BIT_DELIVERABLE set
+  assert state["gates"] == [("v4", 2, True), ("hc", 2, True)], state["gates"]
+  assert agent.bits & serve.BIT_DELIVERABLE
+  assert agent.bits & serve.BIT_VERIFIED
+  # the v3.8 verifier still ran (2 scripted steps) and the run returned text
+  assert state["verifier"] == 2, state["verifier"]
+  assert out and out.startswith("Done"), out
+  print("  group 7b gate-exhausted v4/hc ok")
+
+
+# --------------------------------------------------------------------------
 # aux call over real HTTP (stub gateway, non-streaming JSON)
 # --------------------------------------------------------------------------
 def test_aux_complete_http():
@@ -990,6 +1091,7 @@ def main():
       test_validate_audit,
       test_ledger_reconcile,
       test_round_controller,
+      test_gate_exhausted_runs_v4_and_hc_gates,
       test_aux_complete_http,
   ]
   for t in tests:
