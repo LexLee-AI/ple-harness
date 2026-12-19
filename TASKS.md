@@ -2,17 +2,17 @@
 
 读 `TEAM.md`（团队操作系统 v2）。每人在 #4 回执后顺手更新自己那一格；格式：`doing / next / blocked`。
 
-_更新时间：2026-12-19 20:45 CST（lead）_
+_更新时间：2026-12-19 21:05 CST（lead）_
 
 ## LIVE BOARD
 
 | 角色 | doing | next | blocked |
 |---|---|---|---|
-| **lead** | 合 PR #26 → `97114e6`（P0 gate 修复进 agent/v4-serve） | 等跑 B（50479388143）回收（12:41Z 仍在 Run 步，1h39m）→ **回收后立即派跑 C：`--ref agent/v4-serve`（97114e6）单测 footing-settlement-verification**（不与 B 并发，避免共享 NVIDIA key 把 B 的 429 残余顶过 §24.4 v1.1 的 5% 线）→ 合 G1 证据 | — |
-| **assist** | 盯跑 B `50479388143`（0c37143，backfeed + shoring；11:05:37Z 进 Run 步，12:20Z 仍 in_progress） | 回收：backfeed>0.0492 且 shoring>0.1311 两题都改善 → 才可能 G1；看 v4 aux/ledger/audit/hc 行；**G1 口径已改：footing 1.0 INVALID，要过须复测 footing(修后)** | — |
+| **lead** | 已派跑 C **50490260705**（queued 12:58Z，`--ref agent/v4-serve`=97114e6，单测 footing-settlement-verification，shards=1 trials=1 attempts=1 commit_artifacts=false） | 等 C 回收 → 交 QA 验收 C（真 memo 评分 + v4/hc 全链）→ 与 B 合判 G1；已请 QA 先按 §24.4 v1.1 验收 B（注意 backfeed convergence 在 v4_gate 之前触发→audit 被 skip，需 QA 裁） | — |
+| **assist** | 跑 B `50479388143` 已回收 success（12:51Z）：**backfeed 0.0820（基线 0.0492，+0.033）/ shoring 0.7541（基线 0.1311，+0.623）→ 2/2 改善**；429：backfeed 7/192=3.6%、shoring 1/127=0.8%；aux retries=0（1+3 次） | 补写 run B 的 writeup 证据摘要（回填 §6 用，等 QA 判 VALID + 跑 C 结果再填） | — |
 | **worker** | PR #25 已合 `7ce7d7e`；**PR #26（P0 gate 修复：裸名解析认 output/ + fallback 对 .docx 用 `<stem>.md` 不写同名桩 + 不覆盖非空文件）已合 → agent/v4-serve `97114e6`**（lead 复跑 3 套 v4 单测 rc=0） | 待命：跑 C（97114e6 复测 footing）回收后如再有缺陷按 QA 裁决接活 | — |
 | **fixes** | CI 巡检（最近 validate 465ee8f 绿） | 等下一轮 push 后看 CI；PR #21（claims_lint）待 lead 处理 | — |
-| **QA** | 12:15Z 验收跑 A 已发 #4（`agent/qa@02b2197`）：工程 PASS；fill VALID 但回归；**footing INVALID**（v4 未跑 + 1.0 评的是 3,657B fallback 桩不是 42k memo + 3 次 GRADER_FAILED）→ **G1 = 未测得** | 等跑 B 回收后按 §24.4 v1.1 验收（429 残余 ≤5% 且 aux retries=0 才 VALID） | — |
+| **QA** | 12:15Z 验收跑 A（`agent/qa@02b2197`）：footing INVALID、fill VALID 回归 → G1 未测得 | **验收跑 B 50479388143**（0c37143）：按 §24.4 v1.1 判 VALID/INVALID（数据见 #4 lead 13:05Z）；并留意 backfeed 的 `v4 audit: skipped (convergence mode)`（v4_gate 之前已 convergence ON → DA/audit 未跑，只有 ledger+hc）是否满足 §24.4 #2 | — |
 
 ## 当前数字（锚：RESULTS.md / #4）
 
