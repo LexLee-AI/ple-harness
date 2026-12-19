@@ -1052,6 +1052,16 @@ footing **$10.13** + fill **$7.79** = **$17.92、均 $8.96**（≤ G5 的 $15/�
 - **判读预注册（与 worker §3 一致）**：任一题 reward > 0 = hc 层有效信号；0 分 → 逐条看是否 register void（precision<0.60）/ schema gate / 未交文件 / 预算截断。回收时用 `qa/accept_run.py` + §24.4 v1.2。
 - 状态：跑 D `50496556187` kit(0) 14:04:30Z 起 in_progress（截至 14:20Z ~15min），其余 4 kit 秒过 skip。
 
+#### K. PR #36（`1d3eb08`）抽验 PASS + 14:50Z 用户新口径（个人开发者 × 紧密团队）QA 领活（2026-12-19 14:55Z）
+
+- **PR #36**（merge `92b6e4b` → `633909c`；`serve.py` +6/−1、`tests/test_v4_hardchecks.py` +18）：`_hc_rule_columns` 在分词前 `low = re.sub(r"\bdeck\s+zone\b", "zone", (rule or "").lower())` → `deck zone` 只映射 `zone_id`。QA 边界实测：`one row per deck zone`→`[zone_id]`；`one row per deck`→`[deck_code]`；`one row per deck zone in the table`→`[zone_id]`；`one row per deck_zones`→`[]`（不命中 → len<2 不触发 grid 检查，无假阳）；`one row per zone`→`[zone_id]`。worktree `1d3eb08` 跑 `tests/test_v4_hardchecks.py`（`all v4 hard-check tests passed`，含 group 9）与 `tests/test_v4_rubric.py`（`all v4 rubric tests passed`）rc=0。→ **PASS**。（注：`/tmp` 被清 → 重装 `python3 -m pip install --target /tmp/qa_pydeps openpyxl==3.1.5`；该 venv 无 pip。）跑 D 仍钉 `8678523`（不含 PR #36），wind 若见 DeckZones `T_GRID_INCOMPLETE` 仍按 §24.10-J 假阳记。
+- **合入链**：PR#33 → `73b1e62`；PR#34 → master `bd56124`；PR#35 → v4-serve `633909c`；PR#36 → v4-serve **`1d3eb08`**；ci-unit 50498504012 success。下一批 eval 以 `1d3eb08` 或更新 tip 派。
+- **用户新口径（14:50Z，lead 写入 TEAM.md §0）**：每个会话 = 独立个人开发者（对自己模块端到端负责，不等派活、不推诿）；5 人 = 紧密合作团队（第一时间共享、PR 互审给结论、点名给证据、交接直接到人、分歧摆数据）。
+- **QA 领的三块活（QA 模块端到端 owner）**：① 跑 D 回收即验（`accept_run.py` + §24.4 v1.2 + §24.10-J 预判）；② 跑 D 日志出来后给 lead 一份 P-b/P-c 决策备忘（基于实际日志形态，不是空谈）；③ QA 工装 `accept_run.py` 对新日志形态识别：本轮已加 `audit_skipped_notext` 计数（合成用例自测 VALID-C、notext=1、budget_deferred=1）。
+- 状态：`agent/qa` 本轮 commit 见下；跑 D `50496556187` 仍 in_progress（14:48Z 查）。
+
+---
+
 ---
 
 ## 25. 夺冠线（QA 预注册，2026-12-19 07:40Z）→ 全文 `qa/WIN_TRACKER.md`
