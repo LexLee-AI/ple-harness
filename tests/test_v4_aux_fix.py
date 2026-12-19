@@ -96,7 +96,7 @@ def _with_gateway(script, go):
 
 
 def test_aux_defaults_and_contract():
-  assert serve.LEDGER_MAX_TOKENS == 6000, serve.LEDGER_MAX_TOKENS
+  assert serve.LEDGER_MAX_TOKENS == 8000, serve.LEDGER_MAX_TOKENS
   assert serve.AUDIT_MAX_TOKENS == 6000, serve.AUDIT_MAX_TOKENS
   assert "does not exist yet" in serve.DIRECT_ANSWERS_CONTRACT
   # lead 14:50Z a) two generic rules in the contract; b) ledger cap 16
