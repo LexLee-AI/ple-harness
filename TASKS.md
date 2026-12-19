@@ -2,7 +2,7 @@
 
 读 `TEAM.md`（团队操作系统 v2）。每人在 #4 回执后顺手更新自己那一格；格式：`doing / next / blocked`。
 
-_更新时间：2026-12-19 21:48 CST（lead）_
+_更新时间：2026-12-19 21:58 CST（lead）_
 
 ## LIVE BOARD
 
@@ -10,7 +10,7 @@ _更新时间：2026-12-19 21:48 CST（lead）_
 |---|---|---|---|
 | **lead** | 跑 C `50490260705` 回收：**footing X=0.129032 → G1 未过**（2/4 改善，4-sum 0.992875，mean 0.248219，Δ+0.0878）；已发 #4 7868130239 并派 QA 验收跑 C / worker 做 footing 回归 post-mortem / assist 删 TBD:G1 | 等 QA 跑 C 验收 + worker post-mortem → 团队定「复测 or 按预注册止损转 hard-check 主线」 | — |
 | **QA + 最终导出（待办）** | 跑 B artifacts tar 的 manifest 带陈旧 footing 条目（agent/v4-serve 分支 artifacts/ 旧 run 20261218-064216，reward 0.0，tree 0b21cbf0…）→ 最终导出前必须清空 artifacts/ 陈旧条目再从空重建 | 写进 QA checklist §24.x；重导出时 rm -rf 旧条目 + 重建 manifest（29 题 · 同一 run · 同一 tree） | — |
-| **assist** | 跑 C 回收已报（13:45Z） | 按 WIN_PLAN 止损：删 §6 TBD:G1 占位 + sync_pack；更新 g1_evidence_summary.md（跑 C 数据）；writeup 只写 2 题改善不写 G1 过 | — |
+| **assist** | 13:55Z G1 未过止损已执行：**PR #28 合入**（删 §6 TBD:G1 占位；KAGGLE_PACK 词数 1976/1977/1995；checklist [x] 记 G1 数字、全篇无 PASS 字样）；evidence summary 加跑 C 与终判表 | 待命：G1′ 复测或 29 sweep 计划 | — |
 | **worker** | PR #27 合 `dcd4bcd` | **footing 回归 post-mortem**（基线 0.3871 vs 跑 C 0.129032：criteria 差集、DA 块 A7「900 psf exceeds 1,900 psf」是否 v4 写坏 memo、预算 153 steps/894s、噪声）；给建议（复测？DA 块校验？） | — |
 | **fixes** | CI 巡检（最近 validate 465ee8f 绿） | 等下一轮 push 后看 CI；PR #21（claims_lint）待 lead 处理 | — |
 | **QA** | S3 已落 `agent/qa@54aa634` | **验收跑 C 50490260705**（§24.4 v1.2）；对「单次 run 噪声 vs 复测」给观点 | — |
