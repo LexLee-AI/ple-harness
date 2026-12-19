@@ -1,7 +1,11 @@
-# Stage-2 dev sweep — all 29 public tasks on the final harness
+# Stage-2 dev sweep — all 29 public tasks on the Stage-2 harness
 
-Harness: master `5888e0a` (serve.py + .github/workflows/ple-kit.yml, v3.8 with the
-NVIDIA NIM HTTP 400 `DEGRADED function` retry). Worker and judge: both
+Harness: the `stage2-artifacts` branch checkout every sweep run used (tree
+`9d3af53`, serve.py blob `68f39326`, v3.8 without the four post-sweep serve.py
+commits). Master `5888e0a` later adds +130/−11 lines to serve.py (MCP contract,
+deliverable fallback, reasoning-only cut-off, 400-DEGRADED retry); `kit
+artifacts` on master therefore warns that the harness changed after these
+artifacts were made. Worker and judge: both
 `nvidia/nemotron-3.5-lightning-30b-a3b` (NVIDIA Build hosted API, OpenAI-compatible,
 personal key), reached through the in-job LiteLLM proxy aliases `gemma-4-26b` and
 `gemma-4-26b-judge`. `trials=1`, `attempts=1`, `shards=1`, `commit_artifacts=false`;
@@ -61,12 +65,13 @@ The 29 trees were assembled from 18 downloaded batch artifacts (multi-run merge,
 
 - **Totals**: 191,487,486 prompt tokens (91.9% cached, 175,923,264), 3,823,990 completion tokens, 3,100 steps → 195.3 M tokens for 29 tasks.
 - **Per task**: mean 6.60 M prompt (median 5.66 M, range 0.49–18.83 M), mean 107 steps (32–211), completion 19.2 k–538.4 k (mean 131.9 k); cached share of prompt 79.6–96.9% per task.
-- **Spend did not buy score**: the six 0.000 tasks averaged 14.62 M prompt tokens and 177 steps; the 23 scoring tasks averaged 4.51 M and 89. Spearman ρ(reward, prompt tokens) = −0.595; ρ(reward, steps) = −0.533.
+- **Spend did not buy score**: the six 0.000 tasks averaged 14.62 M prompt tokens and 177 steps; the 23 scoring tasks averaged 4.51 M and 89. Spearman ρ(reward, prompt tokens) = −0.623; ρ(reward, steps) = −0.565.
 - **Yield** (reward per M prompt+completion tokens): overall 0.0201; best `pre-application-capacity-response` 0.498, `fire-solve-convergence` 0.376, `shoring-design-verification` 0.260; lowest non-zero `lv-cable-sizing` 0.003, `mv-conveyance-study` 0.004, `division-26-specifications` 0.005.
 - All 29 completion tokens stay under 0.54 M; completion is 0.24–3.4% of prompt+completion (overall 1.96%).
 
 ## Notes
 
+- `kit artifacts` on master warns `the harness changed after these artifacts were made`: every sweep run checked out `target_branch=stage2-artifacts` (the workflow default), whose harness files are tree `9d3af53`; master's later serve.py commits (cb31bbb, f6659ce, 5888e0a) post-date the sweep and are not exercised by it.
 - The sweep supersedes the 13 single-task ablation runs in `RESULTS.md` (older harness versions, SiliconFlow models); see `writeup/WRITEUP.md` §6/§9.
 - `data-center-site-model` and `heat-rejection-life-cycle-cost` scored 0.000 but delivered a non-empty file each (`model.ifc` 8,495 B; `submission.zip` 69,267 B); they are usable artifacts, not empty runs.
 - Two earlier empty attempts were dropped before the merge (no files / harness error) and re-run in later batches.
