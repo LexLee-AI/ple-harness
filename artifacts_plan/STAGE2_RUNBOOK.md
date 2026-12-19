@@ -1,5 +1,11 @@
 # Stage 2 运行手册（2026-12-18 定稿口径）
 
+> ⚠️ **SUPERSEDED — 历史记录（2026-12-19, D-01）**：本手册是 gemma-4-26b Route-A 时期的定稿；
+> 下表「声明模型 / 上游权重 / 目标分支」以及 §1–§3 的命令（Kaggle llama-server、shards=5、
+> 合并 shard 的旧脚本）均已过期。现行口径：`submission.yaml` 声明
+> `google-cloud/gemini-4-neon`（D-01），见 `analysis/WIN_PLAN.md` §3 与
+> `.github/workflows/ple-kit.yml` 头注释；权威看板是 issue #4。以下仅作历史留档。
+
 > 读者：总指挥 / 任何接手的人。所有数字都能在 issue #4 里找到对应 run 号。
 
 ## 0. 已定的口径

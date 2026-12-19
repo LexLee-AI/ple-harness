@@ -16,6 +16,9 @@
 # master 一致的 submission.yaml —— workflow checkout 的是 target_branch，不是 master）。
 # `shards` > 1 把 `tasks` 轮询分给 5 个 job：必须显式传逗号分隔的题目列表（tasks 为空时
 # 每个 shard 都会 skip）；分片跑请保持 commit_artifacts=false，产物用 tools/merge_shards.py 合并。
+# 防呆：`Guard: model_alias == submission.yaml model_api id (D-01)` 步在 check/eval 时先比
+# 对 target_branch 的 submission.yaml `model_api` <id> 与 `inputs.model_alias`，不一致立即
+# 失败（否则要等代理 smoke 之后、第一轮模型调用才以 400 model-not-found 暴露）。
 # local.env：MODEL_PROXY_URL=http://localhost:4000、MODEL_PROXY_KEY=<key>、
 # JUDGE_MODEL=<model_alias>；kit/check.py 把 localhost 改写成 host.docker.internal:4000，
 # verifier 容器经 Docker bridge gateway:4000 到达 judge。
@@ -110,6 +113,46 @@ jobs:
           if [ -z "$T" ]; then echo "skip=1" >> "$GITHUB_OUTPUT"; fi
           echo "shard=$SHARD/$SHARDS tasks=[$T]"
 
+      # D-01 guard: the proxy below serves `inputs.model_alias` only, while the
+      # harness asks for MODEL_NAME = the <id> of submission.yaml's model_api
+      # (kit/models.py environment() reads the checked-out target_branch). A
+      # mismatch used to surface only as `400 model-not-found` on the first
+      # model turn — after the proxy smoke calls and with the whole budget
+      # already committed. Fail in seconds instead; stdlib only (PyYAML is not
+      # installed on the runner before the test venv is built).
+      - name: "Guard: model_alias == submission.yaml model_api id (D-01)"
+        if: ${{ steps.shard.outputs.skip != '1' && (inputs.command == 'check' || inputs.command == 'eval') }}
+        env:
+          MODEL_ALIAS: ${{ inputs.model_alias }}
+        run: |
+          python3 - submission.yaml "$MODEL_ALIAS" <<'PY'
+          import re, sys
+          path, alias = sys.argv[1], sys.argv[2].strip()
+          try:
+              text = open(path, encoding="utf-8").read()
+          except OSError as e:
+              sys.exit("model_alias guard: cannot read %s: %s" % (path, e))
+          declared = None
+          for raw in text.splitlines():
+              if raw[:1] in (" ", "\t") or raw.lstrip().startswith("#"):
+                  continue
+              m = re.match(r"^model_api\s*:\s*(.+?)\s*(?:#.*)?$", raw)
+              if m:
+                  declared = m.group(1).strip().strip("'\"")
+          if not declared:
+              sys.exit("model_alias guard: no top-level `model_api:` line in %s" % path)
+          model_id = declared.split("/", 1)[1] if "/" in declared else declared
+          if model_id != alias:
+              sys.exit(
+                  "model_alias guard: FAIL - inputs.model_alias=%r but %s declares model_api=%r (id %r).\n"
+                  "The in-job proxy serves %r only, so the harness (MODEL_NAME=%r) would get "
+                  "400 model-not-found on every turn after the smoke calls.\n"
+                  "Fix: pass -f model_alias=%s, or dispatch with a target_branch whose "
+                  "submission.yaml declares that model." % (alias, path, declared, model_id, alias, model_id, model_id)
+              )
+          print("model_alias guard: ok - %s declares %s; proxy serves alias %s" % (path, declared, alias))
+          PY
+
       - name: Clone ple kit
         if: ${{ inputs.command != 'test' && steps.shard.outputs.skip != '1' }}
         run: git clone --depth 1 https://github.com/google-research/ple.git "$RUNNER_TEMP/ple"
@@ -137,20 +180,17 @@ jobs:
           export PATH="$HOME/.local/bin:$PATH"
           uv venv --python 3.12 "$RUNNER_TEMP/testvenv"
           uv pip install --python "$RUNNER_TEMP/testvenv/bin/python" -r requirements.txt openpyxl
-          "$RUNNER_TEMP/testvenv/bin/python" tests/test_harness_v3.py
-          "$RUNNER_TEMP/testvenv/bin/python" tests/test_review_fixes.py
-          "$RUNNER_TEMP/testvenv/bin/python" tests/test_stage2_env.py
-          "$RUNNER_TEMP/testvenv/bin/python" tests/test_llama_compat.py
-          "$RUNNER_TEMP/testvenv/bin/python" tests/stage2_smoke.py
-          "$RUNNER_TEMP/testvenv/bin/python" tests/llama400_smoke.py
-          "$RUNNER_TEMP/testvenv/bin/python" tests/ctx400_smoke.py
-          "$RUNNER_TEMP/testvenv/bin/python" tests/test_mcp_prompt.py
-          "$RUNNER_TEMP/testvenv/bin/python" tests/test_merge_shards.py
-          "$RUNNER_TEMP/testvenv/bin/python" tests/deliverable_fallback_smoke.py
-          "$RUNNER_TEMP/testvenv/bin/python" tests/test_reasoning_reply.py
-          "$RUNNER_TEMP/testvenv/bin/python" tests/test_compact_budget.py
-          "$RUNNER_TEMP/testvenv/bin/python" tests/test_thought_signature.py
-          "$RUNNER_TEMP/testvenv/bin/python" tests/test_claims_lint.py
+          # Discovery == .github/workflows/ci-unit.yml: every tests/test_*.py and
+          # tests/*_smoke.py, sorted. The old hard-coded list drifted from the
+          # files on disk (new tests had to be added in two places, and the
+          # master->agent/v4-serve merge conflicted on this exact list).
+          mapfile -t FILES < <(ls tests/test_*.py tests/*_smoke.py 2>/dev/null | sort)
+          echo "discovered ${#FILES[@]} offline test files"
+          [ "${#FILES[@]}" -gt 0 ] || { echo "no offline test files found" >&2; exit 1; }
+          for f in "${FILES[@]}"; do
+            echo "== $f"
+            timeout 300 "$RUNNER_TEMP/testvenv/bin/python" "$f"
+          done
 
       - name: Write local.env
         env:

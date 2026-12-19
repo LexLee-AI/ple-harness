@@ -1,5 +1,10 @@
 # ARTIFACT_RUN_PLAN — v3.6 in-job proxy reachability, budget pick, smoke checklist
 
+> ⚠️ **SUPERSEDED — 历史记录（2026-12-19, D-01）**：本计划写于 v3.6 `google-cloud/glm-5.2`
+> + in-job LiteLLM → SiliconFlow 的时期，该路由已废止。现行口径：`submission.yaml` 声明
+> `google-cloud/gemini-4-neon`，dev 替身上游为 NVIDIA Build（见 `analysis/WIN_PLAN.md` §3 与
+> `ple-kit.yml` 头注释）。以下仅作历史留档。
+
 Owner: artifacts worker (session 38460983693620994), branch `agent/artifacts`.
 Written 2026-12-18 ~14:00 +0800 against `origin/master` = `e18045c` (v3.6, `google-cloud/glm-5.2` + in-job LiteLLM proxy).
 Scope: answer MainAgent's two questions for the first GLM-5.2 smoke run — (A) can the serve/tool containers reach the in-job proxy on the runner, (B) which 1–2 tasks to spend the remaining ~¥10 on and how to verify the hits.
