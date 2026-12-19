@@ -113,11 +113,18 @@ def _stub_bin(tmp: pathlib.Path, avail: str):
   docker = bin_dir / "docker"
   docker.write_text(
       "#!/bin/bash\n"
-      'echo "$@" >> "$FAKE_DOCKER_LOG"\n'
+      'echo "docker $@" >> "$FAKE_DOCKER_LOG"\n'
       'if [ "$1" = "system" ]; then echo "TYPE TOTAL ACTIVE SIZE RECLAIMABLE"; fi\n'
       "exit 0\n",
       encoding="utf-8")
-  for p in (df, docker):
+  du = bin_dir / "du"
+  du.write_text(
+      "#!/bin/bash\n"
+      'echo "du $@" >> "$FAKE_DOCKER_LOG"\n'
+      'echo "2.0G\t/var/lib/docker"\n'
+      "exit 0\n",
+      encoding="utf-8")
+  for p in (df, docker, du):
     p.chmod(p.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
   return bin_dir
 
@@ -147,7 +154,9 @@ def test_disk_guard_no_prune_when_plenty_of_space():
   rc, out, calls = run_disk_guard("30000")
   assert rc == 0, out
   assert "avail=30000MB soft=10240MB hard=6144MB" in out, out
-  assert calls == "", calls
+  assert "prune" not in calls, calls
+  assert "system df" in calls and "du -shx" in calls, calls  # baseline diagnostics
+  assert "] baseline: " in out and "[disk-guard du]" in out, out
   print("ok   test_disk_guard_no_prune_when_plenty_of_space")
 
 
@@ -155,9 +164,10 @@ def test_disk_guard_soft_threshold_prunes_cache_and_dangling():
   rc, out, calls = run_disk_guard("8000")
   assert rc == 0, out
   assert "soft threshold:" in out, out
-  assert "container prune -f" in calls, calls
-  assert "builder prune -af" in calls, calls
-  assert re.search(r"(?m)^image prune -f$", calls), calls
+  assert "docker container prune -f" in calls, calls
+  assert "docker builder prune -af" in calls, calls
+  assert "du -shx" in calls and "[disk-guard du]" in out, out
+  assert re.search(r"(?m)^docker image prune -f$", calls), calls
   assert "image prune -af --filter" not in calls, calls
   print("ok   test_disk_guard_soft_threshold_prunes_cache_and_dangling")
 
@@ -175,7 +185,7 @@ def test_disk_guard_ignores_unparseable_df():
   rc, out, calls = run_disk_guard("GARBAGE")
   assert rc == 0, out
   assert "avail=999999MB" in out, out
-  assert calls == "", calls
+  assert "prune" not in calls, calls
   print("ok   test_disk_guard_ignores_unparseable_df")
 
 

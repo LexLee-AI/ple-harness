@@ -350,26 +350,43 @@ jobs:
               SOFT_MB="${DISK_GUARD_SOFT_MB:-10240}"
               HARD_MB="${DISK_GUARD_HARD_MB:-6144}"
               MAX_AGE_MIN="${DISK_GUARD_MAX_AGE_MIN:-10}"
+              COOLDOWN="${DISK_GUARD_COOLDOWN_SEC:-120}"
               ONCE="${DISK_GUARD_ONCE:-0}"
               avail_mb() { df -Pm / 2>/dev/null | awk 'NR==2 {gsub(/[^0-9]/, "", $4); print $4}'; }
               log() { echo "[disk-guard $(date -u +%FT%TZ)] $*"; }
+              du_top() {
+                du -shx /var/lib/docker "${RUNNER_TEMP:-/nonexistent}" "${GITHUB_WORKSPACE:-/nonexistent}" /home/runner/work 2>/dev/null \
+                  | sort -h | tail -8 | sed 's/^/[disk-guard du] /' || true
+              }
+              system_df() { docker system df 2>&1 | sed 's/^/[disk-guard system-df] /' || true; }
+              df_h() { df -h / 2>&1 | sed 's/^/[disk-guard df-h] /' || true; }
+              log "baseline: runner_temp=${RUNNER_TEMP:-} workspace=${GITHUB_WORKSPACE:-}"
+              df_h
+              system_df
+              du_top
+              LAST_SOFT=0
+              LAST_HARD=0
               while true; do
                 avail=$(avail_mb)
                 case "$avail" in ''|*[!0-9]*) avail=999999;; esac
+                now=$(date +%s)
                 log "avail=${avail}MB soft=${SOFT_MB}MB hard=${HARD_MB}MB"
-                if [ "$avail" -lt "$SOFT_MB" ]; then
+                if [ "$avail" -lt "$SOFT_MB" ] && [ $((now - LAST_SOFT)) -ge "$COOLDOWN" ]; then
+                  LAST_SOFT=$now
                   log "soft threshold: docker container prune -f; builder prune -af; image prune -f (dangling)"
+                  du_top; system_df
                   docker container prune -f >/dev/null 2>&1 || true
                   docker builder prune -af >/dev/null 2>&1 || true
                   docker image prune -f >/dev/null 2>&1 || true
                   avail=$(avail_mb)
                   case "$avail" in ''|*[!0-9]*) avail=999999;; esac
-                  log "after soft prune: avail=${avail}MB"
-                  if [ "$avail" -lt "$HARD_MB" ]; then
+                  log "after soft prune: avail=${avail}MB"; system_df; du_top
+                  if [ "$avail" -lt "$HARD_MB" ] && [ $((now - LAST_HARD)) -ge "$COOLDOWN" ]; then
+                    LAST_HARD=$now
                     log "hard threshold: docker image prune -af --filter until=${MAX_AGE_MIN}m (unused images older than ${MAX_AGE_MIN}m only)"
+                    du_top
                     docker image prune -af --filter "until=${MAX_AGE_MIN}m" >/dev/null 2>&1 || true
-                    docker system df 2>&1 | sed 's/^/[disk-guard system-df] /' || true
-                    df -h / 2>&1 | sed 's/^/[disk-guard df-h] /' || true
+                    system_df; df_h; du_top
                     avail=$(avail_mb)
                     case "$avail" in ''|*[!0-9]*) avail=999999;; esac
                     log "after hard prune: avail=${avail}MB"
