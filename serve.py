@@ -2350,6 +2350,95 @@ def docx_block_insert(data: bytes, lines: list[str]) -> bytes | None:
     return None
 
 
+def md_block_replace(text: str, lines: list[str]) -> str | None:
+  """Rewrites the existing `Direct answers` block lines in a text memo.
+
+  Returns the new text, or None when there is no block, the block holds no
+  `A<n>:` lines to rewrite, or the block already holds exactly `lines`
+  (so repeating the sync is a no-op).
+  """
+  if not lines:
+    return None
+  parts = (text or "").splitlines(keepends=True)
+  i0: int | None = None
+  for i, ln in enumerate(parts):
+    if _DA_HEADER_RE.match(ln.rstrip("\r\n")):
+      i0 = i
+      break
+  if i0 is None:
+    return None
+  j = i0 + 1
+  while j < len(parts) and not parts[j].strip():
+    j += 1
+  old: list[str] = []
+  k = j
+  while k < len(parts) and _DA_LINE_RE.match(parts[k].rstrip("\r\n")):
+    old.append(parts[k].strip())
+    k += 1
+  if not old or old == [str(x).strip() for x in lines]:
+    return None
+  head = "".join(parts[:j])
+  if head and not head.endswith("\n"):
+    head += "\n"
+  tail = "".join(parts[k:])
+  block = "\n".join(lines) + "\n"
+  if tail and not tail.startswith("\n"):
+    block += "\n"
+  return head + block + tail
+
+
+def docx_block_replace(data: bytes, lines: list[str]) -> bytes | None:
+  """Rewrites the existing Direct answers block paragraphs in a .docx.
+
+  The block is the `Direct answers` paragraph followed by the consecutive
+  `A<n>:` paragraphs.  Returns a new .docx, or None when there is no such
+  block, when it cannot be delimited safely, or when it already holds exactly
+  `lines`.
+  """
+  if not lines:
+    return None
+  try:
+    with zipfile.ZipFile(io.BytesIO(data)) as zin:
+      names = zin.namelist()
+      if "word/document.xml" not in names:
+        return None
+      xml = zin.read("word/document.xml").decode("utf-8", "replace")
+      paras = list(re.finditer(r"<w:p[ >].*?</w:p>", xml, re.S))
+      if not paras:
+        return None
+      texts = [
+          html.unescape(re.sub(r"<[^>]+>", "", m.group(0))) for m in paras
+      ]
+      i0 = next(
+          (i for i, t in enumerate(texts)
+           if re.search(r"Direct\s+answers", t, re.I)),
+          None,
+      )
+      if i0 is None:
+        return None
+      old: list[str] = []
+      k = i0 + 1
+      while k < len(paras) and _DA_LINE_RE.match(texts[k].strip()):
+        old.append(texts[k].strip())
+        k += 1
+      if not old or old == [str(x).strip() for x in lines]:
+        return None
+      added = "".join(_w_para(line) for line in lines)
+      xml2 = (
+          xml[: paras[i0 + 1].start()] + added + xml[paras[k - 1].end():]
+      )
+      out = io.BytesIO()
+      with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zout:
+        for name in names:
+          if name == "word/document.xml":
+            zout.writestr(name, xml2.encode("utf-8"))
+          else:
+            zout.writestr(name, zin.read(name))
+      return out.getvalue()
+  except Exception:  # pylint: disable=broad-except
+    return None
+
+
 
 # ===========================================================================
 # v4 hard-check layer (M6 output contract, M4 register precision-first,
@@ -3965,6 +4054,8 @@ class Agent:
     self.hc_corpus_done = False
     self.hc_log: list[dict[str, Any]] = []
     self.hc_last: dict[str, Any] = {}
+    # deliverable text (no state direct_answers.md) seen by the last M3 check
+    self._hc_m3_text: str | None = None
     self.convergence = False
     self.conv_rounds = 0
     self.verify_fails = 0
@@ -4839,12 +4930,14 @@ class Agent:
         return f["path"]
     return None
 
-  async def collect_audit_text(self) -> tuple[str, list[str]]:
+  async def collect_audit_text(
+      self, include_da: bool = True
+  ) -> tuple[str, list[str]]:
     """Builds the auditor's `{deliverable_text}` from the task container.
 
     Order: the newest text memo first, then direct_answers.md (inserted by
-    `deliverable_text`), then the other extractable files newest first.
-    Returns `(text, paths_used)`.
+    `deliverable_text` when `include_da`), then the other extractable files
+    newest first.  Returns `(text, paths_used)`.
     """
     files = await self.list_deliverable_files()
     memo: str | None = await self.memo_target()
@@ -4863,16 +4956,19 @@ class Agent:
         mem[p] = await self.session.read_file(p)
       except Exception:  # pylint: disable=broad-except
         mem[p] = None
-    da_text = await self.read_da_text() or ""
+    da_text = ((await self.read_da_text()) or "") if include_da else ""
     return deliverable_text(
         order, AUDIT_TEXT_CHARS, da_text, reader=mem.get
     ), order
 
   async def insert_memo_block(self, tag: str = "inserted") -> bool:
-    """Copies the Direct answers block into the top of the main text memo.
+    """Syncs the Direct answers block at the top of the main text memo.
 
     Only a loose .md/.txt/.docx memo is touched; archives (e.g. submission.zip)
-    and other deliverables are never modified.  Idempotent.
+    and other deliverables are never modified.  When the block is absent it is
+    inserted after the title; when it is already there it is rewritten in
+    place from the current direct_answers.md so the memo never keeps a stale
+    snapshot.  Idempotent: an unchanged block is left alone (returns False).
     """
     da_text = await self.read_da_text()
     if not da_text:
@@ -4888,10 +4984,20 @@ class Agent:
     except Exception:  # pylint: disable=broad-except
       return False
     ext = posixpath.splitext(memo.lower())[1]
+    replaced = False
     if ext == ".docx":
-      new: bytes | None = docx_block_insert(data, lines)
+      new: bytes | None = docx_block_replace(data, lines)
+      if new is not None:
+        replaced = True
+      else:
+        new = docx_block_insert(data, lines)
     else:
-      new_text = md_block_insert(data.decode("utf-8", "replace"), lines)
+      src = data.decode("utf-8", "replace")
+      new_text = md_block_replace(src, lines)
+      if new_text is not None:
+        replaced = True
+      else:
+        new_text = md_block_insert(src, lines)
       new = new_text.encode("utf-8") if new_text is not None else None
     if new is None:
       return False
@@ -4900,7 +5006,11 @@ class Agent:
     except Exception as exc:  # pylint: disable=broad-except
       await self.session.log(f"v4 memo block: write failed ({str(exc)[:160]})")
       return False
-    await self.session.log(f"v4 memo block: {tag} after the title of {memo}")
+    await self.session.log(
+        f"v4 memo block: {tag}"
+        + (" (replaced)" if replaced else "")
+        + f" after the title of {memo}"
+    )
     return True
 
   async def run_audit(self, text: str) -> dict[str, Any] | None:
@@ -5069,6 +5179,21 @@ class Agent:
       await self.session.log("v4 audit: skipped (no text deliverable)")
       await self.save_ledger_state()
       return "skip"
+    # The last allowed audit round cannot bounce (a FAIL there is only logged
+    # as a residual).  When the previous audit round already had missing=[]
+    # (only unverified / partial quotes were left), that last call buys
+    # nothing: skip it and let the hard-checks / verifier take over.
+    if self.audit_round >= AUDIT_ROUNDS and self.audit_log:
+      prev = self.audit_log[-1]
+      if not (prev.get("missing") or []):
+        self.audit_last_round = self.audit_round
+        await self.save_ledger_state()
+        await self.audit_log_event(
+            "audit: skipped (last round; previous missing=[]; residual "
+            f"unverified={(prev.get('unverified') or [])[:8]}"
+            f" partial={(prev.get('partial') or [])[:8]})"
+        )
+        return "pass"
     audit = await self.run_audit(text)
     self.audit_last_round = self.audit_round
     if audit is None:
@@ -5368,7 +5493,23 @@ class Agent:
     return defects, ctx
 
   async def hc_conflict_check(self) -> tuple[list[str], dict[str, Any]]:
-    """M3: ledger conflict / disposition items must be resolved in the text."""
+    """M3: ledger conflict / disposition items must be resolved in the text.
+
+    Two readings are checked: the deliverable text only (memo / docx / other
+    deliverable files, never the state `direct_answers.md`) and the full
+    author-visible text (deliverable + `direct_answers.md`).
+
+      * a requirement met only in the state `direct_answers.md` is a
+        `state-only` warning (that file is never graded, so editing it alone
+        changes nothing in the deliverable);
+      * a defect that survives in the full text only bounces when the
+        deliverable text changed since the last M3 check; otherwise it is an
+        `unchanged-text` warning (another bounce would ask the worker to edit
+        a deliverable that did not move).
+
+    Returns `(defects_to_bounce, info)`; `info["warnings"]` lists what was
+    only logged.
+    """
     items = (self.ledger or {}).get("items") or []
     rel = [
         it for it in items
@@ -5376,18 +5517,38 @@ class Agent:
     ]
     if not rel:
       return [], {}
-    text = ""
+    ids = [it.get("id") for it in rel]
+    deliv = ""
     try:
-      text, _used = await self.collect_audit_text()
+      deliv, _used = await self.collect_audit_text(include_da=False)
     except Exception:  # pylint: disable=broad-except
-      text = ""
-    if not (text or "").strip():
-      text = self.session.final_message or ""
-    if not (text or "").strip():
-      return [], {"items": [it.get("id") for it in rel]}
-    return conflict_discipline_check(text, rel), {
-        "items": [it.get("id") for it in rel]
+      deliv = ""
+    if not (deliv or "").strip():
+      deliv = self.session.final_message or ""
+    if not (deliv or "").strip():
+      return [], {"items": ids}
+    da_text = ""
+    try:
+      da_text = (await self.read_da_text()) or ""
+    except Exception:  # pylint: disable=broad-except
+      da_text = ""
+    full = deliv + ("\n" + da_text if da_text.strip() else "")
+    hard = conflict_discipline_check(full, rel)
+    deliv_defects = conflict_discipline_check(deliv, rel)
+    state_only = [d for d in deliv_defects if d not in hard]
+    warnings = [f"state-only: {d}" for d in state_only]
+    changed = deliv != self._hc_m3_text
+    self._hc_m3_text = deliv
+    if hard and not changed:
+      warnings.extend(f"unchanged-text: {d}" for d in hard)
+      hard = []
+    info = {
+        "items": ids,
+        "changed": changed,
+        "state_only": len(state_only),
+        "warnings": warnings,
     }
+    return hard, info
 
   def hc_elapsed_minutes(self) -> float | None:
     """Minutes elapsed since the task started (None when unknown)."""
@@ -5504,21 +5665,41 @@ class Agent:
       except Exception as exc:  # pylint: disable=broad-except
         await self.session.log(f"v4 hc M5 failed ({str(exc)[:160]})")
     # M3: conflict & disposition discipline
+    m3_warn: list[str] = []
     try:
       d3, info3 = await self.hc_conflict_check()
       defects += d3
+      m3_warn = list(info3.get("warnings") or [])
       await self.session.log(
           f"v4 hc M3 conflict: items={info3.get('items') or []} "
           f"defects={len(d3)}"
+          + (f" warnings={len(m3_warn)}" if m3_warn else "")
       )
+      for w in m3_warn[:6]:
+        await self.session.log(f"v4 hc M3 warning: {w[:200]}")
     except Exception as exc:  # pylint: disable=broad-except
       await self.session.log(f"v4 hc M3 failed ({str(exc)[:160]})")
     defects = defects[:HC_MAX_DEFECTS]
     self.hc_last = {
         "round": self.hc_round, "defects": defects,
         "codes": [d.split(":", 1)[0] for d in defects],
+        "warnings": [w[:120] for w in m3_warn[:8]],
     }
     if not defects:
+      if m3_warn:
+        # M3 warnings only (state-only direct answers, or deliverable text
+        # unchanged since the last M3 check): no bounce; the verifier takes
+        # over and the warnings stay in hardchecks.json / the log.
+        self.hc_log.append({
+            "t": _hc_now(), "event": "warn", "round": self.hc_round,
+            "codes": ["M3_WARN:" + w.split(":", 1)[0] for w in m3_warn[:8]],
+        })
+        await self.session.log(
+            f"v4 hc: M3 warning only ({len(m3_warn)} item(s)); not bouncing, "
+            "the verifier takes over"
+        )
+        await self.save_hc_state()
+        return "pass"
       self.hc_pass = True
       self.bits |= BIT_HC
       self.hc_log.append(

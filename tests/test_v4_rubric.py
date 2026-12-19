@@ -998,6 +998,193 @@ def test_gate_exhausted_runs_v4_and_hc_gates():
 
 
 # --------------------------------------------------------------------------
+# group 7c: the last audit round is skipped when the previous audit round
+# already had missing=[] (only unverified / partial quotes were left):
+# a FAIL at the last round can no longer bounce, so the call buys nothing.
+# --------------------------------------------------------------------------
+def audit_reply_unverified_only():
+  """R1 answered verbatim; R2 answered with a paraphrase -> unverified only."""
+  return json.dumps({
+      "requirements": [
+          {"id": "R1", "kind": "conflict", "asks": "State which benchmark elevation governs",
+           "source": "which benchmark elevation governs", "status": "answered",
+           "quote": V4_QUOTE1, "where": "body", "why": "names the survey"},
+          {"id": "R2", "kind": "number", "asks": "Recompute D* from the design fire",
+           "source": "Recompute D* from the design fire", "status": "answered",
+           "quote": "D* equals 9.99 m using H = 12.6 m and Q = 8.5 m3/s in this memo",
+           "where": "body", "why": "states the value (paraphrase, not verbatim)"},
+      ],
+      "missing": [],
+      "likely_failed_criteria": [],
+  })
+
+
+def test_audit_last_round_skip_when_prev_missing_empty():
+  # ---- case A: round 0 failed with missing=[] (unverified R2 only) ------
+  tmp = tempfile.mkdtemp(prefix="ple_v4_rc_g_")
+  da_path = os.path.join(tmp, "ple_state", "direct_answers.md")
+
+  def write_first_g():
+    return make_reply(calls=[
+        ("write_file", {"path": os.path.join(tmp, "output", "memo.md"),
+                        "content": V4_MEMO}),
+        ("write_file", {"path": da_path, "content": V4_DA}),
+    ])
+
+  agent, out, sess, memo, state = _run_scripted(
+      tmp, audit_rounds=1,
+      audit_replies=[audit_reply_unverified_only(), v4_audit_reply(True)],
+      worker_script=[
+          write_first_g,
+          lambda: make_reply("Done: output/memo.md is written."),
+          lambda: make_reply("Patched: the D* quote now matches the memo."),
+      ],
+  )
+  assert state["aux"][:3] == ["ledger", "audit", "reconcile"], state["aux"]
+  assert state["aux"].count("audit") == 1, state["aux"]  # 2nd reply never used
+  assert agent.audit_calls == 1 and agent.audit_pass is False
+  assert agent.audit_round == 1 and agent.audit_last_round == 1
+  assert agent.audit_log[-1]["missing"] == []
+  assert agent.audit_log[-1]["unverified"] == ["R2"]
+  assert any("v4 audit round 0: FAIL missing=[] unverified=['R2']" in s
+             for s in sess.logs), sess.logs[-8:]
+  assert any("v4 audit: skipped (last round; previous missing=[]" in s
+             for s in sess.logs), sess.logs[-8:]
+  assert not any("final round reached" in s for s in sess.logs), sess.logs[-8:]
+  assert agent.bits & serve.BIT_VERIFIED and out
+  assert not (agent.bits & serve.BIT_AUDITED)
+  # the skipped last round is not retried on a later final answer
+  assert asyncio.run(agent.v4_gate()) == "skip"
+
+  # ---- case B: previous round had missing=['R2'] -> last round still runs
+  tmp = tempfile.mkdtemp(prefix="ple_v4_rc_h_")
+  da_path = os.path.join(tmp, "ple_state", "direct_answers.md")
+
+  def write_first_h():
+    return make_reply(calls=[
+        ("write_file", {"path": os.path.join(tmp, "output", "memo.md"),
+                        "content": V4_MEMO}),
+        ("write_file", {"path": da_path, "content": V4_DA}),
+    ])
+
+  agent, out, sess, memo, state = _run_scripted(
+      tmp, audit_rounds=1,
+      audit_replies=[v4_audit_reply(True), v4_audit_reply(True)],
+      worker_script=[
+          write_first_h,
+          lambda: make_reply("Done: output/memo.md is written."),
+          lambda: make_reply("Patched: added the missing D* discussion."),
+      ],
+  )
+  assert state["aux"].count("audit") == 2, state["aux"]
+  assert agent.audit_calls == 2 and agent.audit_pass is False
+  assert agent.audit_round == 1 and agent.audit_last_round == 1
+  assert not any("skipped (last round" in s for s in sess.logs), sess.logs[-8:]
+  assert any("v4 audit: final round reached; residual missing=['R2']" in s
+             for s in sess.logs), sess.logs[-8:]
+  print("  group 7c audit last-round skip ok")
+
+
+# --------------------------------------------------------------------------
+# group 7d: an existing in-memo Direct answers block is rewritten in place
+# from the state direct_answers.md (never skipped as a stale snapshot)
+# --------------------------------------------------------------------------
+def test_memo_block_replace_syncs_with_da_state():
+  lines1 = ["A1: The 2026 as-built survey governs. | Basis: R-204 1.2 | Confidence: high"]
+  lines2 = [
+      "A1: The 2026-03 as-built survey governs (rechecked). | Basis: R-204 1.2 | Confidence: high",
+      "A2: D* equals 3.74 m. | Basis: NFPA 92 5.5.1 | Confidence: med",
+  ]
+
+  # ---- md: replace in place, idempotent when unchanged -----------------
+  text = "# Verification memo\n\nBody line one.\nSecond paragraph.\n"
+  assert serve.md_block_replace(text, lines1) is None          # no block yet
+  out = serve.md_block_insert(text, lines1)
+  assert out is not None and "## Direct answers" in out
+  assert serve.md_block_replace(out, lines1) is None           # unchanged -> no-op
+  rep = serve.md_block_replace(out, lines2)
+  assert rep is not None
+  assert (rep.index("# Verification memo") < rep.index("## Direct answers")
+          < rep.index("A1: The 2026-03") < rep.index("Body line one")), rep
+  assert "A1: The 2026 as-built survey governs." not in rep
+  assert "A2: D* equals 3.74 m." in rep and "Second paragraph." in rep
+  assert serve.md_block_replace(rep, lines2) is None
+  assert serve.md_block_insert(rep, lines2) is None            # block still present
+  # a heading with no A-lines is left alone (conservative)
+  bare = "# Memo\n\n## Direct answers\n\n(see the appendix)\n"
+  assert serve.md_block_replace(bare, lines2) is None
+
+  # ---- docx: replace the block paragraphs in place ---------------------
+  tmpd = pathlib.Path(tempfile.mkdtemp(prefix="ple_v4_br_"))
+  docx = tmpd / "memo.docx"
+  make_docx(docx)
+  data = docx.read_bytes()
+  ins = serve.docx_block_insert(data, lines1)
+  assert ins is not None and serve.docx_block_insert(ins, lines1) is None
+  assert serve.docx_block_replace(ins, lines1) is None
+  rep_d = serve.docx_block_replace(ins, lines2)
+  assert rep_d is not None
+  txt = serve._docx_text(rep_d)
+  assert "A1: The 2026-03 as-built survey governs (rechecked)." in txt, txt
+  assert "A2: D* equals 3.74 m." in txt, txt
+  assert "A1: The 2026 as-built survey governs. |" not in txt, txt
+  assert txt.count("Direct answers") == 1, txt
+  assert serve.docx_block_replace(rep_d, lines2) is None
+  assert serve.docx_block_insert(rep_d, lines2) is None
+  with zipfile.ZipFile(io.BytesIO(rep_d)) as z:
+    assert "[Content_Types].xml" in z.namelist()             # other members kept
+
+  # ---- Agent.insert_memo_block: stale block follows the state DA -------
+  tmp = tempfile.mkdtemp(prefix="ple_v4_br2_")
+  outdir = os.path.join(tmp, "output")
+  os.makedirs(outdir, exist_ok=True)
+  os.makedirs(os.path.join(tmp, "ple_state"), exist_ok=True)
+  memo = os.path.join(outdir, "memo.md")
+  da_path = os.path.join(tmp, "ple_state", "direct_answers.md")
+  inst = f"Write a verification memo to `{memo}`. State the acceptance basis."
+  sess = FakeSession(tmp, inst, seconds=3600)
+  old_state = serve.STATE_DIR
+  serve.STATE_DIR = os.path.join(tmp, "ple_state")
+
+  async def go():
+    with open(memo, "w") as f:
+      f.write(V4_MEMO)
+    with open(da_path, "w") as f:
+      f.write(V4_DA)
+    ag = serve.Agent(sess)
+    r1 = await ag.insert_memo_block()
+    t1 = pathlib.Path(memo).read_text()
+    r2 = await ag.insert_memo_block()                  # unchanged -> no-op
+    t2 = pathlib.Path(memo).read_text()
+    # direct_answers.md changes -> the memo block must follow it
+    new_da = V4_DA.replace("D* equals 3.74 m using H 12.6 m and Q 8.5 m3/s.",
+                           "D* equals 3.74 m (recomputed, 2 dp).")
+    assert new_da != V4_DA
+    with open(da_path, "w") as f:
+      f.write(new_da)
+    r3 = await ag.insert_memo_block(tag="re-inserted")
+    t3 = pathlib.Path(memo).read_text()
+    r4 = await ag.insert_memo_block()
+    return r1, r2, r3, r4, t1, t2, t3
+
+  try:
+    r1, r2, r3, r4, t1, t2, t3 = asyncio.run(go())
+  finally:
+    serve.STATE_DIR = old_state
+  assert (r1, r2, r3, r4) == (True, False, True, False), (r1, r2, r3, r4)
+  assert "## Direct answers" in t1 and t1 == t2
+  assert "D* equals 3.74 m (recomputed, 2 dp)." in t3
+  assert t3.count("## Direct answers") == 1
+  assert "D* equals 3.74 m using H 12.6 m and Q 8.5 m3/s." not in t3
+  assert (t3.index("# Footing verification memo") < t3.index("## Direct answers")
+          < t3.index("D* equals 3.74 m (recomputed")), t3
+  logs = "\n".join(sess.logs)
+  assert "v4 memo block: inserted after the title" in logs, logs
+  assert "v4 memo block: re-inserted (replaced) after the title" in logs, logs
+  print("  group 7d memo block replace ok")
+
+
+# --------------------------------------------------------------------------
 # aux call over real HTTP (stub gateway, non-streaming JSON)
 # --------------------------------------------------------------------------
 def test_aux_complete_http():
@@ -1092,6 +1279,8 @@ def main():
       test_ledger_reconcile,
       test_round_controller,
       test_gate_exhausted_runs_v4_and_hc_gates,
+      test_audit_last_round_skip_when_prev_missing_empty,
+      test_memo_block_replace_syncs_with_da_state,
       test_aux_complete_http,
   ]
   for t in tests:
