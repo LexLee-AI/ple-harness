@@ -5,6 +5,9 @@
 #   bash qa/stage2_gate.sh <repo-dir> [expected_model_api]
 #
 # Defaults: expected_model_api = google-cloud/gemini-4-neon
+#   D-01 (2026-12-19 07:10Z, master 018016f / PR #16) 把 submission.yaml 的 model_api 从
+#   gemma-4-26b 改回 gemini-4-neon；此默认值随之从 gemma-4-26b 改回 gemini-4-neon（见
+#   qa/STAGE2_QA_CHECKLIST.md §24.1）。Stage 2 终验时显式传第二个参数最稳。
 # Kit python: $PLE_KIT_PY, default /home/user/Doubao/chats/38458675473057282/ple_hack/ple/.venv/bin/python
 # Kit repo:   $PLE_KIT_DIR, default /home/user/Doubao/chats/38458675473057282/ple_hack/ple
 #
@@ -13,7 +16,7 @@
 set -uo pipefail
 
 DIR="${1:?usage: stage2_gate.sh <repo-dir> [expected_model_api]}"
-EXPECT="${2:-google-cloud/gemma-4-26b}"
+EXPECT="${2:-google-cloud/gemini-4-neon}"
 KIT_PY="${PLE_KIT_PY:-/home/user/Doubao/chats/38458675473057282/ple_hack/ple/.venv/bin/python}"
 KIT_DIR="${PLE_KIT_DIR:-/home/user/Doubao/chats/38458675473057282/ple_hack/ple}"
 

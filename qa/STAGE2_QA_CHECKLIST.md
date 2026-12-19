@@ -752,3 +752,105 @@ ready to submit
 - 仍要盯的两点：① 单题 `time_limit_min: 360` > job `355 min` —— 某题跑近上限则 job 先死，该 shard 余题全丢；② 免费层 ~40 RPM 与 5 路并发 ~31 RPM 贴近。
 - 观测：run `50301704972`（28 题，shards=5）13:08Z 启动，13:58Z（≈50 min）五个 job 全仍在 Run 步。
 - **一句话**：355-min 告警的算术只适用于「所有 shard 共享一张本地 GPU / 一个 llama-server」的自托管拓扑；NVIDIA 托管上游不适用，但 355 min/job 与 360 min/题 的相互冲突仍要盯。
+
+---
+
+## 24. D-01 口径更新（2026-12-19 07:10Z）：目标表、Gate G1–G4、成本账、合规 checklist、v4 4 题复核
+
+- 触发：派工 07:20Z（D-01 已合：`submission.yaml` → `google-cloud/gemini-4-neon`，PR #16，master `018016f`，`kit validate` ok）。
+- 对象：`origin/master` = `018016f`（`2586a97` D-01 → `1d600bb` PR #15 → `8dd7bf7` WIN_PLAN → `eedfe22` → `c1f776c` → `cef1d08` → `2f4ff60` RESULTS_S2）；本 QA 分支新增 `qa/cost_account.py`，改 `qa/stage2_gate.sh` 默认 EXPECT，新增 `qa/STAGE2_COST_LEDGER.md`。
+- 依据：`analysis/WIN_PLAN.md`（master）、`analysis/V4_PLAN.md`（`origin/agent/v4-plan`）、`RESULTS_S2.md`（master）、`submission.yaml`（master `018016f`）、run `50446885016` / `50446891987` 的 artifacts 与 logs（`/tmp/qa_v4a/`）。
+
+### 24.1 口径基线（D-01 后唯一有效口径）
+
+1. **声明模型** = `google-cloud/gemini-4-neon`（`submission.yaml`: `model_api`；env `MAX_OUTPUT_TOKENS 65536`、`COMPACT_AT_TOKENS 200000`、`REASONING_EFFORT high`）。旧的 `google-cloud/gemma-4-26b`（Route A）作废；回滚线 12/22。
+2. **Stage 2 评法**（WIN_PLAN §0）：每个入围者跑 **3 × 56 hidden = 168 task runs**，用声明的 `model_api`；**mean ≥ 0.138** 才进 performance-cost Pareto frontier；奖品给 frontier 上 mean 最高 top 3（$250k / $100k / $50k）。→ **分数第一，成本是 frontier 的平局/支配判据。**
+3. **dev baseline 只有一份**（`RESULTS_S2.md`，29/29，v3.8 harness tree `9d3af53`，Nemotron worker+judge，aliases `gemma-4-26b` / `gemma-4-26b-judge`）：
+   - overall mean **0.1354**（23 非零，6 零）；rubric(14) **0.2326**；checks(12) **0.0472**；checks-judge(3) **0.0350**；steps 3,100；prompt 191,487,486（91.9% cached）/ completion 3,823,990。
+   - 4 题配对 baseline（V4_PLAN）：`footing-settlement-verification` 0.3871 / `fill-compaction-acceptance` 0.0741 / `backfeed-energization-reply` 0.0492 / `shoring-design-verification` 0.1311 → **mean 0.1604**。
+   - 2 个零分硬检查题：`wind-diaphragm-shear`、`data-hall-mep-routing`（0.0000）。
+   - 6 个零分题全集：data-center-site-model、data-hall-mep-routing-offset、data-hall-mep-routing、foundation-strategy、heat-rejection-life-cycle-cost、wind-diaphragm-shear。
+4. **任何 v4 数字要算「有效」，先过 §24.4 有效性前置判据**（429 污染 / v4 层未生效的 run 一律 INVALID，不算 PASS 也不算 FAIL）。
+
+### 24.2 目标表 + 里程碑 Gate G1–G4（预注册判据，QA 按此逐条复核）
+
+| 指标 | baseline（v3.8） | G2 目标（12/20–22） | G3 目标（Phase 1 末） | G4 目标（12/23–26） |
+|---|---:|---:|---:|---:|
+| overall mean（29 题） | 0.1354 | — | **≥ 0.30** | **≥ 0.35** |
+| rubric mean（14 题） | 0.2326 | **≥ 0.45** | — | — |
+| checks mean（12 题） | 0.0472 | — | **≥ 0.15** | — |
+| checks-judge mean（3 题） | 0.0350 | — | **≥ 0.10** | — |
+| zeros | 6 | — | **≤ 1** | — |
+| 两题消融（wind-diaphragm-shear、data-hall-mep-routing） | 0.0 | **M4+M5+M6 > 0** | — | — |
+| qwen 4 题重放（模型无关性） | qwen v3.8 = 0.416 | — | — | **≥ 0.416** |
+
+| Gate | 何时 | 预注册判据（WIN_PLAN §4 原文） | QA 复核需要看到的证据 | 现状（07:15Z） |
+|---|---|---|---|---|
+| **G1** | 今晚（12/19） | 4 题配对 **≥3/4 改善** 且 **Δmean ≥ +0.10**（vs 四题 0.1604 → ≥ 0.2604） | 同一 harness tree 的 4 题 manifest（4 个 reward）；4 题 log 过 §24.4；Δ 逐题列出 | **INVALID（未测得）**，见 §24.5：50446885016 两题被 429 污染且 footing v4 层未生效；50446891987 仍在跑 |
+| **G2** | 12/20–12/22 | 14 rubric 题 rubric mean **≥ 0.45**；同期 2 零分硬检查题消融 **0.0 → M4+M5+M6 > 0** | 14 题 + 2 题 manifest/rewards；日志过 §24.4；按 grading 分组算 mean | 未开始 |
+| **G3** | Phase 1 末 | 29 题 v4 sweep：**mean ≥ 0.30、checks ≥ 0.15、checks-judge ≥ 0.10、zeros ≤ 1** | 29/29 artifacts（kit artifacts 29/29 usable、verify_artifacts PASS）+ 按 grading 分组 mean + zeros 名单 + §24.4 | 未开始 |
+| **G4** | 12/23–12/26 | 第二轮 29 题 sweep **mean ≥ 0.35**；qwen 4 题重放 **≥ 0.416** | 同上 + qwen 4 题 manifest | 未开始 |
+
+- 判定规则（QA）：G1 过 → Phase 1 双线（rubric 扩面 + 硬检查）；G1 不过 → 停 rubric 扩面（只留不亏的 M1），全力 hard-check 层。**「INVALID」不是「不过」**——没测到就先复跑，不得拿被污染的 run 判 FAIL。
+- 注意命名：本表 G1–G4 是 **WIN_PLAN 的里程碑 Gate**；`qa/stage2_gate.sh` 里的 G1–G8 是**交付门禁检查项**，两者无关。
+
+### 24.3 成本账（list price = gemini-4-neon $3 / $15 per M in/out）
+
+- 完整账本：**`qa/STAGE2_COST_LEDGER.md`**（29 题逐题表 + 敏感性 + v4 样本 + 终版 sweep 必记项）；复算脚本：**`qa/cost_account.py`**（`python3 qa/cost_account.py <artifacts_dir> --expect-tasks 29`）。
+- 公式：`cost = prompt_tokens×3/1e6 + completion_tokens×15/1e6`（prompt 含 cached；默认 cached 不折价=保守上界）；token 取 `trajectory.json final_metrics`，reward 取 `manifest.json`。
+- **29/29 v3.8 baseline**（`stage2-artifacts@164c3be`，manifest.created 2026-12-18T23:58:29Z）：**总 $631.82、均 $21.79/task、中位 $17.84、min $1.74、max $59.93**；input $574.46 + output $57.36；**$160.86 / reward 点**。
+  - **6 个零分题 = $285.44 = 45.2% 总成本**；最贵 5 题 = 42.8% 总成本（4 个 reward 0）。→ 成本第一杠杆是砍零分题长尾（M7 预算闸）。
+  - 168-run 投影 ≈ **$3,661**（flat list；量级参考）。
+  - 敏感性（非官方价）：cached 按 25% → 总 $235.99 / 均 $8.14；按 10% → $156.83 / $5.41。因 91.9% prompt 是 cached，**对外只报 flat list 口径 + 给 tokens 原值**。
+- **终版 sweep 必记**（QA 硬项）：manifest.created/tree/model_api/commit；29 行 prompt/cached/completion/steps；逐题 cost + mean/median/max；input/output 拆分；cached 口径；`cost_account.py` 原文输出；与 v3.8 同比 Δ；zero-reward spend。
+- **v4 样本成本**（50446885016，INVALID 仅记）：footing $12.54（v3.8 $6.86，+83%）、fill $3.65（v3.8 $2.64，+38%），mean $8.10 vs 两题 v3.8 $4.75（+70%）。
+
+### 24.4 G1–G4 证据的有效性前置判据（QA 本次新增；50446885016 教训）
+
+任何 run 要被算作 G1/G2/G3/G4 的证据，**必须同时满足**（否则记 INVALID，不算 PASS 也不算 FAIL）：
+
+1. **429-free**：`agent/lex-ple-harness.txt` 里 `model call failed (Error code: 429` 计数 = 0（全 run 所有题）。
+   （50446885016：fill 51 次 / 102 serve_requests、footing 40 次 / 102 —— 见 §24.5。）
+2. **v4 层真跑起来**（针对 v4 数字）：日志含 `v4 ledger: n=… source=llm`（不是 `ledger_fallback`）、`v4 direct answers: ok`、`v4 memo block: inserted …`、`v4 audit round …: PASS|FAIL`；且**不能**出现 `v4 ledger: empty; v4 layer inert`、`v4 audit: skipped (no parsable reply)`、`v4 audit: call failed`。
+3. **快照一致**：`manifest.harness.tree` 全程同一 tree 且 = 该 run head 的 harness tree；`dirty = false`；`manifest.harness.model_api` = 当时预期的 alias。
+4. **题目集合 = 预注册集合**：G1 的 4 题 / G2 的 14+2 题 / G3·G4 的 29 题，不多不少（manifest tasks 核对）。
+5. **同口径**：与 baseline 同 grading 分组、同 `trials=1`；reward 逐题从 manifest 取，不手抄。
+
+### 24.5 v4 4 题回收数字复核 → **INVALID，不能当 G1 判据**
+
+**run `50446885016`**（head `966af62` = PR #14 v4-serve 合并，created 05:05:39Z，kit(0) 05:05:47Z→07:08:25Z **success**；artifacts `ple-artifacts-50446885016-s0` + `ple-logs-50446885016`）：
+
+| task | v4 reward | v3.8 baseline | Δ | steps | prompt tok | completion tok |
+|---|---:|---:|---:|---:|---:|---:|
+| `footing-settlement-verification` | **0.177419**（11.0/62.0，17 条 grades） | 0.3871 | −0.2097 | 104（v3.8 69） | 3,747,844（3,427,776 cached） | 86,513 |
+| `fill-compaction-acceptance` | **0.037037**（4.0/108.0，28 条 grades） | 0.0741 | −0.0370 | 104（v3.8 44） | 987,883（827,904 cached） | 45,889 |
+| mean | **0.1072** | 0.1604 | **−0.0532** | | | |
+
+- 按字面：0/2 改善、Δmean −0.053 → 像 G1 FAIL；**但该 run 三重污染 → INVALID**：
+  1. **429 刷屏**：fill 日志 51 行 `model call failed (Error code: 429 … litellm.RateLimitError … Received Model Group=gemma-4-26b …)`（首个 L10–12）/ 102 serve_requests；footing 40 行（首个 L18）/ 102。→ 一步一重试，轨迹质量与步数（两题都恰好 104 步）全变形。
+  2. **footing：v4 层根本没生效**：L7 `v4 ledger: empty; v4 layer inert for this task`（ledger 抽取返回 0 条、fallback 也 0 条）→ 无 ledger、无 DA 契约注入、无 memo block；末尾 L87–88 `v4 audit: reply was not a JSON object` → `v4 audit: skipped (no parsable reply)`。**这题不是 v4 的测量**（只是 v3.8 行为 + 429）。
+  3. **fill：ledger 走 fallback**：L9 `v4 ledger: n=3 source=code notes=['ledger_fallback']`（LLM 抽取没出合法 JSON → 确定性 fallback 3 条）；L86 `v4 direct answers: ok`；L91 `v4 memo block: inserted after the title of …Fill_Compaction_2026-0708.docx`；L96 `v4 audit: call failed (… 429 …)` → L97 `skipped (no parsable reply)` → **M2 审计也没跑成**。
+  - manifest：`harness.model_api = google-cloud/gemma-4-26b`（该 run 在 D-01 前）、tree `18e8be0b1f65…`、`dirty=false`、commit `966af62`。
+  - rewards 自 `results.json` `verifier_result.rewards.reward` 0.1774193548… / 0.0370370370…（与 grade.json 一致）。
+- **另一 run `50446891987`**（head 同为 `966af62`，created 05:05:43Z）：kit(0)（job 155655896530）Run 步 **05:09:44Z 起 in_progress，至 07:15Z 已 ~2h05m 仍未结束**；其余 4 个 matrix job 秒过=skip。结果未出（按同批 429 情况，就算出来也要过 §24.4）。
+- **代码观察（P3，非阻塞）**：`ledger` 为空时 `v4_gate` 仍会走到 `run_audit`（966af62 `serve.py` L3306–3334：`if n:` 才做 DA / memo，但 audit 无 ledger 门槛）→ 白烧一次 audit 调用（footing L87 即此）。建议：`self.ledger is None` 时直接 `return "skip"`；日志「v4 layer inert」与后续 audit 仍触发的措辞也对不上。
+- **QA 判定**：**G1 = 未测得（INVALID）**，不是 FAIL。复跑前先：① 把并发降到 1–2（shards=1 / 2 题一 run，避开 ~40 RPM 免费层上限）；② 复跑后先过 §24.4 再按 G1 判据（≥3/4 改善 & Δmean ≥ +0.10）判；③ 429 未解决前，任何 v4 数字不进 Writeup。
+
+### 24.6 D-01 后合规 checklist（终版提交前逐项打勾）
+
+| # | 项 | 要求 / 证据 | 现状（07:15Z） |
+|---|---|---|---|
+| C1 | `submission.yaml` | `model_api: google-cloud/gemini-4-neon`；头注释与正文一致（`stage2_gate.sh` G2） | **PASS**（master `018016f`） |
+| C2 | `kit validate` | 最终树 → `ok: lex-ple-harness, google-cloud/gemini-4-neon (Gemini 4 Neon); egress none` | 需在最终树复跑（QA 本地可跑） |
+| C3 | artifacts 用声明 `model_api` 导出 | 29 题 artifacts 由 `eval/run.py` 以 `model_alias=gemini-4-neon` 重跑导出 → `manifest.harness.model_api = google-cloud/gemini-4-neon` | **OPEN**：现 `stage2-artifacts@164c3be` 的 manifest 仍是 `google-cloud/gemma-4-26b`（12-18 23:58Z 产） |
+| C4 | `verify_artifacts.py --expect-tasks 29` | **PASS**，且 B 项不看 `--allow-model-mismatch`（只准中间态用） | **预期 FAIL（B 项）** 直到 C3 重跑；`--allow-model-mismatch` 仅中间态 |
+| C5 | manifest 其他项 | `dirty=false`、`harness.tree` = 最终 commit 的 harness tree（C 项）、29/29 tasks | 重跑后核 |
+| C6 | `kit artifacts` | `accepted=true`、counts `ok=29`、`missing/empty/refused=0`、`provenance.edited=[]`；`harness changed` 警告 ≤1 条（重跑后应为 0） | 重跑后核 |
+| C7 | 不手改 artifacts | `provenance.edited` 必须为空；任何手改 = 违规 | 持续 |
+| C8 | Writeup 披露 | dev artifacts 的 worker **和** judge = nemotron（NVIDIA Build 个人 key，别名 `gemini-4-neon` / `gemini-4-neon-judge`，in-job LiteLLM proxy）；声明模型只在官方 Stage 2 服务器上跑；**不得**写「artifacts 由声明模型生成」；**不得**拿 verify_artifacts B 项当模型身份证据 | 待 writeup v4/v5 |
+| C9 | Writeup SHA / 词数 | 首行 40-hex = 最终 commit；`KAGGLE_PACK` 同 SHA；三口径 + hyphen 口径 ≤ 1950 词（≤ 2000）；4 正文图 + cover | 待 writeup v5 |
+| C10 | rules.md 冲突留档 | kit `docs/rules.md`「artifacts 须与声明 model_api 同模型」字面冲突 → lead 在 Issue #4 声明已知并接受残余风险 | 待 lead 落字 |
+| C11 | 成本账 | 终版 sweep 按 §24.3 必记项记账（`qa/cost_account.py`） | 终版 sweep 时 |
+| C12 | `stage2_gate.sh` 默认 EXPECT | 已从 `google-cloud/gemma-4-26b` 改回 `google-cloud/gemini-4-neon`（本 commit；终验仍显式传第二参数最稳） | **DONE**（本 commit） |
+
+**§24 一句话**：D-01 后口径已切到 `gemini-4-neon`（baseline 仍是 v3.8 mean 0.1354 / 4 题 0.1604 / checks 0.0472）；29 题 baseline 成本 = **$631.82、均 $21.79/task**（flat list，零分题占 45.2%）；v4 4 题回收的 2 题数字（0.1774 / 0.0370）**因 429 污染 + ledger 失效被判 INVALID，G1 尚未测得**，须按 §24.4 复跑；合规上最大 OPEN 项是 C3/C4（artifacts 需用 `gemini-4-neon` 重跑）。

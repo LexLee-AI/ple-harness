@@ -3,6 +3,7 @@
 - 适用：总指挥宣布"最终 commit = C"之后
 - 原则：全部只读；不改仓库、不 dispatch、不点 Kaggle Submit
 - 记录：每步把命令与关键输出粘进 Issue #4 的终验评论
+- **D-01（2026-12-19 07:10Z）**：声明模型已切回 `google-cloud/gemini-4-neon`（master `018016f`）。下文 `<声明模型>` = `google-cloud/gemini-4-neon`；artifacts 必须由 `model_alias=gemini-4-neon` 重跑导出（manifest 的 `harness.model_api` 必须等于它，否则 `verify_artifacts.py` B 项 FAIL）。终版成本账见 `qa/STAGE2_COST_LEDGER.md`（`qa/cost_account.py`）。
 
 ## 0. 取树
 
@@ -40,7 +41,8 @@ PY
 - 体量：`du -sb /tmp/final/artifacts` ≤ 512 MiB；`find /tmp/final/artifacts -type f | wc -l` ≤ 10000
 - 单题：任一 `artifacts/<task>` ≤ 256 MiB 且 ≤ 2000 文件
 - 卫生：`find /tmp/final/artifacts -type l` 空；`git -C /tmp/final grep -n 'filter=lfs'` 空
-- 快速自检（需先加 `--expect`，见 checklist §10）：`python3 /tmp/final/tools/verify_artifacts.py /tmp/final --allow-model-mismatch --expect 29`
+- 快速自检：`python3 /tmp/final/tools/verify_artifacts.py /tmp/final --expect-tasks 29` → 期望 `VERDICT: PASS`（终版**不许**带 `--allow-model-mismatch`，那是中间态开关；B 项须真过）
+- 成本账：`python3 qa/cost_account.py /tmp/final/artifacts --expect-tasks 29`（list price $3/$15；终版 sweep 必记项见 `qa/STAGE2_COST_LEDGER.md` §4）
 
 ## 3. 离线测试（8 条）
 
@@ -70,7 +72,7 @@ bash qa/stage2_gate.sh /tmp/final google-cloud/<声明模型>
 - 4 张正文图 + cover；`identify`/`python PIL` 核尺寸，cover = 560×280；每个 png < 1 MiB
 - 首行 40 位 SHA == C；`writeup/KAGGLE_PACK.md` 里的 SHA == C
 - 图题编号与正文顺序一致（Figure 1/2/3）
-- 披露：dev 模型、judge、硬件（Kaggle T4×2）、以及 artifacts 与声明模型的关系（若走路线 B）
+- 披露：dev artifacts 的 worker+judge 均为 `nvidia/nemotron-3.5-lightning-30b-a3b`（NVIDIA Build 个人 key，别名 `gemini-4-neon` / `gemini-4-neon-judge`）；声明模型 `google-cloud/gemini-4-neon` 只在官方 Stage 2 服务器运行；**不得**写「artifacts 由声明模型生成」；不得拿 `verify_artifacts` B 项当模型身份证据
 
 ## 7. 仓库卫生
 
