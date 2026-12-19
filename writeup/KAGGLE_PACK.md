@@ -1,6 +1,6 @@
 # Kaggle submission text pack — lex-ple-harness Writeup (v3.8, 29/29 sweep)
 
-Source of truth: `writeup/WRITEUP.md` (body = 1991 words counting the H1; the Project Description body pasted into Kaggle is 1971 words, 1972 with the 40-char SHA line; hard limit 2,000).
+Source of truth: `writeup/WRITEUP.md` (body = 1991 words counting the H1; the Project Description body pasted into Kaggle is 1972 words, 1973 with the 40-char SHA line; hard limit 2,000).
 Everything below is copy-paste material for the Kaggle **Writeup** form.
 Do not edit the numbers here by hand: edit `WRITEUP.md`; §4 below is a verbatim copy of its body
 (without the H1 title) and must be re-copied if `WRITEUP.md` changes.
@@ -41,8 +41,8 @@ the captions keep the figure numbers used in the text (Figure 2 = failure decomp
 | (4) | `figures/run_table.png` | Table 1 — The 29-task dev sweep (numbers verbatim from RESULTS_S2.md): task, grading, reward, steps, prompt tokens (M), cached %, completion tokens (k); summary row mean reward 0.1354, 3,100 steps, 191.5 M prompt. |
 
 Table 1 is an image so the word count does not depend on how the editor counts table cells
-(body = 1991 words counting the H1; without H1 the pasted description body is 1971 words,
-1972 with the 40-char SHA line).
+(body = 1991 words counting the H1; without H1 the pasted description body is 1972 words,
+1973 with the 40-char SHA line).
 The older ablation figures stay in `figures/` as `ablation_*.png` (runs 1–13); they are not in the
 gallery and are referenced only through `RESULTS.md`.
 
@@ -158,7 +158,7 @@ Kaggle form checklist (all 6 must be green before *Submit* enables):
 - [ ] Subtitle (≤140, filled — 129 chars)
 - [ ] Card and Thumbnail Image (`writeup/cover_560x280.png`)
 - [ ] Submission Track (selected)
-- [ ] Project Description (pasted; the form counter must read ≤2,000 words — body is 1971 words without the H1 / SHA line, 1990 counting the H1; Table 1 is the image `figures/run_table.png`, no markdown table in the text)
+- [ ] Project Description (pasted; the form counter must read ≤2,000 words — body is 1972 words without the H1 / SHA line, 1991 counting the H1; Table 1 is the image `figures/run_table.png`, no markdown table in the text)
 - [ ] Project Links (`https://github.com/ijok86037-cyber/ple-harness`)
 
 Content checks before the lead presses Submit:
