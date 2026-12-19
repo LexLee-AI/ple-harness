@@ -1,6 +1,6 @@
 # Kaggle submission text pack — lex-ple-harness Writeup (v3.8, 29/29 sweep)
 
-Source of truth: `writeup/WRITEUP.md` (body = 1990 words counting the H1; the Project Description body pasted into Kaggle is 1971 words, 1972 with the 40-char SHA line; hard limit 2,000).
+Source of truth: `writeup/WRITEUP.md` (body = 1991 words counting the H1; the Project Description body pasted into Kaggle is 1971 words, 1972 with the 40-char SHA line; hard limit 2,000).
 Everything below is copy-paste material for the Kaggle **Writeup** form.
 Do not edit the numbers here by hand: edit `WRITEUP.md`; §4 below is a verbatim copy of its body
 (without the H1 title) and must be re-copied if `WRITEUP.md` changes.
@@ -41,7 +41,7 @@ the captions keep the figure numbers used in the text (Figure 2 = failure decomp
 | (4) | `figures/run_table.png` | Table 1 — The 29-task dev sweep (numbers verbatim from RESULTS_S2.md): task, grading, reward, steps, prompt tokens (M), cached %, completion tokens (k); summary row mean reward 0.1354, 3,100 steps, 191.5 M prompt. |
 
 Table 1 is an image so the word count does not depend on how the editor counts table cells
-(body = 1990 words counting the H1; without H1 the pasted description body is 1971 words,
+(body = 1991 words counting the H1; without H1 the pasted description body is 1971 words,
 1972 with the 40-char SHA line).
 The older ablation figures stay in `figures/` as `ablation_*.png` (runs 1–13); they are not in the
 gallery and are referenced only through `RESULTS.md`.
@@ -85,7 +85,7 @@ Our dev loop keeps that contract and swaps only the endpoint. An in-job LiteLLM 
 
 ## 4. Dev set versus held-out set
 
-All numbers come from the 29 public tasks. Ablation runs 1–13 were graded by hard checks or by the public rubrics with `deepseek-ai/DeepSeek-V3.2` as judge; the 29-task sweep uses the worker's own model as judge (alias `gemma-4-26b-judge`). The 56 held-out tasks are graded by the official judge (Claude Opus 5.5) and are never probed: dev scores are directional evidence about the harness, not an estimate of the leaderboard. The shipped `artifacts/` are the sweep's 29 trees — `kit artifacts` reads 29/29 usable and `verify_artifacts.py` passes; disclosed warning: the sweep ran the `stage2-artifacts` checkout's harness (tree `9d3af53`, serve.py `68f39326`) while submitted `5888e0a` adds four later serve.py commits (MCP contract, deliverable fallback, reasoning-only cut-off, 400-DEGRADED retry), so the harness changed after the artifacts were made — and were not generated on the declared model (§6): Stage 2 alone is served the official `google-cloud/gemma-4-26b` and its judge, so the harness, not the checkpoint, is what we claim. The sets differ in task mix, judge and rubric visibility.
+All numbers come from the 29 public tasks. Ablation runs 1–13 were graded by hard checks or by the public rubrics with `deepseek-ai/DeepSeek-V3.2` as judge; the 29-task sweep uses the worker's own model as judge (alias `gemma-4-26b-judge`). The 56 held-out tasks are graded by the official judge (Claude Opus 5.5) and are never probed: dev scores are directional evidence about the harness, not an estimate of the leaderboard. The shipped `artifacts/` are the sweep's 29 trees — `kit artifacts` reads 29/29 usable and `verify_artifacts.py` passes; disclosed warning: the sweep ran the `stage2-artifacts` checkout's harness (tree `9d3af53`, serve.py `68f39326`) while submitted `5888e0a` adds three later serve.py commits (MCP contract + deliverable fallback, reasoning-only cut-off, 400-DEGRADED retry), so the harness changed after the artifacts were made — and were not generated on the declared model (§6): Stage 2 alone is served the official `google-cloud/gemma-4-26b` and its judge, so the harness, not the checkpoint, is what we claim. The sets differ in task mix, judge and rubric visibility.
 
 ## 5. Compliance evidence: the official `kit check`
 
