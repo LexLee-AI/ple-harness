@@ -1879,6 +1879,256 @@ def test_budget_convergence_deferred_until_first_audit():
 
 
 # --------------------------------------------------------------------------
+# group 7h: W2 regression - markdown-insensitive ledger grounding, ellipsis
+# quotes, alt fallback, and a retry note chosen from the real failure
+# (run D 50496556187 wind-diaphragm-shear: 0/6 LLM ledger items survived the
+#  exact-substring check on both calls -> source=code, notes
+#  ledger_unverified:1..6)
+# --------------------------------------------------------------------------
+def test_ledger_grounding_markdown_and_retry():
+  inst = (
+      "# Wind diaphragm shear\n\n"
+      "Write **`output/submission.zip`** containing exactly these five files.\n\n"
+      "**1. `lateral_schedule.xlsx`** — nine worksheets.\n"
+      "* `DeckZones`: one row per deck zone — `zone_id, deck_code, capacity_plf, cost_usd`.\n"
+      "* `ChordSchedule`: one row per chord — `chord_id, section_code, length_ft,\n"
+      "  cost_usd`.\n"
+      "Check the twelve wind scenarios on every wall line. Report all results as\n"
+      "**magnitudes**. A register whose precision falls below 0.60 is voided entirely.\n"
+  )
+  norm_inst = serve._fold_text(inst)
+  norm_inst_md = serve._norm_md(inst)
+  # 1. exact still exact
+  q_exact = "Check the twelve wind scenarios on every wall line"
+  assert serve._quote_grounded(q_exact, norm_inst, norm_inst_md) == (True, "exact")
+  # 2. model dropped the instruction's ` and ** -> md tier
+  q_md = "lateral_schedule.xlsx — nine worksheets"
+  assert serve._quote_grounded(q_md, norm_inst, norm_inst_md) == (True, "md"), (
+      serve._quote_grounded(q_md, norm_inst, norm_inst_md))
+  assert serve._fold_text(q_md) not in norm_inst, "fixture must fail the exact check"
+  # a quote that drops the backticks around an inline code word
+  q_cols = "DeckZones: one row per deck zone"
+  assert serve._quote_grounded(q_cols, norm_inst, norm_inst_md) == (True, "md")
+  # 3. an elided quote whose fragments appear in order
+  q_ell = "DeckZones: one row per deck zone ... cost_usd."
+  assert serve._quote_grounded(q_ell, norm_inst, norm_inst_md) == (True, "ellipsis"), (
+      serve._quote_grounded(q_ell, norm_inst, norm_inst_md))
+  # fragments out of order / not present -> not grounded
+  assert serve._quote_grounded(
+      "cost_usd. ... DeckZones: one row per deck zone", norm_inst, norm_inst_md) == (False, "")
+  assert serve._quote_grounded(
+      "This sentence is not present in the instruction at all",
+      norm_inst, norm_inst_md) == (False, "")
+
+  raw = json.dumps({"items": [
+      {"id": "A1", "kind": "deliverable",
+       "text": "Deliver lateral_schedule.xlsx with nine worksheets",
+       "check": "nine worksheets", "source_quote": q_md, "hint": ""},
+      {"id": "A2", "kind": "deliverable",
+       "text": "DeckZones rows carry zone_id, deck_code, capacity_plf, cost_usd",
+       "check": "four columns", "source_quote": q_ell, "hint": ""},
+      {"id": "A3", "kind": "scope",
+       "text": "State a value that is not in the instruction anywhere",
+       "check": "", "source_quote": "This sentence is not present in the instruction at all",
+       "hint": ""},
+      {"id": "A4", "kind": "number",
+       "text": "Check the twelve wind scenarios on every wall line for each case",
+       "check": "twelve", "source_quote": "twelve wind scenarios in every load case",
+       "hint": ""},
+  ]})
+  ledger, notes = serve.parse_ledger(raw, inst, slug="wind")
+  assert ledger is not None, notes
+  assert notes == ["ledger_unverified:3"], notes
+  assert [i["id"] for i in ledger["items"]] == ["A1", "A2", "A3"], ledger["items"]
+  assert ledger["source"] == "llm"
+  assert ledger["items"][0]["source_quote"] == q_md
+  assert ledger["items"][1]["source_quote"] == q_ell
+  # A4: quote ungrounded -> the first six words of its own text are
+  # grounded and stored as the source_quote
+  assert ledger["items"][2]["source_quote"] == "Check the twelve wind scenarios on", (
+      ledger["items"][2]["source_quote"])
+
+  # reconcile: a markdown-stripped new item quote is accepted (was
+  # reconcile_drop:unverified in data-hall-mep-routing)
+  led2 = {"task": "t", "source": "llm", "created": "x", "items": [
+      {"id": "A1", "kind": "question",
+       "text": "Check the twelve wind scenarios on every wall line",
+       "check": "", "source_quote": "Check the twelve wind scenarios on every wall line",
+       "hint": ""},
+  ]}
+  audit = {"requirements": [
+      {"id": "R1", "asks": "Report the results as magnitudes",
+       "source": "Report all results as magnitudes", "status": "missing"},
+  ]}
+  q_rec = "Report all results as\nmagnitudes. A register whose precision falls below 0.60"
+  assert serve._fold_text(q_rec) not in norm_inst, "fixture must fail the exact check"
+  reply = {"map": [{"auditor": "R1", "ledger": "NEW"}],
+           "new": [{"from": "R1", "kind": "question",
+                    "text": "Report the results as magnitudes", "check": "",
+                    "source_quote": q_rec}]}
+  added, rnotes = serve.reconcile_ledger_obj(led2, reply, audit, inst)
+  assert added == ["A2"], (added, rnotes)
+  assert rnotes == [], rnotes
+
+  # retry note is chosen from the actual notes: a valid JSON reply whose
+  # quotes failed grounding must not be told it "could not be parsed"
+  rn = serve.ledger_retry_note(["ledger_unverified:1", "ledger_unverified:2"])
+  assert "source_quote" in rn and "CHARACTER-FOR-CHARACTER" in rn, rn
+  assert "backticks" in rn and "could not be parsed" not in rn, rn
+  assert "items" in serve.ledger_retry_note(["ledger_no_items"])
+  assert "could not be parsed" in serve.ledger_retry_note(["ledger_invalid_json"])
+  assert "backticks" in serve.EXTRACT_LEDGER_SYSTEM
+  print("  group 7h ledger markdown/ellipsis grounding + retry note ok")
+
+
+# --------------------------------------------------------------------------
+# group 7i: W1 regression - the convergence round-cap exit runs
+# wrap_up_gates() before finish() (50496556187 data-hall-mep-routing: 0 v4 /
+# v4 hc / verifier lines after convergence ON)
+# --------------------------------------------------------------------------
+def test_convergence_wrap_up_gates():
+  old = (serve.HARDCHECK_ENABLED, serve.HC_ROUNDS, serve.HC_MIN_SECONDS,
+         serve.LEDGER_ENABLED, serve.AUDIT_ROUNDS, serve.AUDIT_MIN_SECONDS,
+         serve.VERIFY_ROUNDS, serve.VERIFY_MIN_SECONDS, serve.STATE_DIR,
+         serve.HC_CONVERGE_MAX_ROUNDS, serve.HC_WRAPUP_VERIFY)
+  try:
+    serve.HARDCHECK_ENABLED = True
+    serve.HC_ROUNDS = 2
+    serve.HC_MIN_SECONDS = 240
+    serve.LEDGER_ENABLED = True
+    serve.AUDIT_ROUNDS = 2
+    serve.AUDIT_MIN_SECONDS = 420
+    serve.VERIFY_ROUNDS = 2
+    serve.VERIFY_MIN_SECONDS = 600
+    serve.HC_WRAPUP_VERIFY = False
+    items = [
+        {"id": "A1", "kind": "conflict",
+         "text": "Table 4-1 gives 115 mph, Section 4.2 gives 120 mph",
+         "check": "", "hint": ""},
+        {"id": "A2", "kind": "disposition",
+         "text": "Recommend approving the alternate deck detail",
+         "check": "", "hint": ""},
+    ]
+    memo_bad = "# Memo\nWe adopt 120 mph.\n"
+
+    # ---- A: wrap_up_gates on its own: v4 log-only FAIL + skipped audit,
+    #      hc forced pass logs the defects without bouncing, verifier skipped
+    tmp = tempfile.mkdtemp(prefix="ple_v4_wrap_a_")
+    serve.STATE_DIR = os.path.join(tmp, "ple_state")
+    os.makedirs(os.path.join(tmp, "output"), exist_ok=True)
+    os.makedirs(serve.STATE_DIR, exist_ok=True)
+    memo = os.path.join(tmp, "output", "memo.md")
+    with open(memo, "w") as f:
+      f.write(memo_bad)
+    inst = (f"Write a verification memo to `{memo}`. Decide whether the "
+            "alternate deck detail should be approved.")
+    sess = FakeSession(tmp, inst, seconds=3600)
+
+    async def case_a():
+      ag = serve.Agent(sess)
+      ag.ledger = {"task": "t", "source": "llm", "created": "x", "items": items}
+      ag.bits |= serve.BIT_LEDGER
+      ag.convergence = True
+      before = list(ag.messages)
+      await ag.wrap_up_gates()
+      return ag, before
+
+    ag, before = asyncio.run(case_a())
+    logs = sess.logs
+    assert any(s.startswith("v4 direct answers: FAIL")
+               and "(convergence mode; log only, no patch)" in s
+               for s in logs), logs
+    assert "v4 audit: skipped (convergence mode)" in logs, logs
+    hc_line = next((s for s in logs if s.startswith("v4 hc: convergence mode - ")), "")
+    assert hc_line, logs
+    assert "(no bounce)" in hc_line and "CF_NO_GOVERNING" in hc_line, hc_line
+    assert "DP_NO_BASIS" in hc_line, hc_line
+    assert "verifier: skipped (convergence round cap; wrap-up is log-only)" in logs, logs
+    assert not any(s.startswith("v4 hc: bounce") for s in logs), logs
+    assert not any(s.startswith("v4 audit round") for s in logs), logs
+    assert ag.hc_round == 0 and ag.hc_pass is False and not (ag.bits & serve.BIT_HC), (
+        ag.hc_round, ag.hc_pass, ag.bits)
+    assert ag.verify_rounds == 0 and not (ag.bits & serve.BIT_VERIFIED)
+    assert ag.messages == before, "wrap-up must not append a patch prompt"
+    assert ag.bits & serve.BIT_DELIVERABLE
+    st = json.loads(open(os.path.join(serve.STATE_DIR, "hardchecks.json")).read())
+    assert st["log"][-1]["event"] == "convergence_logged", st["log"]
+    assert st["pass"] is False, st
+
+    # ---- B: loop level - convergence round cap calls wrap_up_gates before
+    #      finish(), then the summary is returned unchanged
+    tmp2 = tempfile.mkdtemp(prefix="ple_v4_wrap_b_")
+    serve.STATE_DIR = os.path.join(tmp2, "ple_state")
+    serve.HC_CONVERGE_MAX_ROUNDS = 1
+    os.makedirs(os.path.join(tmp2, "output"), exist_ok=True)
+    os.makedirs(serve.STATE_DIR, exist_ok=True)
+    memo2 = os.path.join(tmp2, "output", "memo.md")
+    with open(memo2, "w") as f:
+      f.write(memo_bad)
+    inst2 = (f"Write a verification memo to `{memo2}`. Decide whether the "
+             "alternate deck detail should be approved.")
+    sess2 = FakeSession(tmp2, inst2, seconds=3600)
+
+    async def part_b():
+      ag2 = serve.Agent(sess2)
+      ag2.ledger = {"task": "t", "source": "llm", "created": "x", "items": items}
+      ag2.bits |= serve.BIT_LEDGER
+      ag2.convergence = True
+      state = {"n": 0, "finish": 0}
+
+      async def fake_complete(self, tool_choice="auto", reserve=None, head=None):
+        if tool_choice == "none":
+          state["finish"] += 1
+          return make_reply("Final summary text.")
+        state["n"] += 1
+        self.prompt_tokens = 100
+        self.total_tokens += 100
+        return make_reply(calls=[("bash", {"command": "true"})])
+
+      async def fake_extract(self):
+        # the ledger is preset: do not call the aux model
+        self.bits |= serve.BIT_LEDGER
+        return None
+
+      orig = serve.Agent.complete
+      orig_extract = serve.Agent.extract_ledger
+      serve.Agent.complete = fake_complete
+      serve.Agent.extract_ledger = fake_extract
+      try:
+        out = await ag2.run()
+      finally:
+        serve.Agent.complete = orig
+        serve.Agent.extract_ledger = orig_extract
+      return ag2, out, state
+
+    ag2, out2, state2 = asyncio.run(part_b())
+    assert out2 == "Final summary text.", out2
+    assert state2["finish"] == 1 and state2["n"] == 1, state2
+    assert ag2.conv_rounds == 1 and ag2.convergence is True
+    logs2 = sess2.logs
+    i_daf = next(i for i, s in enumerate(logs2)
+                 if s.startswith("v4 direct answers: FAIL")
+                 and "(convergence mode; log only, no patch)" in s)
+    i_skip = logs2.index("v4 audit: skipped (convergence mode)")
+    i_hc = next(i for i, s in enumerate(logs2)
+                if s.startswith("v4 hc: convergence mode - "))
+    i_ver = logs2.index(
+        "verifier: skipped (convergence round cap; wrap-up is log-only)")
+    assert i_daf < i_skip < i_hc < i_ver, (i_daf, i_skip, i_hc, i_ver)
+    assert logs2[i_ver + 1:].count("verifier: skipped") == 0
+    assert not any(s.startswith("v4 hc: bounce") for s in logs2), logs2
+    assert ag2.hc_round == 0, ag2.hc_round
+    st2 = json.loads(open(os.path.join(serve.STATE_DIR, "hardchecks.json")).read())
+    assert st2["convergence"] is True and st2["conv_rounds"] == 1, st2
+  finally:
+    (serve.HARDCHECK_ENABLED, serve.HC_ROUNDS, serve.HC_MIN_SECONDS,
+     serve.LEDGER_ENABLED, serve.AUDIT_ROUNDS, serve.AUDIT_MIN_SECONDS,
+     serve.VERIFY_ROUNDS, serve.VERIFY_MIN_SECONDS, serve.STATE_DIR,
+     serve.HC_CONVERGE_MAX_ROUNDS, serve.HC_WRAPUP_VERIFY) = old
+  print("  group 7i convergence round-cap wrap-up gates ok")
+
+
+# --------------------------------------------------------------------------
 def main():
   tests = [
       test_parse_ledger_formats,
@@ -1896,6 +2146,8 @@ def main():
       test_gate_resolves_output_dir_and_safe_fallback,
       test_docx_block_insert_skips_prose_mention,
       test_budget_convergence_deferred_until_first_audit,
+      test_ledger_grounding_markdown_and_retry,
+      test_convergence_wrap_up_gates,
       test_aux_complete_http,
   ]
   for t in tests:
