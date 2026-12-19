@@ -136,7 +136,7 @@ jobs:
         run: |
           export PATH="$HOME/.local/bin:$PATH"
           uv venv --python 3.12 "$RUNNER_TEMP/testvenv"
-          uv pip install --python "$RUNNER_TEMP/testvenv/bin/python" -r requirements.txt
+          uv pip install --python "$RUNNER_TEMP/testvenv/bin/python" -r requirements.txt openpyxl
           "$RUNNER_TEMP/testvenv/bin/python" tests/test_harness_v3.py
           "$RUNNER_TEMP/testvenv/bin/python" tests/test_review_fixes.py
           "$RUNNER_TEMP/testvenv/bin/python" tests/test_stage2_env.py
@@ -150,6 +150,7 @@ jobs:
           "$RUNNER_TEMP/testvenv/bin/python" tests/test_reasoning_reply.py
           "$RUNNER_TEMP/testvenv/bin/python" tests/test_compact_budget.py
           "$RUNNER_TEMP/testvenv/bin/python" tests/test_thought_signature.py
+          "$RUNNER_TEMP/testvenv/bin/python" tests/test_claims_lint.py
 
       - name: Write local.env
         env:
