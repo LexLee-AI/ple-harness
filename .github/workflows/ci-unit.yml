@@ -40,9 +40,6 @@ jobs:
           "$RUNNER_TEMP/testvenv/bin/pip" install -q --disable-pip-version-check -r requirements.txt openpyxl
 
       - name: Run offline unit tests
-        env:
-          no_proxy: 127.0.0.1,localhost
-          NO_PROXY: 127.0.0.1,localhost
         run: |
           PY="$RUNNER_TEMP/testvenv/bin/python"
           mapfile -t FILES < <(ls tests/test_*.py tests/*_smoke.py 2>/dev/null | sort)
