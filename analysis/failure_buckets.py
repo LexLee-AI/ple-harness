@@ -40,13 +40,18 @@ OMIT_RE = re.compile(
     r"include|specify|give|present|calculate|engage|identify|acknowledge)|"
     r"is not addressed|not addressed|absent|no information|nothing about|"
     r"does not appear|never (states|mentions|addresses|names)|"
-    r"fails to (state|mention|address|note|identify)|omits|omitted)",
+    r"fails to (state|mention|address|note|identify)|omits|omitted|"
+    r"\blacks\b|no statement|not (directly )?stated|not directly present|"
+    r"does not explicitly|does not reference|does not confirm|not found|"
+    r"does not provide|does not name|not (mentioned|addressed|stated)|"
+    r"no mention|without (stating|mentioning|identifying))",
     re.I,
 )
 NUM_RE = re.compile(
-    r"(\d+(\.\d+)?\s*(m|kg|k|°c|deg c|%|in|mm|ft|mpa|kpa|s|h|hr)\b|"
+    r"(\d+(\.\d+)?\s*(m|kg|k|°c|deg c|%|in|mm|ft|mpa|kpa|s|h|hr|min)\b|"
     r"not the required|instead of the required|differs|contradicts|"
-    r"wrong (value|number|value of)|reports? \d)",
+    r"wrong (value|number|value of)|reports? \d|"
+    r"not \d+(\.\d+)?\s*(min|m|mm|ft|in|k|%|c)|rather than \d)",
     re.I,
 )
 CONFLICT_RE = re.compile(
@@ -91,6 +96,10 @@ def classify(criterion: str, reason: str, has_deliverable: bool) -> tuple[str, s
         return "d", "d1-disposition-contradicted"
     if omission:
         return "c", "c2-statement-absent-generic"
+    contrary = re.search(r"(criterion requires|criterion's requirement|criteria require|"
+                         r"opposing the requirement|failing to state|criterion requires stating)", rs, re.I)
+    if contrary:
+        return "d", "d3-contrary-claim"
     if conflict:
         return "b", "b2-conflict-generic"
     if disposition:
@@ -156,6 +165,13 @@ def deliverable_stats(task_dir: str) -> tuple[int, float]:
                 size += os.path.getsize(os.path.join(dp, fn))
             except OSError:
                 pass
+    if n == 0:
+        # regrade attempts keep the captured submission under verifier/ instead of deliverables/
+        for sub in (os.path.join("verifier", "submission"), os.path.join("verifier", "candidate")):
+            for dp, _, fns in os.walk(os.path.join(task_dir, sub)):
+                n += len(fns)
+            if n:
+                break
     cap = os.path.join(task_dir, "deliverables", "capture.json")
     if n == 0 and os.path.exists(cap):
         try:
