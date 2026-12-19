@@ -156,3 +156,24 @@ Diagnosis of `M4 precision_est=0.2778` vs grader `precision=0.8095`
   log-only)`. This closes the 0-v4-line run of data-hall-mep-routing.
 * Tests: `tests/test_v4_hardchecks.py` group 4b
   (`register_resolution_rev_and_doc_flags`) + group 8 part_c still passes.
+## Addendum 2026-12-20 (lead 16:42Z): hard caps turn convergence on, never deferred
+
+* New env constants next to `HC_BUDGET_PROMPT_TOKENS`:
+  `HC_HARD_PROMPT_TOKENS` (default `12_000_000`) and `HC_HARD_COST_USD`
+  (default `45`; estimated cost = `cum_prompt/1e6*3 + cum_completion/1e6*15`
+  USD).  Either set to `0` disables that branch.
+* `Agent._hc_hard_cap_reason()` checks prompt tokens then cost and returns
+  `hard cap prompt tokens N >= M` / `hard cap cost $X >= $45`.
+  `_hc_budget_raw_reason()` checks it first (before the soft 2.5M prompt and
+  elapsed-minutes triggers) and `hc_budget_deferred_reason()` returns `''`
+  whenever a hard cap fires - so the first-audit deferral
+  (`HC_BUDGET_DEFER_AUDIT`) never holds a hard cap back.
+* `hc_budget_reason()` therefore returns the hard-cap reason even with
+  `audit_calls == 0`; `enter_convergence()` logs
+  `v4 hc: convergence ON (hard cap prompt tokens ...)` /
+  `v4 hc: convergence ON (hard cap cost $... >= $45)` and no
+  `budget convergence deferred` line is emitted.
+* Tests: `tests/test_v4_hardchecks.py` group 8b `hard_cap_convergence`
+  (defaults, prompt branch at exactly 12M, cost branch at exactly $45.00
+  and just below, prompt precedence, formula, full scripted run logging
+  `convergence ON (hard cap prompt tokens ...)` and hardchecks.json log).

@@ -1000,6 +1000,115 @@ def test_convergence_and_m7():
 
 
 # ---------------------------------------------------------------------------
+# Group 8b: hard caps -> convergence (never deferred)
+# ---------------------------------------------------------------------------
+
+def test_hard_cap_convergence():
+    old = (serve.HC_ROUNDS, serve.HC_MIN_SECONDS, serve.STATE_DIR,
+           serve.HARDCHECK_ENABLED, serve.HC_CONVERGE_MAX_ROUNDS,
+           serve.VERIFY_ROUNDS, serve.LEDGER_ENABLED, serve.AUDIT_ROUNDS)
+    try:
+      assert serve.HC_HARD_PROMPT_TOKENS == 12_000_000
+      assert serve.HC_HARD_COST_USD == 45.0
+      assert serve.HC_BUDGET_DEFER_AUDIT is True
+      serve.HARDCHECK_ENABLED = True
+      serve.HC_ROUNDS = 2
+      serve.HC_MIN_SECONDS = 240
+      serve.AUDIT_ROUNDS = 0
+      serve.VERIFY_ROUNDS = 0
+      serve.LEDGER_ENABLED = False
+      tmp = _hc_env(tempfile.mkdtemp(prefix="ple_hc_hardcap_"))
+      serve.STATE_DIR = os.path.join(tmp, "ple_state")
+      sess = FakeSession(tmp, SMALL_INST, seconds=3600)
+
+      # ---- unit: prompt hard cap fires with no audit call (not deferred)
+      ag = serve.Agent(sess)
+      assert ag.audit_calls == 0 and ag.audit_pass is False
+      ag.cum_prompt_tokens = serve.HC_HARD_PROMPT_TOKENS - 1
+      ag.cum_completion_tokens = 0
+      # below the hard cap the soft 2.5M prompt trigger is still deferred
+      assert ag.hc_budget_reason() == ""
+      assert "hard cap" not in ag.hc_budget_deferred_reason()
+      assert "prompt tokens" in ag.hc_budget_deferred_reason()
+      ag.cum_prompt_tokens = serve.HC_HARD_PROMPT_TOKENS
+      r = ag.hc_budget_reason()
+      assert r == "hard cap prompt tokens 12000000 >= 12000000", r
+      assert ag.hc_budget_deferred_reason() == ""
+      assert ag._hc_budget_raw_reason() == r
+      # ---- unit: cost hard cap at exactly $45 (10M prompt + 1M completion)
+      ag.cum_prompt_tokens = 10_000_000
+      ag.cum_completion_tokens = 1_000_000
+      assert ag.hc_est_cost_usd() == 45.0, ag.hc_est_cost_usd()
+      r = ag.hc_budget_reason()
+      assert r == "hard cap cost $45.00 >= $45", r
+      assert ag.hc_budget_deferred_reason() == ""
+      assert "hard cap" in ag._hc_budget_raw_reason()
+      # just below: 10M prompt + 999,999 completion = $44.999985 -> not hard
+      ag.cum_completion_tokens = 999_999
+      assert ag.hc_est_cost_usd() < 45.0
+      assert "hard cap" not in ag._hc_budget_raw_reason()
+      assert "hard cap" not in ag.hc_budget_deferred_reason()
+      assert "prompt tokens" in ag.hc_budget_deferred_reason()  # soft, deferred
+      # prompt hard cap wins when both are crossed
+      ag.cum_prompt_tokens = serve.HC_HARD_PROMPT_TOKENS
+      ag.cum_completion_tokens = 2_000_000
+      assert ag.hc_budget_reason().startswith("hard cap prompt tokens"), (
+          ag.hc_budget_reason())
+      # cost formula: 3 $/M prompt + 15 $/M completion
+      ag.cum_prompt_tokens = 2_000_000
+      ag.cum_completion_tokens = 400_000
+      assert abs(ag.hc_est_cost_usd() - 12.0) < 1e-9, ag.hc_est_cost_usd()
+      ag.cum_prompt_tokens = 0
+      ag.cum_completion_tokens = 0
+      assert "hard cap" not in ag.hc_budget_reason()
+      assert "hard cap" not in ag._hc_budget_raw_reason()
+
+      # ---- full run: 12M prompt crossed before first audit -> convergence
+      # turns on via the hard cap (no deferral line), one conv round -> wrap up
+      serve.HC_CONVERGE_MAX_ROUNDS = 1
+      build_small_zip(os.path.join(tmp, "output", "submission.zip"), good=True)
+      sess2 = FakeSession(tmp, SMALL_INST, seconds=3600)
+      ag2 = serve.Agent(sess2)
+      state = {"n": 0, "finish": 0}
+
+      async def fake_complete(self, tool_choice="auto", reserve=None, head=None):
+        if tool_choice == "none":
+          state["finish"] += 1
+          return make_reply("Final summary text.")
+        state["n"] += 1
+        if state["n"] == 1:
+          self.cum_prompt_tokens = serve.HC_HARD_PROMPT_TOKENS
+          self.prompt_tokens = 100
+          self.total_tokens += 100
+        return make_reply(calls=[("bash", {"command": "true"})])
+
+      orig = serve.Agent.complete
+      serve.Agent.complete = fake_complete
+      try:
+        out = asyncio.run(ag2.run())
+      finally:
+        serve.Agent.complete = orig
+      assert out == "Final summary text.", out
+      assert ag2.convergence is True
+      conv_lines = [l for l in sess2.logs if "convergence ON" in l]
+      assert conv_lines == [
+          "v4 hc: convergence ON (hard cap prompt tokens 12000000 >= 12000000)"
+      ], conv_lines
+      assert not any("budget convergence deferred" in l for l in sess2.logs), (
+          sess2.logs)
+      st = json.loads(open(os.path.join(serve.STATE_DIR, "hardchecks.json")).read())
+      assert st["convergence"] is True, st
+      cev = [e for e in st.get("log", []) if e.get("event") == "convergence"]
+      assert cev and "hard cap prompt tokens" in cev[-1]["reason"], cev
+      assert state["finish"] == 1
+    finally:
+      (serve.HC_ROUNDS, serve.HC_MIN_SECONDS, serve.STATE_DIR,
+       serve.HARDCHECK_ENABLED, serve.HC_CONVERGE_MAX_ROUNDS,
+       serve.VERIFY_ROUNDS, serve.LEDGER_ENABLED, serve.AUDIT_ROUNDS) = old
+    print("  group 8b hard-cap convergence ok")
+
+
+# ---------------------------------------------------------------------------
 # Group 9: M3 - state-only direct answers are warnings, and a hard defect
 # bounces only while the deliverable text keeps moving
 # ---------------------------------------------------------------------------
@@ -1206,6 +1315,7 @@ TESTS = [
     ("conflict_discipline", test_conflict_discipline),
     ("hc_gate_round_controller", test_hc_gate_round_controller),
     ("convergence_and_m7", test_convergence_and_m7),
+    ("hard_cap_convergence", test_hard_cap_convergence),
     ("m3_da_only_warning_and_unchanged_text",
      test_m3_da_only_warning_and_unchanged_text),
 ]
