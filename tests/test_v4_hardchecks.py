@@ -865,6 +865,202 @@ def test_convergence_and_m7():
     print("  group 8 convergence & M7 ok")
 
 
+# ---------------------------------------------------------------------------
+# Group 9: M3 - state-only direct answers are warnings, and a hard defect
+# bounces only while the deliverable text keeps moving
+# ---------------------------------------------------------------------------
+
+def test_m3_da_only_warning_and_unchanged_text():
+    old = (serve.HC_ROUNDS, serve.HC_MIN_SECONDS, serve.STATE_DIR,
+           serve.HARDCHECK_ENABLED)
+    try:
+      serve.HARDCHECK_ENABLED = True
+      serve.HC_ROUNDS = 2
+      serve.HC_MIN_SECONDS = 240
+      items = [
+          {"id": "A1", "kind": "conflict",
+           "text": "Table 4-1 gives 115 mph, Section 4.2 gives 120 mph",
+           "check": "", "hint": ""},
+          {"id": "A2", "kind": "disposition",
+           "text": "Recommend approving the alternate deck detail",
+           "check": "", "hint": ""},
+      ]
+      memo_bad = "# Memo\nWe adopt 120 mph.\n"
+      memo_gov = (
+          "# Memo\nThe latest revision governs the 115 vs 120 mph conflict"
+          " between Table 4-1 and Section 4.2, so 120 mph is adopted.\n"
+      )
+      memo_good = (
+          "# Memo\nTable 4-1 (115 mph) and Section 4.2 (120 mph) conflict; the "
+          "2026 as-built survey governs, so 120 mph is adopted. We approve the "
+          "alternate deck detail per Section 5.4.2; this conclusion would "
+          "change if the revised calcs show 115 mph.\n"
+      )
+      da_good = (
+          "# Direct answers\n"
+          "A1: The latest as-built survey governs the 115 vs 120 mph conflict;"
+          " 120 mph is adopted. | Basis: Section 4.2 | Confidence: high\n"
+          "A2: Approve the alternate deck detail per Section 5.4.2; this"
+          " conclusion would change if the revised calcs show 115 mph."
+          " | Basis: Section 5.4.2 | Confidence: high\n"
+      )
+      da_partial = (
+          "# Direct answers\n"
+          "A1: The latest as-built survey governs the 115 vs 120 mph conflict;"
+          " 120 mph is adopted. | Basis: Section 4.2 | Confidence: high\n"
+          "A2: Approve the alternate deck detail per Section 5.4.2."
+          " | Basis: Section 5.4.2 | Confidence: high\n"
+      )
+      # sanity of the pure checker on the fixtures
+      assert serve.conflict_discipline_check(memo_good, items) == []
+      d_bad = serve.conflict_discipline_check(memo_bad, items)
+      codes = [x.split(":", 1)[0] for x in d_bad]
+      assert codes == ["CF_NO_GOVERNING", "DP_NO_BASIS"], codes
+      assert serve.conflict_discipline_check(da_good, items) == []
+      d_part = serve.conflict_discipline_check(da_partial, items)
+      assert [x.split(":", 1)[0] for x in d_part] == ["DP_NO_CHANGE"], d_part
+
+      # ---- A: deliverable lacks everything, DA_GOOD only in the state ---
+      # file -> state-only warnings, no bounce, verifier takes over
+      tmp = _hc_env(tempfile.mkdtemp(prefix="ple_hc_m3a_"))
+      serve.STATE_DIR = os.path.join(tmp, "ple_state")
+      memo = os.path.join(tmp, "output", "memo.md")
+      da_path = os.path.join(serve.STATE_DIR, serve.DA_FILE)
+      inst = (
+          f"Write a verification memo to `{memo}`. Decide whether the "
+          "alternate deck detail should be approved."
+      )
+      with open(memo, "w") as f:
+        f.write(memo_bad)
+      with open(da_path, "w") as f:
+        f.write(da_good)
+      sess = FakeSession(tmp, inst, seconds=3600)
+
+      async def case_a():
+        ag = serve.Agent(sess)
+        ag.ledger = {"items": items}
+        return ag, await ag.hc_gate()
+
+      ag, r = asyncio.run(case_a())
+      assert r == "pass", r
+      assert ag.hc_round == 0 and ag.hc_pass is False
+      assert not (ag.bits & serve.BIT_HC)
+      assert ag.messages == [], "a warning must not append a patch prompt"
+      logs = "\n".join(sess.logs)
+      assert "v4 hc M3 conflict: items=['A1', 'A2'] defects=0 warnings=2" in logs, logs[-1200:]
+      assert "v4 hc M3 warning: state-only: CF_NO_GOVERNING" in logs, logs[-1200:]
+      assert "v4 hc M3 warning: state-only: DP_NO_BASIS" in logs, logs[-1200:]
+      assert "v4 hc: M3 warning only (2 item(s)); not bouncing" in logs, logs[-1200:]
+      assert "v4 hc: bounce" not in logs, logs[-1200:]
+      st = json.loads(open(os.path.join(serve.STATE_DIR, "hardchecks.json")).read())
+      assert st["log"][-1]["event"] == "warn", st["log"]
+      assert st["pass"] is False and st["last"]["codes"] == [], st
+      assert len(st["last"]["warnings"]) == 2, st["last"]
+      assert asyncio.run(ag.hc_gate()) == "skip"
+
+      # ---- B: no DA text -> hard defects, first bounce; then the worker
+      # edits the state DA only -> the deliverable did not move -> warning --
+      tmp2 = _hc_env(tempfile.mkdtemp(prefix="ple_hc_m3b_"))
+      serve.STATE_DIR = os.path.join(tmp2, "ple_state")
+      memo2 = os.path.join(tmp2, "output", "memo.md")
+      da2 = os.path.join(serve.STATE_DIR, serve.DA_FILE)
+      inst2 = inst.replace(memo, memo2)
+      with open(memo2, "w") as f:
+        f.write(memo_bad)
+      sess2 = FakeSession(tmp2, inst2, seconds=3600)
+
+      async def case_b():
+        ag = serve.Agent(sess2)
+        ag.ledger = {"items": items}
+        r1 = await ag.hc_gate()
+        assert r1 == "bounce", r1
+        assert ag.hc_round == 1 and not ag.hc_pass
+        msg = ag.messages[-1]["content"]
+        assert msg.startswith("[harness hard-check] round 1/2"), msg[:80]
+        assert "CF_NO_GOVERNING" in msg and "DP_NO_BASIS" in msg, msg[:600]
+        # worker touches only /tmp state direct_answers.md (still no
+        # "what would change this" clause for A2)
+        with open(da2, "w") as f:
+          f.write(da_partial)
+        r2 = await ag.hc_gate()
+        return ag, r2
+
+      ag2, r2 = asyncio.run(case_b())
+      assert r2 == "pass", r2
+      assert ag2.hc_round == 1 and ag2.hc_pass is False, (ag2.hc_round, ag2.hc_pass)
+      assert len(ag2.messages) == 1, "no second patch prompt for an unchanged deliverable"
+      logs2 = "\n".join(sess2.logs)
+      # the two items the DA file covered are state-only warnings; the one
+      # still missing everywhere is an unchanged-text warning -> 3 in total
+      assert "v4 hc M3 conflict: items=['A1', 'A2'] defects=0 warnings=3" in logs2, logs2[-1400:]
+      assert "v4 hc M3 warning: state-only: DP_NO_BASIS" in logs2, logs2[-1400:]
+      assert "v4 hc M3 warning: unchanged-text: DP_NO_CHANGE" in logs2, logs2[-1400:]
+      assert "v4 hc: M3 warning only (3 item(s)); not bouncing" in logs2, logs2[-1400:]
+      assert "v4 hc: bounce 2/2" not in logs2, logs2[-1400:]
+
+      # ---- C: the deliverable did move -> a second bounce, then residual --
+      tmp3 = _hc_env(tempfile.mkdtemp(prefix="ple_hc_m3c_"))
+      serve.STATE_DIR = os.path.join(tmp3, "ple_state")
+      memo3 = os.path.join(tmp3, "output", "memo.md")
+      inst3 = inst.replace(memo, memo3)
+      with open(memo3, "w") as f:
+        f.write(memo_bad)
+      sess3 = FakeSession(tmp3, inst3, seconds=3600)
+
+      async def case_c():
+        ag = serve.Agent(sess3)
+        ag.ledger = {"items": items}
+        r1 = await ag.hc_gate()
+        assert r1 == "bounce"
+        # the worker edits the memo: A1 (governing) fixed, A2 still has no
+        # "what would change this" clause
+        with open(memo3, "w") as f:
+          f.write(memo_gov)
+        r2 = await ag.hc_gate()
+        assert r2 == "bounce", r2
+        assert ag.hc_round == 2
+        msg = ag.messages[-1]["content"]
+        assert msg.startswith("[harness hard-check] round 2/2"), msg[:80]
+        assert "DP_NO_CHANGE" in msg, msg[:600]
+        # rounds are spent: a further edit is a residual, not a bounce
+        with open(memo3, "w") as f:
+          f.write(memo_gov + "\nAlso approve the alternate deck detail.\n")
+        r3 = await ag.hc_gate()
+        return ag, r3
+
+      ag3, r3 = asyncio.run(case_c())
+      assert r3 == "pass", r3
+      assert ag3.hc_round == 2 and ag3.hc_pass is False
+      logs3 = "\n".join(sess3.logs)
+      assert "rounds used up with 1 residual defect(s): DP_NO_CHANGE" in logs3, logs3[-1200:]
+      st3 = json.loads(open(os.path.join(serve.STATE_DIR, "hardchecks.json")).read())
+      assert st3["log"][-1]["event"] == "residual", st3["log"]
+
+      # ---- D: a good deliverable still passes normally ------------------
+      tmp4 = _hc_env(tempfile.mkdtemp(prefix="ple_hc_m3d_"))
+      serve.STATE_DIR = os.path.join(tmp4, "ple_state")
+      memo4 = os.path.join(tmp4, "output", "memo.md")
+      inst4 = inst.replace(memo, memo4)
+      with open(memo4, "w") as f:
+        f.write(memo_good)
+      sess4 = FakeSession(tmp4, inst4, seconds=3600)
+
+      async def case_d():
+        ag = serve.Agent(sess4)
+        ag.ledger = {"items": items}
+        return ag, await ag.hc_gate()
+
+      ag4, r4 = asyncio.run(case_d())
+      assert r4 == "pass", r4
+      assert ag4.hc_pass is True and (ag4.bits & serve.BIT_HC)
+      assert "v4 hc: PASS (round 0/2)" in "\n".join(sess4.logs), sess4.logs[-5:]
+      assert "warning" not in "\n".join(sess4.logs), sess4.logs[-5:]
+    finally:
+      (serve.HC_ROUNDS, serve.HC_MIN_SECONDS, serve.STATE_DIR,
+       serve.HARDCHECK_ENABLED) = old
+    print("  group 9 M3 state-only / unchanged-text warning ok")
+
+
 TESTS = [
     ("parse_contract_spec", test_parse_contract),
     ("validate_contract", test_validate_contract),
@@ -874,6 +1070,8 @@ TESTS = [
     ("conflict_discipline", test_conflict_discipline),
     ("hc_gate_round_controller", test_hc_gate_round_controller),
     ("convergence_and_m7", test_convergence_and_m7),
+    ("m3_da_only_warning_and_unchanged_text",
+     test_m3_da_only_warning_and_unchanged_text),
 ]
 
 if __name__ == "__main__":
