@@ -4125,6 +4125,17 @@ class Agent:
             nudges, head = 0, ""
             continue
           self.bits |= BIT_DELIVERABLE
+        elif self.deliverables and self.gate_attempts >= DELIVERABLE_GATE_ATTEMPTS:
+          # The gate is used up and the model still answers with no file: store
+          # what it did produce so the task is not a guaranteed zero.
+          if await self.ensure_deliverable(text):
+            self.bits |= BIT_DELIVERABLE
+        # v4 rubric layer + hard-check layer: run whenever a deliverable is in
+        # place.  They used to live inside the gate-passed branch only, so a
+        # task that exhausted the deliverable gate skipped both layers
+        # (2026-12-19, 50463916023 footing: ledger n=15, but no DA / audit / hc
+        # line ever appeared).
+        if self.bits & BIT_DELIVERABLE:
           # v4 rubric layer: direct-answers check, then the blind auditor
           # (before the v3.8 verifier; a bounce re-enters the worker loop).
           if LEDGER_ENABLED and AUDIT_ROUNDS > 0:
@@ -4139,11 +4150,6 @@ class Agent:
             if await self.hc_gate() == "bounce":
               nudges, head = 0, ""
               continue
-        elif self.deliverables and self.gate_attempts >= DELIVERABLE_GATE_ATTEMPTS:
-          # The gate is used up and the model still answers with no file: store
-          # what it did produce so the task is not a guaranteed zero.
-          if await self.ensure_deliverable(text):
-            self.bits |= BIT_DELIVERABLE
         # Verifier self-check (plan-verify port): a final answer is not
         # accepted until an independent read-only verifier passes it, or the
         # round budget is used up.
