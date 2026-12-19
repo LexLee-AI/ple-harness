@@ -1449,6 +1449,126 @@ def test_gate_resolves_output_dir_and_safe_fallback():
 
 
 # --------------------------------------------------------------------------
+# group 7f: a prose mention of "Direct answers" in a .docx must not suppress
+# the block insert.  50479388143 shoring: the memo paragraph read "DIRECT
+# ANSWERS BLOCK: Item 048 ... is VERIFIED ..." and docx_block_insert treated
+# any occurrence of the words as "block already present" -> silent no-op, the
+# memo ended with no Direct answers block at all.
+# --------------------------------------------------------------------------
+def _docx_with_paras(paras):
+  """Minimal .docx bytes: one plain <w:p> per string (no styles)."""
+  body = "".join(
+      "<w:p><w:r><w:t xml:space=\"preserve\">" + p + "</w:t></w:r></w:p>"
+      for p in paras
+  )
+  xml = (
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml'
+      '/2006/main"><w:body>' + body + "</w:body></w:document>"
+  )
+  buf = io.BytesIO()
+  with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+    z.writestr("[Content_Types].xml", "<Types/>")
+    z.writestr("word/document.xml", xml)
+  return buf.getvalue()
+
+
+def test_docx_block_insert_skips_prose_mention():
+  lines1 = ["A1: The 2026-03 as-built survey governs. | Basis: R-204 1.2"
+            " | Confidence: high"]
+  lines2 = ["A1: The 2026-03 as-built survey governs (rechecked). | Basis: R-204"
+            " 1.2 | Confidence: high",
+            "A2: D* equals 3.74 m. | Basis: NFPA 92 5.5.1 | Confidence: med"]
+  # ---- 7f-1: shoring-like memo: prose "DIRECT ANSWERS BLOCK: ..." paragraph
+  data = _docx_with_paras([
+      "THELBRIDGE PROJECT MANAGEMENT SERVICES",
+      "To: Rachel Marlbeck, University Program Director",
+      "Subject: Verification Memorandum - Item 048, Block B",
+      "DIRECT ANSWERS BLOCK: Item 048 - Kesterline Block B shoring design -"
+      " is VERIFIED on the basis of the Rev.2 supplement.",
+      "1.  PURPOSE",
+      "This memorandum addresses Register Item 048.",
+  ])
+  out = serve.docx_block_insert(data, lines1)
+  assert out is not None, "a prose mention must not count as a present block"
+  txt = serve._docx_text(out)
+  assert "Direct answers" in txt and lines1[0] in txt, txt
+  assert "DIRECT ANSWERS BLOCK: Item 048" in txt     # the prose stays
+  assert (txt.index("THELBRIDGE PROJECT MANAGEMENT SERVICES")
+          < txt.index("Direct answers") < txt.index("To: Rachel Marlbeck")), txt
+  # idempotent now that the heading paragraph is there; replace rewrites it
+  assert serve.docx_block_insert(out, lines1) is None
+  rep = serve.docx_block_replace(out, lines2)
+  assert rep is not None
+  t2 = serve._docx_text(rep)
+  assert lines2[0] in t2 and lines2[1] in t2 and lines1[0] not in t2, t2
+  assert t2.count("Direct answers") == 1, t2      # the heading only
+  assert "DIRECT ANSWERS BLOCK: Item 048" in t2    # prose untouched
+  assert serve.docx_block_replace(rep, lines2) is None
+
+  # ---- 7f-1b: a bare "Direct answers" heading with no A lines under it is
+  # not "already present": the lines are added right below it, one heading
+  bare = _docx_with_paras(["Verification memo", "Direct answers", "Body."])
+  outb = serve.docx_block_insert(bare, lines1)
+  assert outb is not None, "bare heading without A lines is not a block"
+  tb = serve._docx_text(outb)
+  assert lines1[0] in tb and tb.count("Direct answers") == 1, tb
+  assert tb.index("Verification memo") < tb.index("Direct answers") < tb.index("Body."), tb
+  assert serve.docx_block_insert(outb, lines1) is None
+  # heading + A lines = present even when the lines are not exactly `lines`
+  assert serve.docx_block_insert(outb, lines2) is None
+
+  # ---- 7f-2: replace prefers the heading paragraph over an earlier mention
+  data2 = _docx_with_paras([
+      "Verification memo",
+      "DIRECT ANSWERS BLOCK: prose mention near the top of the memo.",
+      "Direct answers",
+      "A1: old line one | Basis: x | Confidence: low",
+      "A2: old line two | Basis: y | Confidence: low",
+      "1. PURPOSE",
+  ])
+  rep2 = serve.docx_block_replace(data2, lines2)
+  assert rep2 is not None, "heading paragraph must be preferred over prose"
+  t3 = serve._docx_text(rep2)
+  assert lines2[0] in t3 and lines2[1] in t3, t3
+  assert "old line one" not in t3 and "old line two" not in t3, t3
+  assert "DIRECT ANSWERS BLOCK: prose mention" in t3
+
+  # ---- 7f-3: Agent.insert_memo_block on a prose-mention memo inserts and
+  # logs; the second call is a logged no-op (never silent again)
+  tmp = tempfile.mkdtemp(prefix="ple_v4_7f_")
+  outdir = os.path.join(tmp, "output")
+  os.makedirs(outdir, exist_ok=True)
+  st = os.path.join(tmp, "ple_state")
+  os.makedirs(st, exist_ok=True)
+  memo = os.path.join(outdir, "Thelbridge_Verification_Memo_Item048_BlockB.docx")
+  pathlib.Path(memo).write_bytes(data)
+  pathlib.Path(os.path.join(st, "direct_answers.md")).write_text(V4_DA)
+  inst = f"Write a verification memo to `{memo}`. State the basis."
+  sess = FakeSession(tmp, inst, seconds=3600)
+  old_state = serve.STATE_DIR
+  serve.STATE_DIR = st
+
+  async def go():
+    ag = serve.Agent(sess)
+    r1 = await ag.insert_memo_block()
+    r2 = await ag.insert_memo_block()
+    return r1, r2
+
+  try:
+    r1, r2 = asyncio.run(go())
+  finally:
+    serve.STATE_DIR = old_state
+  assert (r1, r2) == (True, False), (r1, r2)
+  final = serve._docx_text(pathlib.Path(memo).read_bytes())
+  assert "Direct answers" in final and "A2: D* equals 3.74 m" in final, final
+  logs = "\n".join(sess.logs)
+  assert "v4 memo block: inserted after the title" in logs, logs
+  assert "v4 memo block: inserted no-op" in logs, logs
+  print("  group 7f docx block insert skips prose mention ok")
+
+
+# --------------------------------------------------------------------------
 def main():
   tests = [
       test_parse_ledger_formats,
@@ -1464,6 +1584,7 @@ def main():
       test_audit_last_round_skip_when_prev_missing_empty,
       test_memo_block_replace_syncs_with_da_state,
       test_gate_resolves_output_dir_and_safe_fallback,
+      test_docx_block_insert_skips_prose_mention,
       test_aux_complete_http,
   ]
   for t in tests:
