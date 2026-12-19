@@ -8,6 +8,8 @@
 **现在的状态离一等奖很远：dev v3.8 的 mean 0.1354 还低于 Stage 2 的 0.138 资格线；G4 的 0.35 也只是过程闸，不足以「遥遥领先」。**
 夺冠线（G5）= **dev 29 题（nemotron 口径）mean ≥ 0.50**，且 **G3 / G4 / 终版 三次 29 题干净 sweep 都 ≥0.50、worst ≥0.45、σ ≤0.03**，**mean cost/task ≤ $15**（flat list），zeros = 0。
 
+> 2026-12-19 13:45Z 更新：v4 4 题配对 **G1 = FAIL**（footing 0.1290 / fill 0.0278 / backfeed 0.0820 / shoring 0.7541 → mean 0.2482，Δ +0.0878；2/4 改善）。见 §2.1 与 `STAGE2_QA_CHECKLIST.md` §24.10。
+
 ## 1. 为什么是 0.50，不是 0.35（外部标尺）
 
 | 事实 | 数字 | 来源 |
@@ -46,22 +48,24 @@
 - 分块贡献（baseline→G5 组合 A，+10.77 分）：**rubric +5.14 分（48%）**、**checks +4.83 分（45%）**、checks-judge +0.79 分（7%）。
 - 结论：**两条腿都必须到**。只做 rubric 层（按 G2 0.45）最高到 (14×0.45+12×0.0472+3×0.035)/29 = **0.2404**，离 0.50 差一半。
 
-### 2.1 G1 证据列（滚动更新；2026-12-19 13:10Z：跑 B `50479388143` @ `0c37143` 入列，跑 C `50490260705` @ `97114e6` 在跑）
+### 2.1 G1 证据列（定稿；2026-12-19 13:45Z：跑 C `50490260705` @ `97114e6` 入列 → **G1 = FAIL**）
 
-**G1 判据（预注册，不变）**：4 题配对 **≥3/4 改善** 且 **Δmean ≥ +0.10**（4-sum ≥ 1.0416 vs 0.6416）；每题先过 §24.4（v1.1 的 429 条 + v1.2 分层：`VALID-FULL` / `VALID-C`，见 `STAGE2_QA_CHECKLIST.md` §24.9-D）。
+**G1 判据（预注册，未改）**：4 题配对 **≥3/4 改善** 且 **Δmean ≥ +0.10**（4-sum ≥ 1.0416 vs 0.641499）；每题先过 §24.4（v1.1 的 429 条 + v1.2 分层 `VALID-FULL` / `VALID-C`，见 `STAGE2_QA_CHECKLIST.md` §24.9-D / §24.10）。
 
-| 题 | v3.8 基线 | 有效证据 | Δ | §24.4 | G1 计入？ | 证据/备注 |
-|---|---:|---:|---:|---|---|---|
-| `footing-settlement-verification` | 0.3871 | 跑 A 1.0 → **INVALID**；跑 C 在跑 | — | 跑 A INVALID | 待 X | 跑 A：v4 只到 ledger（n=15 llm），**1.0 评的是根级 3,657 B fallback 桩 + FINAL_MESSAGE**（非 42,121 B memo）+ 前 3 次 GRADER_FAILED；跑 C = `97114e6` 真 memo 复测，须 X > 0.3871 |
-| `fill-compaction-acceptance` | 0.0741 | 0.0278（跑 A `50463916023`） | −0.0463 | VALID-FULL 类推 | 是（**回归**） | v4 全链：ledger n=10 llm → DA FAIL→patch→ok → memo inserted → audit r1/r2 → reconcile → hc PASS → convergence；429 6/176=3.4% |
-| `backfeed-energization-reply` | 0.0492 | **0.081967**（跑 B `50479388143` @ `0c37143`） | **+0.0328（+67%）** | **VALID-C** | 是 | v4：ledger n=17 llm → **convergence ON（prompt 2,553,626 ≥ 2.5M）在首个 gate 前** → 无 DA 行 / 无 audit 行 → hc PASS（M6/M4/M3 defects=0）→ memo block re-inserted；docx 17 条 A 行 ✓；429 7/192=3.6%；194 步；$16.76 |
-| `shoring-design-verification` | 0.1311 | **0.754098**（跑 B `50479388143` @ `0c37143`） | **+0.6230（+475%）** | **VALID-C** | 是 | v4：ledger n=15 llm → DA FAIL（A11–A15 缺）→ patch → ok → audit r1 FAIL（unverified R2/R3/R4/R6/R7）→ reconcile → patch r2 → convergence ON（2,603,591）→ audit r2 skipped → hc PASS；**无 memo-block-inserted 行（docx 里只有 worker 自写的一句 `DIRECT ANSWERS BLOCK:`，无 A 行 → P2）**；429 1/127=0.8%；129 步；$13.20 |
+| 题 | v3.8 基线 | v4 有效值 | 来源 | Δ | §24.4 | 改善？ |
+|---|---:|---:|---|---:|---|---|
+| `footing-settlement-verification` | 0.3871 | **0.129032**（8.0/62，6/17 条过） | 跑 C `50490260705` @`97114e6` | **−0.258065** | VALID-C | ✗ 回归 |
+| `fill-compaction-acceptance` | 0.0741 | 0.027778 | 跑 A `50463916023` @`502c34f` | −0.046296 | VALID-FULL 类推 | ✗ 回归 |
+| `backfeed-energization-reply` | 0.0492 | 0.081967 | 跑 B `50479388143` @`0c37143` | +0.032787 | VALID-C | ✓ |
+| `shoring-design-verification` | 0.1311 | 0.754098 | 跑 B `50479388143` @`0c37143` | +0.622951 | VALID-C | ✓ |
 
-- **G1 判定（13:10Z）= 未测得 / 条件待定（等跑 C）**。已有效 3 题：**2/3 改善**（backfeed、shoring）+ 1 回归（fill）。
-- **PASS 充要条件**：跑 C footing X **> 0.3871** 且跑 C 过 §24.4（VALID-FULL 或 VALID-C）→ 4-sum = X + 0.863843 ≥ 1.2509、Δmean ≥ **+0.152**、改善 **3/4** → **G1 = PASS**（须注明 2 条 VALID-C：不能声称 M2 盲审有效）。X ≤ 0.3871 → 改善 2/4 → G1 = 未过。
-- 成本（flat list $3/$15，cached 全价）：跑 B 两题 $16.76 + $13.20 = **$29.96 / 均 $14.98**（刚好 ≤ $15 线）；跑 A $17.92 / 均 $8.96。
-- **P1**：跑 B manifest 混入旧 footing（reward 0.0、tree 0b21cbf0…、run 20261218-064216）——根因：`agent/v4-serve` 提交了 `artifacts/`（`951bb6c`）；终版导出前必须清空重建（§24.9-E）。
-- **已对齐（lead 13:25Z 同意）**：S3 改为「无 `audit: skipped (no parsable reply)` / `audit: call failed`；`convergence ON` 次数单独上报；steps 线 300」（已落 §3）。
+- **G1 判定：FAIL（未过）**。改善 **2/4**（需 ≥3/4）✗；4-sum = 0.992876（基线 0.641499）→ mean **0.248219** vs 0.160375 → **Δmean +0.0878**（需 ≥ +0.10）✗。**不改阈值；不写 PASS。**
+- 成本（flat list $3/$15）：footing **$15.68**（153 步、4.88M prompt；基线 $6.86，+129%）｜fill $7.79｜backfeed $16.76｜shoring $13.20 → 4 题 **$53.43、均 $13.36**。
+- caveat：4 个数来自 3 个 commit（fill=502c34f、backfeed/shoring=0c37143、footing=97114e6）；backfeed/shoring/footing 为 VALID-C（不得称「v4 全链路 / M2 盲审有效」）。
+- 下一步（lead 决策，QA 只列）：① 认 G1 失败 → v4 不作得分主线（回滚 v3.8 基线或只留正收益部分）；② 查 footing/fill 回归（v4 prompt 契约 / 预算闸 2.5M / DA 两轮补丁）→ 修后重测 4 题；③ 若要「G1 未过仍进 G2」→ lead 公开留档。
+- 历史：跑 A footing 1.0 → INVALID（评的是 3,657 B fallback 桩）；跑 B 两题 VALID-C（M7 convergence 在 gate 前）。
+- P1：跑 B manifest 混入旧 footing 根因（`agent/v4-serve` 提交 `artifacts/`，`951bb6c`）已由 PR #27 `dcd4bcd` 修（agent/v4-serve 已删）；**master `8dfdc95` 仍有 `artifacts/`**（待 lead 清；否则 `--ref master` 会再混入）。
+- 已对齐 S3（lead 13:25Z 同意）：`v4 hc: convergence ON` 次数单独上报、steps 线 300。
 
 ## 3. 「稳定」的可执行定义（稳定性协议 S1–S5）
 
@@ -87,13 +91,14 @@
 
 ## 5. 不能写的口径（防「遥遥领先」变成吹牛）
 
-1. 不拿 INVALID 的 v4 数字说「v4 有效」或「v4 不行」——4 题是「未测得」。
+1. 旧 v4 4 题（50446885016 / 50446891987）全 INVALID，不再引用（已「未测得」过时）；现行 4 题配对结论见 §2.1：**G1 = FAIL**（2/4 改善、Δmean +0.0878）。
 2. 不拿 `verify_artifacts` B 项当模型身份证据（§20.5）；模型身份靠 writeup 披露。
 3. 成本只报 flat list 口径 + 原始 tokens；cached 折价只能写敏感性。
 4. 在 G5 未达成前，对外（writeup / 评论）不写「已具备夺冠水平」；只写事实数字。
 5. 0.50 是 dev 代理线，不是 hidden 56 的预测值。
 6. **不写「v4 让 footing 0.3871→1.0」**：run A 的 1.0 是 3,657 B fallback 桩（+ FINAL_MESSAGE）被评的，42,121 B 的 memo 没被 grader 读到；且那轮 footing 的 v4 只跑了 ledger，无 DA/audit/hc（见 §2.1）。
 7. **不拿跑 B 两题（VALID-C）写「v4 全链路有效 / M2 盲审已证明有效」**：backfeed 的 DA 未跑、audit 未跑（convergence 在首个 gate 前）；shoring 的 audit r1 真跑 FAIL、r2 被 convergence 跳过，且 memo 里没有 A 行块（仅 worker 自写一句 `DIRECT ANSWERS BLOCK:`）。只能写「v4 prompt 契约 + ledger + hc 生效；分数改善」。
+8. **不写「G1 通过」或「v4 有效」**：G1 = FAIL（2/4 改善、Δmean +0.0878 < +0.10）；也不写「v4 完全无效」——只能说 4 题配对 2 题大涨（shoring +0.623、backfeed +0.033）、2 题回归（footing −0.258、fill −0.046）。写「G1 未过，未达标」即可。
 
 ## 6. QA 的跟进（每次 sweep 回收后更新本文件 §2 的实际列）
 

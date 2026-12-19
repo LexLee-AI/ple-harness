@@ -955,6 +955,47 @@ footing **$10.13** + fill **$7.79** = **$17.92、均 $8.96**（≤ G5 的 $15/�
 - backfeed $16.76 + shoring $13.20 = **$29.96、均 $14.98**（≤ G5 的 $15/题线，刚好卡线）；cost/reward-point = $29.96 / 0.836065 = **$35.83**。
 - `qa/cost_account.py /tmp/qa_runB --expect-tasks 3` 原文含陈旧 footing（+$1.97）→ TOTAL $31.93 / mean $10.64（**不作数**，含陈旧条目）。
 
+### 24.10 跑 C `50490260705` 验收（head `97114e6`，2026-12-19 13:45Z）→ footing **0.129032**（真 memo 被评，VALID-C）；**G1 = FAIL（未过）**
+
+#### A. 形式核验（全过）
+- run **success**，12:58:58Z 派；kit(0) 12:59:17Z→13:38Z（38m49s），其余 4 shard 秒过 skip。
+- manifest created `2026-12-19T13:37:59Z`；`model_api=google-cloud/gemini-4-neon`；commit `97114e6a8827…`；`dirty=false`；**tree `a01b37417033a5d6…`** —— QA 独立复算 `git ls-tree -r 97114e6` 同值；`manifest.harness.files` 自复算同值。
+- `results.json`：score **0.129032**、complete、1/1 measured、`tasks_revision=cff3e546…`、judge `gemini-4-neon-judge`；题集 = {footing}（1 题，`--expect-tasks 1` 过；**manifest 无陈旧条目** → 从空 artifacts/ 起生效）。
+- 429：**0 / 151 = 0.0%**；aux **2/2** `finish=stop reasoning=0 effort=on retries=0`；无 regrade / 无 GRADER_FAILED。
+
+#### B. 评分对象 = 真 memo（PR #26 gate 修复生效）
+- 交付：`files/filesystem/output/Thelbridge_Verification_Memo_Item051_BlockC.docx`（43,052 B / 67 段 / 20,148 chars；含 `Direct answers` 标题（第 6 段）+ **24 条 `A1:`…`A24:`**）。
+- grader submission：`verifier/submission/output/…docx` md5 `68ccd45d…` = 交付件 md5；binding：renderings `Thelbridge_Verification_Memo_Item051_BlockC.pdf`、files `FINAL_MESSAGE.md` + `…pdf.txt`、chars 22158；render `docx_to_pdf` 95,951 B / pdf.txt 20,668 chars。
+- 日志无 `deliverable gate rejected` → 第一次 gate 就过（裸名解析到 `output/`）；无 fallback 桩。
+- 对照跑 A（502c34f）：那时评的是 3,657 B 桩 + 3 次 GRADER_FAILED → 1.0 INVALID。**0.129032 是 97114e6 下 footing 的真值。**
+
+#### C. 得分与 v4 链 → **VALID-C（v1.2）**
+- grade：**8.0/62.0 = 0.129032**（17 条 criteria，6 条 pass：index 6/10/11/12/15/16）。
+- v4 逐行：L11 `v4 ledger: n=24 source=llm notes=['ledger_no_items']` → L86 DA FAIL #1（`DA_ID_MISSING: A11–A15 has no line`）→ patch 1/2 → L108 DA FAIL #2（`DA_NO_BASIS: A11 …`、`DA_BAD_CONF: A11 Confidence '(missing)' …`）→ patch 2/2 → **L116 `v4 hc: convergence ON (prompt tokens 2557649 >= 2500000)`** → L140 / L186 `v4 audit: skipped (convergence mode)` → L141–148 hc M6/M4 defects=0、M3 items=['A13'] defects=0 → `v4 hc: PASS (round 0/2)` → L162 verifier round 1/2 FAIL（A7：900 psf vs 预固结压力）→ L213 verifier round 2/2 PASS → L218 `v4 memo block: re-inserted (replaced) after the title of /filesystem/output/Thelbridge_Verification_Memo_Item051_BlockC.docx` → L219 `done after 151 request(s)`。
+- §24.4 v1.2 必备全过；无 audit round（convergence 在 DA 两轮 patch 用尽后触发）→ **VALID-C**（可计 G1 分数；不得说该题「v4 全链路 / M2 有效」）。
+- 成本：steps **153**（基线 69）、prompt **4,883,804**（cached 4,414,080）/ completion 68,496 → **$15.68**（基线 $6.86，**+129%**）。`qa/accept_run.py` 输出 VALID-C。
+
+#### D. **G1 裁决（13:45Z）→ FAIL（未过）**
+| 题 | v3.8 基线 | v4 有效值 | 来源 | Δ | 改善？ |
+|---|---:|---:|---|---:|---|
+| `footing-settlement-verification` | 0.3871 | **0.129032** | 跑 C `50490260705` @97114e6 | **−0.258065** | ✗ 回归 |
+| `fill-compaction-acceptance` | 0.0741 | 0.027778 | 跑 A `50463916023` @502c34f | −0.046296 | ✗ 回归 |
+| `backfeed-energization-reply` | 0.0492 | 0.081967 | 跑 B `50479388143` @0c37143 | +0.032787 | ✓ |
+| `shoring-design-verification` | 0.1311 | 0.754098 | 跑 B `50479388143` @0c37143 | +0.622951 | ✓ |
+
+- 改善 **2/4**（需 ≥3/4）✗；4-sum = 0.129032+0.027778+0.081967+0.754098 = **0.992876**（基线 0.641499）→ mean **0.248219** vs 0.160375 → **Δmean +0.0878**（需 ≥ +0.10）✗。
+- **两条预注册判据都不过 → G1 = FAIL**。不改阈值；不写 PASS。
+- caveat：4 个数来自 3 个 commit（fill=502c34f；backfeed/shoring=0c37143；footing=97114e6）；其中 backfeed/shoring/footing 为 VALID-C。
+
+#### E. 观察 & 给 lead 的决策材料（QA 不越权定路线）
+- **footing 回归线索**：v4 把 footing 从 69 步 / 2.03M prompt / $6.86 推到 153 步 / 4.88M / $15.68（成本 +129%），分数 −0.2581；DA 两轮 FAIL（先缺 A11–A15、后缺 Basis/Conf）→ patch 2/2 用尽 → convergence 先到，没机会复检 DA/audit。→ 建议 assist/worker 逐条对比基线 memo 与本次 memo 的 17 条 criteria。
+- **可选路径（lead 决策，QA 只列）**：① 认 G1 失败，v4 不作得分主线（回滚 v3.8 基线或只保留有正收益的部分）；② 定位 footing/fill 回归原因（v4 prompt 契约 / 预算闸 / DA 补丁流程哪个），修后重测 4 题（判据不改）；③ 若决定「G1 未过仍进 G2」→ 需 lead 在 #4 公开留档理由。**G2 现在没有「v4 已验证」背书。**
+
+#### F. 附：PR #27（`dcd4bcd`，P1+P2）QA 抽验 → PASS；**master 仍有 `artifacts/`（遗留 P1-b）**
+- P2：`_DOCX_DA_HEAD_RE` 整段匹配 heading + `_DA_LINE_RE` 查下一段；prose mention 不再压制；裸 heading 补行不重复 heading；no-op 记日志。QA 在 dcd4bcd 跑 `tests/test_v4_rubric.py` **全过**（含新 group 7f，rc=0）；跑 C 真日志见 `v4 memo block: re-inserted (replaced)`。
+- P1：`agent/v4-serve@dcd4bcd` 顶层无 `artifacts/` ✓；kit `export._into_entry` 对缺失 artifacts/ 会 `root.mkdir(exist_ok=True)` + `read_manifest(root) or {"tasks": {}}`（空 manifest 重建）✓；跑 C manifest 只有 1 题 ✓。
+- **P1-b（lead/worker）**：**`origin/master`（`8dfdc95`）仍有 `artifacts/`**（`artifacts/manifest.json` created 2026-12-18T07:17:53Z；footing reward 0.0 / tree `0b21cbf0…` / run `lex-ple-harness-20261218-064216`）→ 任何 `--ref master` 的 eval 会再次混入；建议 master 也 `git rm -r artifacts`（或 v4-serve→master merge 时确认删除生效）。`origin/stage2-artifacts` 仍是旧 gemma 导出（终版重导出替换）。
+
 ---
 
 ## 25. 夺冠线（QA 预注册，2026-12-19 07:40Z）→ 全文 `qa/WIN_TRACKER.md`
