@@ -23,6 +23,7 @@ import asyncio
 import io
 import json
 import os
+import shlex
 import shutil
 import socket
 import subprocess
@@ -77,7 +78,11 @@ PY'''
 
 
 def _build_cmd(good):
-    return _BUILD.replace("__GOOD__", "True" if good else "False")
+    # Run the build step with THIS interpreter (the test venv), not the
+    # system `python3`: CI's system python lacks openpyxl (2026-12-19
+    # validate run 50462952973 failed at "Fixed the Totals sheet").
+    return _BUILD.replace("python3", shlex.quote(sys.executable), 1).replace(
+        "__GOOD__", "True" if good else "False")
 
 
 class _GW(BaseHTTPRequestHandler):
