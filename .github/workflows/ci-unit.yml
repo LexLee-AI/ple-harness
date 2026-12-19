@@ -1,0 +1,69 @@
+# ci-unit — push-triggered offline unit tests (no model calls, no secrets, read-only).
+#
+# Why: ple-kit.yml is workflow_dispatch-only, so pushes to agent/* or master had NO CI
+# signal at all (e.g. a54028f never ran anything). A red unit test was only discovered at
+# the next manual validate. This workflow runs the same offline suite on every push, so a
+# red test shows up on the commit / PR within ~2 minutes.
+#
+# Test discovery == ple-kit.yml "Unit tests (offline, no model endpoint)":
+# every tests/test_*.py and tests/*_smoke.py, sorted. To add a test, just add the file.
+name: ci-unit
+
+on:
+  push:
+    branches:
+      - master
+      - "agent/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-unit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install test deps (offline tests only)
+        run: |
+          python -m venv "$RUNNER_TEMP/testvenv"
+          "$RUNNER_TEMP/testvenv/bin/pip" install -q --disable-pip-version-check -r requirements.txt openpyxl
+
+      - name: Run offline unit tests
+        run: |
+          PY="$RUNNER_TEMP/testvenv/bin/python"
+          mapfile -t FILES < <(ls tests/test_*.py tests/*_smoke.py 2>/dev/null | sort)
+          echo "discovered ${#FILES[@]} offline test files"
+          fail=0
+          {
+            echo "### ci-unit — ${#FILES[@]} files, head ${GITHUB_SHA:0:7}"
+            echo "| test | rc | secs |"
+            echo "|---|---|---|"
+          } > "$RUNNER_TEMP/summary.md"
+          for f in "${FILES[@]}"; do
+            log="$RUNNER_TEMP/$(basename "$f").log"
+            s=$(date +%s)
+            rc=0
+            timeout 300 "$PY" "$f" > "$log" 2>&1 || rc=$?
+            e=$(date +%s)
+            echo "| $f | $rc | $((e - s)) |" >> "$RUNNER_TEMP/summary.md"
+            if [ "$rc" -eq 0 ]; then
+              echo "PASS $f ($((e - s))s)"
+            else
+              echo "FAIL $f rc=$rc"
+              tail -40 "$log" || true
+              fail=1
+            fi
+          done
+          cat "$RUNNER_TEMP/summary.md" >> "$GITHUB_STEP_SUMMARY" || true
+          exit "$fail"

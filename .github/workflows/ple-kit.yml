@@ -155,6 +155,7 @@ jobs:
           "$RUNNER_TEMP/testvenv/bin/python" tests/test_v4_hardchecks.py
           "$RUNNER_TEMP/testvenv/bin/python" tests/v4_smoke.py
           "$RUNNER_TEMP/testvenv/bin/python" tests/hc_smoke.py
+          "$RUNNER_TEMP/testvenv/bin/python" tests/test_claims_lint.py
 
       - name: Write local.env
         env:
