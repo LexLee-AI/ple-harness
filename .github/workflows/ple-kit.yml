@@ -1,24 +1,25 @@
-# Stage 2 修订稿：替换 `.github/workflows/ple-kit.yml`（基于 master `e5db1f1` 的 ple-kit.yml）。
-# 相对 master e5db1f1 的 diff（只加「自托管开源权重上游」这一段；其余步骤逐字保留）：
-#  1. inputs 新增：
-#     - `model_alias`   LiteLLM 对外暴露的 model id，默认 `gemma-4-26b`（= dev 阶段 submission.yaml 的
-#                       `model_api: google-cloud/gemma-4-26b` 的 <id>。裁决 v3（2026-12-18）：**不搞别名冒充**，
-#                       manifest 如实记 gemma-4-26b；judge（eval 追加 `-judge`）用 `gemma-4-26b-judge`；
-#                       29/29 跑完后由总指挥在 master 把 submission.yaml 切回 google-cloud/gemini-4-neon）；
-#     - `upstream_model` Kaggle llama-server 的 `--alias`，默认 `gemma-4-26b`（LiteLLM 里写 `openai/<upstream_model>`）；
-#     - `upstream_url`  cloudflared 隧道的 https 基址（带 /v1），如 https://xxxx.trycloudflare.com/v1；
-#     - `target_branch` checkout 且接收 artifacts commit 的分支，默认 `stage2-artifacts`（总指挥：29/29 后再合 master）。
-#  2. `Start in-job model proxy`（仅 check / eval）：LiteLLM 0.0.0.0:4000，model_list 两条别名
-#     `<model_alias>` 与 `<model_alias>-judge` 都指向 `openai/<upstream_model>` @ `upstream_url`；
-#     master_key 与上游 api_key 均用 repo secret `LOCAL_MODEL_KEY`；
-#     写 local.env：MODEL_PROXY_URL=http://localhost:4000、MODEL_PROXY_KEY=<key>、JUDGE_MODEL=<model_alias>
-#     （eval/run.py:506-520 在 judge 走 MODEL_PROXY_URL 时把 JUDGE_MODEL 追加 `-judge`；kit/check.py:697-727 把
-#      localhost 改写成 host.docker.internal:4000 并放进 egress allowlist，verifier 容器经 Docker bridge gateway:4000 到达）。
-#  3. `Write local.env` 仍只写 HF_TOKEN；不再引用 secrets.MODEL_PROXY_* / JUDGE_* / MODEL_API_KEY（无 SiliconFlow）。
-#  4. `Run` / `Verifier output` / `Upload logs`：沿用 master（Upload logs 多收 proxy.log）。
-#  5. `Commit artifacts`：`git add -A artifacts` → commit → `git pull --rebase origin $TARGET_BRANCH` → `git push origin HEAD:$TARGET_BRANCH`。
+# ple-kit — validate / test / artifacts (offline) / check / eval on GitHub Actions.
 #
-# 需要的 repo secret：`LOCAL_MODEL_KEY`（= Kaggle 脚本打印的 KEY；由总指挥 `gh secret set LOCAL_MODEL_KEY`）。
+# 声明模型（D-01, 2026-12-19）：submission.yaml 的 `model_api: google-cloud/gemini-4-neon`。
+# 本地跑时 kit 要求代理服务同名模型（docs/models.md → Running google-cloud models on your
+# machine），所以 `Start in-job model proxy` 在 0.0.0.0:4000 起 LiteLLM，暴露两条别名：
+#   - `model_alias`（默认 gemini-4-neon）：必须等于 submission.yaml 里 model_api 的 <id>。
+#     harness 收到的 MODEL_NAME 就是这个 <id>（kit/models.py environment()），别名对不上
+#     会直接 400 model-not-found。它转发到 `openai/<upstream_model>` @ `upstream_url`
+#     —— dev 替身上游（NVIDIA Build：https://integrate.api.nvidia.com/v1，
+#     nvidia/nemotron-3.5-lightning-30b-a3b）。
+#   - `<model_alias>-judge`：eval/run.py 在 judge 走 MODEL_PROXY_URL 时自己追加 `-judge`
+#     （eval/run.py:506-520），同一条上游，worker 与 judge 同模型。
+# `upstream_model` = 上游服务器自己的模型 id/alias（NVIDIA Build 模型 id，或 Kaggle
+# llama-server 的 --alias）；`upstream_url` = 上游 https 基址（带 /v1）；`target_branch`
+# = checkout 出来的工作区、并接收 artifacts 的分支（默认 stage2-artifacts；它必须带着与
+# master 一致的 submission.yaml —— workflow checkout 的是 target_branch，不是 master）。
+# `shards` > 1 把 `tasks` 轮询分给 5 个 job：必须显式传逗号分隔的题目列表（tasks 为空时
+# 每个 shard 都会 skip）；分片跑请保持 commit_artifacts=false，产物用 tools/merge_shards.py 合并。
+# local.env：MODEL_PROXY_URL=http://localhost:4000、MODEL_PROXY_KEY=<key>、
+# JUDGE_MODEL=<model_alias>；kit/check.py 把 localhost 改写成 host.docker.internal:4000，
+# verifier 容器经 Docker bridge gateway:4000 到达 judge。
+# Secrets: LOCAL_MODEL_KEY = 上游 API key；HF_TOKEN = 单测用。
 name: ple-kit
 
 on:
@@ -28,7 +29,7 @@ on:
         description: "validate | test | artifacts (offline) | check | eval (need in-job proxy: upstream_url + LOCAL_MODEL_KEY)"
         default: "validate"
       tasks:
-        description: "dev task ids (comma separated) for eval; empty = all"
+        description: "dev task ids (comma separated) for eval; empty = all (shards > 1 needs the explicit list)"
         default: ""
       extra:
         description: "extra args appended to the command"
@@ -44,13 +45,13 @@ on:
         type: boolean
         default: false
       model_alias:
-        description: "model id LiteLLM serves to the harness/judge; must equal the google-cloud/<id> in submission.yaml (dev: gemma-4-26b)"
-        default: "gemma-4-26b"
+        description: "model id LiteLLM serves to the harness/judge; must equal the <id> of model_api in submission.yaml (D-01: gemini-4-neon)"
+        default: "gemini-4-neon"
       upstream_model:
-        description: "model alias of the Kaggle llama-server (llama-server --alias ...)"
-        default: "gemma-4-26b"
+        description: "upstream model id/alias (NVIDIA Build: nvidia/nemotron-3.5-lightning-30b-a3b; Kaggle llama-server: its --alias)"
+        default: "nvidia/nemotron-3.5-lightning-30b-a3b"
       upstream_url:
-        description: "https base URL of the Kaggle model server, with /v1 (cloudflared quick tunnel), e.g. https://abcd-ef.trycloudflare.com/v1"
+        description: "https base URL of the upstream model server, with /v1 (NVIDIA Build: https://integrate.api.nvidia.com/v1; or a cloudflared quick tunnel)"
         default: ""
       target_branch:
         description: "branch to check out and to receive the artifacts commit"
@@ -147,6 +148,8 @@ jobs:
           "$RUNNER_TEMP/testvenv/bin/python" tests/test_merge_shards.py
           "$RUNNER_TEMP/testvenv/bin/python" tests/deliverable_fallback_smoke.py
           "$RUNNER_TEMP/testvenv/bin/python" tests/test_reasoning_reply.py
+          "$RUNNER_TEMP/testvenv/bin/python" tests/test_compact_budget.py
+          "$RUNNER_TEMP/testvenv/bin/python" tests/test_thought_signature.py
 
       - name: Write local.env
         env:
@@ -158,14 +161,12 @@ jobs:
           if [ -n "$HF_TOKEN" ]; then echo "HF_TOKEN=$HF_TOKEN" >> "$F"; fi
           echo "local.env keys: $(cut -d= -f1 "$F" | tr '\n' ' ')"
 
-      # Self-hosted open-weight model on Kaggle (GPU T4 x2) behind a cloudflared tunnel.
-      # Dev submission.yaml = google-cloud/gemma-4-26b (truthful, no alias impersonation):
-      # LiteLLM serves `gemma-4-26b` (the declared id) and its `gemma-4-26b-judge` alias
-      # (eval/run.py:506-520 appends -judge when the judge is reached through
-      # MODEL_PROXY_URL), both -> openai/gemma-4-26b @ the tunnel.
-      # After 29/29 the lead switches master submission.yaml back to google-cloud/gemini-4-neon
-      # (one non-blocking harness-changed warning; disclosed in the writeup).
-      - name: Start in-job model proxy (self-hosted open-weight upstream)
+      # In-job LiteLLM proxy (check / eval only): serves `model_alias` and
+      # `<model_alias>-judge` from openai/<upstream_model> @ upstream_url.
+      # Since D-01 model_alias defaults to gemini-4-neon (= the <id> in
+      # submission.yaml), so the harness's MODEL_NAME finds an alias; the
+      # upstream is the dev stand-in (NVIDIA Build / Kaggle llama-server).
+      - name: Start in-job model proxy (dev upstream stand-in)
         # Only the real shard job starts the proxy: skipped matrix jobs used to run
         # this too, burning 5x upstream smoke calls per run (NVIDIA 429 storms).
         if: ${{ (inputs.command == 'check' || inputs.command == 'eval') && steps.shard.outputs.skip != '1' }}
@@ -202,7 +203,7 @@ jobs:
           # fast fail: upstream tunnel + llama-server auth first (before starting LiteLLM)
           code=$(curl -s -o /dev/null -w '%{http_code}' -m 60 -H "Authorization: Bearer $UPSTREAM_KEY" "$UPSTREAM_URL/models" || true)
           echo "upstream $UPSTREAM_URL/models -> HTTP $code"
-          if [ "$code" != "200" ]; then echo "Kaggle tunnel/model server is not answering (check the notebook + upstream_url)"; exit 1; fi
+          if [ "$code" != "200" ]; then echo "upstream model server is not answering (check upstream_url, upstream_model and LOCAL_MODEL_KEY)"; exit 1; fi
           UPSTREAM_URL="$UPSTREAM_URL" UPSTREAM_KEY="$UPSTREAM_KEY" PROXY_KEY="$PROXY_KEY" nohup uv run --no-project --python 3.11 \
             --with 'litellm[proxy]==1.90.0' litellm --config "$RUNNER_TEMP/proxy.yaml" \
             --host 0.0.0.0 --port 4000 > "$RUNNER_TEMP/proxy.log" 2>&1 &
