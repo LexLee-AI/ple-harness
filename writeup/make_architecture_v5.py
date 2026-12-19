@@ -77,7 +77,7 @@ def main() -> None:
     label(ax, 4.6, 60.3, "integrate.api.nvidia.com/v1", 8.2, MUTED)
     label(ax, 4.6, 58.4, "OpenAI-compatible · personal key", 8.2, MUTED)
     label(ax, 4.6, 56.5, "worker and judge: same model", 8.2, MUTED)
-    label(ax, 4.6, 54.4, "aliases: gemini-4-neon / …-judge", 8.2, INK, "bold")
+    label(ax, 4.6, 54.4, "aliases: gemini-4-neon / gemini-4-neon-judge", 8.2, INK, "bold")
     label(ax, 4.6, 52.2, "declared gemini-4-neon is served by the", 8.0, MUTED)
     label(ax, 4.6, 50.4, "official Stage-2 server only", 8.0, MUTED)
     label(ax, 4.6, 48.2, "no Kaggle, no GPU, no local weights", 7.8, MUTED)
@@ -89,7 +89,7 @@ def main() -> None:
     rounded(ax, 39.6, 51.4, 66.0, 63.8, "white", BLUE, lw=1.3)
     label(ax, 40.6, 61.9, "in-job LiteLLM proxy", 9.8, INK, "bold")
     label(ax, 40.6, 59.9, "0.0.0.0:4000 · MODEL_PROXY_KEY", 8.0, MUTED)
-    label(ax, 40.6, 58.1, "aliases: gemini-4-neon / …-judge", 8.0, MUTED)
+    label(ax, 40.6, 58.1, "aliases: gemini-4-neon / gemini-4-neon-judge", 8.0, MUTED)
     label(ax, 40.6, 56.3, "both → nvidia/nemotron-3.5-lightning-30b-a3b", 7.2, MUTED)
     label(ax, 40.6, 54.5, "declared model_api = google-cloud/gemini-4-neon", 7.6, INK)
     label(ax, 40.6, 52.7, "one hosted model answers worker and judge", 8.0, MUTED)
@@ -101,7 +101,7 @@ def main() -> None:
           "grader's judge must reach one allowlisted\n"
           "port, not the open internet",
           8.4, MUTED, va="center")
-    arrow(ax, (33.0, 52.0), (39.2, 55.2), GREEN, lw=2.0, rad=-0.12)
+    arrow(ax, (39.2, 55.2), (33.0, 52.0), GREEN, lw=2.0, rad=0.12)
     label(ax, 36.0, 50.8, "https + key", 7.2, GREEN, ha="center")
 
     # ------------------------------------------------------------- container
@@ -127,7 +127,7 @@ def main() -> None:
     rounded(ax, 80.6, 28.8, 96.4, 38.6, "white", PURPLE, lw=1.3)
     label(ax, 81.5, 37.0, "verifier (read-only)", 9.6, INK, "bold")
     for i, s in enumerate(("≤24 steps · 600 s", "wrap-up at budget−4",
-                           "PASS needs recomputed", "FAIL ≤ 8 defects × 2")):
+                           "PASS must be recomputed", "FAIL: ≤8 defects × 2 rounds")):
         label(ax, 81.5, 35.1 - i * 1.75, s, 7.6, MUTED)
 
     arrow(ax, (78.4, 33.7), (80.4, 33.7), AMBER)
