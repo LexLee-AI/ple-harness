@@ -6,16 +6,26 @@ Usage:
 
 After D-01 the entry declares `google-cloud/gemini-4-neon` and the artifacts
 must be exported with that model_api (rules.md). The writeup, the runbook and
-the workflow still carried Route-A sentences ("dev artifacts were not generated
+the workflow used to carry Route-A sentences ("dev artifacts were not generated
 by the declared model", alias `gemma-4-26b-judge`, ...) and a workflow whose
-`model_alias` default was `gemma-4-26b`. This read-only lint finds them so the
-final tree does not contradict its own manifest:
+`model_alias` default was `gemma-4-26b`. This read-only lint finds the ones
+that still contradict the manifest. Per the lead ruling in issue #4
+(2026-12-19), honest dev stand-in disclosures and historical records are NOT
+stale claims and must not be deleted, so H3 is disclosure-aware:
 
   H1  .github/workflows/ple-kit.yml: `model_alias` default is gemini-4-neon and
-      the file no longer mentions gemma-4-26b                      (FAIL)
+      no non-comment line mentions gemma-4-26b (comments may keep history)
+                                                                  (FAIL)
   H2  submission.yaml declares a model_api                        (FAIL)
-  H3  no Route-A claim survives in writeup/**, artifacts_plan/**,
+  H3  no unexcused Route-A claim in writeup/**, artifacts_plan/**,
       submission.yaml, the workflow or the top-level *.md         (FAIL)
+      A matched line is excused when
+        (a) its file is a historical record: RESULTS_S2.md,
+            writeup/sweep_failure_buckets.json, or a figure script
+            writeup/make_*.py; or
+        (b) its paragraph carries a disclosure: stand-in / NVIDIA /
+            "not generated (on|by) the declared" / "runs only on the official
+            Stage-2" / "previous alias".
   H4  gemma-4-26b mentions left in writeup/**, artifacts_plan/**,
       top-level *.md (may be historical: update or say "dev stand-in")  (WARN)
   H5  artifacts_plan/** still tells the reader to run /tmp/ple_merge.sh
@@ -48,6 +58,26 @@ STALE_CLAIMS = [
     r"不切回\s*gemini-4-neon",
 ]
 STALE_RE = re.compile("|".join(f"(?:{p})" for p in STALE_CLAIMS), re.I)
+
+# Lead ruling (#4, 2026-12-19): honest dev stand-in disclosures and historical
+# records are not stale claims. H3 excuses a matched line when its file is a
+# historical record, or when its paragraph carries disclosure wording.
+HISTORICAL_FILES = {
+    "RESULTS_S2.md",                       # old sweep run configuration record
+    "writeup/sweep_failure_buckets.json",  # per-task "judge" field of the sweep
+}
+FIGURE_SCRIPT_RE = re.compile(r"^writeup/make_[^/]+\.py$")
+DISCLOSURE_PATTERNS = [
+    r"stand[\s-]?in",
+    r"nvidia",
+    r"not\s+generated\s+(?:on|by)\s+the\s+declared",
+    r"dev\s+artifacts\s+were\s+not\s+generated",
+    r"runs?\s+only\s+on\s+the\s+official\s+stage[\s-]*2",
+    r"previous\s+alias",
+]
+DISCLOSURE_RE = re.compile(
+    "|".join(f"(?:{p})" for p in DISCLOSURE_PATTERNS), re.I
+)
 GEMMA_RE = re.compile(r"gemma-4-26b", re.I)
 MODEL_ALIAS_RE = re.compile(
     r"^\s*model_alias:\s*\n\s+description:[^\n]*\n\s+default:\s*\"([^\"]+)\"",
@@ -109,6 +139,45 @@ def scan_texts(entry: pathlib.Path) -> list[tuple[str, int, str]]:
   return rows
 
 
+def is_historical(rel: str) -> bool:
+  """True for files that record past runs (H3-exempt, H4 still warns)."""
+  return rel in HISTORICAL_FILES or bool(FIGURE_SCRIPT_RE.match(rel))
+
+
+def paragraph_of(rows: list[tuple[str, int, str]]) -> dict[tuple[str, int], str]:
+  """Maps every scanned (path, line) to the text of its blank-line paragraph."""
+  out: dict[tuple[str, int], str] = {}
+  cur_rel = None
+  cur: list[tuple[int, str]] = []
+
+  def flush() -> None:
+    if cur and cur_rel is not None:
+      blob = " ".join(l for _, l in cur)
+      for ln, _ in cur:
+        out[(cur_rel, ln)] = blob
+    cur.clear()
+
+  for rel, i, line in rows:
+    if rel != cur_rel:
+      flush()
+      cur_rel = rel
+    if line.strip():
+      cur.append((i, line))
+    else:
+      flush()
+  flush()
+  return out
+
+
+def yaml_code_lines(text: str) -> list[tuple[int, str]]:
+  """Yields (lineno, line) with YAML '#' comments stripped."""
+  out = []
+  for i, line in enumerate(text.splitlines(), 1):
+    code = re.sub(r"(?:^|\s)#.*$", "", line)
+    out.append((i, code))
+  return out
+
+
 def lint(entry: pathlib.Path) -> tuple[list[str], list[str], list[str]]:
   """Runs the checks.
 
@@ -127,7 +196,7 @@ def lint(entry: pathlib.Path) -> tuple[list[str], list[str], list[str]]:
   m = MODEL_ALIAS_RE.search(text)
   alias = m.group(1) if m else ""
   bad_gemma = [
-      i for i, l in enumerate(text.splitlines(), 1) if GEMMA_RE.search(l)
+      i for i, code in yaml_code_lines(text) if GEMMA_RE.search(code)
   ]
   if alias == "gemini-4-neon" and not bad_gemma:
     oks.append("H1 workflow model_alias default gemini-4-neon, no gemma-4-26b")
@@ -146,12 +215,17 @@ def lint(entry: pathlib.Path) -> tuple[list[str], list[str], list[str]]:
     fails.append(f"H2 submission.yaml model_api {mm.group(1) if mm else None!r}")
 
   rows = scan_texts(entry)
+  paras = paragraph_of(rows)
   claims = []
+  excused = 0
   gemma_files: dict[str, list[int]] = {}
   merge_refs = []
   for rel, i, line in rows:
     if STALE_RE.search(line):
-      claims.append(f"{rel}:{i}: {line.strip()[:140]}")
+      if is_historical(rel) or DISCLOSURE_RE.search(paras.get((rel, i), line)):
+        excused += 1
+      else:
+        claims.append(f"{rel}:{i}: {line.strip()[:140]}")
     if GEMMA_RE.search(line) and rel not in (
         ".github/workflows/ple-kit.yml", "submission.yaml"):
       gemma_files.setdefault(rel, []).append(i)
@@ -161,8 +235,9 @@ def lint(entry: pathlib.Path) -> tuple[list[str], list[str], list[str]]:
     fails.append(f"H3 stale Route-A claim(s): {len(claims)}\n      "
                  + "\n      ".join(claims[:10]))
   else:
-    oks.append("H3 no stale Route-A claim in writeup/, artifacts_plan/, *.md, "
-               "submission.yaml, workflow")
+    oks.append("H3 no unexcused Route-A claim in writeup/, artifacts_plan/, "
+               "*.md, submission.yaml, workflow "
+               f"({excused} disclosure/historical mention(s) allowed)")
   if gemma_files:
     shown = [f"{f}:{len(lines)} line(s)" for f, lines in gemma_files.items()]
     warns.append(f"H4 gemma-4-26b still mentioned in {len(gemma_files)} file(s): "
