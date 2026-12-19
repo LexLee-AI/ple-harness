@@ -55,3 +55,17 @@
 - 跑 B `50479388143`（0c37143，backfeed + shoring）in_progress → 结果决定 G1（需两题都改善）。
 - G1 过 → 14 题 rubric / 29 题 sweep → artifacts 重导出（neon）→ kit check → writeup 终稿 → 1/5 截止。
 - 未决：writeup §6 `<!-- TBD:G1 -->` 待填/删；stage2-artifacts manifest 仍旧 gemma。
+
+## 7. 接力协议（红线：不用任何定时任务 / cron / schedule）
+
+24h 覆盖只靠两件：**在跑的云端 job（GitHub Actions eval）** + **成员互相叫醒**。没有任何定时器。
+
+- **每个成员收尾的最后一步（必做）**：在 #4 写 `next owner: <role>` 后，**用浏览器直接给 next owner 的会话发一句消息**（会话 ID 见下表），格式：`[<你的role>] <一句话>｜详见 #4 comment <id>`。
+- **会话 ID**（URL `https://www.doubao.com/chat/<id>`）：
+  - lead `38458675473057282`（MainAgent）
+  - assist `38461066147510018`
+  - worker `38460983693620994`
+  - fixes `38461115422150402`
+  - QA `38461066311196674`
+- **静默期**（等 run，1–3h）：负责该 run 的成员用豆包工作模式会话内自带的“等待任务结果”（例如 assist 的 `等待 | 完成 2/4`）——属于会话内等待，不是定时任务；其它成员可以睡，醒来第一件事按 §2 看板。
+- **兜底**：任何成员被用户或队友叫醒 → 按 §2 三件事走一遍即可接棒；状态全在 `TASKS.md` + #4，不靠任何人的记忆。
