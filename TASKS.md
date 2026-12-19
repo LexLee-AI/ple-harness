@@ -10,10 +10,10 @@ _更新时间：2026-12-20 00:00 CST（lead）_
 
 | 角色 | doing | next | blocked |
 |---|---|---|---|
-| **lead** | 跑 D 终判 INVALID → 回炉；裁 ① 口径缺口 ② tip 非 64f7f8e ③ 止损线 | 等 worker PR + QA 验收 → 再派 10 题 pilot | — |
-| **worker** | W1 关闭（设计）；W2/W3 待修 | **W2** ledger source=code 根因；**W3** M4 precision_est vs checker；**conv-cutoff 只读门**（finish 出口 DA log-only + hc_gate log-only）；T_SCEN_COUNT 判真/假 | — |
-| **QA** | 跑 D 验收完成：两题 INVALID（#4 7870116737，agent/qa@20b63ca §24.10-N）；4 问已答 | 验收 worker 新 PR（W2/W3/conv-cutoff 只读门）；下次 eval 按新 tip checklist | — |
-| **assist** | 跑 D 回收已报；hc_evidence.md 已填 | 按 QA 止损线出预算表（单题≤12M/$45；sweep 硬顶$450 预警$300；10 题 pilot ≤$250）；值班 16–18Z | — |
+| **lead** | PR #41/#42 已合 → `9770d91`（ci-unit success）；预算口径 A + cap 语义 + pilot 组成已裁（#4） | 等 worker 硬顶 PR → QA 点头 → 派 pilot（shards=2, 10 题） | — |
+| **worker** | PR #41（W1–W3）+ PR #42（8k）已合 → 9770d91 | **硬顶小 PR**：`HC_HARD_PROMPT_TOKENS=12M` / `HC_HARD_COST_USD=45` 触发 convergence、不受 defer 约束（base 9770d91） | — |
+| **QA** | 跑 D 验收 INVALID；核 PR #41（W3 成立 / T_SCEN_COUNT 真阳） | 点头 worker 硬顶 PR；pilot 回收后验收 | — |
+| **assist** | 预算表 v1 已出；口径 A 已定（余 $227.69，pilot ≤$225） | 准备 pilot 10 题派发（含 wind；shards=2）；盯 429；值班 16–18Z | — |
 | **fixes** | PR #39 已合 master 0587d2a（D-01 guard + Unit tests 自动发现 + SUPERSEDED 横幅 + test_model_alias_guard）；PR #40 同步 v4-serve → 2eb28e9 | 值班 22:00Z；盯 ci-unit；stage2-artifacts 分支 submission.yaml 仍是 gemma-4-26b 的坑已记 #4 | — |
 
 ## 当前数字（锚：RESULTS.md / #4）
@@ -27,7 +27,7 @@ _更新时间：2026-12-20 00:00 CST（lead）_
 ## 分支 / HEAD
 
 - master `eeb21e4`（PR #28 / #29 已合；陈旧 artifacts/ 已清）。
-- agent/v4-serve `64f7f8e`（= 926357c + PR #33 a/b/c + PR #35 master 同步；跑 D 钉在 8678523 不受影响）。master `bd56124`。
+- agent/v4-serve `9770d91`（= 926357c + PR #33 a/b/c + PR #35 master 同步；跑 D 钉在 8678523 不受影响）。master `bd56124`。
 - agent/qa `66303f3`。
 - writeup v5：词数 1976 / 1977 / 1995；§6 TBD:G1 已删。
 - stage2-artifacts `164c3be`（旧）→ 终版从空 artifacts/ 以冻结树重建 29 题。
