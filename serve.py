@@ -107,6 +107,16 @@ DELIVERABLE_NUDGE_AT = tuple(
 # Optional cap on the cumulative (prompt + completion) tokens of one task run;
 # 0 = no cap. When reached the harness asks for the final summary and stops.
 TOKEN_BUDGET = int(os.environ.get("TOKEN_BUDGET", "0") or "0")
+# Cost stop-loss (lead 16:07Z, #4 7870137306): per-task prompt-token hard cap.
+# Unlike HC_BUDGET_PROMPT_TOKENS (2.5M -> convergence mode, run continues),
+# crossing this cap ends the run: convergence is switched on (if not already),
+# wrap_up_gates() records the log-only v4/hc verdicts, then
+# finish("The token budget for this task is used up.").  0 disables.
+# Default 12M prompt tokens ~ the $45/task guardrail (run D wind 17.6M /
+# data-hall 20.3M prompt tokens were both over it).
+PROMPT_HARD_CAP_TOKENS = int(
+    os.environ.get("PROMPT_HARD_CAP_TOKENS", "12000000") or "0"
+)
 # Deliverable gate: how many times the harness may reject a final answer that
 # arrives while no deliverable exists (or the zip is unreadable) and send the
 # model back to produce one. 0 = off.
@@ -4436,6 +4446,11 @@ class Agent:
                 f"v4 hc: budget convergence deferred ({deferred}; waiting for"
                 f" first v4 audit call, audit_calls={self.audit_calls})"
             )
+      if PROMPT_HARD_CAP_TOKENS and self.cum_prompt_tokens >= PROMPT_HARD_CAP_TOKENS:
+        return await self.prompt_cap_exit(
+            f"prompt tokens {self.cum_prompt_tokens} >= hard cap"
+            f" {PROMPT_HARD_CAP_TOKENS}"
+        )
       left = self.session.time_left()
       if left is not None and left < self.finish_margin:
         return await self.finish("Time is almost up.")
@@ -4449,6 +4464,11 @@ class Agent:
       except CutOff:
         return await self.finish("Time is almost up.")
       left = self.session.time_left()  # a long completion can use up minutes
+      if PROMPT_HARD_CAP_TOKENS and self.cum_prompt_tokens >= PROMPT_HARD_CAP_TOKENS:
+        return await self.prompt_cap_exit(
+            f"prompt tokens {self.cum_prompt_tokens} >= hard cap"
+            f" {PROMPT_HARD_CAP_TOKENS}"
+        )
       if TOKEN_BUDGET and self.total_tokens >= TOKEN_BUDGET:
         return await self.finish("The token budget for this task is used up.")
       arguments = [parse_arguments(call) for call in reply.calls.values()]
@@ -6352,6 +6372,22 @@ class Agent:
       self.messages, self.tools, self.prompt_tokens = saved
       self.bits, self.compactions = saved_bits, saved_compactions
     return passed, issues, detail
+
+  async def prompt_cap_exit(self, reason: str) -> str:
+    """Cost stop-loss exit when `cum_prompt_tokens >= PROMPT_HARD_CAP_TOKENS`.
+
+    Records the same log-only verdicts as the convergence round cap before
+    finishing: switches convergence on (if not already; logs
+    `v4 hc: convergence ON (...)`), runs wrap_up_gates() - deterministic DA
+    check + audit skipped, hc_gate(force=True) (M6/M4/M5/M3 logged, never
+    bounced), verifier logged skipped - then finishes with the token-budget
+    reason.  Adds no model call apart from finish()'s own summary call.
+    """
+    if not self.convergence:
+      await self.enter_convergence(reason)
+    await self.wrap_up_gates()
+    await self.save_hc_state()
+    return await self.finish("The token budget for this task is used up.")
 
   async def wrap_up_gates(self) -> None:
     """Final, non-bouncing pass of the v4/hc gates at the convergence cap.

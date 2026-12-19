@@ -2129,6 +2129,153 @@ def test_convergence_wrap_up_gates():
 
 
 # --------------------------------------------------------------------------
+# group 7j: prompt hard cap (cost stop-loss, lead 16:07Z): crossing
+# PROMPT_HARD_CAP_TOKENS ends the run after the same log-only v4/hc verdicts
+# as the convergence round cap (no new model call besides finish())
+# --------------------------------------------------------------------------
+def test_prompt_hard_cap():
+  old = (serve.HARDCHECK_ENABLED, serve.HC_ROUNDS, serve.HC_MIN_SECONDS,
+         serve.LEDGER_ENABLED, serve.AUDIT_ROUNDS, serve.AUDIT_MIN_SECONDS,
+         serve.VERIFY_ROUNDS, serve.VERIFY_MIN_SECONDS, serve.STATE_DIR,
+         serve.HC_CONVERGE_MAX_ROUNDS, serve.HC_WRAPUP_VERIFY,
+         serve.PROMPT_HARD_CAP_TOKENS)
+  try:
+    assert serve.PROMPT_HARD_CAP_TOKENS == 12000000, serve.PROMPT_HARD_CAP_TOKENS
+    serve.HARDCHECK_ENABLED = True
+    serve.HC_ROUNDS = 2
+    serve.HC_MIN_SECONDS = 240
+    serve.LEDGER_ENABLED = True
+    serve.AUDIT_ROUNDS = 2
+    serve.AUDIT_MIN_SECONDS = 420
+    serve.VERIFY_ROUNDS = 2
+    serve.VERIFY_MIN_SECONDS = 600
+    serve.HC_WRAPUP_VERIFY = False
+    serve.PROMPT_HARD_CAP_TOKENS = 500
+    items = [
+        {"id": "A1", "kind": "conflict",
+         "text": "Table 4-1 gives 115 mph, Section 4.2 gives 120 mph",
+         "check": "", "hint": ""},
+        {"id": "A2", "kind": "disposition",
+         "text": "Recommend approving the alternate deck detail",
+         "check": "", "hint": ""},
+    ]
+    memo_bad = "# Memo\nWe adopt 120 mph.\n"
+
+    def _mk(prefix):
+      tmp = tempfile.mkdtemp(prefix=prefix)
+      serve.STATE_DIR = os.path.join(tmp, "ple_state")
+      os.makedirs(os.path.join(tmp, "output"), exist_ok=True)
+      os.makedirs(serve.STATE_DIR, exist_ok=True)
+      memo = os.path.join(tmp, "output", "memo.md")
+      with open(memo, "w") as f:
+        f.write(memo_bad)
+      inst = (f"Write a verification memo to `{memo}`. Decide whether the "
+              "alternate deck detail should be approved.")
+      return FakeSession(tmp, inst, seconds=3600)
+
+    # ---- A: the cap is crossed by a worker call (post-complete guard) -----
+    sess = _mk("ple_v4_cap_a_")
+
+    async def part_a():
+      ag = serve.Agent(sess)
+      ag.ledger = {"task": "t", "source": "llm", "created": "x", "items": items}
+      ag.bits |= serve.BIT_LEDGER
+      state = {"n": 0, "finish": 0}
+
+      async def fake_complete(self, tool_choice="auto", reserve=None, head=None):
+        if tool_choice == "none":
+          state["finish"] += 1
+          return make_reply("Final summary text.")
+        state["n"] += 1
+        self.prompt_tokens = 300
+        self.total_tokens += 300
+        self.cum_prompt_tokens += 300
+        return make_reply(calls=[("bash", {"command": "true"})])
+
+      async def fake_extract(self):
+        self.bits |= serve.BIT_LEDGER
+        return None
+
+      orig = serve.Agent.complete
+      orig_extract = serve.Agent.extract_ledger
+      serve.Agent.complete = fake_complete
+      serve.Agent.extract_ledger = fake_extract
+      try:
+        out = await ag.run()
+      finally:
+        serve.Agent.complete = orig
+        serve.Agent.extract_ledger = orig_extract
+      return ag, out, state
+
+    ag, out, state = asyncio.run(part_a())
+    assert out == "Final summary text.", out
+    assert state["n"] == 2 and state["finish"] == 1, state
+    logs = sess.logs
+    assert "v4 hc: convergence ON (prompt tokens 600 >= hard cap 500)" in logs, logs
+    assert any(s.startswith("v4 direct answers: FAIL")
+               and "(convergence mode; log only, no patch)" in s
+               for s in logs), logs
+    assert "v4 audit: skipped (convergence mode)" in logs, logs
+    assert any(s.startswith("v4 hc: convergence mode - ") and "(no bounce)" in s
+               for s in logs), logs
+    assert "verifier: skipped (convergence round cap; wrap-up is log-only)" in logs, logs
+    assert ag.convergence is True and ag.hc_round == 0, (ag.convergence, ag.hc_round)
+    assert not any(s.startswith("v4 hc: bounce") for s in logs), logs
+    assert not any("[harness hard-check]" in str(m.get("content", ""))
+                   for m in ag.messages), "a hard-check patch prompt was appended"
+    st = json.loads(open(os.path.join(serve.STATE_DIR, "hardchecks.json")).read())
+    assert st["convergence"] is True, st
+    assert any(e.get("event") == "convergence" and "hard cap" in str(e.get("reason"))
+               for e in st["log"]), st["log"]
+
+    # ---- B: already over the cap at loop entry (pre-call guard) -----------
+    sess2 = _mk("ple_v4_cap_b_")
+
+    async def part_b():
+      ag2 = serve.Agent(sess2)
+      ag2.ledger = {"task": "t", "source": "llm", "created": "x", "items": items}
+      ag2.bits |= serve.BIT_LEDGER
+      ag2.cum_prompt_tokens = 600
+      state = {"n": 0, "finish": 0}
+
+      async def fake_complete(self, tool_choice="auto", reserve=None, head=None):
+        if tool_choice == "none":
+          state["finish"] += 1
+          return make_reply("Final summary text.")
+        state["n"] += 1
+        return make_reply(calls=[("bash", {"command": "true"})])
+
+      async def fake_extract(self):
+        self.bits |= serve.BIT_LEDGER
+        return None
+
+      orig = serve.Agent.complete
+      orig_extract = serve.Agent.extract_ledger
+      serve.Agent.complete = fake_complete
+      serve.Agent.extract_ledger = fake_extract
+      try:
+        out = await ag2.run()
+      finally:
+        serve.Agent.complete = orig
+        serve.Agent.extract_ledger = orig_extract
+      return ag2, out, state
+
+    ag2, out2, state2 = asyncio.run(part_b())
+    assert out2 == "Final summary text.", out2
+    assert state2["n"] == 0 and state2["finish"] == 1, state2
+    assert "v4 hc: convergence ON (prompt tokens 600 >= hard cap 500)" in sess2.logs
+    assert any(s.startswith("v4 hc: convergence mode - ") for s in sess2.logs), sess2.logs
+    assert not any(s.startswith("bash ") for s in sess2.logs), sess2.logs
+  finally:
+    (serve.HARDCHECK_ENABLED, serve.HC_ROUNDS, serve.HC_MIN_SECONDS,
+     serve.LEDGER_ENABLED, serve.AUDIT_ROUNDS, serve.AUDIT_MIN_SECONDS,
+     serve.VERIFY_ROUNDS, serve.VERIFY_MIN_SECONDS, serve.STATE_DIR,
+     serve.HC_CONVERGE_MAX_ROUNDS, serve.HC_WRAPUP_VERIFY,
+     serve.PROMPT_HARD_CAP_TOKENS) = old
+  print("  group 7j prompt hard cap stop-loss exit ok")
+
+
+# --------------------------------------------------------------------------
 def main():
   tests = [
       test_parse_ledger_formats,
@@ -2148,6 +2295,7 @@ def main():
       test_budget_convergence_deferred_until_first_audit,
       test_ledger_grounding_markdown_and_retry,
       test_convergence_wrap_up_gates,
+      test_prompt_hard_cap,
       test_aux_complete_http,
   ]
   for t in tests:

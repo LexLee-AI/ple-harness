@@ -156,3 +156,23 @@ Diagnosis of `M4 precision_est=0.2778` vs grader `precision=0.8095`
   log-only)`. This closes the 0-v4-line run of data-hall-mep-routing.
 * Tests: `tests/test_v4_hardchecks.py` group 4b
   (`register_resolution_rev_and_doc_flags`) + group 8 part_c still passes.
+
+## Addendum 2026-12-20: prompt hard cap (cost stop-loss, lead 16:07Z)
+
+* `PROMPT_HARD_CAP_TOKENS` (env, default `12000000`; `0` disables) is a
+  per-task prompt-token hard cap (~ the $45/task guardrail). Unlike
+  `HC_BUDGET_PROMPT_TOKENS=2500000` (convergence mode, run continues), crossing
+  the cap ends the run: `Agent.prompt_cap_exit(reason)` switches convergence
+  on if needed (log `v4 hc: convergence ON (prompt tokens N >= hard cap M)`),
+  runs `wrap_up_gates()` (log-only DA + `audit skipped (convergence mode)`,
+  `hc_gate(force=True)` - PASS or `v4 hc: convergence mode - N defect(s)
+  logged (no bounce)`, verifier skipped), saves `hardchecks.json`, then
+  `finish("The token budget for this task is used up.")`. No model call
+  besides finish()'s own summary.
+* Guards: top of the main loop (before paying the next call; covers aux
+  spend) and right after `complete()` (catches the call that crossed the
+  cap). Run D wind 17.6M / data-hall 20.3M prompt tokens would both have
+  been stopped at ~12M.
+* Tests: `tests/test_v4_rubric.py` group 7j `test_prompt_hard_cap` (default
+  12M, post-complete crossing, pre-call crossing with 0 worker calls, wrap-up
+  log lines, no bounce/patch prompt, hardchecks.json).
