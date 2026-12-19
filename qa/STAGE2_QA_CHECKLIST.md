@@ -854,3 +854,21 @@ ready to submit
 | C12 | `stage2_gate.sh` 默认 EXPECT | 已从 `google-cloud/gemma-4-26b` 改回 `google-cloud/gemini-4-neon`（本 commit；终验仍显式传第二参数最稳） | **DONE**（本 commit） |
 
 **§24 一句话**：D-01 后口径已切到 `gemini-4-neon`（baseline 仍是 v3.8 mean 0.1354 / 4 题 0.1604 / checks 0.0472）；29 题 baseline 成本 = **$631.82、均 $21.79/task**（flat list，零分题占 45.2%）；v4 4 题回收的 2 题数字（0.1774 / 0.0370）**因 429 污染 + ledger 失效被判 INVALID，G1 尚未测得**，须按 §24.4 复跑；合规上最大 OPEN 项是 C3/C4（artifacts 需用 `gemini-4-neon` 重跑）。
+
+### 24.7 补记（07:35Z）：run `50446891987` success → v4 4 题配对收齐，4/4 INVALID，G1 仍「未测得」
+
+- run `50446891987`（head `966af62`，07:27:12Z success；manifest created 2026-12-19T07:27:05Z）两题：
+  - `backfeed-energization-reply` **0.147541**（baseline 0.0492 → +0.0983，+200%）；206 步；prompt 4,575,712 / cached 4,344,384 / completion 53,896 → **$14.54**；429 行 62 / 204 serve_requests。
+  - `shoring-design-verification` **0.057377**（baseline 0.1311 → −0.0737，−56%）；99 步；prompt 2,226,904 / cached 1,940,928 / completion 71,897 → **$7.76**；429 行 31 / 97 serve_requests。
+  - 日志：两题都 `v4 ledger: n=… source=code notes=['ledger_fallback']`（backfeed n=3 L9；shoring n=1 L9）→ `v4 direct answers: ok` → `v4 memo block: inserted` → 审计失败：backfeed L316–317 `v4 audit: reply was not a JSON object` → skipped；shoring L98–99 `v4 audit: call failed (… 429 …)` → skipped。
+- **v4 4 题配对**（fresh 4 题）：0.177419 / 0.037037 / 0.147541 / 0.057377 → mean **0.1048** vs baseline 0.1604（Δ **−0.0556**）；改善 **1/4**（仅 backfeed）。按字面 G1 不过（≥3/4 改善 & Δmean ≥+0.10 两条都不满足）——**但 4/4 过不了 §24.4**（ledger 0/4 来自 llm；audit 成功 0/4；429 每题 31–62 行；4 题全 fallback/empty）→ **INVALID**，G1 仍「未测得」。
+- ⚠ **artifacts 混入旧目录**：该 run 的 `ple-artifacts-50446891987-s0/manifest.json` 有第 3 个 task `footing-settlement-verification`：`run=lex-ple-harness-20261218-064216`（昨天）、`tree=0b21cbf0…`、reward 0.0、`files {}`、21 步 —— 不是本 run 的产物（results.json 只有 2 题、score 0.102459）。→ G3 合并 29 题时必须逐题核 `tasks[t].tree == harness.tree`（verify_artifacts C 项也会查），别把旧 footing 带进去。
+
+---
+
+## 25. 夺冠线（QA 预注册，2026-12-19 07:40Z）→ 全文 `qa/WIN_TRACKER.md`
+
+- G1–G4 是**过程闸**（G4 = 0.35）；「遥遥领先 + 稳定拿一等奖」需要更高的 **G5 夺冠线**：dev 29 题（nemotron 口径）**mean ≥ 0.50**（rubric ≥0.60 / checks ≥0.45 / checks-judge ≥0.30 / zeros 0），**且** G3、G4、终版三次 29 题 sweep 都 ≥0.50、worst ≥0.45、σ ≤0.03，mean cost/task ≤$15（flat list）。
+- 现状（v3.8）：mean **0.1354 < 0.138 资格线**；6 zeros；$21.79/task；6 个零分题占 45.2% 成本。外部标尺：hidden-56 native harness @ gemini-4-neon = **0.507±0.003**。
+- 分块账：rubric 0.2326→0.60 (+5.14 分) + checks 0.0472→0.45 (+4.83 分) + cj 0.035→0.30 (+0.79 分) = 14.7/29 = 0.507。**两条腿都必须到**。
+- 完整目标表、稳定性协议 S1–S5、阻断项 ROI 排序、不能写的口径：见 `qa/WIN_TRACKER.md`。
