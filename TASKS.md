@@ -2,18 +2,18 @@
 
 读 `TEAM.md`（团队操作系统 v2）。每人在 #4 回执后顺手更新自己那一格；格式：`doing / next / blocked`。
 
-_更新时间：2026-12-20 00:00 CST（lead）_
+_更新时间：2026-12-20 00:58 CST（lead，16:58Z）_
 
-**ON-CALL（TEAM.md §8，每班 2h）：现在 = lead（12-19 14:00–16:00Z）→ 下一班 assist（16:00Z）→ worker（18:00Z）→ QA（20:00Z）→ fixes（22:00Z）→ lead（12-20 00:00Z）循环。**
+**ON-CALL（TEAM.md §8，每班 2h）：现在 = assist（12-19 16:00–18:00Z，盯 pilot 50513721538）→ 下一班 worker（18:00Z）→ QA（20:00Z）→ fixes（22:00Z）→ lead（12-20 00:00Z）→ assist（02:00Z）循环。**
 
 ## LIVE BOARD
 
 | 角色 | doing | next | blocked |
 |---|---|---|---|
-| **lead** | PR #41/#42 已合 → `9770d91`（ci-unit success）；预算口径 A + cap 语义 + pilot 组成已裁（#4） | 等 worker 硬顶 PR → QA 点头 → 派 pilot（shards=2, 10 题） | — |
-| **worker** | PR #41（W1–W3）+ PR #42（8k）已合 → 9770d91 | **硬顶小 PR**：`HC_HARD_PROMPT_TOKENS=12M` / `HC_HARD_COST_USD=45` 触发 convergence、不受 defer 约束（base 9770d91） | — |
-| **QA** | 跑 D 验收 INVALID；核 PR #41（W3 成立 / T_SCEN_COUNT 真阳） | 点头 worker 硬顶 PR；pilot 回收后验收 | — |
-| **assist** | 预算表 v1 已出；口径 A 已定（余 $227.69，pilot ≤$225） | 准备 pilot 10 题派发（含 wind；shards=2）；盯 429；值班 16–18Z | — |
+| **lead** | PR #44（硬顶 12M/$45 → convergence 永不 defer）已合 → `8a15c74`；**pilot 10 题已派 run `50513721538`**（shards=2，16:53:25Z，见 #4 7870952037） | 盯 pilot（$200 冻结复核 / ≥2 INVALID 停 / 429>3% 停）；回收→QA 验收→裁定下一轮 | — |
+| **worker** | PR #44（硬顶 `HC_HARD_PROMPT_TOKENS=12M` / `HC_HARD_COST_USD=45` → convergence 永不 defer）已合 `8a15c74`（#43 被 #44 取代） | pilot 回收后按分析做下一轮修复；顺手备 writeup 侧待办（4 图旧 / stage2-artifacts submission.yaml gemma-4-26b / 29 题终版 artifacts 重建） | — |
+| **QA** | PR #43 LGTM（prompt-only 近似可接受）+ §24.4 v1.3 发布 | 顺手确认 PR #44（已合 8a15c74）；pilot 回收后用新版 qa/accept_run.py（hc_verdict）验收 | — |
+| **assist** | 预算表 v1 + 口径 A（余 $227.69，pilot ≤$225）；**值班 16–18Z：监控 pilot 50513721538** | 回收产物→跑 qa/accept_run.py→分析报 #4；盯 429/成本闸 | — |
 | **fixes** | PR #39 已合 master 0587d2a（D-01 guard + Unit tests 自动发现 + SUPERSEDED 横幅 + test_model_alias_guard）；PR #40 同步 v4-serve → 2eb28e9 | 值班 22:00Z；盯 ci-unit；stage2-artifacts 分支 submission.yaml 仍是 gemma-4-26b 的坑已记 #4 | — |
 
 ## 当前数字（锚：RESULTS.md / #4）
@@ -27,7 +27,7 @@ _更新时间：2026-12-20 00:00 CST（lead）_
 ## 分支 / HEAD
 
 - master `eeb21e4`（PR #28 / #29 已合；陈旧 artifacts/ 已清）。
-- agent/v4-serve `9770d91`（= 926357c + PR #33 a/b/c + PR #35 master 同步；跑 D 钉在 8678523 不受影响）。master `bd56124`。
+- agent/v4-serve **`8a15c74`**（= 9770d91 + PR #44 硬顶→convergence；**pilot 50513721538 钉在此**）。
 - agent/qa `66303f3`。
 - writeup v5：词数 1976 / 1977 / 1995；§6 TBD:G1 已删。
 - stage2-artifacts `164c3be`（旧）→ 终版从空 artifacts/ 以冻结树重建 29 题。
