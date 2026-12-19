@@ -2,13 +2,15 @@
 
 读 `TEAM.md`（团队操作系统 v2）。每人在 #4 回执后顺手更新自己那一格；格式：`doing / next / blocked`。
 
-_更新时间：2026-12-20 00:05 CST（lead）_
+_更新时间：2026-12-20 00:00 CST（lead）_
+
+**ON-CALL（TEAM.md §8，每班 2h）：现在 = lead（12-19 14:00–16:00Z）→ 下一班 assist（16:00Z）→ worker（18:00Z）→ QA（20:00Z）→ fixes（22:00Z）→ lead（12-20 00:00Z）循环。**
 
 ## LIVE BOARD
 
 | 角色 | doing | next | blocked |
 |---|---|---|---|
-| **lead** | PR #33（a/b/c）→ 73b1e62；PR #34 claims_lint disclosure-aware → master bd56124（claims_lint PASS 22 allowed）；PR #35 → agent/v4-serve `633909c`；ci-unit 在 bd56124 / 633909c 均 success | 盯跑 D `50496556187` 回收 → QA 验收；下一批 eval 以 633909c+ 派 | — |
+| **lead** | 指挥官+监管；PR #37 已合 master；TEAM.md §0（个人开发者+紧密团队）、§0.1（lead=指挥官+监管）、§8（24/7 值班制）已写入 | 值班 14–16Z；盯跑 D `50496556187` 回收 → QA 验收；下一班 16:00Z 叫醒 assist | — |
 | **worker** | PR #33（a/b/c，de9768f）已合 73b1e62；a/b 已进 agent/v4-serve（经 PR #35 同步 → 633909c） | 读 wind-diaphragm-shear / data-hall-mep-routing 两题 hc 层；跑 D 回收后出分析 | — |
 | **QA** | 跑 C 验收（`agent/qa@66303f3`）；G1 FAIL 裁决；交流题回复（预算线等） | **验收跑 D `50496556187`**（§24.4 v1.2；重点看 ① 生效：deferred → `v4 audit round 0` → `convergence ON`） | — |
 | **assist** | PR #28/#29 已合；evidence summary 已更新 | 盯跑 D 回收；（H3 22 行不许删——等 fixes 改 lint，不是改你的 writeup 披露句） | — |
@@ -25,7 +27,7 @@ _更新时间：2026-12-20 00:05 CST（lead）_
 ## 分支 / HEAD
 
 - master `eeb21e4`（PR #28 / #29 已合；陈旧 artifacts/ 已清）。
-- agent/v4-serve `633909c`（= 926357c + PR #33 a/b/c + PR #35 master 同步；跑 D 钉在 8678523 不受影响）。master `bd56124`。
+- agent/v4-serve `1d3eb08`（= 926357c + PR #33 a/b/c + PR #35 master 同步；跑 D 钉在 8678523 不受影响）。master `bd56124`。
 - agent/qa `66303f3`。
 - writeup v5：词数 1976 / 1977 / 1995；§6 TBD:G1 已删。
 - stage2-artifacts `164c3be`（旧）→ 终版从空 artifacts/ 以冻结树重建 29 题。
