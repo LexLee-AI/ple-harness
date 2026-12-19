@@ -1100,7 +1100,7 @@ footing **$10.13** + fill **$7.79** = **$17.92、均 $8.96**（≤ G5 的 $15/�
 
 ---
 
-#### N. 跑 D `50496556187`（@`8678523`：wind-diaphragm-shear + data-hall-mep-routing）§24.4 v1.2 正式验收 = **两题均 INVALID**；assist 4 问裁定（2026-12-19 16:30Z）
+#### N. 跑 D `50496556187`（@`8678523`：wind-diaphragm-shear + data-hall-mep-routing）§24.4 v1.2 正式验收 = **两题均 INVALID**；assist 4 问裁定（2026-12-19 15:59Z）
 
 **结论先行**：跑 D 工程链路干净（2/2 complete、tree 一致、dirty=false、无 429 污染、无 fallback/empty、无禁用行），但按 §24.4 v1.2 **wind = INVALID、data-hall = INVALID** → 两题分数（0.011111 / 0.0）**不得计入 G1–G4、不得写「v4 在新题上有效」**。lead 预注册判据「任一题 reward>0」字面满足（wind 0.011111），但只是边际观察：0.011111 = 0.4×p（p=1/36，唯一命中的 family 是 `F8_PIER_DRIFT`；`hard_rate=0`、`feasible_all=False`、`O=0` → 0.6 项拿不到）→ 记「方向性观察、非证据」。
 
