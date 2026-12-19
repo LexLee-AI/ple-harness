@@ -27,7 +27,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import openai
 import serve
-from test_v4_rubric import FakeSession
+from test_v4_rubric import FakeSession, make_reply
 
 
 def _stub_gateway(script):
@@ -59,7 +59,10 @@ def _stub_gateway(script):
       self.send_header("Content-Type", "application/json")
       self.send_header("Content-Length", str(len(data)))
       self.end_headers()
-      self.wfile.write(data)
+      try:
+        self.wfile.write(data)
+      except OSError:     # client already gave up (timeout test)
+        pass
 
   srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
   threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -291,6 +294,133 @@ def test_memo_block_reinserted_after_rewrite():
   print("  memo block re-insert ok")
 
 
+def test_aux_retry_policy_and_timeout_retry():
+  # defaults: <=3 retries, 10s / 30s waits
+  assert serve.AUX_MAX_RETRIES == 3, serve.AUX_MAX_RETRIES
+  assert serve.AUX_RETRY_WAITS == (10.0, 30.0, 30.0), serve.AUX_RETRY_WAITS
+  # 429 always -> 3 retries (4 calls) then the RateLimitError surfaces
+  tmp = tempfile.mkdtemp(prefix="ple_v4_auxfix_")
+  old_waits = serve.AUX_RETRY_WAITS
+  serve.AUX_RETRY_WAITS = (0.01, 0.01, 0.01)
+  box = {}
+
+  def always_429(body, idx):
+    return (429, {"error": {"message": "Too Many Requests",
+                            "type": "throttling_error"}})
+
+  async def go_429(bodies):
+    sess = FakeSession(tmp, "x")
+    agent = serve.Agent(sess)
+    try:
+      await agent.aux_complete(
+          [{"role": "system", "content": "s"},
+           {"role": "user", "content": "u"}], 120, 30)
+      return "ok", sess
+    except Exception as exc:  # noqa: BLE001
+      box["exc"] = exc
+      return "err", sess
+
+  try:
+    kind, sess = _with_gateway(always_429, lambda b: asyncio.run(go_429(b)))
+  finally:
+    serve.AUX_RETRY_WAITS = old_waits
+  assert kind == "err" and isinstance(box["exc"], openai.RateLimitError), box
+  logs = [x for x in sess.logs if "retry" in x]
+  assert len(logs) == 3 and "retry 3/3" in logs[-1], logs
+  # budget guard: with the real 10s wait, a 8s budget cannot retry at all
+  box2 = {}
+
+  async def go_budget(bodies):
+    sess = FakeSession(tmp, "x")
+    agent = serve.Agent(sess)
+    try:
+      await agent.aux_complete(
+          [{"role": "system", "content": "s"},
+           {"role": "user", "content": "u"}], 120, 8.0)
+      return "ok", sess, len(bodies)
+    except Exception as exc:  # noqa: BLE001
+      box2["exc"] = exc
+      return "err", sess, len(bodies)
+
+  kind, sess, calls = _with_gateway(always_429, lambda b: asyncio.run(go_budget(b)))
+  assert kind == "err" and isinstance(box2["exc"], openai.RateLimitError), box2
+  assert calls == 1, calls
+  assert not [x for x in sess.logs if "retry" in x]
+  # a timeout is retried too (no budget left here: one call, TimeoutError)
+  def slow(body, idx):
+    time.sleep(1.5)
+    return _ok("{}")
+
+  box3 = {}
+
+  async def go_slow(bodies):
+    sess = FakeSession(tmp, "x")
+    sess.time_left = lambda: None      # no 5.0s floor: budget = 1.2s exactly
+    agent = serve.Agent(sess)
+    try:
+      await agent.aux_complete(
+          [{"role": "system", "content": "s"},
+           {"role": "user", "content": "u"}], 120, 1.2)
+      return "ok", sess, len(bodies)
+    except Exception as exc:  # noqa: BLE001
+      box3["exc"] = exc
+      return "err", sess, len(bodies)
+
+  kind, sess, calls = _with_gateway(slow, lambda b: asyncio.run(go_slow(b)))
+  assert kind == "err" and isinstance(
+      box3["exc"], (asyncio.TimeoutError, TimeoutError)), box3
+  assert calls == 1, calls
+  print("  aux retry policy / timeout ok")
+
+
+def test_finish_reinserts_memo_block():
+  tmp = tempfile.mkdtemp(prefix="ple_v4_auxfix_fin_")
+  outdir = os.path.join(tmp, "output")
+  os.makedirs(outdir, exist_ok=True)
+  memo = os.path.join(outdir, "memo.md")
+  inst = f"Write a verification memo to `{memo}`. State the acceptance basis."
+  state = os.path.join(tmp, "ple_state")
+  os.makedirs(state, exist_ok=True)
+  pathlib.Path(state, "direct_answers.md").write_text(
+      "# Direct answers\n"
+      "A1: The slab meets acceptance. | Basis: R-1 3.2 | Confidence: high\n"
+  )
+  # the worker rewrote the memo after the block was inserted -> block gone
+  pathlib.Path(memo).write_text(
+      "# Verification memo\n\nRewritten body without the block.\n")
+  old_state = serve.STATE_DIR
+  serve.STATE_DIR = state
+
+  async def go():
+    sess = FakeSession(tmp, inst)
+    agent = serve.Agent(sess)
+    agent.ledger = {"items": [{"id": "A1"}]}
+    agent.bits |= serve.BIT_LEDGER
+    agent._da_cache = {"ok": True}
+
+    async def fake_complete(self, tool_choice="auto", reserve=None, head=None):
+      return make_reply("Final summary of the memo.")
+
+    orig = serve.Agent.complete
+    serve.Agent.complete = fake_complete
+    try:
+      out = await agent.finish("Time is almost up.")
+    finally:
+      serve.Agent.complete = orig
+    return out, sess
+
+  try:
+    out, sess = asyncio.run(go())
+  finally:
+    serve.STATE_DIR = old_state
+  text = pathlib.Path(memo).read_text()
+  assert "## Direct answers" in text, text[:300]
+  assert text.index("## Direct answers") < text.index("Rewritten body")
+  assert "re-inserted after the title" in "\n".join(sess.logs), sess.logs
+  assert out == "Final summary of the memo.", out
+  print("  finish() memo re-insert ok")
+
+
 def main():
   tests = [
       test_aux_defaults_and_contract,
@@ -300,6 +430,8 @@ def main():
       test_empty_content_is_logged_and_fallback_used,
       test_v4_gate_no_ledger_skips_audit,
       test_memo_block_reinserted_after_rewrite,
+      test_aux_retry_policy_and_timeout_retry,
+      test_finish_reinserts_memo_block,
   ]
   for t in tests:
     print(t.__name__)

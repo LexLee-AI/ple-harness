@@ -149,7 +149,10 @@ AUDIT_BUDGET_SEC = int(os.environ.get("AUDIT_BUDGET_SEC", "180"))
 LEDGER_BUDGET_SEC = int(os.environ.get("LEDGER_BUDGET_SEC", "120"))
 LEDGER_MAX_TOKENS = int(os.environ.get("LEDGER_MAX_TOKENS", "6000"))
 AUDIT_MAX_TOKENS = int(os.environ.get("AUDIT_MAX_TOKENS", "6000"))
-AUX_RETRY_WAITS = (8.0, 20.0)  # extra 429 back-off on top of proxy retries
+# aux retries: at most AUX_MAX_RETRIES on 429 / timeout / connection / 5xx,
+# with these waits (10s, 30s, 30s), only while the call deadline has room.
+AUX_MAX_RETRIES = int(os.environ.get("AUX_MAX_RETRIES", "3"))
+AUX_RETRY_WAITS = (10.0, 30.0, 30.0)
 LEDGER_INSTRUCTION_CHARS = 14000
 LEDGER_RECONCILE_ENABLED = os.environ.get("LEDGER_RECONCILE_ENABLED", "1") != "0"
 LEDGER_RECONCILE_MAX_NEW = 8
@@ -4539,7 +4542,8 @@ class Agent:
         "max_tokens": max_tokens,
         "reasoning_effort": "none",
     }
-    waits = list(AUX_RETRY_WAITS)  # extra 429 back-off on top of proxy retries
+    waits = list(AUX_RETRY_WAITS)  # 429 / timeout back-off, at most 3 retries
+    retries = 0
     cons = None
     while True:
       remaining = deadline - time.monotonic()
@@ -4566,10 +4570,22 @@ class Agent:
           kw.pop("temperature", None)
           continue
         raise
-      except openai.RateLimitError:
-        if not waits or time.monotonic() + waits[0] >= deadline:
+      except (
+          openai.RateLimitError, openai.APITimeoutError,
+          openai.APIConnectionError, openai.InternalServerError,
+          asyncio.TimeoutError,
+      ) as exc:
+        if retries >= AUX_MAX_RETRIES or not waits:
           raise
-        await asyncio.sleep(waits.pop(0))
+        wait = waits.pop(0)
+        if time.monotonic() + wait >= deadline:
+          raise  # no budget left for the wait plus the next call
+        retries += 1
+        await self.session.log(
+            f"v4 aux: {type(exc).__name__} -> retry {retries}/"
+            f"{AUX_MAX_RETRIES} in {wait:.0f}s (model={name})"
+        )
+        await asyncio.sleep(wait)
         continue
     msg = cons.choices[0].message if cons.choices else None
     finish = cons.choices[0].finish_reason if cons.choices else None
@@ -4583,7 +4599,16 @@ class Agent:
         "prompt_tokens": int(getattr(usage, "prompt_tokens", 0) or 0) if usage else 0,
         "completion_tokens": int(getattr(usage, "completion_tokens", 0) or 0) if usage else 0,
         "reasoning_tokens": int(getattr(cd, "reasoning_tokens", 0) or 0) if cd else 0,
+        "retries": retries,
+        "effort": "reasoning_effort" in kw,
     }
+    await self.session.log(
+        f"v4 aux: model={name} finish={finish} len={len(text)} "
+        f"completion={self.aux_last['completion_tokens']} "
+        f"reasoning={self.aux_last['reasoning_tokens']} "
+        f"effort={'on' if 'reasoning_effort' in kw else 'off'} "
+        f"retries={retries}"
+    )
     return text, usage
 
   def aux_meta(self) -> str:
@@ -5730,6 +5755,13 @@ class Agent:
     # Time ran out with no file written: store the summary so the task is not a
     # guaranteed zero, and say so in the log.
     await self.ensure_deliverable(text)
+    # v4: also before a wrap-up answer, put the Direct answers block back if a
+    # late rewrite dropped it (idempotent; same gate as the run() re-insert).
+    if (
+        (self.bits & BIT_LEDGER) and self.ledger
+        and self._da_cache.get("ok")
+    ):
+      await self.insert_memo_block(tag="re-inserted")
     return text
 
   async def connect_mcp(self) -> str:
