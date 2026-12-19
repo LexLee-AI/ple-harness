@@ -816,6 +816,8 @@ ready to submit
 4. **题目集合 = 预注册集合**：G1 的 4 题 / G2 的 14+2 题 / G3·G4 的 29 题，不多不少（manifest tasks 核对）。
 5. **同口径**：与 baseline 同 grading 分组、同 `trials=1`；reward 逐题从 manifest 取，不手抄。
 
+> **注（2026-12-19 14:55Z，PR #30 起）**：`v4 direct answers: ok` 只计 **gate 路径**的行。PR #30 在 convergence 下的只读日志行以 ` (convergence mode; log only, no patch)` 结尾 → **不算** DA ok、不计入 VALID-FULL（`qa/accept_run.py` 已区分 `da_ok(gate)` vs `convergence-log-only`）。`v4 audit round 0: …` 是合法的第 1 轮 audit（编号从 0 起），按「≥1 轮」计。
+
 ### 24.5 v4 4 题回收数字复核 → **INVALID，不能当 G1 判据**
 
 **run `50446885016`**（head `966af62` = PR #14 v4-serve 合并，created 05:05:39Z，kit(0) 05:05:47Z→07:08:25Z **success**；artifacts `ple-artifacts-50446885016-s0` + `ple-logs-50446885016`）：
@@ -1015,6 +1017,16 @@ footing **$10.13** + fill **$7.79** = **$17.92、均 $8.96**（≤ G5 的 $15/�
 **G4. 分数差归因（QA 复核 grade.json 权重）**
 - 17 条权重和 62；跑 C passed = #6(3) + #10/#11/#12/#15/#16(各 1) = 8。相对基线 24：净丢 #5(10)/#7(2)/#9(2)/#13(1)/#14(4) = **19 分**，得 #6(3) → 24−19+3 = 8 ✓（与 worker 数一致）。
 - worker 归因：「全是 worker 这轮『不算固结→VERIFIED WITH COMMENT』一个判断的下游」= **post-mortem 归因（描述性）**；writeup 引用须标「worker post-mortem」。观察：跑 C v4 把交付物框成 24 条 DA 逐条答表（DA 合约 ~11.7 KB > memo 正文 8.5 KB），153 步中 23/45 条 bash 碰 direct_answers.md → 「v4 间接稀释深度」有据；「v4 直接改没分」无据。
+
+#### H. PR #30（`8735041ad7ab…`，agent/v4-convfix，base `dcd4bcd`）QA 抽验 → **PASS（离线）**；`accept_run.py` 已适配（2026-12-19 14:55Z）
+
+- **形式**：PR #30 OPEN，base `agent/v4-serve`，head `8735041ad7abc4118b1de793ea48dd9e83757ffe`；diff = `serve.py` +61/−4、`tests/test_v4_rubric.py` +186、`tests/test_v4_hardchecks.py` +12（无其他文件）；worktree 顶层无 `artifacts/`（`git ls-tree` 0 条）。
+- **① 逻辑核对（`hc_budget_reason`）**：`verify_fails≥2` 照旧立即触发；token（`cum_prompt_tokens ≥ 2.5M`）/elapsed（≥90min）两因在 `HC_BUDGET_DEFER_AUDIT`（默认 on；`0/false/no/off` 关）且 `not (audit_calls≥1 or audit_pass)` 时延后 → 返回 `""`；主循环每轮顶先 `hc_budget_reason()`，空且未记过 → 记一次 `v4 hc: budget convergence deferred (...; waiting for first v4 audit call, audit_calls=N)`。判据用 **`audit_calls`**（非 `audit_round`）✓ 与 QA 14:20Z 意见一致。
+- **Phase A 核对（`v4_gate` convergence 早退分支）**：仅当 `LEDGER_ENABLED and ledger.items` → `await refresh_da_state()` → 记 `v4 direct answers: ok|FAIL [...] (convergence mode; log only, no patch)` → 再记 `v4 audit: skipped (convergence mode)` → `return "skip"`。QA 读 `refresh_da_state()`（serve.py L4742）：只 `read_da_text()` + `direct_answers_check()` 纯解析 + 写 `_da_cache` → **只读、不调 LLM、不写 docx、不插块、不 patch** ✓；异常 `except Exception: pass` 吞掉（最坏=无 DA 行，可接受）。
+- **离线测试**（`/tmp/qa_pr30` worktree，lead 会话 harness venv + `PYTHONPATH=/tmp/qa_pydeps`（openpyxl 3.1.5；该 venv 没装 openpyxl → 不加会卡在 `test_probe_script: ModuleNotFoundError openpyxl`，属环境缺包、非 PR 引入））：`tests/test_v4_rubric.py` **全过**（含 7g `test_budget_convergence_deferred_until_first_audit`：7g-0 unit／7g-1 端到端 deferred 日志 < `v4 audit round 0: FAIL …` < `convergence ON`；aux=ledger→audit→reconcile；memo 字节不变、`## Direct answers` 与 `A1:` 各 1 次／7g-2 kill switch 恢复旧 inert）；`tests/test_v4_hardchecks.py` **全过**（含 group 8 改后断言）；`tests/test_v4_aux_fix.py` 全过；`tests/v4_smoke.py` rc=0。
+- **QA 工具适配（已改 `qa/accept_run.py`）**：convergence 日志行 `v4 direct answers: ok (convergence mode; log only, no patch)` 含子串 `v4 direct answers: ok` → 旧解析会置 `da_ok=True`（`full` 仍要 memo+audit_rounds≥1，不会直接误判，但污染证据字段）。现：`da_ok(gate)`/`da_fail(gate)` 只数非 log-only 行；新增 `da_ok_logonly`/`da_fail_logonly`/`budget_deferred`；`full = da_ok(gate) and memo and audit_rounds≥1`。回归：跑 C bundle → 仍 **VALID-C**（da_ok(gate)=0、gate FAIL×2、audit_rounds=[]）；合成：只 log-only ok → VALID-C（da_ok=0）；gate ok + `v4 audit round 0: PASS` + memo → VALID-FULL ✓；gate ok 无 audit → VALID-C ✓。
+- **残余风险（risk register）**：deferral 后若任务**从未到达 v4_gate**（不产出交付物），token/elapsed 闸永不触发 → 只剩 `verify_fails≥2` 与 `left<finish_margin` 收尾；29/32 题 sweep 时盯单题 prompt >15M / steps >300（S3）以及 `budget convergence deferred` 之后 audit 是否真跑起来。
+- **合入后抽验点（跑 D）**：日志顺序 = `v4 hc: budget convergence deferred (…)` → `v4 direct answers: ok`（gate 路径）或 FAIL→patch → `v4 audit round 0: …` → … → `v4 hc: convergence ON (…)`；convergence 后若再进 gate：`v4 direct answers: … (convergence mode; log only, no patch)` + `v4 audit: skipped (convergence mode)`。叙事红线：只写「convergence 下仍有 DA 检查日志」，不得写「DA 块已同步进 memo」；VALID-FULL 仍要 audit round 行。
 
 ---
 

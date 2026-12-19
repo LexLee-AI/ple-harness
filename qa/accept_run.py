@@ -5,8 +5,9 @@ Reads a downloaded artifacts bundle (manifest.json + <task>/trajectory.json + lo
 artifact extracted alongside, i.e. ple/runs/<run>/attempt1/jobs/dev/<task>__xxx/agent/
 lex-ple-harness.txt + verifier/grade.json) and prints a per-task verdict:
 
-  VALID-FULL   §24.4 v1.2 full chain: ledger source=llm, DA ok, memo block inserted,
-               >=1 audit round; 429 <= 5% of requests; aux retries=0; hc PASS.
+  VALID-FULL   §24.4 v1.2 full chain: ledger source=llm, DA ok (gate path only — a
+               `(convergence mode; log only, no patch)` line does NOT count), memo block
+               inserted, >=1 audit round; 429 <= 5% of requests; aux retries=0; hc PASS.
   VALID-C      converged: ledger source=llm + hc PASS + `v4 hc: convergence ON (...)`,
                but missing DA ok / memo inserted / audit round (score counts for G1-G4,
                must NOT be cited as "M2 audit / full v4 chain works").
@@ -113,8 +114,16 @@ def classify(log_text: str) -> tuple[str, dict, list[str]]:
       info["ledger"] = (int(mm.group(1)), mm.group(2))
   info["ledger_bad_line"] = next((ln.strip()[:160] for ln in lines
                                   if any(b in ln for b in RE_LEDGER_BAD)), None)
-  info["da_ok"] = any("v4 direct answers: ok" in ln for ln in lines)
-  info["da_fail"] = sum(1 for ln in lines if "v4 direct answers: FAIL" in ln)
+  # PR #30 (Phase A, 2026-12-19): under convergence v4_gate logs a read-only DA
+  # verdict `v4 direct answers: ok|FAIL ... (convergence mode; log only, no patch)`.
+  # That line is NOT a gate-path DA ok (no patch / no memo insert / no audit) and
+  # must not count toward VALID-FULL; only the gate-path line does.
+  _DA_LOGONLY = "(convergence mode; log only, no patch)"
+  info["da_ok"] = sum(1 for ln in lines if "v4 direct answers: ok" in ln and _DA_LOGONLY not in ln)
+  info["da_fail"] = sum(1 for ln in lines if "v4 direct answers: FAIL" in ln and _DA_LOGONLY not in ln)
+  info["da_ok_logonly"] = sum(1 for ln in lines if "v4 direct answers: ok" in ln and _DA_LOGONLY in ln)
+  info["da_fail_logonly"] = sum(1 for ln in lines if "v4 direct answers: FAIL" in ln and _DA_LOGONLY in ln)
+  info["budget_deferred"] = sum(1 for ln in lines if "v4 hc: budget convergence deferred" in ln)
   info["memo"] = next((mm.group(1) for ln in lines if (mm := RE_MEMO.search(ln))), None)
   info["audit_rounds"] = [(int(mm.group(1)), mm.group(2)) for ln in lines
                           if (mm := RE_AUDIT_ROUND.search(ln))]
@@ -146,7 +155,7 @@ def classify(log_text: str) -> tuple[str, dict, list[str]]:
   if info["audit_skip_parse"] or info["audit_call_failed"] or info["audit_not_json"]:
     reasons.append("audit failed to parse/call")
 
-  full = (info["da_ok"] and info["memo"] is not None and len(info["audit_rounds"]) >= 1)
+  full = (bool(info["da_ok"]) and info["memo"] is not None and len(info["audit_rounds"]) >= 1)
   info["full_chain"] = full
   if reasons:
     return "INVALID", info, reasons
@@ -295,7 +304,9 @@ def main(argv: list[str]) -> int:
       if lg:
         print(f"     429 {r.get('n429')}/{r.get('requests')}={r.get('429_frac')} | aux n={lg.get('aux_n')}"
               f" retries={lg.get('aux_retries')} reasoning={lg.get('aux_reasoning')} effort={lg.get('aux_effort')}")
-        print(f"     ledger={lg.get('ledger')} da_ok={lg.get('da_ok')} da_fail={lg.get('da_fail')}"
+        print(f"     ledger={lg.get('ledger')} da_ok(gate)={lg.get('da_ok')} da_fail(gate)={lg.get('da_fail')}"
+              f" | convergence-log-only: ok={lg.get('da_ok_logonly')} fail={lg.get('da_fail_logonly')}"
+              f" | budget_deferred={lg.get('budget_deferred')}"
               f" memo={lg.get('memo')} audit_rounds={lg.get('audit_rounds')}")
         print(f"     convergence={lg.get('convergence')} hc_pass={lg.get('hc_pass')} hc_fail={lg.get('hc_fail')}"
               f" audit_skip_conv={lg.get('audit_skipped_conv')}")
