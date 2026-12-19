@@ -12,27 +12,79 @@ to `stage2-artifacts`):
   A  submission.yaml declares a google-cloud/<id> model
   B  artifacts/manifest.json exists and manifest.harness.model_api equals the
      declared model_api (artifacts must come from runs of the declared model).
-     With --allow-model-mismatch a difference is a WARN instead of a FAIL: the
-     dev run exports artifacts under google-cloud/gemma-4-26b (the sponsored id
-     we can self-host) while the final entry declares google-cloud/gemini-4-neon.
-     That difference must be stated in the writeup.
+     eval/run.py records submission.yaml's model_api, so the final run only has
+     to pass the matching alias (`-f model_alias=<id>`, D-01: gemini-4-neon).
+     --allow-model-mismatch turns a difference into a WARN for an interim run
+     only; the submitted artifacts must match.
   C  every task's manifest tree equals manifest.harness.tree (the last run's
      harness = the harness in this commit); mismatches name the stale tasks
   D  manifest.harness.dirty is False (exported from a committed tree)
   E  at least one task folder has a payload, and every folder has either a
      file under files/ or a non-empty final_message.md
+  F  the harness digest of HEAD equals manifest.harness.tree: the artifacts
+     were exported from the committed harness (docs/artifacts.md: harness.tree
+     is a SHA-256 digest of the harness files as git records them).  It covers
+     every tracked file outside the artifact folders, so a writeup, doc or
+     test edit after the export changes it - re-export or revert.
 
 Exit code 0 when every required check passes, 1 otherwise.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import pathlib
 import re
+import subprocess
 import sys
 
 MODEL_RE = re.compile(r"^\s*model_api\s*:\s*[\"']?([^\s\"'#]+)", re.M)
+ARTIFACT_TOP_RE = re.compile(r"(dev[-_]?)?artifacts?", re.I)
+
+
+def head_tree(entry: pathlib.Path) -> str | None:
+  """Returns the harness-tree digest of HEAD (kit.artifacts.harness_tree).
+
+  Covers every blob in the commit except `.env` and the artifact-like top-level
+  folders (kit/artifacts.py: _harness_rows, bundle_excluded): sha256 over
+  "<mode> <blob sha> <path>\n", sorted by path bytes.
+
+  Args:
+    entry: Repository root.
+
+  Returns:
+    The hex digest, or None when git or HEAD is unavailable.
+  """
+  try:
+    out = subprocess.run(
+        ["git", "-C", str(entry), "ls-tree", "-r", "-z", "HEAD"],
+        capture_output=True, check=True, timeout=60).stdout
+  except (OSError, subprocess.SubprocessError):
+    return None
+  rows = []
+  for rec in out.split(b"\x00"):
+    if not rec:
+      continue
+    meta, _, path = rec.partition(b"\t")
+    parts = meta.decode().split()
+    if len(parts) != 3 or parts[1] != "blob":
+      continue
+    p = path.decode("utf-8", "surrogateescape")
+    if p == ".env" or p.startswith(".git/"):
+      continue
+    seg = p.strip("/").split("/")
+    if ARTIFACT_TOP_RE.fullmatch(seg[0]):
+      continue
+    if len(seg) >= 3 and seg[0] == "runs" and seg[2] == "artifacts":
+      continue
+    rows.append((path, parts[0], parts[2]))
+  if not rows:
+    return None
+  digest = hashlib.sha256()
+  for path, mode, sha in sorted(rows, key=lambda r: r[0]):
+    digest.update(f"{mode} {sha} ".encode() + path + b"\n")
+  return digest.hexdigest()
 
 
 def main(argv: list[str]) -> int:
@@ -91,13 +143,20 @@ def main(argv: list[str]) -> int:
   elif "--allow-model-mismatch" in flags:
     warn("B manifest.harness.model_api",
          f"artifacts made with {made_with!r}, entry declares {model_api!r}"
-         " - disclose in the writeup (dev run vs Stage 2 model)")
+         " - interim only: re-export with the declared model_api"
+         " (-f model_alias=<id>) before submitting")
   else:
     say(False, "B manifest.harness.model_api",
         f"{made_with!r} vs declared {model_api!r}")
   say(not harness.get("dirty"), "D manifest.harness.dirty",
       str(harness.get("dirty")))
   top_tree = harness.get("tree")
+  head = head_tree(entry)
+  if head is None:
+    warn("F HEAD harness tree", "git unavailable or not a git repository")
+  else:
+    say(head == top_tree, "F HEAD harness tree == manifest.harness.tree",
+        f"HEAD {head[:12]} vs manifest {str(top_tree or '')[:12]}")
   tasks = manifest.get("tasks") or {}
   stale = sorted(t for t, e in tasks.items()
                  if not isinstance(e, dict) or e.get("tree") != top_tree)
