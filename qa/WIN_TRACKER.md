@@ -46,20 +46,22 @@
 - 分块贡献（baseline→G5 组合 A，+10.77 分）：**rubric +5.14 分（48%）**、**checks +4.83 分（45%）**、checks-judge +0.79 分（7%）。
 - 结论：**两条腿都必须到**。只做 rubric 层（按 G2 0.45）最高到 (14×0.45+12×0.0472+3×0.035)/29 = **0.2404**，离 0.50 差一半。
 
-### 2.1 G1 证据列（滚动更新；2026-12-19 12:15Z，run A `50463916023` @ head `502c34f`）
+### 2.1 G1 证据列（滚动更新；2026-12-19 13:10Z：跑 B `50479388143` @ `0c37143` 入列，跑 C `50490260705` @ `97114e6` 在跑）
 
-**G1 判据（预注册，不变）**：4 题配对 **≥3/4 改善** 且 **Δmean ≥ +0.10**（4-sum ≥ 1.0416 vs 0.6416）；每题先过 §24.4（含 v1.1 的 429 条，见 `STAGE2_QA_CHECKLIST.md` §24.8-D）。
+**G1 判据（预注册，不变）**：4 题配对 **≥3/4 改善** 且 **Δmean ≥ +0.10**（4-sum ≥ 1.0416 vs 0.6416）；每题先过 §24.4（v1.1 的 429 条 + v1.2 分层：`VALID-FULL` / `VALID-C`，见 `STAGE2_QA_CHECKLIST.md` §24.9-D）。
 
-| 题 | v3.8 基线 | run A 结果 | Δ | §24.4 | G1 计入？ | 证据/备注 |
+| 题 | v3.8 基线 | 有效证据 | Δ | §24.4 | G1 计入？ | 证据/备注 |
 |---|---:|---:|---:|---|---|---|
-| `footing-settlement-verification` | 0.3871 | 1.0 | +0.6129 | **INVALID** | **否** | ① v4 只到 ledger（n=15 source=llm），DA/memo/audit/hc 被 502c34f 的 gate-exhausted 分支跳过（0c37143 已修）；② **1.0 评的是根级 3,657 B fallback 桩 + FINAL_MESSAGE（7,117 chars），不是 42,121 B 的 memo**（`submission/output/` 未被 grader 解析到）；③ 前 3 次评分 `GRADER_FAILED: criterion index mismatch: missing [16]`，第 4 次（regrade3）才 17/17 |
-| `fill-compaction-acceptance` | 0.0741 | 0.0278 | −0.0463 | VALID | 是（**回归**） | v4 全链路（ledger n=10 llm → DA FAIL→patch→ok → memo → audit r1/r2 → reconcile → hc PASS → convergence）；429 6/176=3.4% |
-| `backfeed-energization-reply` | 0.0492 | 跑 B `50479388143`（`0c37143`）in_progress | — | — | — | 需 > 0.0492 |
-| `shoring-design-verification` | 0.1311 | 跑 B `50479388143`（`0c37143`）in_progress | — | — | — | 需 > 0.1311 |
+| `footing-settlement-verification` | 0.3871 | 跑 A 1.0 → **INVALID**；跑 C 在跑 | — | 跑 A INVALID | 待 X | 跑 A：v4 只到 ledger（n=15 llm），**1.0 评的是根级 3,657 B fallback 桩 + FINAL_MESSAGE**（非 42,121 B memo）+ 前 3 次 GRADER_FAILED；跑 C = `97114e6` 真 memo 复测，须 X > 0.3871 |
+| `fill-compaction-acceptance` | 0.0741 | 0.0278（跑 A `50463916023`） | −0.0463 | VALID-FULL 类推 | 是（**回归**） | v4 全链：ledger n=10 llm → DA FAIL→patch→ok → memo inserted → audit r1/r2 → reconcile → hc PASS → convergence；429 6/176=3.4% |
+| `backfeed-energization-reply` | 0.0492 | **0.081967**（跑 B `50479388143` @ `0c37143`） | **+0.0328（+67%）** | **VALID-C** | 是 | v4：ledger n=17 llm → **convergence ON（prompt 2,553,626 ≥ 2.5M）在首个 gate 前** → 无 DA 行 / 无 audit 行 → hc PASS（M6/M4/M3 defects=0）→ memo block re-inserted；docx 17 条 A 行 ✓；429 7/192=3.6%；194 步；$16.76 |
+| `shoring-design-verification` | 0.1311 | **0.754098**（跑 B `50479388143` @ `0c37143`） | **+0.6230（+475%）** | **VALID-C** | 是 | v4：ledger n=15 llm → DA FAIL（A11–A15 缺）→ patch → ok → audit r1 FAIL（unverified R2/R3/R4/R6/R7）→ reconcile → patch r2 → convergence ON（2,603,591）→ audit r2 skipped → hc PASS；**无 memo-block-inserted 行（docx 里只有 worker 自写的一句 `DIRECT ANSWERS BLOCK:`，无 A 行 → P2）**；429 1/127=0.8%；129 步；$13.20 |
 
-- **当前 G1 判定：未测得（有效样本 0/2 改善）**。字面 4-sum = 1.027778 是算了 footing 1.0 的数，**不采信**。
-- 过 G1 的两条路：① 跑 B 两题都改善且过 §24.4；② `0c37143` 复测 footing（真 memo 评分 + 全链路 v4）或 worker 先修 gate（裸名解析 / 根级 `.docx` 桩抢位）。
-- 成本（flat list $3/$15）：footing $10.13（140 steps、prompt 2,942,075 / completion 86,888）；fill $7.79（178 steps、2,203,116 / 78,582）→ 均 $8.96。
+- **G1 判定（13:10Z）= 未测得 / 条件待定（等跑 C）**。已有效 3 题：**2/3 改善**（backfeed、shoring）+ 1 回归（fill）。
+- **PASS 充要条件**：跑 C footing X **> 0.3871** 且跑 C 过 §24.4（VALID-FULL 或 VALID-C）→ 4-sum = X + 0.863843 ≥ 1.2509、Δmean ≥ **+0.152**、改善 **3/4** → **G1 = PASS**（须注明 2 条 VALID-C：不能声称 M2 盲审有效）。X ≤ 0.3871 → 改善 2/4 → G1 = 未过。
+- 成本（flat list $3/$15，cached 全价）：跑 B 两题 $16.76 + $13.20 = **$29.96 / 均 $14.98**（刚好 ≤ $15 线）；跑 A $17.92 / 均 $8.96。
+- **P1**：跑 B manifest 混入旧 footing（reward 0.0、tree 0b21cbf0…、run 20261218-064216）——根因：`agent/v4-serve` 提交了 `artifacts/`（`951bb6c`）；终版导出前必须清空重建（§24.9-E）。
+- **待对齐**：S3「无 `v4 audit: skipped`」「steps >150」与 M7 convergence / v4 步数冲突 → QA 提议改口径，待 lead 确认（§24.9-D 末）。
 
 ## 3. 「稳定」的可执行定义（稳定性协议 S1–S5）
 
@@ -91,6 +93,7 @@
 4. 在 G5 未达成前，对外（writeup / 评论）不写「已具备夺冠水平」；只写事实数字。
 5. 0.50 是 dev 代理线，不是 hidden 56 的预测值。
 6. **不写「v4 让 footing 0.3871→1.0」**：run A 的 1.0 是 3,657 B fallback 桩（+ FINAL_MESSAGE）被评的，42,121 B 的 memo 没被 grader 读到；且那轮 footing 的 v4 只跑了 ledger，无 DA/audit/hc（见 §2.1）。
+7. **不拿跑 B 两题（VALID-C）写「v4 全链路有效 / M2 盲审已证明有效」**：backfeed 的 DA 未跑、audit 未跑（convergence 在首个 gate 前）；shoring 的 audit r1 真跑 FAIL、r2 被 convergence 跳过，且 memo 里没有 A 行块（仅 worker 自写一句 `DIRECT ANSWERS BLOCK:`）。只能写「v4 prompt 契约 + ledger + hc 生效；分数改善」。
 
 ## 6. QA 的跟进（每次 sweep 回收后更新本文件 §2 的实际列）
 

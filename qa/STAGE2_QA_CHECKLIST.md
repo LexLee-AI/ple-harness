@@ -902,6 +902,57 @@ ready to submit
 #### F. 成本（flat list $3/$15，cached 全价）
 footing **$10.13** + fill **$7.79** = **$17.92、均 $8.96**（≤ G5 的 $15/题线）；cost/reward-point $17.43（mean reward 0.514 为虚高，见 C）。
 
+### 24.9 跑 B `50479388143` 验收（head `0c37143`，2026-12-19 13:10Z）→ 工程 PASS；两题 **VALID-C（converged）**；G1 = 条件待定（等跑 C）
+
+#### A. 形式核验（全过）
+- run `50479388143` **success**，11:02:17Z→12:51:58Z（1h49m49s）；`results.json`：`score=0.418033`、`complete=true`、2/2 measured、`tasks_revision=cff3e546…`、`judge_model=gemini-4-neon`（grade.json：`gemini-4-neon-judge`）；run 目录 `lex-ple-harness-20261219-111457`。
+- 快照：`harness.model_api=google-cloud/gemini-4-neon`；`commit=0c3714333cadc33d1a66d51c2894ebaf758ca4e0`；`dirty=false`；`harness.tree=979dbd52024270b63d84e0285d9052bcf1e5cd2e51e3db4fe0c7f26b7933977d` —— QA 用 `verify_artifacts` 同算法独立复算 `git ls-tree -r 0c37143` = **同值**；两题 `tasks[t].tree` = 同值。
+- 题集：**实际评测 2 题** = {`backfeed-energization-reply`, `shoring-design-verification`}（G1 4 题子集）；trials=1。（manifest tasks 多出 1 个陈旧 footing → 见 E，按 `results.json` 判题集 ✓。）
+- 评分：两题各 1 份 grade.json，**无 GRADER_FAILED、无 regrade**（对照跑 A footing 前 3 次失败）。
+- v4 aux：**4/4 `finish=stop reasoning=0 effort=on retries=0`**（backfeed 1 = ledger；shoring 3 = ledger / audit / reconcile）。
+- 429：backfeed **7 / 192** serve_requests = **3.6%**；shoring **1 / 127** = **0.8%**（均 ≤5%）；`serve status=completed`、`stop condition: done`；aux `retries=0`。✓（§24.4 v1.1 #1）
+
+#### B. `backfeed-energization-reply` **0.081967**（5.0/61.0；17 条 grades 3 条过）→ **VALID-C**
+- binding：renderings `Halbray_Backfeed_Reply.pdf` + `_comments.txt`；files `FINAL_MESSAGE.md`、`Halbray_Backfeed_Reply.pdf.txt`、`_comments.txt`；chars 20878 → 评的是**真交付物**（docx 41,615 B / 50 段 / 17,075 chars；第 2 段 `Direct answers` + 17 条 `A1:`…`A17:` 行 —— QA 拆 docx 核实）。
+- v4 逐行：L10 `v4 ledger: n=17 source=llm notes=['ledger_unverified:6', …:13,:15,:16,:17,:18]` → L78 / L134 `deliverable nudge #1/#2` → **L185 `v4 hc: convergence ON (prompt tokens 2553626 >= 2500000)`** → L219 / L281 `v4 audit: skipped (convergence mode)` → L220–227 hc M6 defects=0 / M4 defects=0 / M3 items=['A10','A11'] defects=0 → `v4 hc: PASS (round 0/2)` → L258 verifier round 1/2 FAIL（Kellett Township→Kelloway）→ L295 `verifier: PASS accepted (inspected=10, python=True, recomputed=True)` → L296 round 2/2 PASS → L301 `v4 memo block: re-inserted after the title of /filesystem/Halbray_Backfeed_Reply.docx` → L302 `done after 192 request(s)`。
+- **缺**：`v4 direct answers` 行、`v4 audit round` 行 —— convergence（M7 prompt-token 闸）在**第一次 `v4_gate()` 调用前**置位，`v4_gate` 首行 `if self.convergence and not self.audit_pass: … return "skip"` → DA 校验 + audit 均不跑。**不是** `no parsable reply`、**不是** `call failed`、**不是** 429 导致。
+- 成本：steps 194；prompt 5,293,129（cached 4,931,520 = 93.2%）/ completion 58,586 → **$16.76**（单题 > G5 的 $15/题线）。
+
+#### C. `shoring-design-verification` **0.754098**（92.0/122.0；30 条 grades 24 条过）→ **VALID-C**
+- binding：renderings `Thelbridge_Verification_Memo_Item048_BlockB.pdf` + `_comments.txt`；交付 docx 42,616 B / 58 段 / 19,006 chars。
+- v4 逐行：L10 `v4 ledger: n=15 source=llm notes=['ledger_unverified:4', 'ledger_unverified:11']` → L103 `v4 direct answers: FAIL ['DA_ID_MISSING: A11 has no line' … A15]` → L104 patch round 1/2 → L122 `v4 direct answers: ok` → L130 aux(audit) → L132 `v4 audit round 1: FAIL missing=[] unverified=['R2','R3','R4','R6','R7'] partial=[] (8 requirements, 1 files)` → L133 aux(reconcile) → L134 `reconcile notes: 4×reconcile_drop:unverified` → L135 `v4 audit: patch round 2/2 missing=[]` → **L136 `v4 hc: convergence ON (prompt tokens 2603591 >= 2500000)`** → L167 audit skipped (convergence mode) → L168–171 hc M6/M4/M3 defects=0 → `v4 hc: PASS (round 0/2)` → L192 verifier round 1/2 PASS → L196 `done after 127 request(s)`。
+- **缺 `v4 memo block: inserted` 行 = 另一回事（P2 瑕疵，不是 convergence）**：worker 自己已在 memo 第 9 段（index 8）写了 `DIRECT ANSWERS BLOCK: Item 048 — Kesterline Block B shoring design — is VERIFIED …`；`docx_block_insert()` 的幂等判据 `re.search(r"Direct\s+answers", text, re.I)` 命中 → 返回 None → **不插也不 log**。结果：**最终 docx 里没有 `A1:`–`A15:` 编号行**（QA 拆 docx：`A\d+:` 行 0 条），A 行正文只在 `/tmp/ple/direct_answers.md`（非交付物）→ grader 看不到 DA 清单。→ **P2（worker）**：幂等判据收窄到「已存在 harness 插入的块（如 `A1:` 行 + 标题）」，且返回 False 要 log。
+- 成本：steps 129；prompt 3,994,418（cached 3,600,960 = 90.1%）/ 81,157 → **$13.20**。
+
+#### D. §24.4 #2 修订 v1.2（convergence 口径；**公开声明，第二次修订**）
+- 理由：`0c37143` 的 M7 预算闸（prompt tokens ≥ 2,500,000）**必在 `v4_gate()` 前**触发（长题第一次 gate 已是第 170+ 步）→ `v4_gate` 首行直接 `return "skip"`，**DA 校验也一并跳过**。字面 #2（同一 run 必含 ledger + `DA ok` + `memo inserted` + `audit round`）对 >2.5M prompt tokens 的题**设计上不可达**（跑 B 两题 5.29M / 3.99M）→ 照字面任何长题永远不能当证据。
+- **v1.2（替换 #2；#1 v1.1 与 #3/#4/#5 不变）**：
+  1. **必备**：`v4 ledger: n≥1 source=llm`（不得 `ledger_fallback` / `empty` / `inert`）；出现 `v4 hc:` 至少一轮且 `v4 hc: PASS`；不得有 `v4 audit: call failed` / `skipped (no parsable reply)` / `reply was not a JSON object`。
+  2. **分层**：
+     - `VALID-FULL`：另含 `v4 direct answers: ok` + `v4 memo block: inserted`（或 docx 内含完整 DA 块）+ `v4 audit round …: PASS|FAIL`（≥1 轮）→ 可作「v4 全链路有效（含 M2 盲审）」论据。
+     - `VALID-C`（converged）：满足 1 且日志有 `v4 hc: convergence ON (…)`（原因须为 budget/token 或 verify_fails，非 429）→ **分数可计入 G1–G4**；**不得**用于主张「M2 盲审 / 全链路 v4 有效」。
+     - `INVALID`：其余。
+- 按 v1.2：跑 B **backfeed = VALID-C**、**shoring = VALID-C**；跑 A fill = VALID-FULL 类推（DA ok + audit r1/r2 + memo inserted，convergence 在 hc 之后）。
+- **待对齐（G5 前，待 lead 确认；未确认前 `WIN_TRACKER` S3 原文不动）**：S3 的「无 `v4 audit: skipped`」「无单题 steps >150」字面与 M7 convergence / v4 步数膨胀冲突（跑 B backfeed 194 步 + `skipped (convergence mode)`）→ QA 提议 S3 改为「无 `skipped (no parsable reply)`；convergence 次数单独计数上报」，steps 线改 300 或按 token 线（2.5M 预算）判。
+
+#### E. P1：manifest 混入旧 footing（同 `50446891987`；根因已定位到 commit）
+- `ple-artifacts-50479388143-s0/manifest.json` tasks 3 个：第 3 个 `footing-settlement-verification` reward **0.0**、tree `0b21cbf0…`、run `lex-ple-harness-20261218-064216`、steps 21、prompt 496,519、cost $1.97 —— **不是本 run 产出**（`results.json` 只 2 题、score 0.418033）→ 从 G1 配对中剔除。
+- 根因：`agent/v4-serve@0c37143`（`502c34f` / `97114e6` 同样）**提交了 `artifacts/`**（commit `951bb6c`「dev artifacts: footing-settlement-verification」；`artifacts/manifest.json` created 2026-12-18T07:17:53Z，仅 footing 一条）→ workflow 在带 `artifacts/` 的 tree 上跑，新 manifest 按题合并，本轮没跑的 footing 旧条目被保留。跑 A 没暴露是因为它两题之一是 footing（被覆盖）。
+- 影响：`verify_artifacts.py --expect-tasks 29` C 项会因 `tasks[t].tree != harness.tree` 失败；29 题 sweep 全跑时被覆盖不显，**部分 run / 合并时必查**。
+- 修法（worker / lead）：从 `agent/v4-serve` 删除已提交 `artifacts/`（并 `.gitignore`），或 workflow 在 run 前 `rm -rf artifacts`；终版导出一律「空 `artifacts/` 重建」。QA 侧：G1 配对只用 `results.json` 的 2 题数字。
+
+#### F. G1 裁决（13:10Z）→ **条件待定（等跑 C `50490260705`，97114e6）**
+- 有效证据（按 v1.2）：fill 0.0741→0.0278（回归）；backfeed 0.0492→0.081967（**+0.0328，+67%**）；shoring 0.1311→0.754098（**+0.6230，+475%**）→ **2/3 改善**。
+- 跑 C：`50490260705`（12:58:58Z 派，`97114e6`，单测 footing，shards=1 trials=1 attempts=1 commit_artifacts=false）13:02Z in_progress。
+- **G1 PASS 的充要条件（代入现数）**：设跑 C footing = X，4-sum = **X + 0.863843**。G1 需 ① ≥3/4 改善（须 X > 0.3871 才有第 3 个改善）② Δmean ≥ +0.10 ⇔ 4-sum ≥ 1.0416 ⇔ X ≥ 0.1778。两条件合并 ⇔ **X > 0.3871**（此时 Δmean ≥ +0.1524，自动过线）；且跑 C 须过 §24.4（VALID-FULL 或 VALID-C）。
+  - X > 0.3871 → **G1 = PASS**（改善 3/4：footing / backfeed / shoring；Δmean ≥ +0.152）；**须注明 2 题为 VALID-C（无 M2 盲审证据）**。
+  - X ≤ 0.3871 → 改善仅 2/4 → **G1 = FAIL（未过）**。
+- 现在（13:10Z）：**G1 = 未测得 / 条件待定**，不写 PASS；writeup §6 `TBD:G1` 不填。
+
+#### G. 成本（flat list $3/$15；cached 全价）
+- backfeed $16.76 + shoring $13.20 = **$29.96、均 $14.98**（≤ G5 的 $15/题线，刚好卡线）；cost/reward-point = $29.96 / 0.836065 = **$35.83**。
+- `qa/cost_account.py /tmp/qa_runB --expect-tasks 3` 原文含陈旧 footing（+$1.97）→ TOTAL $31.93 / mean $10.64（**不作数**，含陈旧条目）。
+
 ---
 
 ## 25. 夺冠线（QA 预注册，2026-12-19 07:40Z）→ 全文 `qa/WIN_TRACKER.md`
