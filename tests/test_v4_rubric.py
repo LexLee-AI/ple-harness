@@ -1858,6 +1858,23 @@ def test_budget_convergence_deferred_until_first_audit():
              for m in agent4.messages) == 1
   assert state4["memo_last"] is not None
   assert pathlib.Path(memo4).read_text() == state4["memo_last"]
+
+  # ---- 7g-5: (a) two generic contract rules + (b) ledger cap <= 16 -----
+  assert serve.LEDGER_MAX_ITEMS == 16, serve.LEDGER_MAX_ITEMS
+  ct = serve.direct_answers_contract_text("/tmp/ple/direct_answers.md", 15)
+  assert "Carry out any check the record leaves undone" in ct
+  assert "A verified / approved disposition needs every component closed" in ct
+  # generic wording: no task-specific tokens leak into the contract
+  for tok in ("footing", "consolidation", "verification memo", "psf"):
+    assert tok not in ct.lower(), tok
+  assert "{da_path}" not in ct and "{n+1}" not in ct
+  assert "5 to 16 items" in serve.EXTRACT_LEDGER_SYSTEM
+  assert "decide the disposition" in serve.EXTRACT_LEDGER_SYSTEM
+  items30 = [_item(i, "design fire") for i in range(1, 31)]
+  led16, _ = serve.parse_ledger(json.dumps({"items": items30}), "design fire")
+  assert led16 is not None and len(led16["items"]) == 16, (
+      len(led16["items"]) if led16 else None)
+  assert [i["id"] for i in led16["items"]] == [f"A{i}" for i in range(1, 17)]
   print("  group 7g budget convergence deferral + convergence DA log ok")
 
 

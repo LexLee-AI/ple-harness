@@ -182,7 +182,7 @@ BIT_NUDGED = 16
 # and a blind completeness auditor (M2); see analysis/V4_RUBRIC_LAYER.md.
 # The whole layer is off when LEDGER_ENABLED=0 or AUDIT_ROUNDS=0 (v3.8).
 LEDGER_ENABLED = os.environ.get("LEDGER_ENABLED", "1") != "0"
-LEDGER_MAX_ITEMS = int(os.environ.get("LEDGER_MAX_ITEMS", "24"))
+LEDGER_MAX_ITEMS = int(os.environ.get("LEDGER_MAX_ITEMS", "16"))
 AUDIT_ROUNDS = int(os.environ.get("AUDIT_ROUNDS", "2"))         # 0 = off
 AUDIT_TEXT_CHARS = int(os.environ.get("AUDIT_TEXT_CHARS", "80000"))
 AUDIT_MIN_SECONDS = int(os.environ.get("AUDIT_MIN_SECONDS", "420"))
@@ -2075,7 +2075,7 @@ RULES
 1. One item per distinct explicit ask, numbered A1, A2, ... in the order they appear in the instruction.
 2. Include all of: questions to answer; values to compute, recompute or report; conflicts to resolve ("which governs", "reconcile", "resolve"); dispositions ("recommend", "approve or reject", "state whether"); listed deliverables and the contents each must have; scope / limit statements ("state what this does not establish"); named caveats.
 3. Fold duplicates; never merge two different asks. Do not add generic good-practice items. If it is not in the instruction, it is not an item.
-4. 5 to 24 items. If more than 24 candidate asks exist, keep the 24 most explicit ones (verbs such as state, report, reconcile, which, recommend, identify, explain, compute, deliver first).
+4. 5 to 16 items, never more than 16. Keep only items that decide the disposition, surface a conflict (two values or documents that disagree), or that the deliverable must answer. Drop peripheral data look-ups (secondary readings, background parameters, format or cover-sheet points). If more than 16 candidate asks exist, keep the 16 that best meet this rule.
 5. `source_quote` MUST be copied verbatim from the instruction; it is how the harness verifies the item is grounded.
 6. `check` must be concrete enough that a reviewer could hunt for the sentence: name the number, the document, the decision word.
 7. Keep every string under 40 words. Use the instruction's own language.
@@ -2106,6 +2106,8 @@ Rules for every line:
 - **Disposition item** (kind disposition): start with the decision word - approve / reject / conditional / cannot be determined - then the clause it rests on, then what would change the conclusion.
 - **Scope / caveat item** (kind scope, caveat): say exactly what is not established and why.
 - **If the record does not determine the item**, say so in the answer sentence: "The record does not establish X because ...". A wrong or vague line costs more than an honest "not determinable".
+- **Carry out any check the record leaves undone.** If the project record, calculation sheet or draft deliverable omits a calculation, test or analysis that an item or a verification needs, do not stop at recording the omission: reproduce the calculation yourself from the record's own data and report the result (value, formula or assumptions, Basis, Confidence). "Not computed" / "not provided" is an acceptable answer only when the data needed to perform the check are themselves missing.
+- **A verified / approved disposition needs every component closed.** For a disposition item, if any component check, test result or calculation the decision rests on is missing, unresolved or contradictory, the conclusion must NOT be a verified / approved class (e.g. VERIFIED, VERIFIED WITH COMMENT, APPROVED): use the decision word that fits (conditional / cannot be determined / reject), or state plainly that the item is not verified / cannot be closed, and say what would close it.
 - `Basis` must name a record you actually opened (file name plus section, clause, sheet/cell or page). Never cite a document you did not read.
 - `Confidence` is high / med / low. Use low when the basis is an inference.
 - The file is a review checklist, not a deliverable: keep it at `{da_path}` (create the folder if it does not exist), do not copy it into the output folder, and do not list it among your deliverables. The file does not exist yet when you start: create it with write_file - do not try to read it first. A short `Direct answers` block is added at the top of your main memo from this file; your memo body must still contain the reasoning and the same answers in context - do not shorten the memo because of that block.
@@ -5288,43 +5290,44 @@ class Agent:
     """
     if not (LEDGER_ENABLED and AUDIT_ROUNDS > 0):
       return "skip"
-    if getattr(self, "convergence", False) and not self.audit_pass:
-      # QA Phase A (14:20Z): under convergence the audit call stays off, but
-      # the deterministic direct-answers parse is free and read-only, so log
-      # its verdict (the docx is NOT touched; nothing is patched or inserted).
-      if LEDGER_ENABLED and (self.ledger or {}).get("items"):
-        try:
-          await self.refresh_da_state()
-          da_defects = list(self._da_cache.get("defects") or [])
-          ok_da = bool(self._da_cache.get("ok"))
-          note = " (convergence mode; log only, no patch)"
-          await self.session.log(
-              ("v4 direct answers: ok" + note) if ok_da else
-              ("v4 direct answers: FAIL " + repr(da_defects[:5]) + note)[:600]
-          )
-        except Exception:  # pylint: disable=broad-except
-          pass
-      await self.session.log("v4 audit: skipped (convergence mode)")
-      return "skip"
+    # c) convergence gate sits right before the auditor call (lead 14:50Z;
+    # QA Phase A): the free deterministic direct-answers check runs and logs
+    # its verdict first; under convergence it never patches/bounces the
+    # finishing task and the blind auditor call is skipped.
+    conv = bool(getattr(self, "convergence", False)) and not self.audit_pass
     left = self.session.time_left()
     if left is not None and left <= AUDIT_MIN_SECONDS:
       await self.session.log("v4 audit: skipped (little time left)")
       return "skip"
     if self.audit_pass:
       return "pass"
-    if self.audit_round > AUDIT_ROUNDS or self.audit_last_round == self.audit_round:
+    if not conv and (
+        self.audit_round > AUDIT_ROUNDS or self.audit_last_round == self.audit_round
+    ):
       return "skip"
     da_defects: list[str] = []
     n = len((self.ledger or {}).get("items") or [])
     if not n:
       # No ledger -> no direct-answers contract was ever injected: the layer is
       # inert for this task, so do not spend a blind-auditor call on it.
+      if conv:
+        await self.session.log(
+            "v4 audit: skipped (convergence mode; no ledger; layer inert)")
+        return "skip"
       await self.session.log("v4 audit: skipped (no ledger; layer inert)")
       await self.save_ledger_state()
       return "skip"
     await self.refresh_da_state()
     da_defects = list(self._da_cache.get("defects") or [])
     ok_da = bool(self._da_cache.get("ok"))
+    if conv:
+      note = " (convergence mode; log only, no patch)"
+      await self.session.log(
+          ("v4 direct answers: ok" + note) if ok_da else
+          ("v4 direct answers: FAIL " + repr(da_defects[:5]) + note)[:600]
+      )
+      await self.session.log("v4 audit: skipped (convergence mode)")
+      return "skip"
     await self.session.log(
         "v4 direct answers: ok"
         if ok_da else f"v4 direct answers: FAIL {da_defects[:5]!r}"[:600]
