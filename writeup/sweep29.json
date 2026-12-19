@@ -1,0 +1,292 @@
+[
+ {
+  "task": "fire-solve-convergence",
+  "domain": "Mechanical",
+  "grading": "rubric",
+  "reward": 0.9147,
+  "steps": 50,
+  "prompt": 2382285,
+  "cached": 2202816,
+  "completion": 53449
+ },
+ {
+  "task": "pre-application-capacity-response",
+  "domain": "Electrical",
+  "grading": "rubric",
+  "reward": 0.6154,
+  "steps": 52,
+  "prompt": 1198264,
+  "cached": 1015872,
+  "completion": 36964
+ },
+ {
+  "task": "footing-settlement-verification",
+  "domain": "Civil",
+  "grading": "rubric",
+  "reward": 0.3871,
+  "steps": 69,
+  "prompt": 2027225,
+  "cached": 1755072,
+  "completion": 52024
+ },
+ {
+  "task": "solar-witness-test-package",
+  "domain": "Electrical",
+  "grading": "rubric",
+  "reward": 0.2687,
+  "steps": 131,
+  "prompt": 5657328,
+  "cached": 5222976,
+  "completion": 57868
+ },
+ {
+  "task": "les-mesh-resolution",
+  "domain": "Mechanical",
+  "grading": "rubric",
+  "reward": 0.2683,
+  "steps": 101,
+  "prompt": 2463126,
+  "cached": 2221824,
+  "completion": 51869
+ },
+ {
+  "task": "fire-test-validation-memo",
+  "domain": "Mechanical",
+  "grading": "rubric",
+  "reward": 0.2019,
+  "steps": 66,
+  "prompt": 2165038,
+  "cached": 1962048,
+  "completion": 89703
+ },
+ {
+  "task": "data-hall-device-takeoff",
+  "domain": "Electrical",
+  "grading": "checks",
+  "reward": 0.1565,
+  "steps": 109,
+  "prompt": 5817050,
+  "cached": 5453184,
+  "completion": 115397
+ },
+ {
+  "task": "emergency-spillway-check",
+  "domain": "Civil",
+  "grading": "rubric",
+  "reward": 0.1351,
+  "steps": 54,
+  "prompt": 1807544,
+  "cached": 1548096,
+  "completion": 54998
+ },
+ {
+  "task": "shoring-design-verification",
+  "domain": "Civil",
+  "grading": "rubric",
+  "reward": 0.1311,
+  "steps": 32,
+  "prompt": 485603,
+  "cached": 386496,
+  "completion": 19154
+ },
+ {
+  "task": "frame-extension-method",
+  "domain": "Civil",
+  "grading": "checks",
+  "reward": 0.1217,
+  "steps": 123,
+  "prompt": 9761040,
+  "cached": 9155520,
+  "completion": 110262
+ },
+ {
+  "task": "seismic-diaphragm-shear",
+  "domain": "Structural",
+  "grading": "checks",
+  "reward": 0.0824,
+  "steps": 94,
+  "prompt": 5244400,
+  "cached": 4908288,
+  "completion": 115085
+ },
+ {
+  "task": "fill-compaction-acceptance",
+  "domain": "Civil",
+  "grading": "rubric",
+  "reward": 0.0741,
+  "steps": 44,
+  "prompt": 672600,
+  "cached": 578688,
+  "completion": 41545
+ },
+ {
+  "task": "roof-deck-design",
+  "domain": "Structural",
+  "grading": "checks",
+  "reward": 0.0714,
+  "steps": 114,
+  "prompt": 6195233,
+  "cached": 5862912,
+  "completion": 116293
+ },
+ {
+  "task": "permission-to-operate-memo",
+  "domain": "Electrical",
+  "grading": "rubric",
+  "reward": 0.0682,
+  "steps": 113,
+  "prompt": 5265470,
+  "cached": 4891392,
+  "completion": 65931
+ },
+ {
+  "task": "engineers-estimate-check",
+  "domain": "Civil",
+  "grading": "rubric",
+  "reward": 0.0652,
+  "steps": 36,
+  "prompt": 1429971,
+  "cached": 1199616,
+  "completion": 100489
+ },
+ {
+  "task": "eor-review-corrections",
+  "domain": "Structural",
+  "grading": "checks-judge",
+  "reward": 0.0604,
+  "steps": 101,
+  "prompt": 7941720,
+  "cached": 7465920,
+  "completion": 153223
+ },
+ {
+  "task": "cooling-water-flush-plan",
+  "domain": "Mechanical",
+  "grading": "checks",
+  "reward": 0.0528,
+  "steps": 99,
+  "prompt": 6449026,
+  "cached": 5446848,
+  "completion": 183757
+ },
+ {
+  "task": "solar-supplemental-review",
+  "domain": "Electrical",
+  "grading": "rubric",
+  "reward": 0.0519,
+  "steps": 65,
+  "prompt": 667869,
+  "cached": 547008,
+  "completion": 39012
+ },
+ {
+  "task": "backfeed-energization-reply",
+  "domain": "Electrical",
+  "grading": "rubric",
+  "reward": 0.0492,
+  "steps": 93,
+  "prompt": 2843398,
+  "cached": 2663232,
+  "completion": 43412
+ },
+ {
+  "task": "mv-conveyance-study",
+  "domain": "Electrical",
+  "grading": "checks",
+  "reward": 0.0488,
+  "steps": 170,
+  "prompt": 12796817,
+  "cached": 11115456,
+  "completion": 438194
+ },
+ {
+  "task": "lv-cable-sizing",
+  "domain": "Electrical",
+  "grading": "checks-judge",
+  "reward": 0.0447,
+  "steps": 173,
+  "prompt": 12538784,
+  "cached": 10874688,
+  "completion": 248687
+ },
+ {
+  "task": "division-26-specifications",
+  "domain": "Electrical",
+  "grading": "checks",
+  "reward": 0.0323,
+  "steps": 95,
+  "prompt": 6331935,
+  "cached": 5780544,
+  "completion": 113127
+ },
+ {
+  "task": "landscape-sheet-revision",
+  "domain": "Civil",
+  "grading": "rubric",
+  "reward": 0.026,
+  "steps": 56,
+  "prompt": 1605706,
+  "cached": 1438272,
+  "completion": 42019
+ },
+ {
+  "task": "data-center-site-model",
+  "domain": "Civil",
+  "grading": "checks",
+  "reward": 0.0,
+  "steps": 203,
+  "prompt": 17283227,
+  "cached": 16437696,
+  "completion": 538437
+ },
+ {
+  "task": "data-hall-mep-routing-offset",
+  "domain": "Mechanical",
+  "grading": "checks",
+  "reward": 0.0,
+  "steps": 194,
+  "prompt": 16763923,
+  "cached": 16249728,
+  "completion": 117084
+ },
+ {
+  "task": "data-hall-mep-routing",
+  "domain": "Mechanical",
+  "grading": "checks",
+  "reward": 0.0,
+  "steps": 171,
+  "prompt": 18833925,
+  "cached": 17937216,
+  "completion": 82131
+ },
+ {
+  "task": "foundation-strategy",
+  "domain": "Civil",
+  "grading": "checks-judge",
+  "reward": 0.0,
+  "steps": 211,
+  "prompt": 17008527,
+  "cached": 15174720,
+  "completion": 325239
+ },
+ {
+  "task": "heat-rejection-life-cycle-cost",
+  "domain": "Mechanical",
+  "grading": "checks",
+  "reward": 0.0,
+  "steps": 168,
+  "prompt": 11435717,
+  "cached": 10300224,
+  "completion": 274585
+ },
+ {
+  "task": "wind-diaphragm-shear",
+  "domain": "Structural",
+  "grading": "checks",
+  "reward": 0.0,
+  "steps": 113,
+  "prompt": 6414735,
+  "cached": 6126912,
+  "completion": 144052
+ }
+]

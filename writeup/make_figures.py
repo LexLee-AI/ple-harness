@@ -356,7 +356,7 @@ def fig_score_vs_cost() -> None:
              "Numbers of record: RESULTS.md (runs 50075617872 … 50224144294), worker and judge DeepSeek-V3.2 via SiliconFlow. "
              "Single trial per cell: judge noise ±0.05–0.15. Token counts include verifier rounds; API price is not recorded.",
              fontsize=8.4, color=MUTED, ha="left")
-    fig.savefig(os.path.join(OUT, "score_vs_cost.png"), facecolor="white")
+    fig.savefig(os.path.join(OUT, "ablation_score_vs_cost.png"), facecolor="white")
     plt.close(fig)
 
 
@@ -559,7 +559,7 @@ def fig_failure_decomposition() -> None:
                           markersize=9, label=CAT_LABEL[c].replace("\n", " ")) for c in CAT_ORDER]
     fig.legend(handles=handles, loc="lower center", ncol=3, fontsize=8.4, frameon=False,
                bbox_to_anchor=(0.5, 0.005))
-    fig.savefig(os.path.join(OUT, "failure_decomposition.png"), facecolor="white")
+    fig.savefig(os.path.join(OUT, "ablation_failure_decomposition.png"), facecolor="white")
     plt.close(fig)
 
 
@@ -640,7 +640,7 @@ def fig_run_table() -> None:
     ax.text(0.6, 2.2,
             "Run IDs are listed in RESULTS.md.  A further dispatch (solar3, v3.2.2) crashed on the TPM limit at request 4 (0.000), concurrent with run 10.",
             fontsize=9.6, color=MUTED, ha="left", va="center")
-    fig.savefig(os.path.join(OUT, "run_table.png"), facecolor="white")
+    fig.savefig(os.path.join(OUT, "ablation_run_table.png"), facecolor="white")
     plt.close(fig)
 
 
