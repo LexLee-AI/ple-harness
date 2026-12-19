@@ -21,10 +21,18 @@ Kaggle asks for the 40-character SHA of the submitted commit **at the top of the
 Put this line as the first line of the Project Description (before the team line):
 
 ```
-<FINAL_MASTER_SHA_40 — git -C ple-main rev-parse origin/master at paste time>
+<SUBMITTED_COMMIT_SHA_40 — git rev-parse origin/<submitted branch or master> at paste time>
 ```
 
-At paste time take `git -C ple-main rev-parse origin/master` (40 hex) after the writeup PR is merged.
+At paste time take the 40-hex SHA of the **submitted commit** — the commit whose tree holds `artifacts/`
+and the harness (`git -C ple-main rev-parse <ref>`):
+- **Stage-1 rehearsal candidate**: branch `agent/stage1-candidate` (= master harness + `artifacts/` from
+  `stage2-artifacts@164c3be`). `git -C ple-main rev-parse origin/agent/stage1-candidate`. Mechanical
+  qualification package only: its `artifacts/` are the pre-re-export set (manifest harness tree is from the
+  earlier dev alias), `kit artifacts` passes 29/29 with a `harness changed` warning → **do not paste this
+  SHA into the real Kaggle submission**.
+- **Final submission**: `git -C ple-main rev-parse origin/master` after the writeup + final 29-task
+  artifacts are merged (or the tip of whichever branch actually carries the submitted commit).
 Text references: submitted tree = master (serve.py lineage from `5888e0a`); sweep harness tree `9d3af53`,
 serve.py `68f39326` (disclosed in §4 of the text).
 
@@ -164,7 +172,7 @@ Kaggle form checklist (all 6 must be green before *Submit* enables):
 - [ ] Project Links (`https://github.com/ijok86037-cyber/ple-harness`)
 
 Content checks before the lead presses Submit:
-- [ ] Top line of description = 40-char SHA of the **final** master commit (take `git rev-parse origin/master` at paste time).
+- [ ] Top line of description = 40-char SHA of the **final submitted commit** (`git rev-parse origin/master` at paste time after the final artifacts merge; the Stage-1 rehearsal branch `agent/stage1-candidate` uses its own tip SHA — rehearsal only, never paste it into the real submission).
 - [ ] That commit has `submission.yaml` (`model_api: google-cloud/gemini-4-neon`), `serve.py`, LICENSE, and the `stage2-artifacts` branch @ `164c3be` carries the 29 unpacked `artifacts/` trees (`manifest.json` tasks=29, mean 0.1354; `kit artifacts` 29/29; `verify_artifacts.py --expect-tasks 29` PASS).
   - [ ] **OPEN (QA C3/C4)**: that manifest still declares `google-cloud/gemma-4-26b`. Before final submit either re-export the 29 artifacts under `model_alias=gemini-4-neon` (manifest.model_api -> gemini-4-neon, `verify_artifacts.py --expect-tasks 29` PASS) or record the known risk in issue #4; never present the `verify_artifacts` B item as model-identity evidence (QA C8).
 - [x] `submission.yaml` `model_api` is `google-cloud/gemini-4-neon` (D-01, 2586a97 / PR #16, merged in PR #18); header comments updated; env kept at 65536 / 200000 / high.
