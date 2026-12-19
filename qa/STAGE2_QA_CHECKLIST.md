@@ -1062,6 +1062,32 @@ footing **$10.13** + fill **$7.79** = **$17.92、均 $8.96**（≤ G5 的 $15/�
 
 ---
 
+#### L. 跑 D 判读基线：wind 题面原文 × 8678523/1d3eb08 代码逐表网格预期（QA 独立，2026-12-19 14:55Z）
+
+来源：本地 `devtasks/wind-diaphragm-shear/environment/filesystem/final_batch4__structural_task5_wind_diaphragm_shear__blind/task.md`（8,023 B）→ 用 `_hc_parse_sheets` 实测解析出 9 表 + 两版本 `_hc_rule_columns` 实测。
+
+- **交付物（题面第 37 行）**：`output/submission.zip` **恰好 5 个文件**：`lateral_schedule.xlsx`（9 表）、`diaphragm_plan.dxf`、`constraint_register.xlsx`（`Register`: document, clause, requirement, value, units, items）、`calculations.pdf`、`design_basis.md`。→ 题面唯一交付物 = zip，无松散文本 → 与 §24.10-J ① 一致：wind `collect_audit_text` 空 → `v4 audit: skipped (no text deliverable)`。**但**若 worker 在 `output/` 留了松散 `.md/.py/.json/...` 草稿文件，`list_deliverable_files()` 会收进 `collect_audit_text` → wind 也可能出现 `v4 audit round 0`；回收若见 wind 有 audit 行，先看 audit summary `files=N` 和 used 路径，判是否审的是草稿噪声。
+- **T_SIGN 真信号与题面一致**：题面第 53 行「Report unit shears, line loads, reactions, chord forces and deflections as **magnitudes**」→ `ShearWalls.line_load_plf` 负值 = 真缺陷（非符号豁免）；worker §2 判 T_SIGN 真 ✓。
+- **逐表 grid 预期（实测 `_hc_rule_columns`，headers=题面列名）**：
+
+| 表 | row_rule（实测） | rcols @8678523（跑 D 钉的） | rcols @1d3eb08（PR#36 后） | 期望行数（validate_truth） |
+|---|---|---|---|---|
+| DeckZones | `deck zone` | `['deck_code','zone_id']` ← **假阳源** | `['zone_id']` | 8678523: n(deck_code)×n(zone_id)（2×2=4 → 2 行报 `T_GRID_INCOMPLETE` 假阳）；1d3eb08: n(zone_id) |
+| ChordSchedule | `chord and collector line` | `['chord_id']` | 同 | n_rows == n_distinct(chord_id) |
+| Piers | `pier` | `['pier_id']` | 同 | n_rows == n_distinct(pier_id) |
+| ShearWalls | `wind scenario per wall line` | `['scenario','line']` | 同 | 12 × n(line)（4 线 → 48） |
+| Diaphragm | `wind scenario, wall line and report station` | `['scenario','line','station_frac']` | 同 | 12 × n(line) × n(station_frac) |
+| Chords | `wind scenario per chord and collector line` | `['scenario','chord_id']` | 同 | 12 × 8 = 96 |
+| Drift | `wind scenario per global axis` | `['scenario','direction']` | 同 | 12 × 2 = 24 |
+| Convergence | `mesh refinement level` | `['level']` | 同 | n_rows == n_distinct(level) |
+| Cost | `cost item` | `['item']` | 同 | n_rows == n_distinct(item) |
+
+→ 回收后 wind 的 `T_GRID_INCOMPLETE` 逐条对表：DeckZones 按 §24.10-J 假阳记（跑 D 钉 8678523，未含 PR#36）；其余表按上表核（若 `ShearWalls` 报缺行看是否 12×4=48 vs 实际；若 `Chords` 96 等）。
+- **其他题面要点（判读用）**：评分 `0.4p + 0.6·[h=1]·O`，36 constraint families、22 hard families；register 计分（一行一文档、≤3 clause、≤8 数字；wrong row 定义；precision<0.60 → 整本 void；≤150 行判）。→ 0 分题的归因顺序：zip 未交/不可解析 → register void（precision<0.60）→ hard miss（O=0 但 p 分仍在，故分数应为 0.4p>0 除非 p=0）。**注意：若 wind/MEP 得分 0.000 且 package 可解析，优先查 register 是否 void**（void → 全族不算 → p=0,h=0 → 0 分），而非「没交文件」。
+- 状态：跑 D `50496556187` headSha=`86785237ed3…` 于 14:04:22Z 派发，14:53Z 仍 in_progress。
+
+---
+
 ---
 
 ## 25. 夺冠线（QA 预注册，2026-12-19 07:40Z）→ 全文 `qa/WIN_TRACKER.md`
