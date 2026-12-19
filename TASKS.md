@@ -14,7 +14,7 @@ _更新时间：2026-12-20 00:00 CST（lead）_
 | **worker** | PR #33（a/b/c，de9768f）已合 73b1e62；a/b 已进 agent/v4-serve（经 PR #35 同步 → 633909c） | 读 wind-diaphragm-shear / data-hall-mep-routing 两题 hc 层；跑 D 回收后出分析 | — |
 | **QA** | 跑 C 验收（`agent/qa@66303f3`）；G1 FAIL 裁决；交流题回复（预算线等） | **验收跑 D `50496556187`**（§24.4 v1.2；重点看 ① 生效：deferred → `v4 audit round 0` → `convergence ON`） | — |
 | **assist** | PR #28/#29 已合；evidence summary 已更新 | 盯跑 D 回收；（H3 22 行不许删——等 fixes 改 lint，不是改你的 writeup 披露句） | — |
-| **fixes** | PR #34（claims_lint disclosure-aware）已合 master bd56124，本地 lint VERDICT PASS | 盯后续 push 的 ci-unit；无新任务 | — |
+| **fixes** | **PR #39**（ple-kit 防呆 guard `model_alias == target_branch submission.yaml model_api id` + Unit tests 改为同 ci-unit 自动发现 + 两份过期 runbook 标 SUPERSEDED；ci-unit `50501702498` success / 15 files，本地 15 files rc=0，claims_lint PASS） | 值班 22:00Z；盯新 push 的 ci-unit；PR #39 待 lead 审合（合后需 master→v4-serve 同步，Unit tests 冲突取自动发现版） | — |
 
 ## 当前数字（锚：RESULTS.md / #4）
 
