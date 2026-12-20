@@ -260,13 +260,14 @@ jobs:
           # smoke: alias -> upstream mapping works for both the agent alias and the judge alias
           for m in "$MODEL_ALIAS" "${MODEL_ALIAS}-judge"; do
             body=""; smoke_ok=0
-            for attempt in 1 2 3 4 5 6; do
+            # lead ruling 16:08Z: upstream bucket flickers 200/429 on a ~10-30 min cycle; wait out a 429 window (up to ~22 min per alias) instead of failing the job after ~7 min
+            for attempt in $(seq 1 30); do
               body=$(curl -s -m 120 -H "Authorization: Bearer $PROXY_KEY" -H 'Content-Type: application/json' \
                 http://localhost:4000/v1/chat/completions \
                 -d "{\"model\":\"$m\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with the single word: pong\"}],\"max_tokens\":16,\"stream\":false}" || true)
               if echo "$body" | grep -q '"choices"'; then smoke_ok=1; break; fi
               if echo "$body" | grep -qiE '429|rate.?limit|too many requests|ResourceExhausted'; then
-                d=$((attempt * 20)); echo "proxy smoke $m attempt $attempt rate-limited; sleep ${d}s"; sleep "$d"
+                d=$((attempt < 3 ? attempt * 20 : 45)); echo "proxy smoke $m attempt $attempt rate-limited; sleep ${d}s"; sleep "$d"
               else
                 break
               fi
