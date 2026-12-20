@@ -38,7 +38,7 @@ jobs:
     steps:
       - name: Minimal chat completion(s) against the NVIDIA Build upstream
         env:
-          KEY: ${{ secrets.LOCAL_MODEL_KEY }}
+          KEY: ${{ contains(inputs.url, 'nvidia') && secrets.NVIDIA_KEY || secrets.LOCAL_MODEL_KEY }}
           URL: ${{ inputs.url }}
           MODEL: ${{ inputs.model }}
           MODE: ${{ inputs.mode }}
