@@ -135,8 +135,9 @@ def main() -> None:
     label(ax, 96.0, 43.2, "judge via bridge gateway", 7.8, PURPLE, ha="right")
 
     arrow(ax, (68.0, 52.8), (68.0, 44.6), BLUE, lw=2.0, style="<|-|>")
-    label(ax, 68.6, 48.8, "host.docker.internal:4000", 8.6, BLUE, "bold")
-    label(ax, 68.6, 46.8, "(MODEL_BASE_URL in Stage 2 · both directions)", 7.8, MUTED)
+    label(ax, 68.6, 48.8, "dev proxy endpoint", 8.6, BLUE, "bold")
+    label(ax, 68.6, 46.8,
+          "(Stage 2 injects the official MODEL_BASE_URL instead)", 7.2, MUTED)
 
     # ---- v4 rubric + hard-check layer (new in v5) ---------------------------
     rounded(ax, 39.6, 15.2, 96.4, 27.4, PURPLE_L, PURPLE, lw=1.5, r=1.0)
@@ -177,7 +178,7 @@ def main() -> None:
     # ----------------------------------------------------------------- budget
     label(ax, 2.0, 11.0, "One attempt = 21,600 s  (schematic, not to scale)", 9.4, INK, "bold")
     segs = [
-        (2.0, 20.0, BLUE_L, BLUE, "first complete draft", "target 1,440 s"),
+        (2.0, 20.0, BLUE_L, BLUE, "first complete draft", "no fixed target"),
         (22.3, 52.0, BLUE_L, BLUE, "worker improves in place", "remaining time"),
         (54.3, 68.0, PURPLE_L, PURPLE, "verifier round 1", "≤ 600 s"),
         (70.3, 84.0, PURPLE_L, PURPLE, "verifier round 2", "≤ 600 s"),
