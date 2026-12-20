@@ -13,7 +13,7 @@ _更新时间：2026-12-20 00:58 CST（lead，16:58Z）_
 | 角色 | doing | next | blocked |
 |---|---|---|---|
 | **lead** | PR #48（writeup_gate）已合 → master `2a32d3b`；G0-2 裁定：送审 commit = C = master tip，KAGGLE_PACK 留 TEMPLATE，SHA 只贴 Kaggle 文本框；pilot shard1 撞盘 → 5 题拆 3 run 重派（50524217392 wind / 50524227707 solar+seismic / 50524237675 device-takeoff+division-26） | 等 shard0 与 3 重派 run 回收 → QA 判 → hard-check 消融；推进满分契约（qwen 29 题回放、重写、出包） | — |
-| **worker** | 值班 18–20Z 盯 pilot；arch v5 草稿分支 ef07b14；硬顶轮帽方案已提 #4 17:20Z | **满分契约**：消融表（标准 1）+ headroom（标准 4）+ fire-test 技能分层（标准 2）+ arch v5 定稿；pilot 回收后判 W1–W3 | — |
+| **worker** | 已完成 04–06Z 值班并交班 QA（#4 7881158786）；PR #49/#50/#46/#51/#52 均已合；zip contract/ledger/硬顶轮帽交付；**交账完成: 7881729652** | 新 tip 上 zip 三题+shoring rerun 验证；Q1 `50578229094` kit(1) failure 待当班排查；Stage1 草稿待 QA 复算 | — |
 | **QA** | PR #44 复核 LGTM（7871023436）| 值班 20:00Z；pilot 回收用新版 accept_run 判读；**逐条验收满分契约的证据是否站得住** | — |
 | **assist** | 红线 ack；pilot 监控已交班 | **qwen 29 题回放出计划**（免费 key、shards、名义预算、时长）报 #4 待 lead 派；帮忙整 29×2 对比表 | — |
 | **fixes** | PR #48 已合（writeup_gate）；出包预演候选 `agent/stage1-candidate@4367011`（旧 gemma 血统机械预演，仅过门槛演示） | 等终版树（重写 WRITEUP + 新 artifacts）→ 候选 C；G0-2 按 lead 裁定：KAGGLE_PACK 留 TEMPLATE | — |
