@@ -1,10 +1,22 @@
-# Minimal 429-recovery probe (1 tiny chat completion, no eval, no artifacts, no secrets printed).
+# Minimal 429-recovery probe (tiny chat completion(s), no eval, no artifacts, no secrets printed).
 # Used by on-call / fixes under lead ruling (2026-12-20 12:52Z #4): probe every 10-15 min;
 # two consecutive HTTP 200s => report "429 消退" and lead re-dispatches the paused eval jobs.
+# Burst mode (lead ruling 2026-12-20 14:46Z #4): 5 concurrent tiny requests; all 5 must be HTTP 200.
+# Two consecutive burst rounds that are all 200 => burst OK before dispatching the next eval job.
+# Usage: `gh workflow run probe-nvidia.yml --ref master -f mode=burst` (default: single).
 name: probe-nvidia
 
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: "probe mode: single (1 request) or burst (5 concurrent requests, all must be HTTP 200)"
+        required: false
+        default: single
+        type: choice
+        options:
+          - single
+          - burst
 
 permissions:
   contents: read
@@ -14,23 +26,58 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: One minimal chat completion against the NVIDIA Build upstream
+      - name: Minimal chat completion(s) against the NVIDIA Build upstream
         env:
           KEY: ${{ secrets.LOCAL_MODEL_KEY }}
           URL: https://integrate.api.nvidia.com/v1/chat/completions
           MODEL: qwen/qwen4-35b-a3b
+          MODE: ${{ inputs.mode }}
         run: |
           if [ -z "$KEY" ]; then echo "secret LOCAL_MODEL_KEY is not set"; exit 1; fi
           body='{"model":"'"$MODEL"'","messages":[{"role":"user","content":"ping"}],"max_tokens":8,"stream":false}'
-          code=$(curl -s -m 60 -o /tmp/probe.json -w '%{http_code}' -X POST "$URL" \
-            -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
-            -d "$body" || echo 000)
           echo "probe_model=$MODEL"
-          echo "probe_http=$code"
-          head -c 400 /tmp/probe.json 2>/dev/null; echo
-          if [ "$code" = "200" ]; then
-            echo "PROBE_RESULT: OK (HTTP 200)"
+          echo "probe_mode=$MODE"
+          if [ "$MODE" = "burst" ]; then
+            tmp=$(mktemp -d)
+            pids=""
+            for i in 1 2 3 4 5; do
+              (
+                code=$(curl -s -m 60 -o "$tmp/body_$i.json" -w '%{http_code}' -X POST "$URL" \
+                  -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+                  -d "$body" || echo 000)
+                echo "$code" > "$tmp/code_$i"
+              ) &
+              pids="$pids $!"
+            done
+            for p in $pids; do wait "$p" || true; done
+            ok=0
+            for i in 1 2 3 4 5; do
+              code=$(cat "$tmp/code_$i" 2>/dev/null || echo 000)
+              echo "burst[$i] probe_http=$code"
+              head -c 200 "$tmp/body_$i.json" 2>/dev/null; echo
+              if [ "$code" = "200" ]; then ok=$((ok+1)); fi
+            done
+            rm -rf "$tmp"
+            echo "burst_http_ok=$ok/5"
+            if [ "$ok" = "5" ]; then
+              echo "PROBE_RESULT: OK (burst 5/5 HTTP 200)"
+            else
+              echo "PROBE_RESULT: FAIL (burst $ok/5 HTTP 200)"
+              exit 1
+            fi
+          elif [ "$MODE" = "single" ]; then
+            code=$(curl -s -m 60 -o /tmp/probe.json -w '%{http_code}' -X POST "$URL" \
+              -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+              -d "$body" || echo 000)
+            echo "probe_http=$code"
+            head -c 400 /tmp/probe.json 2>/dev/null; echo
+            if [ "$code" = "200" ]; then
+              echo "PROBE_RESULT: OK (HTTP 200)"
+            else
+              echo "PROBE_RESULT: FAIL (HTTP $code)"
+              exit 1
+            fi
           else
-            echo "PROBE_RESULT: FAIL (HTTP $code)"
+            echo "unsupported probe mode: $MODE (expected single or burst)"
             exit 1
           fi
