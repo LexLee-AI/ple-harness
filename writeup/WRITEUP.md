@@ -12,7 +12,7 @@ The starter harness was a bare ReAct loop (`bash`, `read_file`, `write_file`, `e
 
 ## 2. Harness architecture
 
-![Architecture of one attempt](figures/architecture_s2.png)
+![Architecture of one attempt](figures/architecture_v5.png)
 
 **Figure 1.** One attempt: model server, in-job proxy, container, gate, verifier, budget.
 
