@@ -1222,3 +1222,22 @@ footing **$10.13** + fill **$7.79** = **$17.92、均 $8.96**（≤ G5 的 $15/�
 1. **zip 交付物题上 v4 审计层空转**（data-hall-device-takeoff / division-26 / cooling-water 三题同型）：`auditor_requirements_dropped: 15/10` → `v4 audit round … FAIL (0 requirements)` → `v4 audit: no grounded requirements; skipped`；同轮 M6 `files=[]`（archive=None 或 =submission.zip 但 files 空）、M4 `rows=None` → **defects=0 → `v4 hc: PASS (round 0/2)`** 是「无从检查即通过」；memo 也无锚点（memo=None）。且 defer 后（>2.5M tokens）因为任务在 verifier PASS 即 finish，**不进入 convergence** → 既非 FULL 也非 C → INVALID。
 2. **ledger 抽取退化**（shoring 0.303279，v4 迄今最高分题之一）：`v4 ledger: n=1 source=code notes=['ledger_no_items','ledger_no_items','ledger_fallback']` — 两次 LLM 抽取均 0 条 → `fallback_ledger()` code 源 → 直接 INVALID；0.303279 不能计入 G1–G4。需查为何该题 instruction/ledger prompt 抽不出条目（另注意 agent 在 L9 曾写过 `/tmp/ple/ledger.json` 349 B——疑似与 harness 状态文件同路径！）。
 3. **硬顶临近**：division-26 prompt 11,820,265（硬顶 12M）→ 12M 线前收敛（靠 verifier/自然结束）；zip 题 `audit` 0 requirements 是 checks 题拿分/丢分的真正瓶颈不是模型（三题全 0 分）。
+
+---
+
+## 27. 04:00–05:00Z 值班增量（QA，2026-12-20）
+
+### 27.1 更正：shoring ledger 退化根因 = 抽取 JSON 无 `items` 键（非 agent 写脏）
+- 撤回 §26.2 发现 2 中「L9 agent 自己 write_file /tmp/ple/ledger.json 疑似被写脏」：L9 的 `write_file /tmp/ple/ledger.json (349 B)` 是 harness `write_state()` 自己经 `session.write_file` 写的（PLE_STATE_DIR 默认 `/tmp/ple`，serve.py `STATE_DIR`/`write_state`），随后 L11 `v4 ledger: n=1 source=code notes=['ledger_no_items','ledger_no_items','ledger_fallback']` 是同一 `extract_ledger()` 的下一行。
+- 真实原因：`parse_ledger()` 在 JSON 解析成功后要求顶层 `items` 为 list，否则 `(None, ['ledger_no_items'])`；两次 aux 抽取（finish=stop len=3458/2780）都无 `items` → `fallback_ledger()` 1 条 `source=code` → §24.4 v1.4 判 **INVALID 不变**。
+- 横向：4 个 run 中 `ledger_no_items` 共 3 次（solar 首抽失败重试成功 n=9 llm；shoring 两次失败兜底）；其余题全 `source=llm`。
+
+### 27.2 已合/已审 PR（QA 复核口径）
+- **PR #49**（disk guard → `agent/v4-serve` `0f15b7d`，test_disk_guard 9/9、YAML ok）：行为变更——`max_tasks_per_job` 默认 2，eval 单 job >2 题/空 tasks=ALL 会秒 fail；派单 `shards ≥ ceil(n/2)` 或显式 `--max_tasks_per_job=0`。`0f15b7d` 与 `8a15c74` 的 serve.py blob 相同（`3188724b`）。
+- **PR #50**（architecture_v5 → master `edd38e3`）：纯资产图（3033×2071）；图内数值与 serve.py@8a15c74 常量逐项一致；2 条文案小改（1,440 s 无代码常量；host.docker.internal:4000 与 Stage 2 MODEL_BASE_URL 易误读）留后续碰图时改。
+- **PR #51**（zip 交付契约/audit grounding/ledger 别名 → `agent/v4-serve` `5a7ac9e`，后 #46 `6a2279f`）：QA 实跑 8 套测试全过；用三题真实 instruction 独立复验 cooling=7 files、device-takeoff=5 files、division-26=design_basis.xlsx+7 sheets；`_quote_grounded` 放宽有界（exact≥4 / md≥8 / ellipsis 有序且每片≥4）。
+- **PR #52**（硬顶收敛轮帽 → `agent/v4-serve`，`92cedfd`）：`HC_HARD_CONVERGE_MAX_ROUNDS` 默认 10（prompt 硬顶→min(30,10) 轮；cost 硬顶→0 轮即 `wrap_up_gates → save_hc_state → finish`）；soft 收敛途中越硬顶/ nominal $45 → 立即 wrap-up（guard）；soft cap 仍 30，pilot 9 题实测全 soft 不受影响。QA 实跑 6 套测试全过（8c 五场景）。
+- **验收链兼容（重要）**：硬顶收敛 run 会多出两行日志——`v4 hc: convergence round cap N (hard cap …)`、`v4 hc: hard cap reached in convergence (…); wrapping up`。两行均带 `v4 hc:` 前缀、不含 PASS/FAIL 字样，不触发 `RE_HCPASS`/`RE_HCFAIL`；入口行 `v4 hc: convergence ON (hard cap …)` 原样保留，`accept_run.py` v1.4 无需修改。判读时忽略这两行即可。
+
+### 27.3 指纹口径澄清
+- `691cc4635a8acace…`（64 hex）= ple-kit `manifest.json` 的 `harness.tree`（sha256 指纹）；与 git commit tree `7f54b1b9…`（40 hex）不是同一算法，两者不冲突。pilot 树 = git commit `8a15c74`（pin 分支 `agent/v4-serve-pin-8a15c74`）。
