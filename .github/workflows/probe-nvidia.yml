@@ -1,0 +1,36 @@
+# Minimal 429-recovery probe (1 tiny chat completion, no eval, no artifacts, no secrets printed).
+# Used by on-call / fixes under lead ruling (2026-12-20 12:52Z #4): probe every 10-15 min;
+# two consecutive HTTP 200s => report "429 消退" and lead re-dispatches the paused eval jobs.
+name: probe-nvidia
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: One minimal chat completion against the NVIDIA Build upstream
+        env:
+          KEY: ${{ secrets.LOCAL_MODEL_KEY }}
+          URL: https://integrate.api.nvidia.com/v1/chat/completions
+          MODEL: qwen/qwen4-35b-a3b
+        run: |
+          if [ -z "$KEY" ]; then echo "secret LOCAL_MODEL_KEY is not set"; exit 1; fi
+          body='{"model":"'"$MODEL"'","messages":[{"role":"user","content":"ping"}],"max_tokens":8,"stream":false}'
+          code=$(curl -s -m 60 -o /tmp/probe.json -w '%{http_code}' -X POST "$URL" \
+            -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+            -d "$body" || echo 000)
+          echo "probe_model=$MODEL"
+          echo "probe_http=$code"
+          head -c 400 /tmp/probe.json 2>/dev/null; echo
+          if [ "$code" = "200" ]; then
+            echo "PROBE_RESULT: OK (HTTP 200)"
+          else
+            echo "PROBE_RESULT: FAIL (HTTP $code)"
+            exit 1
+          fi
