@@ -1151,6 +1151,221 @@ def test_hard_cap_convergence():
 
 
 # ---------------------------------------------------------------------------
+# Group 8c: hard-cap-aware convergence round cap (HC_HARD_CONVERGE_MAX_ROUNDS)
+# ---------------------------------------------------------------------------
+
+def test_hard_converge_cap():
+    old = (serve.HC_ROUNDS, serve.HC_MIN_SECONDS, serve.STATE_DIR,
+           serve.HARDCHECK_ENABLED, serve.HC_CONVERGE_MAX_ROUNDS,
+           serve.HC_HARD_CONVERGE_MAX_ROUNDS, serve.HC_WRAPUP_VERIFY,
+           serve.VERIFY_ROUNDS, serve.LEDGER_ENABLED, serve.AUDIT_ROUNDS)
+    orig = serve.Agent.complete
+    try:
+      assert serve.HC_HARD_CONVERGE_MAX_ROUNDS == 10
+      serve.HARDCHECK_ENABLED = True
+      serve.HC_ROUNDS = 2
+      serve.HC_MIN_SECONDS = 240
+      serve.HC_CONVERGE_MAX_ROUNDS = 30
+      serve.HC_HARD_CONVERGE_MAX_ROUNDS = 10
+      serve.HC_WRAPUP_VERIFY = False
+      serve.AUDIT_ROUNDS = 0
+      serve.VERIFY_ROUNDS = 0
+      serve.LEDGER_ENABLED = False
+
+      # ---- 1: prompt hard cap -> cap 10; exactly 10 conv tool rounds, then
+      #         wrap_up_gates + save + finish (no 30-round overrun)
+      tmp = _hc_env(tempfile.mkdtemp(prefix="ple_hc_cap10_"))
+      serve.STATE_DIR = os.path.join(tmp, "ple_state")
+      build_small_zip(os.path.join(tmp, "output", "submission.zip"), good=True)
+      sess = FakeSession(tmp, SMALL_INST, seconds=3600)
+      ag = serve.Agent(sess)
+      ag.cum_prompt_tokens = serve.HC_HARD_PROMPT_TOKENS
+      state = {"n": 0, "finish": 0}
+
+      async def fake10(self, tool_choice="auto", reserve=None, head=None):
+        if tool_choice == "none":
+          state["finish"] += 1
+          return make_reply("Final summary text.")
+        state["n"] += 1
+        return make_reply(calls=[("bash", {"command": "true"})])
+
+      serve.Agent.complete = fake10
+      out = asyncio.run(ag.run())
+      assert out == "Final summary text.", out
+      assert ag.convergence and ag.conv_cap == 10, (ag.conv_cap, ag.conv_rounds)
+      assert ag.conv_rounds == 10 and state["n"] == 10, (ag.conv_rounds, state)
+      assert ag.conv_trigger == "hard_cap_prompt", ag.conv_trigger
+      assert state["finish"] == 1, state
+      on = [l for l in sess.logs if "convergence ON" in l]
+      assert on == [
+          "v4 hc: convergence ON (hard cap prompt tokens 12000000 >= 12000000)"
+      ], on
+      cap_lines = [l for l in sess.logs if "convergence round cap" in l]
+      assert cap_lines == [
+          "v4 hc: convergence round cap 10 (hard cap prompt tokens 12000000"
+          " >= 12000000)"
+      ], cap_lines
+      assert "[conv] ON (round 10/10)" in ag.state_line(), ag.state_line()
+      st = json.loads(open(os.path.join(serve.STATE_DIR, "hardchecks.json")).read())
+      assert st["conv_cap"] == 10 and st["conv_trigger"] == "hard_cap_prompt", st
+      assert st["conv_rounds"] == 10 and st["convergence"] is True, st
+
+      # ---- 2: soft budget trigger -> unchanged soft cap 30, trigger soft
+      tmp_s = _hc_env(tempfile.mkdtemp(prefix="ple_hc_softcap_"))
+      serve.STATE_DIR = os.path.join(tmp_s, "ple_state")
+      sess_s = FakeSession(tmp_s, SMALL_INST, seconds=3600)
+      ag_s = serve.Agent(sess_s)
+      ag_s.audit_calls = 1
+      ag_s.cum_prompt_tokens = serve.HC_BUDGET_PROMPT_TOKENS
+      ag_s.cum_completion_tokens = 0
+      soft_reason = ag_s.hc_budget_reason()
+      assert soft_reason == "prompt tokens 2500000 >= 2500000", soft_reason
+      asyncio.run(ag_s.enter_convergence(soft_reason))
+      assert ag_s.conv_cap == 30 and ag_s.conv_trigger == "soft", (
+          ag_s.conv_cap, ag_s.conv_trigger)
+      assert ag_s.conv_hard_trigger == "", ag_s.conv_hard_trigger
+      assert "[conv] ON (round 0/30)" in ag_s.state_line(), ag_s.state_line()
+      assert not any("convergence round cap" in l for l in sess_s.logs), (
+          sess_s.logs)
+
+      # ---- 3: cost hard cap -> cap 0; zero further worker calls; wrap up
+      tmp_c = _hc_env(tempfile.mkdtemp(prefix="ple_hc_cap0_"))
+      serve.STATE_DIR = os.path.join(tmp_c, "ple_state")
+      build_small_zip(os.path.join(tmp_c, "output", "submission.zip"), good=True)
+      sess_c = FakeSession(tmp_c, SMALL_INST, seconds=3600)
+      ag_c = serve.Agent(sess_c)
+      ag_c.cum_prompt_tokens = 10_000_000
+      ag_c.cum_completion_tokens = 1_000_000
+      assert ag_c.hc_est_cost_usd() == 45.0
+      state_c = {"n": 0, "finish": 0}
+
+      async def fake0(self, tool_choice="auto", reserve=None, head=None):
+        if tool_choice == "none":
+          state_c["finish"] += 1
+          return make_reply("Final summary text.")
+        state_c["n"] += 1
+        return make_reply(calls=[("bash", {"command": "true"})])
+
+      serve.Agent.complete = fake0
+      out_c = asyncio.run(ag_c.run())
+      assert out_c == "Final summary text.", out_c
+      assert state_c["n"] == 0 and state_c["finish"] == 1, state_c
+      assert ag_c.convergence is True and ag_c.conv_cap == 0, ag_c.conv_cap
+      assert ag_c.conv_rounds == 0 and ag_c.conv_trigger == "hard_cap_cost"
+      assert ag_c.hc_est_cost_usd() == 45.0
+      on_c = [l for l in sess_c.logs if "convergence ON" in l]
+      assert on_c == ["v4 hc: convergence ON (hard cap cost $45.00 >= $45)"], on_c
+      cap_c = [l for l in sess_c.logs if "convergence round cap" in l]
+      assert cap_c == [
+          "v4 hc: convergence round cap 0 (hard cap cost $45.00 >= $45)"
+      ], cap_c
+      st_c = json.loads(open(os.path.join(serve.STATE_DIR, "hardchecks.json")).read())
+      assert st_c["conv_cap"] == 0 and st_c["conv_trigger"] == "hard_cap_cost", st_c
+
+      # ---- 4: soft convergence crossing prompt hard cap mid-way -> guard
+      #         immediately wraps up and finishes (1 worker call, not 30)
+      tmp_g = _hc_env(tempfile.mkdtemp(prefix="ple_hc_guard_"))
+      serve.STATE_DIR = os.path.join(tmp_g, "ple_state")
+      build_small_zip(os.path.join(tmp_g, "output", "submission.zip"), good=True)
+      sess_g = FakeSession(tmp_g, SMALL_INST, seconds=3600)
+      ag_g = serve.Agent(sess_g)
+      ag_g.audit_calls = 1
+      ag_g.cum_prompt_tokens = serve.HC_BUDGET_PROMPT_TOKENS
+      ag_g.cum_completion_tokens = 0
+      state_g = {"n": 0, "finish": 0}
+
+      async def fake_guard(self, tool_choice="auto", reserve=None, head=None):
+        if tool_choice == "none":
+          state_g["finish"] += 1
+          return make_reply("Final summary text.")
+        state_g["n"] += 1
+        self.cum_prompt_tokens = serve.HC_HARD_PROMPT_TOKENS
+        return make_reply(calls=[("bash", {"command": "true"})])
+
+      serve.Agent.complete = fake_guard
+      out_g = asyncio.run(ag_g.run())
+      assert out_g == "Final summary text.", out_g
+      assert state_g["n"] == 1 and state_g["finish"] == 1, state_g
+      assert ag_g.conv_cap == 30 and ag_g.conv_rounds == 1, (
+          ag_g.conv_cap, ag_g.conv_rounds)
+      guard = [l for l in sess_g.logs if "hard cap reached in convergence" in l]
+      assert guard == [
+          "v4 hc: hard cap reached in convergence (hard cap prompt tokens"
+          " 12000000 >= 12000000); wrapping up"
+      ], guard
+      assert any("v4 hc: convergence ON (prompt tokens 2500000 >= 2500000)" == l
+                 for l in sess_g.logs), sess_g.logs
+
+      # ---- 5: prompt-hard-cap convergence crossing nominal cost cap -> guard
+      #         (reuses hc_est_cost_usd; stops early instead of running 10)
+      tmp_p = _hc_env(tempfile.mkdtemp(prefix="ple_hc_pcost_"))
+      serve.STATE_DIR = os.path.join(tmp_p, "ple_state")
+      build_small_zip(os.path.join(tmp_p, "output", "submission.zip"), good=True)
+      sess_p = FakeSession(tmp_p, SMALL_INST, seconds=3600)
+      ag_p = serve.Agent(sess_p)
+      ag_p.cum_prompt_tokens = serve.HC_HARD_PROMPT_TOKENS
+      ag_p.cum_completion_tokens = 0
+      state_p = {"n": 0, "finish": 0}
+
+      async def fake_pcost(self, tool_choice="auto", reserve=None, head=None):
+        if tool_choice == "none":
+          state_p["finish"] += 1
+          return make_reply("Final summary text.")
+        state_p["n"] += 1
+        self.cum_completion_tokens = 600_000  # $36 prompt + $9 completion = $45
+        return make_reply(calls=[("bash", {"command": "true"})])
+
+      serve.Agent.complete = fake_pcost
+      out_p = asyncio.run(ag_p.run())
+      assert out_p == "Final summary text.", out_p
+      assert state_p["n"] == 1 and state_p["finish"] == 1, state_p
+      assert ag_p.conv_cap == 10 and ag_p.conv_rounds == 1, (
+          ag_p.conv_cap, ag_p.conv_rounds)
+      assert ag_p.hc_est_cost_usd() == 45.0
+      guard_p = [l for l in sess_p.logs if "hard cap reached in convergence" in l]
+      assert guard_p == [
+          "v4 hc: hard cap reached in convergence (hard cap cost $45.00 >= $45);"
+          " wrapping up"
+      ], guard_p
+
+      # ---- 6: HC_HARD_CONVERGE_MAX_ROUNDS=0 -> immediate wrap-up on prompt cap
+      serve.HC_HARD_CONVERGE_MAX_ROUNDS = 0
+      tmp_z = _hc_env(tempfile.mkdtemp(prefix="ple_hc_capz_"))
+      serve.STATE_DIR = os.path.join(tmp_z, "ple_state")
+      build_small_zip(os.path.join(tmp_z, "output", "submission.zip"), good=True)
+      sess_z = FakeSession(tmp_z, SMALL_INST, seconds=3600)
+      ag_z = serve.Agent(sess_z)
+      ag_z.cum_prompt_tokens = serve.HC_HARD_PROMPT_TOKENS
+      state_z = {"n": 0, "finish": 0}
+
+      async def fakez(self, tool_choice="auto", reserve=None, head=None):
+        if tool_choice == "none":
+          state_z["finish"] += 1
+          return make_reply("Final summary text.")
+        state_z["n"] += 1
+        return make_reply(calls=[("bash", {"command": "true"})])
+
+      serve.Agent.complete = fakez
+      out_z = asyncio.run(ag_z.run())
+      assert out_z == "Final summary text.", out_z
+      assert state_z["n"] == 0 and state_z["finish"] == 1, state_z
+      assert ag_z.conv_cap == 0 and ag_z.conv_rounds == 0
+      assert ag_z.conv_trigger == "hard_cap_prompt", ag_z.conv_trigger
+      cap_z = [l for l in sess_z.logs if "convergence round cap" in l]
+      assert cap_z == [
+          "v4 hc: convergence round cap 0 (hard cap prompt tokens 12000000"
+          " >= 12000000)"
+      ], cap_z
+    finally:
+      serve.Agent.complete = orig
+      (serve.HC_ROUNDS, serve.HC_MIN_SECONDS, serve.STATE_DIR,
+       serve.HARDCHECK_ENABLED, serve.HC_CONVERGE_MAX_ROUNDS,
+       serve.HC_HARD_CONVERGE_MAX_ROUNDS, serve.HC_WRAPUP_VERIFY,
+       serve.VERIFY_ROUNDS, serve.LEDGER_ENABLED, serve.AUDIT_ROUNDS) = old
+    print("  group 8c hard-cap convergence round cap ok")
+
+
+# ---------------------------------------------------------------------------
 # Group 9: M3 - state-only direct answers are warnings, and a hard defect
 # bounces only while the deliverable text keeps moving
 # ---------------------------------------------------------------------------
@@ -1358,6 +1573,7 @@ TESTS = [
     ("hc_gate_round_controller", test_hc_gate_round_controller),
     ("convergence_and_m7", test_convergence_and_m7),
     ("hard_cap_convergence", test_hard_cap_convergence),
+    ("hard_converge_cap", test_hard_converge_cap),
     ("m3_da_only_warning_and_unchanged_text",
      test_m3_da_only_warning_and_unchanged_text),
 ]
