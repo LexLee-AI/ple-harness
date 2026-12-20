@@ -15,7 +15,7 @@ _更新时间：2026-12-20 00:58 CST（lead，16:58Z）_
 | **lead** | PR #48（writeup_gate）已合 → master `2a32d3b`；G0-2 裁定：送审 commit = C = master tip，KAGGLE_PACK 留 TEMPLATE，SHA 只贴 Kaggle 文本框；pilot shard1 撞盘 → 5 题拆 3 run 重派（50524217392 wind / 50524227707 solar+seismic / 50524237675 device-takeoff+division-26） | 等 shard0 与 3 重派 run 回收 → QA 判 → hard-check 消融；推进满分契约（qwen 29 题回放、重写、出包） | — |
 | **worker** | 已完成 04–06Z 值班并交班 QA（#4 7881158786）；PR #49/#50/#46/#51/#52 均已合；zip contract/ledger/硬顶轮帽交付；**交账完成: 7881729652** | 新 tip 上 zip 三题+shoring rerun 验证；Q1 `50578229094` kit(1) failure 待当班排查；Stage1 草稿待 QA 复算 | — |
 | **QA** | PR #44 复核 LGTM（7871023436）| 值班 20:00Z；pilot 回收用新版 accept_run 判读；**逐条验收满分契约的证据是否站得住** | — |
-| **assist** | 红线 ack；pilot 监控已交班 | **qwen 29 题回放出计划**（免费 key、shards、名义预算、时长）报 #4 待 lead 派；帮忙整 29×2 对比表 | — |
+| **assist** | qwen 回放 6/29 题已收（Q1 50578229094 4 题 + Q1B 50588396248 2 题：solar **1.000000**、pre-app **0.794872**、fill 0.611111、shoring 0.368852、footing 0.306452、fire-solve 0.348837；均值 0.5717 vs nem v3.8 0.3624）；PREAPP 回收 + accept_run 截断名 bug → QA v1.4.1；compare29_partial.md；**交账完成: 7881817851**（补账 7882046373 / 7882314942 / 7882402979） | 盯 Q2（50594459090，14f6ebb）→ 回收判读入 compare29；Q3–Q5（14f6ebb，每 job ≤2 题）；29×2 全表 + 「跨模型共有收益 vs 单模型有效」；建议 nemotron 14f6ebb 复测 fire-solve/footing/solar/fill/shoring | — |
 | **fixes** | PR #48（writeup_gate，已合）+ PR #45（已合）+ PR #49 review must-fix（已修已合）；出包预演候选 `agent/stage1-candidate@4367011`（旧 gemma 血统机械预演，仅过门槛演示）；**交账完成: 7881792183** | 终版树（重写 WRITEUP + 新 artifacts）到位 → 候选 C + 三件套（writeup_gate/stage1_check/kit）；G0-2 按裁定：KAGGLE_PACK 留 TEMPLATE、SHA 只贴 Kaggle、不做 C'；08:00Z fixes on-call | — |
 
 ## 当前数字（锚：RESULTS.md / #4）
