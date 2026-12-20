@@ -35,7 +35,7 @@ the captions keep the figure numbers used in the text (Figure 2 = failure decomp
 
 | # | File | Caption to paste under the image |
 |---|---|---|
-| 1 | `figures/architecture_s2.png` | Figure 1 — Architecture of one task attempt (v3.8 drawing; the v4 rubric layer of §2 is not drawn): worker ReAct loop, deliverable nudge, answer gate, read-only verifier that inspects and recomputes before PASS, in-job proxy (gemini-4-neon/-judge → nemotron-3.5-lightning-30b-a3b). |
+| 1 | `figures/architecture_v5.png` | Figure 1 — Architecture of one task attempt (v5 drawing): worker ReAct loop, deliverable nudge, answer gate, the **v4 rubric layer** of §2 (requirements ledger → direct answers block → blind auditor ≤2 rounds → hard checks M3–M7 → convergence mode), read-only verifier that inspects and recomputes before PASS, in-job proxy (gemini-4-neon/-judge → nemotron-3.5-lightning-30b-a3b). |
 | 2 | `figures/score_vs_cost.png` | Figure 3 — Score vs cost on the 29-task dev sweep: reward vs prompt tokens (A, log scale; dashed line at 2.5 M, no task above it scores over 0.269), reward vs steps (B), and mean reward by prompt-token budget bin (C). |
 | 3 | `figures/failure_decomposition.png` | Figure 2 — Failure decomposition, 29 dev tasks: left, failed rubric criteria (14 tasks; 867/1,159 pts) by reason — missing statement 684 (79%), wrong disposition 119 (14%), missed conflict 44 (5%), hard number 20 (2%); right, 15 hard-graded tasks. |
 | (4) | `figures/run_table.png` | Table 1 — The 29-task dev sweep (numbers verbatim from RESULTS_S2.md): task, grading, reward, steps, prompt tokens (M), cached %, completion tokens (k); summary row mean reward 0.1354, 3,100 steps, 191.5 M prompt. |
@@ -67,7 +67,7 @@ The starter harness was a bare ReAct loop (`bash`, `read_file`, `write_file`, `e
 
 ## 2. Harness architecture
 
-![Architecture of one attempt](figures/architecture_s2.png)
+![Architecture of one attempt](figures/architecture_v5.png)
 
 **Figure 1.** One attempt: model server, in-job proxy, container, gate, verifier, budget.
 
@@ -174,6 +174,6 @@ Content checks before the lead presses Submit:
 - [ ] v4 hard-check layer + budget gate (PR #44 → agent/v4-serve 8a15c74) has no paragraph in the text yet (the v4 paragraph is the rubric layer only): when writeup v5 describes it, copy the serve.py defaults verbatim — soft triggers HC_BUDGET_PROMPT_TOKENS 2.5M prompt tokens / HC_BUDGET_MINUTES 90 (defer once until the first v4 audit); hard caps HC_HARD_PROMPT_TOKENS 12M prompt tokens and HC_HARD_COST_USD $45 (est. cost = prompt/1e6*$3 + completion/1e6*$15 USD; 0 disables; all $ figures are notional list-price accounting for token budgeting, NOT money spent — actual cash outlay is $0) are checked first, never deferred, and turn convergence ON. The "Budget." sentence (21,600 s attempt / 600 s verifier round / 180 s holdback) is unchanged by #44.
 - [x] **Claim redlines** (lead 14:50Z #4 7868291097 / QA; do not write these anywhere in the submission text): (1) never cite run A footing **1.0** — it graded a 3.6 kB fallback stub, judge false positive 17/17; (2) the 0.3871 baseline is gemma worker + gemma judge while runs A/B/C are gemini worker + gemini judge — cross-model / cross-judge reference only, never present as a like-for-like delta; (3) the wrong A7 sentence ("900 psf exceeds … 1,900 psf") was worker-authored (the DA block mirrors the memo text verbatim); the harness only mirrored it and replaced the block at wrap-up — not a harness-written error; (4) 4-task × single-run is an underpowered design; G1 = FAIL stands (2/4, Δmean +0.0878), no "G1 passed" / "v4 effective" claim; if a §6 v4 sentence is ever added it must be the QA-approved "negative result + limitation" wording only (candidate 22 words pending lead decision, #4 7868503686).
 - [ ] §5 kit-check log is from run 50277671015 under the pre-D-01 `gemma-4-26b` dev alias (annotated in the text); one `kit check` on the final tree showing the `gemini-4-neon` entry is still required (QA C2).
-- [ ] Figure 1 (`figures/architecture_s2.png`) is the v3.8 drawing and does not show the v4 rubric layer; redraw as `architecture_v5.png` and refresh caption/upload if time allows (optional).
+- [x] Figure 1 = `figures/architecture_v5.png` (v5 drawing: v4 rubric + hard-check layer, gemini-4-neon/-judge aliases, convergence mode; reviewed `c0a7e59`); upload THIS image to the gallery and paste the §3 row-1 caption.
 - [x] Word count re-checked after deleting the §6 placeholder: 1976 words without H1, 1977 with the 40-char SHA line, 1995 counting the H1 (limit 2,000).
 - [ ] Do not click Submit until the lead says so.
