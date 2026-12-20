@@ -34,7 +34,7 @@
 | Q-003 | 12-19 pilot | worker / serve.py | ledger `no_items`（shoring nemotron）：`parse_ledger` 只认 `items` 键，模型给 `asks/requirements` 等即全丢 | P1 | worker | pilot shard0 日志 | CLOSED（PR #51；待复测） |
 | Q-004 | 12-19 pilot | worker / serve.py | zip 三题（device-takeoff / division-26 / cooling-water）v4 audit 空转 `no grounded requirements; skipped`；M6 不认纯数字编号条目 / 无标题交付段 | P1 | worker | #4 §24.4 v1.4 报告 | CLOSED（PR #51；待复测） |
 | Q-005 | 12-20 05:30Z QA | QA 自己 | `accept_run.py` 长题名截断 → job 目录名匹配 bug | P2 | QA | #4 7881168791；`agent/qa@5e20a1d` v1.4.1 | CLOSED |
-| Q-006 | 12-19 W3 | worker | precision_est 0.2778 vs checker 0.8095：`resolve_doc` 把 20 条 Rev2 行落到 Rev0_SUPERSEDED | P1 | worker | #4 7880067281；PR #41 | CLOSED |
+| Q-006 | 12-19 W3 | worker | precision_est 0.2778 vs checker 0.8095：`resolve_doc` 把 20 条 Rev2 行落到 Rev0_SUPERSEDED | P1 | worker | #4 7880067281；PR #41；**QA 抽查 06:24Z**：`agent/v4-serve@14f6ebb` 实跑 `tests/test_v4_hardchecks.py` rc=0，`group 4b register resolve Rev-tier + doc_flags precision ok`（Rev2 引用→Rev2 文件、Rev0→Rev0、rows 5/verified 3/wrong 2、doc_flags 只认状态句）| CLOSED（QA 抽查通过）|
 | Q-007 | 12-20 06:10Z QA | worker / serve.py | 非 zip 单文件 docx 交付物契约未解析：pre-application `50578222679` 日志 L130 `v4 hc M6 contract: files=[] archive=None`、L131 `M4 register: rows=None` → M6/M4 空过 defects=0（FULL 依据是 DA+memo+audit PASS 5 reqs） | P2 | worker | #4 7881732421；`accept_run` 判读 `50578222679` | OPEN |
 
 ## 4. #4 交账 / 质检报告模板
@@ -68,3 +68,5 @@
 - 新开：Q-007（P2，worker，docx 契约空转）。
 - 未闭环：Q-001 残余（Q1 `kit(2)` 旧 pin 在跑，若 failure 按口径重派）、Q-006 待 QA 抽查 PR #41、Q-007。
 - 值班判读：pre-application `50578222679` VALID-FULL 0.589744；Q1 `50578229094` kit(0) s0：shoring 0.368852 VALID-FULL、fill 0.611111 VALID-FULL（qwen）。
+
+- 06:24Z QA 抽查闭环 Q-006：见 §3 表 Q-006 行（14f6ebb test_v4_hardchecks group 4b ok）；lead 06:22Z 定均值主口径 = 全体 10 题 INVALID 计 0（0.1365），有效 6 题 0.1770 仅作辅助列。
