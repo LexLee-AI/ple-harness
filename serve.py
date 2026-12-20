@@ -2753,6 +2753,13 @@ HC_BUDGET_DEFER_AUDIT = (
     not in ("0", "false", "no", "off")
 )
 HC_CONVERGE_MAX_ROUNDS = int(os.environ.get("HC_CONVERGE_MAX_ROUNDS", "30"))
+# Hard-cap-triggered convergence is tighter than the soft budget's 30 rounds:
+# prompt hard cap -> at most 10 more tool rounds (worst-case ~14.7M prompt);
+# cost hard cap -> 0 extra rounds (wrap up immediately).  Set to 0 to wrap up
+# immediately on the prompt hard cap too.  Cost always wins if both are hit.
+HC_HARD_CONVERGE_MAX_ROUNDS = max(
+    0, int(os.environ.get("HC_HARD_CONVERGE_MAX_ROUNDS") or "10")
+)
 BIT_HC = 128
 HC_CONTRACT_FILE = "contract.json"
 HC_REGISTER_FILE = "register_check.json"
@@ -4424,6 +4431,9 @@ class Agent:
     self._hc_m3_text: str | None = None
     self.convergence = False
     self.conv_rounds = 0
+    self.conv_cap = max(0, HC_CONVERGE_MAX_ROUNDS)
+    self.conv_trigger = ""
+    self.conv_hard_trigger = ""
     self.verify_fails = 0
     self.cum_prompt_tokens = 0
     self.cum_completion_tokens = 0
@@ -4455,7 +4465,7 @@ class Agent:
       )
     if getattr(self, "convergence", False):
       line += (
-          f"; [conv] ON (round {self.conv_rounds}/{HC_CONVERGE_MAX_ROUNDS})"
+          f"; [conv] ON (round {self.conv_rounds}/{self.conv_cap})"
           " - patch the existing deliverables only, no new analysis"
       )
     elif HARDCHECK_ENABLED and HC_ROUNDS > 0:
@@ -4500,6 +4510,15 @@ class Agent:
         reason = self.hc_budget_reason()
         if reason:
           await self.enter_convergence(reason)
+          if self.conv_cap <= 0:
+            await self.wrap_up_gates()
+            await self.save_hc_state()
+            msg = (
+                "Hard cost cap reached; delivering the current state."
+                if self.conv_hard_trigger == "cost"
+                else "Hard cap reached; delivering the current state."
+            )
+            return await self.finish(msg)
         elif not self._budget_defer_logged:
           deferred = self.hc_budget_deferred_reason()
           if deferred:
@@ -4508,6 +4527,27 @@ class Agent:
                 f"v4 hc: budget convergence deferred ({deferred}; waiting for"
                 f" first v4 audit call, audit_calls={self.audit_calls})"
             )
+      elif HARDCHECK_ENABLED and HC_ROUNDS > 0 and self.convergence:
+        # Soft-budget/verifier convergence can run long enough to cross a hard
+        # cap, and prompt-hard-cap convergence can cross the nominal cost cap
+        # during its extra rounds.  Reuse _hc_hard_cap_reason() pricing; only
+        # the not-yet-triggered cap(s) apply so a prompt-cap entry does not
+        # immediately re-exit on its own prompt condition.
+        hard = ""
+        if not self.conv_hard_trigger:
+          hard = self._hc_hard_cap_reason()
+        elif self.conv_hard_trigger == "prompt":
+          hard = self._hc_cost_cap_reason()
+        if hard:
+          self.conv_hard_trigger = "guard"
+          await self.session.log(
+              f"v4 hc: hard cap reached in convergence ({hard}); wrapping up"
+          )
+          await self.wrap_up_gates()
+          await self.save_hc_state()
+          return await self.finish(
+              "Hard cap reached during convergence; delivering the current state."
+          )
       left = self.session.time_left()
       if left is not None and left < self.finish_margin:
         return await self.finish("Time is almost up.")
@@ -4703,7 +4743,7 @@ class Agent:
       await self.nudge_deliverable()
       if HARDCHECK_ENABLED and HC_ROUNDS > 0 and self.convergence:
         self.conv_rounds += 1
-        if self.conv_rounds >= HC_CONVERGE_MAX_ROUNDS:
+        if self.conv_rounds >= self.conv_cap:
           await self.wrap_up_gates()
           await self.save_hc_state()
           return await self.finish(
@@ -6019,6 +6059,15 @@ class Agent:
             + self.cum_completion_tokens / 1_000_000
             * HC_COMPLETION_USD_PER_MTOK)
 
+  def _hc_cost_cap_reason(self) -> str:
+    """Nominal cost hard-cap trigger (same pricing as hc_est_cost_usd)."""
+    cost = self.hc_est_cost_usd()
+    if HC_HARD_COST_USD and cost >= HC_HARD_COST_USD:
+      return (
+          f"hard cap cost ${cost:.2f} >= ${HC_HARD_COST_USD:g}"
+      )
+    return ""
+
   def _hc_hard_cap_reason(self) -> str:
     """Hard-cap M7 triggers: prompt tokens / estimated cost (never deferred)."""
     if HC_HARD_PROMPT_TOKENS and self.cum_prompt_tokens >= HC_HARD_PROMPT_TOKENS:
@@ -6026,12 +6075,7 @@ class Agent:
           f"hard cap prompt tokens {self.cum_prompt_tokens} >="
           f" {HC_HARD_PROMPT_TOKENS}"
       )
-    cost = self.hc_est_cost_usd()
-    if HC_HARD_COST_USD and cost >= HC_HARD_COST_USD:
-      return (
-          f"hard cap cost ${cost:.2f} >= ${HC_HARD_COST_USD:g}"
-      )
-    return ""
+    return self._hc_cost_cap_reason()
 
   def _hc_budget_raw_reason(self) -> str:
     """Token/cost/elapsed M7 triggers alone (ignores the v4-audit-first gate).
@@ -6085,14 +6129,30 @@ class Agent:
       return
     self.convergence = True
     self.conv_rounds = 0
+    cap = max(0, HC_CONVERGE_MAX_ROUNDS)
+    trigger = ""
+    kind = "soft"
+    if reason.startswith("hard cap cost"):
+      trigger, kind, cap = "cost", "hard_cap_cost", 0
+    elif reason.startswith("hard cap prompt tokens"):
+      trigger, kind = "prompt", "hard_cap_prompt"
+      cap = min(cap, HC_HARD_CONVERGE_MAX_ROUNDS)
+    self.conv_cap = max(0, cap)
+    self.conv_trigger = kind
+    self.conv_hard_trigger = trigger
     self.messages.append({
         "role": "user",
         "content": HC_CONVERGE_NOTICE + "\n" + self.state_line(),
     })
     self.hc_log.append(
-        {"t": _hc_now(), "event": "convergence", "reason": reason}
+        {"t": _hc_now(), "event": "convergence", "reason": reason,
+         "conv_cap": self.conv_cap, "trigger": kind}
     )
     await self.session.log(f"v4 hc: convergence ON ({reason})")
+    if self.conv_cap != HC_CONVERGE_MAX_ROUNDS:
+      await self.session.log(
+          f"v4 hc: convergence round cap {self.conv_cap} ({reason})"
+      )
     await self.save_hc_state()
 
   async def save_hc_state(self) -> None:
@@ -6105,6 +6165,8 @@ class Agent:
           "pass": self.hc_pass,
           "convergence": self.convergence,
           "conv_rounds": self.conv_rounds,
+          "conv_cap": self.conv_cap,
+          "conv_trigger": self.conv_trigger,
           "verify_fails": self.verify_fails,
           "cum_prompt_tokens": self.cum_prompt_tokens,
           "cum_completion_tokens": self.cum_completion_tokens,
