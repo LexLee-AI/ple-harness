@@ -83,9 +83,22 @@ def test_parse_ledger_formats():
   assert led is None and "ledger_invalid_json" in notes, (led, notes)
   led, notes = serve.parse_ledger("{\"items\": [", LEDGER_INST)
   assert led is None, led
-  # 1e items key missing -> None
+  # 1e items key missing -> None (+ keys diagnostic)
   led, notes = serve.parse_ledger("{\"foo\": 1}", LEDGER_INST)
   assert led is None and "ledger_no_items" in notes, (led, notes)
+  assert any(n.startswith("ledger_keys:") and "foo" in n for n in notes), notes
+  # 1f common wrapper key drift: requirements / ledger / sole dict list
+  for key in ("requirements", "ledger", "ledger_items"):
+    led, notes = serve.parse_ledger(json.dumps({key: items}), LEDGER_INST)
+    assert led and len(led["items"]) == 2 and notes == [], (key, led, notes)
+  led, notes = serve.parse_ledger(json.dumps({"meta": "x", "rows": items}), LEDGER_INST)
+  assert led and len(led["items"]) == 2, (led, notes)
+  # 1g auditor-shaped item (asks/source) accepted as text/source_quote
+  raw_as = json.dumps({"items": [{
+      "id": "A1", "asks": "which benchmark elevation governs",
+      "source": "which benchmark elevation governs"}]})
+  led, notes = serve.parse_ledger(raw_as, LEDGER_INST)
+  assert led and led["items"][0]["text"] == "which benchmark elevation governs", (led, notes)
   # the auditor alias: MODEL_JUDGE when configured, else the worker's MODEL
   old = os.environ.pop("MODEL_JUDGE", None)
   assert serve.audit_model() == serve.MODEL
@@ -428,6 +441,23 @@ def test_validate_audit():
   ]}, AUDIT_INST, AUDIT_TEXT)
   assert a5["dropped"] == 1 and [r["id"] for r in a5["requirements"]] == ["R2", "R3"], a5
   assert a5["requirements"][0]["source"] == "State which benchmark elevation governs"
+  # grounding is markdown-insensitive and ellipsis-aware (was strict fold only)
+  md_inst = ("Produce **`output/submission.zip`** containing a `flush_plan.csv` "
+             "table with one row per circuit and stage.")
+  md_obj = {"requirements": [
+      _req("R1", "Produce the archive",
+           "Produce `output/submission.zip` containing ... one row per circuit",
+           "answered", "x"),  # short quote -> unverified only
+  ]}
+  a_md = serve.validate_audit(md_obj, md_inst, AUDIT_TEXT)
+  assert a_md["dropped"] == 0 and [r["id"] for r in a_md["requirements"]] == ["R1"], a_md
+  # md source (drops bold/backticks) also grounds
+  a_md2 = serve.validate_audit({"requirements": [
+      _req("R2", "Produce the archive",
+           "Produce output/submission.zip containing a flush_plan.csv table",
+           "answered", "x"),
+  ]}, md_inst, AUDIT_TEXT)
+  assert a_md2["dropped"] == 0, a_md2
   # defects <= 8, likely_failed_criteria appended only in free slots
   reqs = [_req(f"R{i}", f"Ask number {i} invented", "totally invented source",
                "missing", "", "absent") for i in range(1, 13)]
