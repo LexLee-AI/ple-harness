@@ -25,21 +25,25 @@ def check(name, cond, detail=""):
     FAILED.append(name)
 
 
-def make_shard(base, name, tasks, tree="abc1234", model="google-cloud/gemma-4-26b",
-               payload=True):
+def make_shard(base, name, tasks, tree="abc1234", model="google-cloud/gemini-4-neon",
+               payload=True, created="2026-12-19T16:00:00Z"):
+  """Builds a shard with the real ple-kit manifest schema: tasks is a dict keyed by id."""
   root = os.path.join(base, name, "artifacts")
   os.makedirs(root, exist_ok=True)
-  entries = []
+  entries = {}
   for tid in tasks:
     d = os.path.join(root, tid)
     os.makedirs(d, exist_ok=True)
     if payload:
       with open(os.path.join(d, "answer.txt"), "w", encoding="utf-8") as fh:
         fh.write(f"payload for {tid}\n")
-    entries.append({"task_id": tid, "tree": tree, "model_api": model})
+    entries[tid] = {"run": "run-x", "trial": tid + "__abc", "ended": "ok", "reward": 0.5,
+                    "tree": tree, "dev_set": "dev-29", "files": {"answer.txt": "x"}}
   with open(os.path.join(root, "manifest.json"), "w", encoding="utf-8") as fh:
-    json.dump({"format": "ple-artifacts/1", "dev_set": "dev-29", "model_api": model,
-               "harness": {"tree": tree}, "tasks": entries}, fh)
+    json.dump({"format": 1, "dev_set": "dev-29", "created": created,
+               "harness": {"name": "lex-ple-harness", "model_api": model,
+                           "tree": tree, "commit": tree, "dirty": False},
+               "tasks": entries}, fh)
   return os.path.join(base, name)
 
 
@@ -71,10 +75,16 @@ def main():
     check("merged manifest exists", os.path.isfile(mpath))
     merged = json.load(open(mpath, encoding="utf-8"))
     check("merged has 3 tasks", len(merged["tasks"]) == 3, str(len(merged["tasks"])))
+    check("merged tasks is a dict keyed by id", isinstance(merged["tasks"], dict)
+          and set(merged["tasks"]) == {"t01", "t02", "t03"}, str(type(merged["tasks"])))
     check("merged keeps the harness tree", merged["harness"]["tree"] == "abc1234")
+    check("merged keeps harness.model_api",
+          merged["harness"]["model_api"] == "google-cloud/gemini-4-neon")
     check("merged copies payloads", os.path.isfile(os.path.join(out, "t03", "answer.txt")))
     check("merged manifest is sorted-stable",
-          list(merged["tasks"])[0]["task_id"] in ("t01", "t03"))
+          list(merged["tasks"]) == ["t01", "t02", "t03"], str(list(merged["tasks"])))
+    check("merged keeps created", merged.get("created") == "2026-12-19T16:00:00Z",
+          str(merged.get("created")))
 
     # Refuses to overwrite a non-empty output without --force.
     r = run("--shards", shards, "--out", out)
@@ -84,7 +94,7 @@ def main():
     bad = make_shard(os.path.join(base, "bad"), "shard-2", ["t04"])
     mp = os.path.join(bad, "artifacts", "manifest.json")
     man = json.load(open(mp, encoding="utf-8"))
-    man["tasks"][0]["tree"] = "deadbee"
+    man["tasks"]["t04"]["tree"] = "deadbee"
     json.dump(man, open(mp, "w", encoding="utf-8"))
     r = run("--shard", bad, "--out", os.path.join(base, "x1"))
     check("per-task tree drift refused", r.returncode == 1 and "tree differs" in r.stderr,
