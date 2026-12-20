@@ -68,14 +68,14 @@ The sweep spends 195.3 M tokens over 3,100 steps: 191,487,486 prompt (91.9% cach
 
 ### Insert (new paragraph, 71 words — whole paragraph)
 
-The sweep spends 195.3 M tokens over 3,100 steps: 191,487,486 prompt (91.9% cached), 3,823,990 completion. Per-task mean 6.60 M prompt, 107 steps; completion 1.96%. Accuracy plateaus at 2–4 M prompt tokens (0.364, n=5), falls beyond 8 M (0.027, n=8); none >2.5M exceeds 0.269; ρ(reward,prompt)=−0.62, ρ(reward,steps)=−0.57. **Headroom:** full rubric recovery, checks fixed, bounds the mean at 0.5059 (+0.370 from 0.1354); 59% of lost rubric weight is missing statements; 0.494 remains in checks.
+The sweep spends 195.3 M tokens over 3,100 steps: 191,487,486 prompt (91.9% cached), 3,823,990 completion. Per-task mean 6.60 M prompt, 107 steps; completion 1.96%. Accuracy plateaus at 2–4 M prompt tokens (0.364, n=5), falls beyond 8 M (0.027, n=8); none >2.5M exceeds 0.269; ρ(reward,prompt)=−0.62, ρ(reward,steps)=−0.57. **Headroom:** full rubric recovery, checks fixed, bounds the mean at 0.5059 (+0.370 from 0.1354); 78.9% of lost rubric weight is missing statements; 0.494 remains in checks.
 
 ### What changed and why (evidence)
 
 - Keeps the sweep totals, per-task mean, completion share, token-budget plateau, >8 M falloff, >2.5 M ceiling and both Spearman correlations. Drops the old 10-word `Yield (reward per M tokens)...` sentence to make room for the headroom clause at the same 71-word total; yield remains computable from `writeup/sweep29.json` (0.0201 overall; best `pre-application` 0.498) if the lead prefers to swap another clause back in.
-- Headroom arithmetic (source: `ops/stage1_worker_evidence_draft.md` §R4.3, based on `writeup/sweep29.json` / `writeup/sweep_failure_buckets.json` on master):
+- Headroom arithmetic (recomputed on master from `writeup/sweep29.json` and `writeup/sweep_failure_buckets.json`; QA independently reproduced the same numbers in PR #64 comment `7887236538`):
   - current 29-task mean **0.1354**; rubric 14 tasks mean **0.2326** → contribution `14×0.2326/29 = 0.1123`; if all rubric failures recovered with the 15 check tasks fixed: rubric contribution `14/29 = 0.4828`, total `0.1354 − 0.1123 + 0.4828 = 0.5059` (**+0.370**).
-  - missing statement bucket: **684 / 1159 = 59.0%** of all lost rubric weight (`writeup/sweep_failure_buckets.json`).
+  - missing statement bucket: **684 / 867 = 78.9% of lost rubric weight** (total rubric weight 1159, passed 292 → lost 867; 684 / 1159 = 59.0% of all rubric weight). Source: `writeup/sweep_failure_buckets.json` `class_weight.c=684`, `class_share.c=0.7889`.
   - remaining **0.494** is what the 15 check tasks (12 hard checks + 3 checks-judge) must add to reach the absolute ceiling 1.0.
   - plateau `2–4 M prompt tokens mean 0.364, n=5`; >8 M `0.027, n=8`; ρ(reward,prompt) **−0.62**, ρ(reward,steps) **−0.57**; max above 2.5 M **0.269**; totals `195.3 M`, `191,487,486 prompt`, `91.9% cached`, `3,823,990 completion`, `3,100 steps`, `6.60 M prompt`, `107 steps`, `1.96%` — all from `writeup/sweep29.json` / `RESULTS_S2.md`, unchanged from the old paragraph.
 - Style note: `ρ(reward,prompt)` has no spaces around the comma, `>2.5M` has no space, and `recovery, checks fixed,` is a comma parenthetical; all are deliberate to keep the paragraph at exactly 71 whitespace-split words.
