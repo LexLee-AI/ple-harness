@@ -1241,3 +1241,10 @@ footing **$10.13** + fill **$7.79** = **$17.92、均 $8.96**（≤ G5 的 $15/�
 
 ### 27.3 指纹口径澄清
 - `691cc4635a8acace…`（64 hex）= ple-kit `manifest.json` 的 `harness.tree`（sha256 指纹）；与 git commit tree `7f54b1b9…`（40 hex）不是同一算法，两者不冲突。pilot 树 = git commit `8a15c74`（pin 分支 `agent/v4-serve-pin-8a15c74`）。
+
+### 27.4 补跑回收：`50578222679` pre-application-capacity-response = **VALID-FULL**（0.589744，10 题表补齐）
+- 树核验：commit `8a15c74`，`dirty=False`，`harness.tree=691cc4635a8acace`（重算一致），files=82，judge `gemini-4-neon-judge`，model_api `google-cloud/gemini-4-neon`。
+- 判读（§24.4 v1.4）：**VALID-FULL**。ledger `n=2 source=llm`（L10）；memo inserted（L121，L204 re-inserted）；**audit round 0: PASS（5 requirements, 1 files）**（L127–129）；`v4 hc: PASS (round 0/2)`（L133）；429 `0/144=0.0%`；aux retries 0；无 convergence；steps 146；prompt 1,902,659（cached 1,674,816）+ completion 81,650 → 名义 **$6.93**；grade 23.0/39.0（7/14）。
+- **注意（口径备注）**：本题交付物为 `.docx` 报告（`ALN-108_PreApplication_Response.docx`），`v4 hc M6 contract: files=[] archive=None`（L130）、`M4 register: rows=None`（L131）——M6/M4 无契约可查故 defects=0；本题 FULL 的依据是 DA ok + memo inserted + audit PASS（5 reqs），不是 hc M6/M4。与 §26.2 发现 1（zip 题契约未解析）同属一类：contract parser 对「交付物不是 zip/未在 instruction 里列出文件名」的题仍空转，记作 harness 待办（非规则变更）。
+- **10 题合账（含本题）**：VALID-FULL 3（pre-application 0.589744、fill 0.277778、solar 0.025974）· VALID-C 3（wind 0.011111、roof-deck 0.157143、seismic 0.0）· INVALID 4（shoring 0.303279、cooling-water 0.0、data-hall-device-takeoff 0.0、division-26 0.0）→ 有效 6/10；名义合计 **$241.89**（现金 $0）。
+- **accept_run 修补（v1.4.1）**：kit 会把 job 目录里的 task id 截到 30 字符（本题 `pre-application-capacity-respons__QJ2XqJ4`），旧 `find_job` 只认 `tid + "__"` 前缀 → 误报 `agent log not found (NO-LOG)`。已改为先精确匹配、再退回「slug 长度≥12 且为 tid 前缀」匹配（`qa/accept_run.py`），重跑得 VALID-FULL。

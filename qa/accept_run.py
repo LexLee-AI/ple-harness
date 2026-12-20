@@ -276,10 +276,19 @@ def main(argv: list[str]) -> int:
       log_paths.append(os.path.join(root, "lex-ple-harness.txt"))
 
   def find_job(tid: str):
-    for lp in log_paths:
-      job = os.path.dirname(os.path.dirname(lp))  # <task>__xxx
-      if os.path.basename(job).startswith(tid + "__"):
-        return lp, job
+    # exact `<task>__<suffix>` first (the common case), then the kit's
+    # truncated slug (job dirs cap the task id at 30 chars, e.g.
+    # `pre-application-capacity-respons__QJ2XqJ4` for
+    # `pre-application-capacity-response`; run 50578222679).
+    for exact in (True, False):
+      for lp in log_paths:
+        job = os.path.dirname(os.path.dirname(lp))  # <task>__xxx
+        base = os.path.basename(job)
+        if "__" not in base:
+          continue
+        slug = base.split("__", 1)[0]
+        if (slug == tid) if exact else (len(slug) >= 12 and (tid.startswith(slug) or slug.startswith(tid))):
+          return lp, job
     return None, None
 
   for tid in sorted(tasks):
