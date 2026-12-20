@@ -35,7 +35,7 @@
 | Q-004 | 12-19 pilot | worker / serve.py | zip 三题（device-takeoff / division-26 / cooling-water）v4 audit 空转 `no grounded requirements; skipped`；M6 不认纯数字编号条目 / 无标题交付段 | P1 | worker | #4 §24.4 v1.4 报告 | CLOSED（PR #51；待复测） |
 | Q-005 | 12-20 05:30Z QA | QA 自己 | `accept_run.py` 长题名截断 → job 目录名匹配 bug | P2 | QA | #4 7881168791；`agent/qa@5e20a1d` v1.4.1 | CLOSED |
 | Q-006 | 12-19 W3 | worker | precision_est 0.2778 vs checker 0.8095：`resolve_doc` 把 20 条 Rev2 行落到 Rev0_SUPERSEDED | P1 | worker | #4 7880067281；PR #41；**QA 抽查 06:24Z**：`agent/v4-serve@14f6ebb` 实跑 `tests/test_v4_hardchecks.py` rc=0，`group 4b register resolve Rev-tier + doc_flags precision ok`（Rev2 引用→Rev2 文件、Rev0→Rev0、rows 5/verified 3/wrong 2、doc_flags 只认状态句）| CLOSED（QA 抽查通过）|
-| Q-007 | 12-20 06:10Z QA | worker / serve.py | 非 zip 单文件 docx 交付物契约未解析：pre-application `50578222679` 日志 L130 `v4 hc M6 contract: files=[] archive=None`、L131 `M4 register: rows=None` → M6/M4 空过 defects=0（FULL 依据是 DA+memo+audit PASS 5 reqs）；**Q1 fire-solve 0.348837（50578229094）同现 M6 files=[]/M4 rows=None** | P2 | worker | #4 7881732421、7882447933；`accept_run` 判读 | OPEN（W 线 Wave1 修：`parse_contract_spec` 兜底识别 instruction 点名单文件 `.docx/.md/.csv` + 单测，PR 待开/待 QA 复核） |
+| Q-007 | 12-20 06:10Z QA | worker / serve.py | 非 zip 单文件 docx 交付物契约未解析：pre-application `50578222679` 日志 L130 `v4 hc M6 contract: files=[] archive=None`、L131 `M4 register: rows=None` → M6/M4 空过 defects=0（FULL 依据是 DA+memo+audit PASS 5 reqs）；**Q1 fire-solve 0.348837（50578229094）同现 M6 files=[]/M4 rows=None** | P2 | worker | #4 7881732421、7882447933；`accept_run` 判读 | OPEN → FIX READY（W 线 Wave1：PR **#58** `4ae61dd`，base `14f6ebb`；QA 09:24Z **LGTM**，PR comment 7884139814：实跑 test_v4_hardchecks/ rubric/ aux_fix/ review_fixes rc=0，group 1b ok；10 bundle 任务独立扫描：兜底只在 6 个 prose-docx 题触发且 6/6 manifest 产物名一致、4 个显式 block 题无假阳；待 lead 合入后复测→CLOSED） |
 | Q-008 | 12-20 07:22Z QA | assist / 汇总口径 | 4 题同 tip 跨模型对照 nem 均值 0.299193 把 INVALID 的 shoring 0.303279 计入；按主口径 INVALID 计 0 → nem 4 题均 0.223374（Δ +0.4703，不是 +0.3945）；另 compare29 的 Δ 列 vs v3.8 与 #4 表 vs v4 pin 两套基线需标清 | P2 | assist | #4 7882447933 | CLOSED（assist 07:15Z fixed：`compare29.py` + `compare29_partial.md` 按主口径 INVALID 计 0 重算——nem v4 4 题 0.223374 / qwen 0.693709 / Δ +0.4703，列头标清 vs v3.8 与 vs v4 pin 两套基线；QA 复核 08:15Z 通过，见 #4 7882461448） |
 
 ## 4. #4 交账 / 质检报告模板
@@ -78,3 +78,5 @@
 - 09:16Z verdict 楼 **#4 7884009123**：Q1B `50588396248` 复跑 accept_run v1.4.1 → rc=0，verdict PASS（pre-app 0.794872 FULL、solar 1.000000 FULL；输出原文 + 日志行抽核 L206/L212/L257/L210/L216 已在楼内）。
 - Q-008 CLOSED（assist 07:15Z 修正经 QA 复核：compare29_partial.md L59 主口径 0.223374、Δ +0.4703；列头 `Δr (qwen v4 − nem v3.8)`，附录另标 vs v4 pin 基线）。
 - lead 今日合并抽查（195d4ff/#55、74df9aa/#56、76cf7d3 §8.2、4186346 §10）：见 #4 抽查楼（TASKS assist 行 6 题数字/均值 0.5717 核对一致；§8.2/§10 文本与 #4 7883749189/7883981396 一致；master tip CI success）。
+
+- Wave1 09:24Z：PR #58 Q-007 QA LGTM（见 §3 Q-007 行）；Q-008 CLOSED；lead 合并抽查 4/4 通过（#4 7884021186）；Q1B verdict 楼 #4 7884009123。
