@@ -1,0 +1,107 @@
+# SiliconFlow second-lane probe (lead ruling 2026-12-20 15:47Z #4 7889586206).
+# Tests whether secret MODEL_API_KEY can serve zai-org/GLM-5.2 as a second upstream
+# lane that does not share the NVIDIA Build account bucket.
+# Prints HTTP codes and a short body prefix only; never prints the key.
+# Also prints the account balance fields from /v1/user/info (totalBalance / status only).
+# Usage: gh workflow run probe-siliconflow.yml --ref master -f mode=single|burst
+name: probe-siliconflow
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "probe mode: single (1 request) or burst (5 concurrent requests, all must be HTTP 200)"
+        required: false
+        default: single
+        type: choice
+        options:
+          - single
+          - burst
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: SiliconFlow balance (filtered fields only)
+        env:
+          KEY: ${{ secrets.MODEL_API_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then echo "secret MODEL_API_KEY is not set"; exit 1; fi
+          code=$(curl -s -m 30 -o /tmp/sf_info.json -w '%{http_code}' \
+            -H "Authorization: Bearer $KEY" https://api.siliconflow.cn/v1/user/info || echo 000)
+          echo "sf_user_info_http=$code"
+          python3 - <<'PY' || true
+          import json
+          try:
+              d = json.load(open('/tmp/sf_info.json'))
+          except Exception as e:
+              print('user_info_body_head:', open('/tmp/sf_info.json','rb').read(200)); raise SystemExit(0)
+          keep = {}
+          def walk(o, p=''):
+              if isinstance(o, dict):
+                  for k, v in o.items():
+                      if k in ('totalBalance', 'balance', 'status', 'isValid', 'chargeBalance', 'cashBalance', 'name'):
+                          keep[(p + k).lstrip('.')] = v
+                      walk(v, p + k + '.')
+          walk(d)
+          print('sf_user_info_fields:', json.dumps(keep, ensure_ascii=False)[:400])
+          PY
+
+      - name: Minimal chat completion(s) against SiliconFlow
+        env:
+          KEY: ${{ secrets.MODEL_API_KEY }}
+          URL: https://api.siliconflow.cn/v1/chat/completions
+          MODEL: zai-org/GLM-5.2
+          MODE: ${{ inputs.mode }}
+        run: |
+          body='{"model":"'"$MODEL"'","messages":[{"role":"user","content":"Reply with the single word: pong"}],"max_tokens":16,"stream":false}'
+          echo "probe_model=$MODEL"
+          echo "probe_mode=$MODE"
+          if [ "$MODE" = "burst" ]; then
+            tmp=$(mktemp -d)
+            pids=""
+            for i in 1 2 3 4 5; do
+              (
+                code=$(curl -s -m 90 -o "$tmp/body_$i.json" -w '%{http_code}' -X POST "$URL" \
+                  -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+                  -d "$body" || echo 000)
+                echo "$code" > "$tmp/code_$i"
+              ) &
+              pids="$pids $!"
+            done
+            for p in $pids; do wait "$p" || true; done
+            ok=0
+            for i in 1 2 3 4 5; do
+              code=$(cat "$tmp/code_$i" 2>/dev/null || echo 000)
+              echo "burst[$i] probe_http=$code"
+              head -c 200 "$tmp/body_$i.json" 2>/dev/null; echo
+              if [ "$code" = "200" ]; then ok=$((ok+1)); fi
+            done
+            rm -rf "$tmp"
+            echo "burst_http_ok=$ok/5"
+            if [ "$ok" = "5" ]; then
+              echo "PROBE_RESULT: OK (burst 5/5 HTTP 200)"
+            else
+              echo "PROBE_RESULT: FAIL (burst $ok/5 HTTP 200)"
+              exit 1
+            fi
+          elif [ "$MODE" = "single" ]; then
+            code=$(curl -s -m 90 -o /tmp/probe.json -w '%{http_code}' -X POST "$URL" \
+              -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+              -d "$body" || echo 000)
+            echo "probe_http=$code"
+            head -c 300 /tmp/probe.json 2>/dev/null; echo
+            if [ "$code" = "200" ]; then
+              echo "PROBE_RESULT: OK (HTTP 200)"
+            else
+              echo "PROBE_RESULT: FAIL (HTTP $code)"
+              exit 1
+            fi
+          else
+            echo "unsupported probe mode: $MODE (expected single or burst)"
+            exit 1
+          fi
