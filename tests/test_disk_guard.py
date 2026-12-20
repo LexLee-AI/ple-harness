@@ -91,7 +91,17 @@ def test_task_guard_zero_or_empty_means_no_cap():
   for mx in ("0", ""):
     rc, out = run_task_guard("a,b,c,d,e", mx)
     assert rc == 0, (mx, out)
+    rc, out = run_task_guard("", mx)
+    assert rc == 0, (mx, out)
   print("ok   test_task_guard_zero_or_empty_means_no_cap")
+
+
+def test_task_guard_empty_tasks_means_all_and_fails():
+  rc, out = run_task_guard("", "2")
+  assert rc != 0, out
+  assert "ALL dev tasks" in out and "max_tasks_per_job=2" in out, out
+  assert "empty tasks input means ALL dev tasks" in out, out
+  print("ok   test_task_guard_empty_tasks_means_all_and_fails")
 
 
 def test_task_guard_rejects_non_integer_cap():
@@ -218,6 +228,7 @@ if __name__ == "__main__":
   test_task_guard_accepts_up_to_two_tasks()
   test_task_guard_fails_fast_on_five_tasks()
   test_task_guard_zero_or_empty_means_no_cap()
+  test_task_guard_empty_tasks_means_all_and_fails()
   test_task_guard_rejects_non_integer_cap()
   test_disk_guard_no_prune_when_plenty_of_space()
   test_disk_guard_soft_threshold_prunes_cache_and_dangling()

@@ -172,20 +172,25 @@ jobs:
         run: |
           python3 - "$TASKS" "$MAX_TASKS" <<'PY'
           import sys
-          tasks = [t.strip() for t in sys.argv[1].split(',') if t.strip()]
+          raw_tasks = (sys.argv[1] or '').strip()
+          all_tasks = not raw_tasks
+          tasks = [t.strip() for t in raw_tasks.split(',') if t.strip()]
           raw = (sys.argv[2] or '').strip()
           try:
               mx = int(raw) if raw else 0
           except ValueError:
               sys.exit("eval task-count guard: max_tasks_per_job=%r is not an integer" % raw)
-          print("eval task-count guard: %d task(s) in this job; max_tasks_per_job=%d" % (len(tasks), mx))
-          if mx > 0 and len(tasks) > mx:
+          shown = "ALL dev tasks (tasks input empty)" if all_tasks else "%d task(s)" % len(tasks)
+          print("eval task-count guard: %s in this job; max_tasks_per_job=%d" % (shown, mx))
+          if mx > 0 and (all_tasks or len(tasks) > mx):
+              n = "ALL dev tasks" if all_tasks else "%d tasks" % len(tasks)
               sys.exit(
-                  "eval task-count guard: FAIL - %d tasks in one job > max_tasks_per_job=%d.\n"
+                  "eval task-count guard: FAIL - %s in one job > max_tasks_per_job=%d.\n"
+                  "An empty tasks input means ALL dev tasks (29), not 0 tasks.\n"
                   "The GitHub runner disk filled at 5 serial tasks (run 50513721538 kit(1), ~88.7 min, "
                   "'No space left on device' before any upload). Split with shards=N or smaller task "
                   "batches (<=2 per job); raise max_tasks_per_job only after the in-Run disk guard "
-                  "is proven." % (len(tasks), mx)
+                  "is proven." % (n, mx)
               )
           PY
 
