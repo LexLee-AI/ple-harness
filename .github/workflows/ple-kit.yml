@@ -256,7 +256,7 @@ jobs:
         if: ${{ (inputs.command == 'check' || inputs.command == 'eval') && steps.shard.outputs.skip != '1' }}
         env:
           UPSTREAM_URL: ${{ inputs.upstream_url }}
-          UPSTREAM_KEY: ${{ secrets.LOCAL_MODEL_KEY }}
+          UPSTREAM_KEY: ${{ contains(inputs.upstream_url, 'nvidia') && secrets.NVIDIA_KEY || secrets.LOCAL_MODEL_KEY }}
           MODEL_ALIAS: ${{ inputs.model_alias }}
           UPSTREAM_MODEL: ${{ inputs.upstream_model }}
         run: |
