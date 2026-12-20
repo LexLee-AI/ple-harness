@@ -43,7 +43,7 @@ Starting budget on `master@4213fa9`: **body (including H1) = 1995**, **desc = 19
 
 ### Insert (new paragraph, 88 words including the 3-word `<!-- GRID2 -->` placeholder)
 
-**Controlled ablation (grid v2).** Two arms share one harness tree (`e50f288`), worker, judge and four rubric tasks (fill, shoring, footing, solar; n=4×1): only `submission.yaml` env differs, all seven v4 switches on versus off. Pre-registered: mean Δ≥+0.10 or ≥3/4 improved with 0 INVALID. <!-- GRID2 --> Earlier single-task cross-version runs (runs 1–13; `RESULTS.md`) are non-controlled; cross-tree G1 and pilot pairs are confounded by tree and bundle several layers, with rubric judge noise ±0.05–0.15. We therefore claim no causal layer effect before grid v2; failed attempts are in `ABLATION.md` §3.
+**Controlled ablation (grid v2).** Two arms share one harness tree (`e50f288`), worker, judge and four rubric tasks (fill, shoring, footing, solar; n=4×1): only `submission.yaml` env differs, all seven harness switches on versus off. Pre-registered: mean Δ≥+0.10 or ≥3/4 improved with 0 INVALID. <!-- GRID2 --> Earlier single-task cross-version runs (runs 1–13; `RESULTS.md`) are non-controlled; cross-tree G1 and pilot pairs are confounded by tree and bundle several layers, with rubric judge noise ±0.05–0.15. We therefore claim no causal layer effect before grid v2; failed attempts are in `ABLATION.md` §3.
 
 ### Placeholder rule (do not lose the word budget)
 
