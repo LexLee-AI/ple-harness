@@ -1494,7 +1494,7 @@ def _ledger_item(raw: Any, fallback_id: str) -> dict[str, Any] | None:
   """Normalises one ledger item dict; returns None when unusable."""
   if not isinstance(raw, dict):
     return None
-  text = str(raw.get("text") or "").strip()
+  text = str(raw.get("text") or raw.get("asks") or "").strip()
   if not text:
     return None
   kind = str(raw.get("kind") or "question").strip().lower()
@@ -1505,7 +1505,9 @@ def _ledger_item(raw: Any, fallback_id: str) -> dict[str, Any] | None:
       "kind": kind,
       "text": text,
       "check": str(raw.get("check") or "").strip(),
-      "source_quote": str(raw.get("source_quote") or "").strip(),
+      "source_quote": str(
+          raw.get("source_quote") or raw.get("source") or ""
+      ).strip(),
       "hint": str(raw.get("hint") or "").strip(),
   }
 
@@ -1553,7 +1555,22 @@ def parse_ledger(
     return None, ["ledger_invalid_json"]
   raw_items = obj.get("items")
   if not isinstance(raw_items, list):
-    return None, ["ledger_no_items"]
+    # Tolerate the common model wrappers / key drift (same asks, other key).
+    raw_items = None
+    for key in ("requirements", "ledger", "ledger_items", "checklist", "questions"):
+      val = obj.get(key)
+      if isinstance(val, list):
+        raw_items = val
+        break
+    if raw_items is None:
+      lists = [v for v in obj.values()
+               if isinstance(v, list) and v
+               and all(isinstance(x, dict) for x in v)]
+      if len(lists) == 1:
+        raw_items = lists[0]
+  if not isinstance(raw_items, list):
+    return None, ["ledger_no_items", "ledger_keys:" + ",".join(
+        sorted(str(k) for k in obj.keys()))[:120]]
   norm_inst = _fold_text(instruction)
   norm_inst_md = _norm_md(instruction)
   kept: list[dict[str, Any]] = []
@@ -2046,6 +2063,7 @@ def validate_audit(
   if not isinstance(raw_reqs, list):
     raw_reqs = []
   norm_inst = _fold_text(instruction)
+  norm_inst_md = _norm_md(instruction)
   norm_text = _norm_md(text)
   kept: list[dict[str, Any]] = []
   dropped = 0
@@ -2055,9 +2073,9 @@ def validate_audit(
       continue
     asks = str(raw.get("asks") or "").strip()
     source = str(raw.get("source") or "").strip()
-    if not source or _fold_text(source) not in norm_inst:
+    if not source or not _quote_grounded(source, norm_inst, norm_inst_md)[0]:
       alt = " ".join(asks.split()[:6])
-      if alt and _fold_text(alt) in norm_inst:
+      if alt and _quote_grounded(alt, norm_inst, norm_inst_md)[0]:
         source = alt
       else:
         dropped += 1
@@ -2842,6 +2860,11 @@ _HC_ENTRY_NUMBOLD = re.compile(
     r"|json|docx|txt|ifc))`?\s*\*\*\s*[\u2014\-:]?\s*(.*)$",
     re.I,
 )
+_HC_ENTRY_NUMB = re.compile(
+    r"^\d+\s*[.)]\s*`?([\w./\-]+\.(?:xlsx|dxf|md|pdf|csv|py|zip|json|docx"
+    r"|txt|ifc))`?\s*(?:[\u2014\-:]\s*)?(.*)$",
+    re.I,
+)
 _HC_ENTRY_BULLET = re.compile(
     r"^[*-]\s+(?:\*\*)?`?([\w./\-]+\.(?:xlsx|dxf|md|pdf|csv|py|zip|json|docx"
     r"|txt|ifc))`?(?:\*\*)?\s*(?:[\u2014\-:]\s*)?(.*)$",
@@ -2865,6 +2888,19 @@ def _hc_deliverable_section(instruction: str) -> str:
       return "\n".join(paras[start:i])
   if start is not None:
     return "\n".join(paras[start:])
+  # No explicit deliverable heading: anchor on the hand-back/produce line that
+  # names the output archive (e.g. "Hand back `output/submission.zip` containing"),
+  # and stop at the next heading.  Without this, M6 saw archive=None, files=[].
+  for i, p in enumerate(paras):
+    if p.startswith("#"):
+      continue
+    if not re.search(r"(?:output/)?[\w./\-]+\.zip\b", p, re.I):
+      continue
+    if re.search(r"\b(containing|contains?|hand back|hand in|produce)\b", p, re.I):
+      j = i + 1
+      while j < len(paras) and not paras[j].startswith("#"):
+        j += 1
+      return "\n".join(paras[i:j])
   return ""
 
 
@@ -2928,6 +2964,28 @@ def _hc_parse_sheets(paras: list[str]) -> list[dict[str, Any]]:
         "name": sname, "key": _hc_key(sname), "columns": cols,
         "row_rule": _hc_row_rule(p),
     })
+  if sheets:
+    return sheets
+  # Markdown-table sheet specs ("| `Sections` | `number`, `title`, ... |").
+  # _hc_paragraphs joins the whole table into one paragraph, so scan cells.
+  joined = "\n".join(paras)
+  if "|" in joined:
+    cells = joined.split("|")
+    for idx, cell in enumerate(cells):
+      m = re.fullmatch(r"\s*`?([A-Za-z][\w \-]{0,30})`?\s*", cell)
+      if not m or idx + 1 >= len(cells):
+        continue
+      sname = m.group(1).strip()
+      if sname.lower() in ("sheet", "columns"):
+        continue
+      rest = cells[idx + 1]
+      cols = _hc_extract_columns(rest)
+      if len(cols) < 2:
+        continue
+      sheets.append({
+        "name": sname, "key": _hc_key(sname), "columns": cols,
+        "row_rule": _hc_row_rule(rest),
+      })
   return sheets
 
 
@@ -3039,7 +3097,8 @@ def parse_contract_spec(instruction: str) -> dict[str, Any]:
       continue
     mm = (
         _HC_ENTRY_BOLD.match(p) or _HC_ENTRY_NUMBOLD.match(p)
-        or _HC_ENTRY_HEAD.match(p) or _HC_ENTRY_BULLET.match(p)
+        or _HC_ENTRY_NUMB.match(p) or _HC_ENTRY_HEAD.match(p)
+        or _HC_ENTRY_BULLET.match(p)
     )
     if mm:
       cur = {"name": mm.group(1), "lead": (mm.group(2) or "").strip(), "body": []}

@@ -270,6 +270,48 @@ def test_parse_contract():
     assert sc["deps"] == ["ifcopenshell==0.8.4"], sc.get("deps")
     assert sc["argv_output"] is True and sc["default_output"] == "model.ifc"
 
+    # plain numbered entries (cooling-water shape), no bold/marker around file
+    cool = (
+        "## Deliverable\nProduce `output/submission.zip` containing the files below.\n"
+        "1. `flush_plan.csv` \u2014 one row per circuit and stage.\n"
+        "2. `chemistry_plan.csv` \u2014 one row per chemical.\n"
+        "3. `MOP.md` \u2014 the method of procedure.\n"
+    )
+    cs = serve.parse_contract_spec(cool)
+    assert cs["archive"] == "submission.zip", cs
+    assert [f["name"] for f in cs["files"]] == [
+        "flush_plan.csv", "chemistry_plan.csv", "MOP.md"], cs["files"]
+    assert cs["files"][2]["role"] == "memo"
+    # numbered directory skipped, numbered workbook after it still parsed,
+    # and markdown-table sheet spec parsed (division-26 shape)
+    div = (
+        "## What to deliver\n`output/submission.zip` containing:\n"
+        "1. `specs/`: **one `.docx` per section.**\n"
+        "2. `design_basis.xlsx`: the design basis workbook, with these sheets:\n\n"
+        "| sheet | columns | |---|---| | `Sections` | `number`, `title`, `basis` | "
+        "| `Feeders` | `feeder`, `size`, `fill_pct` |\n"
+    )
+    ds = serve.parse_contract_spec(div)
+    assert ds["archive"] == "submission.zip", ds
+    assert [f["name"] for f in ds["files"]] == ["design_basis.xlsx"], ds["files"]
+    dwb = ds["files"][0]
+    assert dwb["role"] == "workbook", dwb
+    assert [sh["name"] for sh in dwb["sheets"]] == ["Sections", "Feeders"], dwb["sheets"]
+    assert dwb["sheets"][1]["columns"] == ["feeder", "size", "fill_pct"]
+    # no Deliverable heading: fallback anchors on "Hand back ... containing"
+    # (not on the earlier "Write a first COMPLETE version ..." paragraph)
+    dev = (
+        "Write a first COMPLETE version of `output/submission.zip` within your first "
+        "~100 steps.\n\n# Device takeoff\n\nProse about counting devices.\n\n"
+        "Hand back `output/submission.zip` containing\n\n"
+        "- `takeoff.csv` -- one row per device type.\n"
+        "- `basis.md` -- the counting convention.\n\n"
+        "## Verifier access (blind variant)\n\nNothing else.\n"
+    )
+    vs = serve.parse_contract_spec(dev)
+    assert vs["archive"] == "submission.zip", vs
+    assert [f["name"] for f in vs["files"]] == ["takeoff.csv", "basis.md"], vs["files"]
+    assert vs["files"][1]["role"] == "memo"
     empty = serve.parse_contract_spec("Write a memo about the weather.")
     assert empty["files"] == [] and empty["archive"] is None
     assert serve._hc_expected_scenarios("ten wind scenarios") == 10
