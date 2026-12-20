@@ -46,3 +46,11 @@ env:
   MAX_OUTPUT_TOKENS: "65536"
   COMPACT_AT_TOKENS: "200000"
   REASONING_EFFORT: "high"
+  # controlled ablation arm: v4 layers all-off (nudge/gate/verifier/ledger/hardcheck)
+  VERIFY_ROUNDS: "0"
+  LEDGER_ENABLED: "0"
+  AUDIT_ROUNDS: "0"
+  HARDCHECK_ENABLED: "0"
+  HC_ROUNDS: "0"
+  DELIVERABLE_GATE_ATTEMPTS: "0"
+  DELIVERABLE_NUDGE_AT: ""
