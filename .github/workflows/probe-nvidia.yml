@@ -17,6 +17,16 @@ on:
         options:
           - single
           - burst
+      url:
+        description: "upstream chat-completions URL (default: Zhipu BigModel glm-4.7-flash; 18:35Z 12-20 switch)"
+        required: false
+        default: "https://open.bigmodel.cn/api/paas/v4/chat/completions"
+        type: string
+      model:
+        description: "upstream model id (default: glm-4.7-flash)"
+        required: false
+        default: "glm-4.7-flash"
+        type: string
 
 permissions:
   contents: read
@@ -29,8 +39,8 @@ jobs:
       - name: Minimal chat completion(s) against the NVIDIA Build upstream
         env:
           KEY: ${{ secrets.LOCAL_MODEL_KEY }}
-          URL: https://integrate.api.nvidia.com/v1/chat/completions
-          MODEL: qwen/qwen4-35b-a3b
+          URL: ${{ inputs.url }}
+          MODEL: ${{ inputs.model }}
           MODE: ${{ inputs.mode }}
         run: |
           if [ -z "$KEY" ]; then echo "secret LOCAL_MODEL_KEY is not set"; exit 1; fi
