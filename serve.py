@@ -3127,6 +3127,61 @@ def _hc_single_named_file(instruction: str) -> dict[str, Any] | None:
   }
 
 
+_HC_TABLE_FILE_CELL = re.compile(
+    r"^(?:\*\*|`)?([\w./\-]+\.(?:xlsx|dxf|md|pdf|csv|py|zip|json|docx"
+    r"|txt|ifc))(?:\*\*|`)?$",
+    re.I,
+)
+
+
+def _hc_table_file_entries(block: str) -> list[dict[str, Any]]:
+  """Markdown-table deliverable rows: a pipe cell holding only a filename.
+
+  _hc_paragraphs joins the whole table into one paragraph (needed by the
+  sheet-cell parser), so split the block on pipes and take cells that are a
+  lone deliverable filename; the next cell is its description/body lead.
+  """
+  entries: list[dict[str, Any]] = []
+  seen: set[str] = set()
+  cells = (block or "").split("|")
+  for i, cell in enumerate(cells[:-1]):
+    m = _HC_TABLE_FILE_CELL.fullmatch(cell.strip())
+    if not m:
+      continue
+    name = m.group(1)
+    if name.lower() in seen:
+      continue
+    seen.add(name.lower())
+    entries.append({
+        "name": name,
+        "lead": cells[i + 1].strip(),
+        "body": [],
+    })
+  return entries
+
+
+_HC_ARCHIVE_HINT_RE = re.compile(
+    r"\b(?:write|save|deliver(?:able)?|return|output|produce|create|submit"
+    r"|export|hand\s+in|hand\s+back|package|packaging|pack)\b"
+    r"[^.\n]{0,180}?`?([\w./\-]+\.zip)`?",
+    re.I,
+)
+
+
+def _hc_archive_from_instruction(instruction: str) -> str | None:
+  """Falls back to an explicit output/packaging `.zip` path in the instruction.
+
+  Some briefs put the packaging sentence outside the `## What to deliver`
+  section (frame-extension-method: "package them into a single zip at
+  `output/submission.zip`"), so block-only archive detection saw archive=None.
+  Takes the last explicit output verb -> zip path, not input/template zips.
+  """
+  matches = list(_HC_ARCHIVE_HINT_RE.finditer(instruction or ""))
+  if not matches:
+    return None
+  return _hc_base(matches[-1].group(1))
+
+
 def parse_contract_spec(instruction: str) -> dict[str, Any]:
   """M6: parses the instruction's deliverable contract (files/sheets/columns).
 
@@ -3148,8 +3203,15 @@ def parse_contract_spec(instruction: str) -> dict[str, Any]:
   m = re.search(r"`?([\w./\-]+\.zip)`?", block, re.I)
   if m:
     spec["archive"] = _hc_base(m.group(1))
+  else:
+    arc = _hc_archive_from_instruction(instruction or "")
+    if arc:
+      spec["archive"] = arc
   paras = block.splitlines()
-  entries: list[dict[str, Any]] = []
+  entries: list[dict[str, Any]] = _hc_table_file_entries(block)
+  # A table entry may be described further under a later filename heading
+  # (e.g. `### temporary_works.json`); merge that body instead of dropping it.
+  by_name = {e["name"].lower(): e for e in entries}
   cur: dict[str, Any] | None = None
   for p in paras:
     if p.startswith("#") and _HC_DELIVER_HEAD.match(p):
@@ -3160,8 +3222,17 @@ def parse_contract_spec(instruction: str) -> dict[str, Any]:
         or _HC_ENTRY_BULLET.match(p)
     )
     if mm:
-      cur = {"name": mm.group(1), "lead": (mm.group(2) or "").strip(), "body": []}
-      entries.append(cur)
+      nm = mm.group(1)
+      existing = by_name.get(nm.lower())
+      if existing is not None:
+        # Keep the table's description as lead; append the heading body.
+        if (mm.group(2) or "").strip():
+          existing["body"].append((mm.group(2) or "").strip())
+        cur = existing
+      else:
+        cur = {"name": nm, "lead": (mm.group(2) or "").strip(), "body": []}
+        entries.append(cur)
+        by_name[nm.lower()] = cur
       continue
     if cur is not None:
       cur["body"].append(p)

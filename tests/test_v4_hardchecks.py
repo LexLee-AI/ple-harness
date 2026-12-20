@@ -385,6 +385,67 @@ def test_parse_contract_single_file():
     print("  group 1b parse_contract_spec single file ok")
 
 
+def test_parse_contract_table_deliverables():
+    # Q-009: real frame-extension-method shape (50594459090 kit(2)): the six
+    # deliverables are markdown-table rows under "## What to deliver", and the
+    # packaging zip sentence sits in a later section, outside that block.
+    frame = "" + (
+        "You are working in `/filesystem/field_eng__constructability_4d__blind`.\n"
+        "Write the final deliverable to `/filesystem/field_eng__constructability_4d__blind/output/submission.zip`.\n\n"
+        "## What to deliver\n"
+        "Write these six files into the output directory (`output/`), not into the input tree.\n\n"
+        "| File | Required columns |\n|---|---|\n"
+        "| `construction_sequence.csv` | `activity_id`, `zone`, `level`, `predecessors` |\n"
+        "| `stability_check.csv` | `stage_id`, `zone`, `demand_lb`, `capacity_lb`, `verdict` |\n"
+        "| `occupancy_report.csv` | `zone_lift`, `crane_hours_total`, `laydown_units` |\n"
+        "| `temporary_works.json` | see below |\n"
+        "| `constraint_register.csv` | `requirement`, `document`, `clause`, `value` |\n"
+        "| `method_note.md` | prose, at least **200 words** |\n\n"
+        "### temporary_works.json\n\n"
+        "A single JSON object with `designer`, `drawing_reference` and `zone_lifts`.\n\n"
+        "## How your package is checked\n\n"
+        "Your programme is re-simulated.\n\n"
+        "## Packaging your deliverable\n\n"
+        "Write the deliverable files named above into `output/`, exactly as the brief describes.\n"
+        "Then package them into a single zip at `output/submission.zip` — that archive is what gets graded.\n"
+    )
+    sp = serve.parse_contract_spec(frame)
+    assert sp["archive"] == "submission.zip", sp
+    assert [(f["name"], f["role"]) for f in sp["files"]] == [
+        ("construction_sequence.csv", "file"),
+        ("stability_check.csv", "file"),
+        ("occupancy_report.csv", "file"),
+        ("temporary_works.json", "file"),
+        ("constraint_register.csv", "file"),
+        ("method_note.md", "memo"),
+    ], sp["files"]
+    tj = [f for f in sp["files"] if f["name"] == "temporary_works.json"][0]
+    assert tj["_body_chars"] > 80, tj  # body from the later heading was merged
+    # M6 must now fail on the missing archive and on each missing loose file.
+    miss = serve.validate_contract(sp, {"files": {}})
+    assert any(x.startswith("C_MISSING_ARCHIVE") for x in miss), miss
+    only_zip = serve.validate_contract(sp, {"files": {
+        "submission.zip": {"size": 1234, "ext": ".zip"}}})
+    assert len([x for x in only_zip if x.startswith("C_MISSING_FILE")]) == 6, only_zip
+    full = {"files": {"submission.zip": {"size": 1234, "ext": ".zip"}}}
+    for f in sp["files"]:
+        full["files"][f["name"].lower()] = {
+            "size": 100, "ext": f["ext"], "chars": 300}
+    assert serve.validate_contract(sp, full) == [], serve.validate_contract(sp, full)
+
+    # A non-deliverable input zip must not become the archive when there is
+    # no explicit output/packaging verb pointing at it.
+    benign = (
+        "## What to deliver\n"
+        "- `memo.md` — the final memo.\n\n"
+        "## Notes\nThe support archive `inputs.zip` is read-only reference material.\n"
+    )
+    sb = serve.parse_contract_spec(benign)
+    assert sb["archive"] is None, sb
+    assert [f["name"] for f in sb["files"]] == ["memo.md"], sb
+    print("  group 1c parse_contract_spec table deliverables ok")
+
+
 # ---------------------------------------------------------------------------
 # Group 2: validate_contract (M6)
 # ---------------------------------------------------------------------------
@@ -1630,6 +1691,7 @@ def test_m3_da_only_warning_and_unchanged_text():
 TESTS = [
     ("parse_contract_spec", test_parse_contract),
     ("parse_contract_spec_single_file", test_parse_contract_single_file),
+    ("parse_contract_spec_table_deliverables", test_parse_contract_table_deliverables),
     ("validate_contract", test_validate_contract),
     ("probe_script", test_probe_script),
     ("register_analysis", test_register_analysis),
