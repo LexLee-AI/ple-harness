@@ -18,7 +18,7 @@ jobs:
         env:
           KEY: ${{ secrets.LOCAL_MODEL_KEY }}
           URL: https://integrate.api.nvidia.com/v1/chat/completions
-          MODEL: nvidia/nemotron-3.5-lightning-30b-a3b
+          MODEL: qwen/qwen4-35b-a3b
         run: |
           if [ -z "$KEY" ]; then echo "secret LOCAL_MODEL_KEY is not set"; exit 1; fi
           body='{"model":"'"$MODEL"'","messages":[{"role":"user","content":"ping"}],"max_tokens":8,"stream":false}'
