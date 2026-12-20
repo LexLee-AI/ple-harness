@@ -62,6 +62,9 @@ on:
       shards:
         description: "for eval: split inputs.tasks across N parallel jobs (round robin); 1 = single job"
         default: "1"
+      max_tasks_per_job:
+        description: "for eval: fail fast if a job would run more than N tasks (0 = no cap; default 2; 5 serial tasks filled the runner disk at ~89 min, run 50513721538)"
+        default: "2"
 
 permissions:
   contents: write
@@ -153,6 +156,44 @@ jobs:
           print("model_alias guard: ok - %s declares %s; proxy serves alias %s" % (path, declared, alias))
           PY
 
+      # Runner disk guard #1: fail fast when a shard would run too many tasks
+      # serially. Run 50513721538 kit(1) ran 5 tasks in 88.7 min and the
+      # GitHub-hosted runner died with `No space left on device` before any
+      # upload step; per-task Docker images + build cache + task caches grow
+      # monotonically inside one job (there is no prune in the kit's eval loop).
+      # Default max_tasks_per_job=2 (the largest job size that has completed:
+      # run D, 2 tasks, 129 GB free -> 124 GB after). Set 0 only after the
+      # in-Run disk guard (see Run step) is proven on a multi-task run.
+      - name: "Eval task-count guard (runner disk: 5 serial tasks filled the disk at ~89 min)"
+        if: ${{ inputs.command == 'eval' && steps.shard.outputs.skip != '1' }}
+        env:
+          TASKS: ${{ steps.shard.outputs.tasks }}
+          MAX_TASKS: ${{ inputs.max_tasks_per_job }}
+        run: |
+          python3 - "$TASKS" "$MAX_TASKS" <<'PY'
+          import sys
+          raw_tasks = (sys.argv[1] or '').strip()
+          all_tasks = not raw_tasks
+          tasks = [t.strip() for t in raw_tasks.split(',') if t.strip()]
+          raw = (sys.argv[2] or '').strip()
+          try:
+              mx = int(raw) if raw else 0
+          except ValueError:
+              sys.exit("eval task-count guard: max_tasks_per_job=%r is not an integer" % raw)
+          shown = "ALL dev tasks (tasks input empty)" if all_tasks else "%d task(s)" % len(tasks)
+          print("eval task-count guard: %s in this job; max_tasks_per_job=%d" % (shown, mx))
+          if mx > 0 and (all_tasks or len(tasks) > mx):
+              n = "ALL dev tasks" if all_tasks else "%d tasks" % len(tasks)
+              sys.exit(
+                  "eval task-count guard: FAIL - %s in one job > max_tasks_per_job=%d.\n"
+                  "An empty tasks input means ALL dev tasks (29), not 0 tasks.\n"
+                  "The GitHub runner disk filled at 5 serial tasks (run 50513721538 kit(1), ~88.7 min, "
+                  "'No space left on device' before any upload). Split with shards=N or smaller task "
+                  "batches (<=2 per job); raise max_tasks_per_job only after the in-Run disk guard "
+                  "is proven." % (n, mx)
+              )
+          PY
+
       - name: Clone ple kit
         if: ${{ inputs.command != 'test' && steps.shard.outputs.skip != '1' }}
         run: git clone --depth 1 https://github.com/google-research/ple.git "$RUNNER_TEMP/ple"
@@ -161,6 +202,7 @@ jobs:
         if: ${{ (inputs.command == 'check' || inputs.command == 'eval') && steps.shard.outputs.skip != '1' }}
         run: |
           df -h / | tail -1
+          docker system df 2>/dev/null | head -8 || true
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache \
             /usr/local/share/boost /usr/share/swift /usr/local/share/chromium /opt/microsoft \
             /usr/local/.ghcup /opt/az /usr/lib/google-cloud-sdk /usr/local/lib/node_modules \
@@ -173,6 +215,7 @@ jobs:
           docker system prune -af --volumes 2>/dev/null || true
           docker builder prune -af 2>/dev/null || true
           df -h / | tail -1
+          docker system df 2>/dev/null | head -8 || true
 
       - name: Unit tests (offline, no model endpoint)
         if: ${{ inputs.command == 'test' || inputs.command == 'validate' }}
@@ -301,6 +344,94 @@ jobs:
               exit 2
             fi
             if [ "$INPUT_COMMAND" = "eval" ]; then
+              # Inline disk guard (same pattern as the D-01 guard: inline so it
+              # does not depend on files in the checked-out target_branch).
+              # Logs free space every 30 s and prunes Docker build cache /
+              # dangling images at <10 GB, unused images older than 10 min at
+              # <6 GB. Kept running until the eval command returns.
+              cat > "$RUNNER_TEMP/disk_guard.sh" <<'GUARD'
+              #!/bin/bash
+              INTERVAL="${DISK_GUARD_INTERVAL:-30}"
+              SOFT_MB="${DISK_GUARD_SOFT_MB:-10240}"
+              HARD_MB="${DISK_GUARD_HARD_MB:-6144}"
+              MAX_AGE_MIN="${DISK_GUARD_MAX_AGE_MIN:-10}"
+              COOLDOWN="${DISK_GUARD_COOLDOWN_SEC:-120}"
+              ONCE="${DISK_GUARD_ONCE:-0}"
+              avail_mb() { df -Pm / 2>/dev/null | awk 'NR==2 {gsub(/[^0-9]/, "", $4); print $4}'; }
+              log() { echo "[disk-guard $(date -u +%FT%TZ)] $*"; }
+              du_top() {
+                du -shx /var/lib/docker "${RUNNER_TEMP:-/nonexistent}" "${GITHUB_WORKSPACE:-/nonexistent}" /home/runner/work 2>/dev/null \
+                  | sort -h | tail -8 | sed 's/^/[disk-guard du] /' || true
+              }
+              system_df() { docker system df 2>&1 | sed 's/^/[disk-guard system-df] /' || true; }
+              df_h() { df -h / 2>&1 | sed 's/^/[disk-guard df-h] /' || true; }
+              prune_old_unused_images() {
+                # Remove unused tagged images older than MAX_AGE_MIN, EXCEPT
+                # plebench-task-*: kit's stage_tasks() prebuilds those BEFORE
+                # harbor starts, and a later task's verifier Dockerfile does
+                # `FROM plebench-task-<task>:<hash>`; deleting one would break
+                # a pending verifier. Other task/verifier images are built at
+                # trial time (no prebuild) and are safe once unused.
+                local used now cutoff rt id full created epoch
+                used=$(docker ps -aq 2>/dev/null | xargs -r docker inspect -f '{{.Image}}' 2>/dev/null | sort -u)
+                now=$(date +%s); cutoff=$((MAX_AGE_MIN * 60))
+                while IFS='|' read -r rt id; do
+                  [ -n "$rt" ] || continue
+                  case "$rt" in plebench-task-*|'<none>:'*) continue;; esac
+                  full=$(docker image inspect -f '{{.Id}}' "$rt" 2>/dev/null || true)
+                  [ -n "$full" ] || continue
+                  if printf '%s\n' "$used" | grep -qx "$full"; then continue; fi
+                  created=$(docker image inspect -f '{{.Created}}' "$rt" 2>/dev/null || true)
+                  epoch=$(date -d "$created" +%s 2>/dev/null || echo 0)
+                  if [ "$epoch" -gt 0 ] && [ $((now - epoch)) -ge "$cutoff" ]; then
+                    log "removing unused image older than ${MAX_AGE_MIN}m: $rt ($full, created=$created)"
+                    docker image rm "$rt" >/dev/null 2>&1 || true
+                  fi
+                done < <(docker image ls --format '{{.Repository}}:{{.Tag}}|{{.ID}}' 2>/dev/null || true)
+              }
+              log "baseline: runner_temp=${RUNNER_TEMP:-} workspace=${GITHUB_WORKSPACE:-}"
+              df_h
+              system_df
+              du_top
+              LAST_SOFT=0
+              LAST_HARD=0
+              while true; do
+                avail=$(avail_mb)
+                case "$avail" in ''|*[!0-9]*) avail=999999;; esac
+                now=$(date +%s)
+                log "avail=${avail}MB soft=${SOFT_MB}MB hard=${HARD_MB}MB"
+                if [ "$avail" -lt "$SOFT_MB" ] && [ $((now - LAST_SOFT)) -ge "$COOLDOWN" ]; then
+                  LAST_SOFT=$now
+                  log "soft threshold: docker container prune -f; builder prune -af; image prune -f (dangling)"
+                  du_top; system_df
+                  docker container prune -f >/dev/null 2>&1 || true
+                  docker builder prune -af >/dev/null 2>&1 || true
+                  docker image prune -f >/dev/null 2>&1 || true
+                  avail=$(avail_mb)
+                  case "$avail" in ''|*[!0-9]*) avail=999999;; esac
+                  log "after soft prune: avail=${avail}MB"; system_df; du_top
+                  if [ "$avail" -lt "$HARD_MB" ] && [ $((now - LAST_HARD)) -ge "$COOLDOWN" ]; then
+                    LAST_HARD=$now
+                    log "hard threshold: remove unused non-plebench-task images older than ${MAX_AGE_MIN}m (protect plebench-task-* prebuilds)"
+                    du_top
+                    prune_old_unused_images
+                    system_df; df_h; du_top
+                    avail=$(avail_mb)
+                    case "$avail" in ''|*[!0-9]*) avail=999999;; esac
+                    log "after hard prune: avail=${avail}MB"
+                  fi
+                fi
+                [ "$ONCE" = "1" ] && break
+                sleep "$INTERVAL"
+              done
+          GUARD
+              chmod +x "$RUNNER_TEMP/disk_guard.sh"
+              rm -f "$RUNNER_TEMP/disk_guard.log"
+              GUARD_PID=""
+              bash "$RUNNER_TEMP/disk_guard.sh" >> "$RUNNER_TEMP/disk_guard.log" 2>&1 &
+              GUARD_PID=$!
+              trap 'if [ -n "${GUARD_PID:-}" ]; then kill "$GUARD_PID" 2>/dev/null || true; wait "$GUARD_PID" 2>/dev/null || true; fi' EXIT
+              echo "--- disk before eval ---"; df -h / | tail -1; docker system df 2>/dev/null | head -8 || true
               args=(eval/run.py "$GITHUB_WORKSPACE" --env-file "$ENVFILE" --trials "${{ inputs.trials }}" --attempts "${{ inputs.attempts }}")
               if [ -n "$INPUT_TASKS" ]; then args+=(--tasks "$INPUT_TASKS"); fi
               ( cd "$RUNNER_TEMP/ple" && uv run python "${args[@]}" $INPUT_EXTRA ) 2>&1 | tee "$RUNNER_TEMP/ple_run.log"
@@ -312,6 +443,15 @@ jobs:
           else
             echo "unknown command: $INPUT_COMMAND" >&2
             exit 2
+          fi
+          if [ -n "${GUARD_PID:-}" ]; then
+            kill "$GUARD_PID" 2>/dev/null || true
+            wait "$GUARD_PID" 2>/dev/null || true
+            GUARD_PID=""
+          fi
+          echo "--- disk after eval ---"; df -h / | tail -1; docker system df 2>/dev/null | head -8 || true
+          if [ -f "$RUNNER_TEMP/disk_guard.log" ]; then
+            echo "--- disk_guard.log (tail -30) ---"; tail -30 "$RUNNER_TEMP/disk_guard.log"; echo "--- disk_guard.log end ---"
           fi
           echo "rc=$rc"; df -h / | tail -1
           exit $rc
@@ -358,6 +498,7 @@ jobs:
           path: |
             ${{ runner.temp }}/ple_run.log
             ${{ runner.temp }}/proxy.log
+            ${{ runner.temp }}/disk_guard.log
             ${{ runner.temp }}/ple/runs/**/harbor.log
             ${{ runner.temp }}/ple/runs/**/results.json
             ${{ runner.temp }}/ple/runs/**/result.json
