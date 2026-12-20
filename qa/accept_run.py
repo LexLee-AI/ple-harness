@@ -5,12 +5,14 @@ Reads a downloaded artifacts bundle (manifest.json + <task>/trajectory.json + lo
 artifact extracted alongside, i.e. ple/runs/<run>/attempt1/jobs/dev/<task>__xxx/agent/
 lex-ple-harness.txt + verifier/grade.json) and prints a per-task verdict:
 
-  VALID-FULL   §24.4 v1.3 full chain: ledger source=llm, DA ok (gate path only — a
+  VALID-FULL   §24.4 v1.4 full chain: ledger source=llm, DA ok (gate path only — a
                `(convergence mode; log only, no patch)` line does NOT count), memo block
                inserted, >=1 audit round; 429 <= 5% of requests; aux retries=0; and an
                hc verdict (v1.3: `v4 hc: PASS`, or `v4 hc: convergence mode - N defect(s)
-               logged (no bounce)`, or `v4 hc: rounds used up with N residual defect(s)`;
-               the gate must have run: `v4 hc M6 contract:` + `v4 hc M4 register:` lines).
+               logged (no bounce)`, or `v4 hc: rounds used up with N residual defect(s)`,
+               or v1.4 (d) `v4 hc: M3 warning only (K item(s)); not bouncing, the verifier
+               takes over`; the gate must have run: `v4 hc M6 contract:` + `v4 hc M4
+               register:` lines).
   VALID-C      converged: ledger source=llm + hc verdict + `v4 hc: convergence ON (...)`,
                but missing DA ok / memo inserted / audit round (score counts for G1-G4,
                must NOT be cited as "M2 audit / full v4 chain works"; if the hc verdict
@@ -59,6 +61,14 @@ RE_HC_CONV_LOGGED = re.compile(
     r"v4 hc: convergence mode - (\d+) defect\(s\) logged \(no bounce\): (.*)")
 RE_HC_EXHAUSTED = re.compile(
     r"v4 hc: rounds used up with (\d+) residual defect\(s\): (.*)")
+# §24.4 v1.4 (2026-12-20 04:0xZ): fourth terminal hc form, from serve.py hc_gate:
+#   `if not defects: if m3_warn: log("v4 hc: M3 warning only (K item(s)); not bouncing,
+#    the verifier takes over"); save_hc_state(); return "pass"`
+# It is the same return value as the PASS branch: zero defects, only state-only M3
+# warnings (kept in hardchecks.json).  Accepted like PASS; report "hc: 0 defect(s)
+# at cutoff; M3 warning-only (K)" -- never "hc PASS" without the warning.
+RE_HC_WARN_ONLY = re.compile(
+    r"v4 hc: M3 warning only \((\d+) item\(s\)\); not bouncing, the verifier takes over")
 RE_HC_M6 = "v4 hc M6 contract:"
 RE_HC_M4 = "v4 hc M4 register:"
 RE_LEDGER_BAD = ("ledger_fallback", "ledger: empty", "v4 layer inert")
@@ -160,12 +170,19 @@ def classify(log_text: str) -> tuple[str, dict, list[str]]:
                             if (mm := RE_HC_CONV_LOGGED.search(ln))]
   info["hc_exhausted"] = [(int(mm.group(1)), mm.group(2)[:200]) for ln in lines
                           if (mm := RE_HC_EXHAUSTED.search(ln))]
+  info["hc_warn_only"] = [int(mm.group(1)) for ln in lines
+                          if (mm := RE_HC_WARN_ONLY.search(ln))]
+  info["audit_no_grounded"] = sum(1 for ln in lines if "v4 audit: no grounded requirements; skipped" in ln)
+  info["audit_reqs_dropped"] = sum(int(mm.group(1)) for ln in lines
+                                   if (mm := re.search(r"auditor_requirements_dropped: (\d+)", ln)))
   info["hc_m6"] = sum(1 for ln in lines if RE_HC_M6 in ln)
   info["hc_m4"] = sum(1 for ln in lines if RE_HC_M4 in ln)
   info["hc_gate_ran"] = bool(info["hc_m6"] and info["hc_m4"])
   info["hc_skipped_time"] = sum(1 for ln in lines if "v4 hc: skipped (little time left)" in ln)
   if info["hc_pass"] and not info["hc_fail"]:
     info["hc_verdict"] = "PASS"
+  elif info["hc_warn_only"] and not info["hc_fail"]:
+    info["hc_verdict"] = "WARN_ONLY"
   elif info["hc_conv_logged"] and info["convergence"]:
     info["hc_verdict"] = "CONV_LOGGED"
   elif info["hc_exhausted"] and not info["convergence"]:
@@ -192,7 +209,7 @@ def classify(log_text: str) -> tuple[str, dict, list[str]]:
   if info["hc_fail"]:
     reasons.append("v4 hc: FAIL line present")
   if not info["hc_verdict"]:
-    reasons.append("v4 hc verdict missing (need 'v4 hc: PASS' or 'v4 hc: convergence mode - N defect(s) logged (no bounce)' or 'v4 hc: rounds used up with N residual defect(s)')")
+    reasons.append("v4 hc verdict missing (need 'v4 hc: PASS', 'v4 hc: convergence mode - N defect(s) logged (no bounce)', 'v4 hc: rounds used up with N residual defect(s)', or v1.4 'v4 hc: M3 warning only (K item(s)); not bouncing, the verifier takes over')")
   elif not info["hc_gate_ran"]:
     reasons.append("v4 hc verdict without gate evidence (no `v4 hc M6 contract:` / `v4 hc M4 register:` lines)")
   if info["audit_skip_parse"] or info["audit_call_failed"] or info["audit_not_json"]:
@@ -353,9 +370,11 @@ def main(argv: list[str]) -> int:
               f" memo={lg.get('memo')} audit_rounds={lg.get('audit_rounds')}")
         print(f"     convergence={lg.get('convergence')} hc_pass={lg.get('hc_pass')} hc_fail={lg.get('hc_fail')}"
               f" hc_verdict={lg.get('hc_verdict')} hc_conv_logged={lg.get('hc_conv_logged')}"
-              f" hc_exhausted={lg.get('hc_exhausted')} hc_gate_ran={lg.get('hc_gate_ran')}"
+              f" hc_exhausted={lg.get('hc_exhausted')} hc_warn_only={lg.get('hc_warn_only')}"
+              f" hc_gate_ran={lg.get('hc_gate_ran')}"
               f" audit_skip_conv={lg.get('audit_skipped_conv')} audit_skip_time={lg.get('audit_skipped_time')}"
-              f" audit_skip_notext={lg.get('audit_skipped_notext')}")
+              f" audit_skip_notext={lg.get('audit_skipped_notext')}"
+              f" audit_no_grounded={lg.get('audit_no_grounded')} audit_reqs_dropped={lg.get('audit_reqs_dropped')}")
       if r.get("grade"):
         print(f"     grade={r['grade']}")
       if r.get("tokens") and "prompt" in r["tokens"]:

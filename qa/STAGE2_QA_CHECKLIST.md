@@ -1184,3 +1184,41 @@ footing **$10.13** + fill **$7.79** = **$17.92、均 $8.96**（≤ G5 的 $15/�
 - 现状（v3.8）：mean **0.1354 < 0.138 资格线**；6 zeros；$21.79/task；6 个零分题占 45.2% 成本。外部标尺：hidden-56 native harness @ gemini-4-neon = **0.507±0.003**。
 - 分块账：rubric 0.2326→0.60 (+5.14 分) + checks 0.0472→0.45 (+4.83 分) + cj 0.035→0.30 (+0.79 分) = 14.7/29 = 0.507。**两条腿都必须到**。
 - 完整目标表、稳定性协议 S1–S5、阻断项 ROI 排序、不能写的口径：见 `qa/WIN_TRACKER.md`。
+
+---
+
+## 26. §24.4 修订 v1.4（hc 终局第四形态 M3-warning-only；公开声明，第四次修订，2026-12-20 03:5xZ，QA）+ 隔夜 4 run / pilot 10 题验收
+
+### 26.1 D3 · §24.4 v1.4（只替换 v1.3 必备 1 里的 hc verdict 接受式清单：加 (d)）
+
+- **理由**：pilot `50513721538` 的 `fill-compaction-acceptance` 日志走的是 `serve.py@8a15c74` `hc_gate()` 的合法通过分支：
+  `if not defects: if m3_warn: log("v4 hc: M3 warning only (K item(s)); not bouncing, the verifier takes over"); save_hc_state(); return "pass"`（代码 L6140–6165；`return "pass"` 与 `v4 hc: PASS` 分支同值，defects=0，仅 M3 state-only 警告写入 `hardchecks.json`/日志；随后 verifier 照常接手）。
+  v1.3 清单只认 (a) PASS / (b) convergence-logged / (c) rounds-exhausted → 该题被 `accept_run.py` 误判 `INVALID`（`hc_verdict=None`）。这是**规则缺口**，不是 harness 缺陷。
+- **v1.4（在 v1.3 的 (a)(b)(c) 后追加）**：
+  - (d) `v4 hc: M3 warning only (K item(s)); not bouncing, the verifier takes over`（K≥1；须同轮有 `v4 hc M6 contract:` + `v4 hc M4 register:` 行、defects=0、无 `v4 hc: FAIL` / `v4 hc M* failed`）。
+  - 验收报告写法：写 **「hc: 0 defect(s) at cutoff; M3 warning-only (K)」**，不得写「hc PASS」（除非当轮另有 `v4 hc: PASS` 行）。
+  - 分层不变：FULL = DA ok + memo inserted（或 docx 含完整 DA 块）+ ≥1 audit round；C = 有 `convergence ON`（budget/token、hard cap、verify_fails≥2，非 429）；其余 INVALID。
+- **`qa/accept_run.py` 已同步**：`hc_verdict` 新增取值 `WARN_ONLY`（`RE_HC_WARN_ONLY`；`hc_warn_only=[K]`）；另加诊断计数 `audit_no_grounded`（`v4 audit: no grounded requirements; skipped` 行数）与 `audit_reqs_dropped`（`auditor_requirements_dropped: N` 的 N 求和）。合成 6 例自测：PASS→VALID-FULL；WARN_ONLY→VALID-FULL；CONV_LOGGED→VALID-C；EXHAUSTED(无 conv 无 memo)→INVALID；NONE→INVALID；WARN+FAIL→INVALID。
+- **生效边界**：只影响 `hc_verdict=WARN_ONLY` 的题（本例 1 题）；旧 run 已有分类不变。
+
+### 26.2 隔夜 4 run 验收（全部 head `8a15c74`，tree `691cc4635a8acace` 一致；dirty=false；model_api `google-cloud/gemini-4-neon`；judge `gemini-4-neon-judge`；429 全 0.0%；aux retries 全 0）
+
+| run | 任务 | reward | §24.4 v1.4 裁决 | hc / 关键证据（日志行号） | steps / prompt / completion → 名义 $ |
+|---|---|---:|---|---|---|
+| 50524217392 | wind-diaphragm-shear | 0.011111 | **VALID-C** | ledger n=15 llm（L6）；bounce 1/2 R_SUSPECT（L362）→ conv ON 8,874,939（L364）→ round1 M4 rows=31 verified=29 wrong=2 precision_est 0.9355 defects=0（L397）→ **PASS round 1/2**（L401）；audit skipped(conv)（L387）；memo=None | 293 / 10,511,535 / 164,455 → $34.00 |
+| 50524237675 | data-hall-device-takeoff | 0.0 | **INVALID** | ledger 16 llm；defer 2,507,085（L199）；**auditor_requirements_dropped: 15**（L300）→ audit round 0 FAIL 0 reqs（L301）→ `no grounded requirements; skipped`（L302）；M6 files=[] archive=None（L304）；M4 rows=None（L305）；hc PASS round 0/2（L307）；**无 convergence ON**；memo=None；verifier `step budget used; verdict = PASS`（L334）→ finish | 227 / 7,744,781 / 147,772 → $25.45 |
+| 50524237675 | division-26-specifications | 0.0 | **INVALID** | ledger 14 llm；DA FAIL→patch→ok（L397–416）；defer 2,575,081（L232）；audit round 1 FAIL 0 reqs（L424）→ skipped（L425）；M6 files=[] archive=submission.zip（L431）；M4 rows=None（L432）；hc PASS round 0/2（L436）；无 conv；memo=None | 314 / 11,820,265 / 138,708 → $37.54 |
+| 50524227707 | solar-supplemental-review | 0.025974 | **VALID-FULL** | ledger 9 llm（notes ledger_no_items）；DA ok（patch 后，L~200）；memo inserted；audit round 0 FAIL（8 reqs：unverified R1,R8）（L134）；M6+M4（L210–211）；hc PASS round 0/2（L217）；conv ON 2,500,579（L250）→ verifier step budget PASS（L287）；grade 2.0/77.0（1/22 过） | 207 / 3,229,507 / 68,216 → $10.71 |
+| 50524227707 | seismic-diaphragm-shear | 0.0 | **VALID-C** | ledger 15 llm；bounce 1/2（R_SUSPECT, R_FORMAT, DP_NO_CHANGE）（L262）→ conv ON 4,905,052（L264）→ round2 M4 rows=26 verified=19 wrong=7 precision_est 0.7308 defects=2（L343）→ **convergence mode - 2 defect(s) logged (no bounce): R_SUSPECT, R_FORMAT**（L352）→ 报告写 `hc: 2 defect(s) at cutoff` | 261 / 9,215,186 / 160,482 → $30.05 |
+| 50513721538 s0 | shoring-design-verification | 0.303279 | **INVALID** | **ledger n=1 source=code notes=['ledger_no_items','ledger_no_items','ledger_fallback']**（L11；aux 两次抽取 0 条 → code fallback）→ 违必备 1；audit r0 FAIL R8（L100）/ r1 FAIL R9（L149）；conv ON 2,554,153（L168）；hc PASS round 0/2（L180）；grade 37/122（10/30 过） | 131 / 3,018,675 / 69,073 → $10.09 |
+| 50513721538 s0 | fill-compaction-acceptance | 0.277778 | **VALID-FULL**（v1.4） | ledger 15 llm；DA ok（2）；memo inserted；audit round 1 FAIL（L132）；M6+M4（L193–194）；M3 state-only warning CF_NO_GOVERNING（L200）→ **M3 warning only (1 item(s)); not bouncing, the verifier takes over**（L201）→ verifier round 1/2 PASS；grade 30/108（9/28 过） | 146 / 1,751,233 / 65,607 → $6.24 |
+| 50513721538 s0 | roof-deck-design | 0.157143 | **VALID-C** | ledger 9 llm；bounce 1/2（C_MISSING_SHEET, R_PRECISION, T_GRID_DUPE）（L251）→ conv ON 4,729,695（L253）→ round3 M4 rows=37 verified=16 wrong=21 precision_est 0.4324 defects=1（L323）→ **convergence mode - 3 defect(s) logged (no bounce): C_MISSING_SHEET, R_PRECISION, T_GRID_DUPE**（L327）→ 报告 `hc: 3 defect(s) at cutoff` | 243 / 8,419,503 / 164,530 → $27.73 |
+| 50513721538 s0 | cooling-water-flush-plan | 0.0 | **INVALID** | ledger 9 llm；DA FAIL→patch→ok（L283–305）；defer 2,615,642（L184）；**dropped 10**（L313）→ audit round 1 FAIL 0 reqs（L314）→ skipped（L315）；M6 files=[] archive=submission.zip（L321）；M4 rows=None（L322）；hc PASS round 0/2（L326）；无 conv；memo=None；verifier step budget PASS（L353） | 225 / 7,254,755 / 278,836 → $25.95 |
+| 50513721538 s0 | seismic-diaphragm-shear（重复：与 50524227707 同题） | 0.0 | **VALID-C** | ledger 8 llm；bounce 1/2（R_PRECISION, R_FORMAT, DP_NO_CHANGE）（L261）→ conv ON 5,647,007（L263）→ round2 M4 rows=30 verified=6 wrong=24 precision_est 0.2 defects=2（L324）→ **convergence mode - 2 defect(s) logged: R_PRECISION, R_FORMAT**（L333）→ `hc: 2 defect(s) at cutoff` | 251 / 8,370,676 / 139,380 → $27.20 |
+
+**合计（9 个不重复任务，名义 $3/$15 记账，现金 $0）**：VALID-FULL **2**（fill-compaction 0.277778、solar 0.025974）；VALID-C **3**（wind 0.011111、roof-deck 0.157143、seismic 0.0；seismic 跑两次皆为 VALID-C）；INVALID **4**（shoring 0.303279、cooling-water 0.0、data-hall-device-takeoff 0.0、division-26 0.0）；**未跑 1**（pre-application-capacity-response：shard1 撞盘后漏派）。名义成本：$97.21（s0）+ $34.00 + $40.76 + $62.99 = **$234.96**（不含撞盘的 shard1）。
+
+**给 worker 的三条 harness 发现（非规则问题）**
+1. **zip 交付物题上 v4 审计层空转**（data-hall-device-takeoff / division-26 / cooling-water 三题同型）：`auditor_requirements_dropped: 15/10` → `v4 audit round … FAIL (0 requirements)` → `v4 audit: no grounded requirements; skipped`；同轮 M6 `files=[]`（archive=None 或 =submission.zip 但 files 空）、M4 `rows=None` → **defects=0 → `v4 hc: PASS (round 0/2)`** 是「无从检查即通过」；memo 也无锚点（memo=None）。且 defer 后（>2.5M tokens）因为任务在 verifier PASS 即 finish，**不进入 convergence** → 既非 FULL 也非 C → INVALID。
+2. **ledger 抽取退化**（shoring 0.303279，v4 迄今最高分题之一）：`v4 ledger: n=1 source=code notes=['ledger_no_items','ledger_no_items','ledger_fallback']` — 两次 LLM 抽取均 0 条 → `fallback_ledger()` code 源 → 直接 INVALID；0.303279 不能计入 G1–G4。需查为何该题 instruction/ledger prompt 抽不出条目（另注意 agent 在 L9 曾写过 `/tmp/ple/ledger.json` 349 B——疑似与 harness 状态文件同路径！）。
+3. **硬顶临近**：division-26 prompt 11,820,265（硬顶 12M）→ 12M 线前收敛（靠 verifier/自然结束）；zip 题 `audit` 0 requirements 是 checks 题拿分/丢分的真正瓶颈不是模型（三题全 0 分）。
