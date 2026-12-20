@@ -35,6 +35,7 @@
 | Q-004 | 12-19 pilot | worker / serve.py | zip 三题（device-takeoff / division-26 / cooling-water）v4 audit 空转 `no grounded requirements; skipped`；M6 不认纯数字编号条目 / 无标题交付段 | P1 | worker | #4 §24.4 v1.4 报告 | CLOSED（PR #51；待复测） |
 | Q-005 | 12-20 05:30Z QA | QA 自己 | `accept_run.py` 长题名截断 → job 目录名匹配 bug | P2 | QA | #4 7881168791；`agent/qa@5e20a1d` v1.4.1 | CLOSED |
 | Q-006 | 12-19 W3 | worker | precision_est 0.2778 vs checker 0.8095：`resolve_doc` 把 20 条 Rev2 行落到 Rev0_SUPERSEDED | P1 | worker | #4 7880067281；PR #41 | CLOSED |
+| Q-007 | 12-20 06:10Z QA | worker / serve.py | 非 zip 单文件 docx 交付物契约未解析：pre-application `50578222679` 日志 L130 `v4 hc M6 contract: files=[] archive=None`、L131 `M4 register: rows=None` → M6/M4 空过 defects=0（FULL 依据是 DA+memo+audit PASS 5 reqs） | P2 | worker | #4 7881732421；`accept_run` 判读 `50578222679` | OPEN |
 
 ## 4. #4 交账 / 质检报告模板
 
@@ -57,3 +58,13 @@
 未闭环：Q-00x → <owner> 还欠什么
 下一班盯：<…>
 ```
+
+
+## 5. 质检班次记录
+
+### 班次 1（2026-12-20 06–08Z，值班/质检：QA）
+- #4 质检报告 + QA 现状交账：comment `7881732421`（06:14Z）。
+- 核实闭环：Q-001（重派 `50588396248` @`14f6ebb` shards=2→1 题/job，kit(0)/(1) in_progress）、Q-002（#52→`14f6ebb`）、Q-003/Q-004（#51→`5a7ac9e`，QA 真 instruction 复验 + Q1 s0 `ledger n=12 llm`）、Q-005（`agent/qa@5e20a1d`）。
+- 新开：Q-007（P2，worker，docx 契约空转）。
+- 未闭环：Q-001 残余（Q1 `kit(2)` 旧 pin 在跑，若 failure 按口径重派）、Q-006 待 QA 抽查 PR #41、Q-007。
+- 值班判读：pre-application `50578222679` VALID-FULL 0.589744；Q1 `50578229094` kit(0) s0：shoring 0.368852 VALID-FULL、fill 0.611111 VALID-FULL（qwen）。
