@@ -21,9 +21,17 @@ lex-ple-harness.txt + verifier/grade.json) and prints a per-task verdict:
                or verdict without M6/M4 gate evidence, audit call failed / no parsable
                reply / reply not a JSON object, ...).
 
+  --nonv4 (v1.4.2, 12-20 19:10Z, ablation-OFF arm only): the OFF arm runs with
+  LEDGER_ENABLED=0 / AUDIT_ROUNDS=0 / HARDCHECK_ENABLED=0 / VERIFY_ROUNDS=0, so no
+  `v4 ` line exists by design.  Hygiene only: `done after N request(s)` present,
+  429 <= 5%, aux retries == 0, AND zero `v4 ` signal lines (a log that HAS v4 lines
+  is an ON-arm bundle -> INVALID: use the default mode).  Clean -> VALID-PLAIN
+  (v3.8 baseline reading; never cite as v4 chain).
+
 Usage:
   python3 qa/accept_run.py <bundle_dir> [--expect-tasks N]
       [--model google-cloud/gemini-4-neon] [--head SHA] [--repo GIT_REPO] [--json]
+      [--nonv4]   # ablation-OFF arm only
 
 Exit: 0 = every manifest task VALID-FULL/VALID-C, no stale task, count == expect (if given),
       harness tree re-digest == manifest.harness.tree, optional --repo/--head tree match;
@@ -226,6 +234,46 @@ def classify(log_text: str) -> tuple[str, dict, list[str]]:
   return "INVALID", info, ["missing DA ok / memo inserted / audit round and no convergence line"]
 
 
+RE_V4_ANY = re.compile(r"v4 (?:ledger:|direct answers:|audit round \d+:|audit:|memo block:|hc[ :]|hc M\d|aux:)")
+
+
+def classify_plain(log_text: str) -> tuple[str, dict, list[str]]:
+  """Ablation-OFF arm (v4 layers disabled in submission.yaml): no v4 signals exist by
+  design.  Hygiene checks only: requests line present, 429 <= 5%, aux retries == 0,
+  and NO v4 signal lines (a log with v4 lines is an ON-arm bundle -> INVALID)."""
+  lines = log_text.splitlines()
+  reasons: list[str] = []
+  info: dict = {"plain_harness": True}
+  v4_lines = [i + 1 for i, ln in enumerate(lines) if RE_V4_ANY.search(ln)]
+  info["v4_lines"] = len(v4_lines)
+  if v4_lines:
+    reasons.append(f"v4 signal lines present ({len(v4_lines)}, first L{v4_lines[0]}) — --nonv4 is for the ablation-OFF arm only")
+  info["n429"] = sum(1 for ln in lines if RE_429.search(ln))
+  m = None
+  for ln in lines:
+    m = RE_REQ.search(ln) or m
+  info["requests"] = int(m.group(1)) if m else None
+  aux = [a for a in (RE_AUX.search(ln) for ln in lines) if a]
+  info["aux_n"] = len(aux)
+  info["aux_retries"] = [int(a.group(7)) for a in aux]
+  info["aux_reasoning"] = [int(a.group(5)) for a in aux]
+  info["aux_effort"] = [a.group(6) for a in aux]
+  if info["requests"]:
+    frac = info["n429"] / info["requests"]
+    info["429_frac"] = round(frac, 4)
+    if frac > 0.05:
+      reasons.append(f"429 {info['n429']}/{info['requests']}={frac:.1%} > 5%")
+  else:
+    info["429_frac"] = None
+    reasons.append("no 'done after N request(s)' line (requests unknown)")
+  if any(r > 0 for r in info["aux_retries"]):
+    reasons.append(f"aux retries>0: {info['aux_retries']}")
+  info["full_chain"] = False
+  if reasons:
+    return "INVALID", info, reasons
+  return "VALID-PLAIN", info, reasons
+
+
 def main(argv: list[str]) -> int:
   ap = argparse.ArgumentParser(description="Stage 2 eval-run acceptance helper")
   ap.add_argument("bundle_dir")
@@ -234,6 +282,8 @@ def main(argv: list[str]) -> int:
   ap.add_argument("--head", default="")
   ap.add_argument("--repo", default="")
   ap.add_argument("--json", action="store_true")
+  ap.add_argument("--nonv4", action="store_true",
+                  help="ablation-OFF arm bundle: v4 signals are absent by design; judge by plain hygiene (requests/429/aux, zero v4 lines) only")
   a = ap.parse_args(argv[1:])
 
   b = os.path.abspath(a.bundle_dir)
@@ -305,7 +355,7 @@ def main(argv: list[str]) -> int:
       out["tasks"][tid] = row
       continue
     log = open(lp, encoding="utf-8", errors="replace").read()
-    verdict, info, reasons = classify(log)
+    verdict, info, reasons = (classify_plain(log) if a.nonv4 else classify(log))
     row["verdict"] = verdict
     row["reasons"] = reasons
     row["log"] = info
