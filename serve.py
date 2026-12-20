@@ -3082,16 +3082,68 @@ def _hc_file_from_entry(
   return f
 
 
+_HC_SINGLE_FILE_RE = re.compile(
+    r"\b(?:save|write|deliver(?:able)?|return|output|produce|create|submit"
+    r"|export|hand\s+in|hand\s+back|named?)\b[^.;\n]{0,180}?"
+    r"`?([\w./\-]+\.(?:docx|md|csv))`?",
+    re.I,
+)
+
+
+def _hc_single_named_file(instruction: str) -> dict[str, Any] | None:
+  """Fallback for a single instruction-named .docx/.md/.csv deliverable.
+
+  Many non-zip tasks name their one output only in prose, e.g.
+  "Save it as /filesystem/ALN-108_PreApplication_Response.docx." or
+  "Return your work as a single Word document named Memo.docx."  There is no
+  Deliverable heading or bullet list for _hc_deliverable_section() to parse,
+  so M6 used to see files=[] and pass without checking anything.
+  Only called when the normal contract parser found no files; takes the last
+  explicit output verb -> filename match in the instruction, so an earlier
+  template/input file mention is not mistaken for the deliverable.
+  """
+  text = instruction or ""
+  matches = list(_HC_SINGLE_FILE_RE.finditer(text))
+  if not matches:
+    return None
+  m = matches[-1]
+  raw = m.group(1)
+  name = _hc_base(raw)
+  if not name:
+    return None
+  ext = posixpath.splitext(name)[1].lower()
+  if ext not in (".docx", ".md", ".csv"):
+    return None
+  return {
+      "name": name,
+      "ext": ext,
+      # Presence/non-empty contract check for all three prose-named types.
+      # Do not route .md through the memo text-length heuristic here: a named
+      # single-file contract can be a short machine-readable note, and only
+      # the file's existence/size is stated by this fallback.
+      "role": "file",
+      "lead": text[max(0, m.start()):min(len(text), m.end())][:160],
+      "shorthand": True,
+  }
+
+
 def parse_contract_spec(instruction: str) -> dict[str, Any]:
   """M6: parses the instruction's deliverable contract (files/sheets/columns).
 
   Returns `{"archive": name|None, "files": [...], "source": head of the
   section}`.  An empty `files` list means no contract was found (the
-  hard-check layer then skips M6/M5 for this task).
+  hard-check layer then skips M6/M5 for this task).  When no Deliverable
+  heading/bullets are present, falls back to a single instruction-named
+  `.docx`/`.md`/`.csv` deliverable (e.g. pre-application's "Save it as
+  /filesystem/ALN-108_PreApplication_Response.docx.").
   """
   block = _hc_deliverable_section(instruction or "")
   spec: dict[str, Any] = {"archive": None, "files": [], "source": block[:240]}
   if not block:
+    single = _hc_single_named_file(instruction or "")
+    if single:
+      spec["files"] = [single]
+      spec["source"] = (instruction or "")[:240]
     return spec
   m = re.search(r"`?([\w./\-]+\.zip)`?", block, re.I)
   if m:
@@ -3149,6 +3201,10 @@ def parse_contract_spec(instruction: str) -> dict[str, Any]:
         f["deps"] = [f"{a}=={b}" for a, b in re.findall(
             r"`?([A-Za-z][A-Za-z0-9_]+)==([\d.]+)`?", whole)]
       files.append(f)
+  if not files:
+    single = _hc_single_named_file(instruction or "")
+    if single:
+      files.append(single)
   spec["files"] = files
   return spec
 

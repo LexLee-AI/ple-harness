@@ -319,6 +319,72 @@ def test_parse_contract():
     print("  group 1 parse_contract_spec ok")
 
 
+def test_parse_contract_single_file():
+    # Q-007: real pre-application instruction (50578222679 trajectory step 0).
+    # No Deliverable heading/bullets/backticks: only "Save it as ...docx".
+    preapp = (
+        "The DER Program Office needs the written response to Northline "
+        "Renewables' pre-application request dated 07/02/2025 on Feeder "
+        "ALN-108, which asks for written confirmation of available capacity "
+        "for a 3 MW pure-generation project, before the 08/15/2025 League "
+        "response. Review 2025-07-02_PreApp_Request_ALN-108.pdf against "
+        "2025-07-14_Active_Queue_Report.xlsx and the DER Program records as "
+        "they stand at 07/14/2025, including the Program Office's own case "
+        "tracking, and issue the response the Program Office should send, "
+        "with whatever it has to say about the figure. Record the call on "
+        "the request's case in the case tracking, log any follow-up the "
+        "response requires there, and close the case. Return your work as a "
+        "single Word document, filed in the Program Office's correspondence "
+        "folder in the document store, giving each determination with the "
+        "basis you relied on, and the call made one way or the other.\n\n"
+        "Save it as /filesystem/ALN-108_PreApplication_Response.docx."
+    )
+    sp = serve.parse_contract_spec(preapp)
+    assert sp["archive"] is None and len(sp["files"]) == 1, sp
+    f = sp["files"][0]
+    assert f["name"] == "ALN-108_PreApplication_Response.docx", f
+    assert f["ext"] == ".docx" and f["role"] == "file" and f["shorthand"], f
+    # M6 now actually checks the named file instead of passing with files=[].
+    d = serve.validate_contract(sp, {"files": {}})
+    assert len(d) == 1 and d[0].startswith("C_MISSING_FILE") and "ALN-108" in d[0], d
+    ok = serve.validate_contract(sp, {"files": {
+        "aln-108_preapplication_response.docx": {"size": 12345, "ext": ".docx"}}})
+    assert ok == [], ok
+
+    # Real fire-solve wording ("Save as /filesystem/...docx please.") and
+    # real solar wording ("... single Word document named Memo.docx").
+    fire = ("Then the run I am authorizing, as I will run it.\n\nSave as "
+            "/filesystem/CFDME-2025-041_transient_solve_disposition_revA.docx please.")
+    sf = serve.parse_contract_spec(fire)
+    assert [x["name"] for x in sf["files"]] == [
+        "CFDME-2025-041_transient_solve_disposition_revA.docx"], sf
+    solar = ("Review Bramwick_Commons_Screening_Memo_v1.docx against the "
+             "records, and issue the memo. Return your work as a single Word "
+             "document named Bramwick_Commons_Screen_Memo.docx, giving each "
+             "determination with its basis.")
+    ss = serve.parse_contract_spec(solar)
+    assert [x["name"] for x in ss["files"]] == ["Bramwick_Commons_Screen_Memo.docx"], ss
+
+    # Template/input mention must not be taken over the explicitly saved file.
+    templ = ("Use `template.docx` as the format; save the finished record as "
+             "`/filesystem/Record.docx`.")
+    st = serve.parse_contract_spec(templ)
+    assert [x["name"] for x in st["files"]] == ["Record.docx"], st
+
+    # Same fallback covers single-file .md and .csv deliverables.
+    md = serve.parse_contract_spec("Write your report to `output/summary.md` and stop.")
+    assert [x["name"] for x in md["files"]] == ["summary.md"], md
+    assert md["files"][0]["role"] == "file", md
+    csv = serve.parse_contract_spec("Deliver a single CSV file named `tables/results.csv`.")
+    assert [x["name"] for x in csv["files"]] == ["results.csv"], csv
+    assert csv["files"][0]["ext"] == ".csv" and csv["files"][0]["role"] == "file", csv
+
+    # No extension file named -> still no contract, not a false positive.
+    none = serve.parse_contract_spec("Write a memo about the weather.")
+    assert none["files"] == [] and none["archive"] is None, none
+    print("  group 1b parse_contract_spec single file ok")
+
+
 # ---------------------------------------------------------------------------
 # Group 2: validate_contract (M6)
 # ---------------------------------------------------------------------------
@@ -1563,6 +1629,7 @@ def test_m3_da_only_warning_and_unchanged_text():
 
 TESTS = [
     ("parse_contract_spec", test_parse_contract),
+    ("parse_contract_spec_single_file", test_parse_contract_single_file),
     ("validate_contract", test_validate_contract),
     ("probe_script", test_probe_script),
     ("register_analysis", test_register_analysis),
