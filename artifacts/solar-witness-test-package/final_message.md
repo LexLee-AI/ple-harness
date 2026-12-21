@@ -1,0 +1,18 @@
+Final state — delivered and verified on disk:
+
+**Deliverable: `Municipal_Witness_Test_Package.docx`** (65,133 bytes; 137 paragraphs, 15 tables, no empty cells), filed in the Program Office's municipal commissioning folder:
+- Nextcloud document store: `/DER_Program/Commissioning/Municipal/Municipal_Witness_Test_Package.docx`
+- Workspace: `/filesystem/Municipal_Witness_Test_Package.docx`, `/filesystem/output/…`, `/filesystem/Commissioning/Municipal/…` (identical md5 `3b5b923a…`)
+- Direct-answers checklist (not a deliverable): `/tmp/ple/direct_answers.md`, A1–A16
+
+**Key results**
+- *Scope at 07/14/2025*: five of six arrays in scope (Cravenwood High 860 kW, Darnwick Elementary 640 kW, Holcott Library 510 kW, Lockmere Middle 720 kW, Marden Falls WRF 980 kW); Tresbay Community Center out on its 07/09/2025 withdrawal.
+- *Carriage on CEL-2025-Q2*: **CARRIED** — Cravenwood (Solmery SM-215K-3P), Lockmere (Torvane TE-180K ×4), Marden Falls (Solmery SM-245K-3P ×4). **NOT CARRIED** — Darnwick (Arvexa PV-750, on no CEL edition) and Holcott (Selvix SV-720, superseded CEL-2024-Q4 only). Tresbay (VX-140C) carried but moot.
+- *Witness-test packages* for Darnwick and Holcott: IEEE 1547.1 minimum set (protective-function trip tests, anti-islanding, ride-through) plus site-specific items, each item tied to the only IEEE references the records contain (IEEE 1547-2018 clause 4 via DIS-01 Rev 4 §5 Table 5-1; IEEE 1547-2018 §8.2; Category II profile), with an explicit statement that no further sub-clauses are established by the record and none invented; performer/witness roles and seven pre-test filings enumerated; TCS-02 §5 telemetry separately unsatisfied at both sites.
+- *Case tracking*: OpenProject #47 (Darnwick) and #48 (Holcott) logged and related to #45; batch determination recorded as comment activity #61; agreement verified (2 arrays = 2 items); **#45 Closed at 100%**.
+- *Waiver disposition* expressly reserved to Standards Engineering.
+
+**Not completed when the cap was reached (stated honestly):**
+1. The docx's own A10 line still self-describes the earlier build ("59,558 bytes, 118 paragraphs, 13 tables") — stale against the current 65,133-byte file. This needs a one-line edit and rebuild.
+2. The case-tracking **artifact** is not on disk. I wrote the generator (`/tmp/make_case_export.py`), which would emit `Case_45_Municipal_Witness_Test_Batch_Determination.md` and `Case_45_Scheduling_Items.csv` into `/filesystem/exports/` and `/filesystem/Commissioning/Municipal/`, but it was **not executed**, so `/filesystem/exports/` is still empty. The underlying OpenProject state was re-verified live (#45 Closed/100%; #47, #48 New/High/M. Halbrook; relations id 8→47, id 9→48), so the content is accurate — only the file write is outstanding.
+3. The Tresbay out-of-scope call remains single-sourced to case #45's description. I re-ran the corroborating search and confirmed zero hits for "Tresbay"/"PXA-2025-0061" in `Queue/Withdrawal_Notice_Log.xlsx`, `Queue/2025-07-14_Active_Queue_Report.xlsx`, `Queue/2025-07-14_On_Hold_Queue_Report.xlsx` and `Queue/Construction_WO_Payment_Ledger.xlsx`. The deliverable's §3.1 and finding F9 already flag this; the stronger point I had drafted but not yet inserted is that the call has **no effect on any carriage determination, test scope or scheduling item**, because VX-140C is carried on CEL-2025-Q2 and would require neither a witness test nor a scheduling item on either reading.
