@@ -46,9 +46,18 @@ class Shard:
     return str(harness.get("tree") or "")
 
   @property
+  def model(self) -> str:
+    harness = self.manifest.get("harness") or {}
+    return str(self.manifest.get("model_api") or harness.get("model_api") or "")
+
+  @property
   def tasks(self) -> list[str]:
+    raw = self.manifest.get("tasks")
+    if isinstance(raw, dict):
+      # Real ple-kit manifest: {"tasks": {<task_id>: {...}}}
+      return [str(tid) for tid in raw]
     out = []
-    for t in self.manifest.get("tasks") or []:
+    for t in raw or []:
       if isinstance(t, dict):
         tid = str(t.get("task_id") or t.get("id") or "")
       else:
@@ -103,8 +112,12 @@ def payload_files(task_dir: str) -> tuple[int, int]:
 
 
 def task_entries(manifest: dict) -> dict[str, dict]:
+  raw = manifest.get("tasks")
+  if isinstance(raw, dict):
+    # Real ple-kit manifest: keyed by task id.
+    return {str(tid): entry for tid, entry in raw.items() if isinstance(entry, dict)}
   out = {}
-  for item in manifest.get("tasks") or []:
+  for item in raw or []:
     if isinstance(item, dict):
       tid = str(item.get("task_id") or item.get("id") or "")
       if tid:
@@ -154,10 +167,10 @@ def main(argv: list[str] | None = None) -> int:
     detail = ", ".join(f"{sh.name}={sh.tree or '?'}" for sh in shards)
     print(f"error: shards disagree on harness.tree: {detail}", file=sys.stderr)
     return 1
-  models = {str(sh.manifest.get("model_api") or "") for sh in shards}
+  models = {sh.model for sh in shards}
   models.discard("")
   if len(models) > 1 and not args.allow_model_mismatch:
-    detail = ", ".join(f"{sh.name}={sh.manifest.get('model_api')}" for sh in shards)
+    detail = ", ".join(f"{sh.name}={sh.model or '?'}" for sh in shards)
     print(f"error: shards disagree on model_api: {detail}", file=sys.stderr)
     return 1
 
@@ -210,13 +223,20 @@ def main(argv: list[str] | None = None) -> int:
           f" (pass --force to merge anyway): {', '.join(empty[:8])}", file=sys.stderr)
     return 1
 
+  # Real ple-kit manifest schema: {"format", "dev_set", "created", "harness",
+  # "tasks": {<task_id>: {...}}}.  Keep "tasks" as a dict keyed by task id (the
+  # kit manifest and qa/accept_run.py iterate it as a dict), and keep the harness
+  # block of the (identical) shards.
+  created = max((str(sh.manifest.get("created") or "") for sh in shards), default="")
   merged_manifest = {
       "format": shards[0].manifest.get("format"),
       "dev_set": shards[0].manifest.get("dev_set"),
-      "model_api": next(iter(models), shards[0].manifest.get("model_api")),
-      "harness": dict(shards[0].manifest.get("harness") or {}),
-      "tasks": [dict(task_entries(sh.manifest).get(tid, {"task_id": tid}))
-                for tid, sh in plan],
+  }
+  if created:
+    merged_manifest["created"] = created
+  merged_manifest["harness"] = dict(shards[0].manifest.get("harness") or {})
+  merged_manifest["tasks"] = {
+      tid: dict(task_entries(sh.manifest).get(tid, {})) for tid, sh in plan
   }
   for key in MANIFEST_KEYS:
     vals = {json.dumps(sh.manifest.get(key), sort_keys=True) for sh in shards}
@@ -227,7 +247,7 @@ def main(argv: list[str] | None = None) -> int:
 
   print(f"shards: {', '.join(sh.name for sh in shards)}")
   print(f"harness tree: {next(iter(trees), '?')}")
-  print(f"model_api: {merged_manifest['model_api']}")
+  print(f"model_api: {shards[0].model or '?'}")
   print(f"usable: {usable}" + (f" / expected {args.expect}" if args.expect else ""))
   if empty:
     print(f"empty or missing: {', '.join(empty)}")
