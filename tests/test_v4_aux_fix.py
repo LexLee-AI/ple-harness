@@ -186,6 +186,71 @@ def test_aux_allowed_openai_params_through_proxy():
   print("  aux allowed_openai_params escape hatch ok")
 
 
+def test_aux_generic_400_drops_extra_body_once():
+  """Official Gemini gateway: generic 400 that names neither key -> drop
+  extra_body once (keeping reasoning_effort) and retry; env switch can turn
+  the generic fallback off (targeted fallbacks above still apply)."""
+  tmp = tempfile.mkdtemp(prefix="ple_v4_auxfix_")
+  box = {}
+
+  def script(body, idx):
+    if idx == 0:
+      return (400, {"error": {
+          "message": "Invalid JSON payload received. Request contains an "
+                     "invalid argument.",
+          "type": "invalid_request_error"}})
+    return _ok("{\"ok\": 3}")
+
+  async def go(bodies):
+    sess = FakeSession(tmp, "x")
+    agent = serve.Agent(sess)
+    text, _ = await agent.aux_complete(
+        [{"role": "user", "content": "u"}], 120, 20)
+    box["bodies"] = list(bodies)
+    return text
+
+  text = _with_gateway(script, lambda bodies: asyncio.run(go(bodies)))
+  assert json.loads(text) == {"ok": 3}, text
+  assert len(box["bodies"]) == 2, box["bodies"]
+  b0, b1 = box["bodies"]
+  assert b0.get("allowed_openai_params") == ["reasoning_effort"], b0
+  assert b0.get("reasoning_effort") == "none", b0
+  assert "allowed_openai_params" not in b1, b1
+  assert b1.get("reasoning_effort") == "none", b1
+  assert b1.get("max_tokens") == 120, b1
+
+  # env-gated off: generic 400 surfaces immediately after one call
+  old_flag = serve.AUX_DROP_EXTRA_BODY_ON_400
+  serve.AUX_DROP_EXTRA_BODY_ON_400 = False
+  box2 = {}
+
+  def always_generic(body, idx):
+    return (400, {"error": {
+        "message": "Invalid JSON payload received. Request contains an "
+                   "invalid argument.",
+        "type": "invalid_request_error"}})
+
+  async def go_off(bodies):
+    sess = FakeSession(tmp, "y")
+    agent = serve.Agent(sess)
+    try:
+      await agent.aux_complete(
+          [{"role": "user", "content": "u"}], 120, 20)
+      return "ok"
+    except Exception as exc:  # noqa: BLE001
+      box2["exc"] = exc
+      return "err"
+
+  try:
+    kind = _with_gateway(always_generic,
+                         lambda bodies: asyncio.run(go_off(bodies)))
+  finally:
+    serve.AUX_DROP_EXTRA_BODY_ON_400 = old_flag
+    box2["calls"] = None
+  assert kind == "err" and isinstance(box2["exc"], openai.BadRequestError), box2
+  print("  aux generic 400 extra_body fallback ok")
+
+
 def test_aux_reasoning_effort_body_and_meta():
   tmp = tempfile.mkdtemp(prefix="ple_v4_auxfix_")
   box = {}
@@ -544,6 +609,7 @@ def main():
       test_aux_defaults_and_contract,
       test_aux_sends_reasoning_effort_none_and_falls_back,
       test_aux_allowed_openai_params_through_proxy,
+      test_aux_generic_400_drops_extra_body_once,
       test_aux_reasoning_effort_body_and_meta,
       test_aux_429_retried,
       test_empty_content_is_logged_and_fallback_used,

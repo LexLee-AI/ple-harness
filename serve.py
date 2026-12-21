@@ -194,6 +194,16 @@ AUDIT_MAX_TOKENS = int(os.environ.get("AUDIT_MAX_TOKENS", "6000"))
 # with these waits (10s, 30s, 30s), only while the call deadline has room.
 AUX_MAX_RETRIES = int(os.environ.get("AUX_MAX_RETRIES", "3"))
 AUX_RETRY_WAITS = (10.0, 30.0, 30.0)
+# Some direct gateways (e.g. the official Gemini OpenAI-compatible endpoint)
+# reject the LiteLLM escape hatch `extra_body={"allowed_openai_params": ...}`
+# (or `reasoning_effort:"none"`) with a generic 400 that does not name the
+# key.  When enabled, a 400 that none of the targeted fallbacks matched drops
+# `extra_body` and retries the same aux call once (keyword fallbacks above
+# still run first).  Set AUX_DROP_EXTRA_BODY_ON_400=0 to disable.
+AUX_DROP_EXTRA_BODY_ON_400 = (
+    os.environ.get("AUX_DROP_EXTRA_BODY_ON_400", "1").strip().lower()
+    not in ("0", "false", "no", "off")
+)
 LEDGER_INSTRUCTION_CHARS = 14000
 LEDGER_RECONCILE_ENABLED = os.environ.get("LEDGER_RECONCILE_ENABLED", "1") != "0"
 LEDGER_RECONCILE_MAX_NEW = 8
@@ -2752,6 +2762,16 @@ HC_BUDGET_DEFER_AUDIT = (
     os.environ.get("HC_BUDGET_DEFER_AUDIT", "1").strip().lower()
     not in ("0", "false", "no", "off")
 )
+# #76: an audit attempt that fails (400 / timeout / unparsable reply) never
+# reaches `audit_calls += 1`, so before this flag a failed audit kept the soft
+# budget deferred forever (canary 50664203039: 2.53M prompt, audit_calls=0,
+# only hard caps left).  With this flag on (default), `audit_attempts >= 1`
+# also lifts the deferral: the attempt is counted before the aux call.
+# Set HC_BUDGET_LIFT_ON_AUDIT_ATTEMPT=0 for the old audit_calls-only gate.
+HC_BUDGET_LIFT_ON_AUDIT_ATTEMPT = (
+    os.environ.get("HC_BUDGET_LIFT_ON_AUDIT_ATTEMPT", "1").strip().lower()
+    not in ("0", "false", "no", "off")
+)
 HC_CONVERGE_MAX_ROUNDS = int(os.environ.get("HC_CONVERGE_MAX_ROUNDS", "30"))
 # Hard-cap-triggered convergence is tighter than the soft budget's 30 rounds:
 # prompt hard cap -> at most 10 more tool rounds (worst-case ~14.7M prompt);
@@ -4536,6 +4556,7 @@ class Agent:
     self.audit_round = 0        # patch rounds used (DA or audit), max AUDIT_ROUNDS
     self.audit_last_round = -1  # the audit_round value the last audit ran at
     self.audit_calls = 0
+    self.audit_attempts = 0     # every run_audit() aux attempt, incl. failed
     self.audit_pass = False
     self._budget_defer_logged = False
     self.audit_log: list[dict[str, Any]] = []
@@ -5282,6 +5303,14 @@ class Agent:
         if "temperature" in msg and "temperature" in kw:
           kw.pop("temperature", None)
           continue
+        if AUX_DROP_EXTRA_BODY_ON_400 and "extra_body" in kw:
+          # generic 400 (official Gemini gateway etc.): drop extra_body once
+          # and retry; the next 400 has no extra_body left and raises.
+          await self.session.log(
+              "v4 aux: 400 with extra_body -> retry once without extra_body"
+          )
+          kw.pop("extra_body", None)
+          continue
         raise
       except (
           openai.RateLimitError, openai.APITimeoutError,
@@ -5433,6 +5462,7 @@ class Agent:
         "da_found": int(self._da_cache.get("found", 0)),
         "audit_round": self.audit_round,
         "audit_calls": self.audit_calls,
+        "audit_attempts": self.audit_attempts,
         "audit_pass": self.audit_pass,
         "audits": self.audit_log[-6:],
     }
@@ -5623,6 +5653,9 @@ class Agent:
     instruction = self.session.instruction or ""
     msgs = auditor_messages(instruction, text)
     name = audit_model()
+    # #76: count the attempt before the aux call so a failed / timed-out /
+    # unparsable audit still lifts the M7 soft-budget deferral.
+    self.audit_attempts += 1
     try:
       raw, usage = await self.aux_complete(
           msgs, AUDIT_MAX_TOKENS, AUDIT_BUDGET_SEC, model=name
@@ -6230,8 +6263,10 @@ class Agent:
     if self._hc_hard_cap_reason():
       return ""
     reason = self._hc_budget_raw_reason()
-    if (reason and HC_BUDGET_DEFER_AUDIT
-        and not (self.audit_calls >= 1 or self.audit_pass)):
+    audit_started = self.audit_calls >= 1 or self.audit_pass
+    if HC_BUDGET_LIFT_ON_AUDIT_ATTEMPT:
+      audit_started = audit_started or self.audit_attempts >= 1
+    if reason and HC_BUDGET_DEFER_AUDIT and not audit_started:
       return reason
     return ""
 
@@ -6241,8 +6276,10 @@ class Agent:
     verify_fails >= 2 always fires.  Hard caps (HC_HARD_PROMPT_TOKENS,
     HC_HARD_COST_USD) always fire, even before the first v4 audit call.  The
     soft token/elapsed triggers only fire once v4_gate has run at least one
-    audit call (audit_calls >= 1) or the audit passed; before that they are
-    deferred (see HC_BUDGET_DEFER_AUDIT).
+    audit call (audit_calls >= 1) or the audit passed, or - with
+    HC_BUDGET_LIFT_ON_AUDIT_ATTEMPT (default on) - at least one audit attempt
+    was made (audit_attempts >= 1, including failed ones); before that they
+    are deferred (see HC_BUDGET_DEFER_AUDIT).
     """
     if self.verify_fails >= 2:
       return f"verifier FAILED {self.verify_fails} times"
