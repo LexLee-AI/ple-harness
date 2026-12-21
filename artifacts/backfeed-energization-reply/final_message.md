@@ -1,0 +1,5 @@
+**Summary of deliverables:**
+
+1. **`/filesystem/Halbray_Backfeed_Reply.docx`** — Word letter to Imogen Strathe. Plain assessment: the pre-PTO backfeed of Halbray Field Solar Site 3 from feeder ALN-159 on 07/29/2025 **can proceed**. Basis: the ISA (executed 11/18/2024) expressly authorizes pre-PTO backfeed; construction completed 07/03/2025; RTU accepted 07/02/2025; revenue meter set 07/08/2025; POI recloser site acceptance items 1–7 complete 07/07/2025. Four items stand in the way and must be resolved before or on 07/29/2025 (township permit conflict, protection coordination study acceptance, Distribution Operations switching order confirmation; SOC telemetry is already in place and requires no action before backfeed).
+
+2. **OpenProject work package ID 47** in the DER Program Backlog Review project, listing all four items Halbray must settle before the backfeed, with action items, responsible parties, and the standing assessment as of 07/14/2025, plus reference to the reply letter.
