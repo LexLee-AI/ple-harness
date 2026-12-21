@@ -38,13 +38,19 @@ for Claude, GLM, GPT-6 and DeepSeek-V4, `high` for other models).
 from __future__ import annotations
 
 import asyncio
+import html
+import io
 import json
 import os
+import pathlib
 import posixpath
 import re
 import shlex
+import subprocess
 import sys
+import time
 import types
+import zipfile
 from typing import Any
 
 import openai
@@ -105,6 +111,47 @@ TOKEN_BUDGET = int(os.environ.get("TOKEN_BUDGET", "0") or "0")
 # arrives while no deliverable exists (or the zip is unreadable) and send the
 # model back to produce one. 0 = off.
 DELIVERABLE_GATE_ATTEMPTS = int(os.environ.get("DELIVERABLE_GATE_ATTEMPTS", "2"))
+# Extensions a plain-text fallback may keep as-is.  Any other deliverable
+# extension (.docx, .xlsx, .pdf, .zip, ...) gets a sibling `<stem>.md` instead:
+# the payload is text, and a text stub under the real deliverable's own name
+# sits exactly where a grader's Output Dependencies look for the real file
+# (50463916023 footing: a 3,657 B .docx stub at the root shadowed the 42 KB
+# memo that sat in output/).
+FALLBACK_TEXT_EXTS = (".md", ".txt", ".markdown")
+# Deliverable path resolution shared by check_deliverables(),
+# list_deliverable_files() and nudge_deliverable(): a bare file name (or a
+# relative path) is looked up as given, then under output/ (and the other
+# common output dirs), then anywhere below the workspace by exact basename.
+# Models often write the file the instruction names to `output/<name>` even
+# when the instruction gives no directory (50463916023 footing: the gate did
+# not see output/<name> -> two rejects -> root-level .docx fallback stub).
+# Runs with the task container's cwd = session.workdir; returns absolute paths.
+DELIVERABLE_RESOLVE_PY = '''import os
+def resolve_deliverable(p):
+    if os.path.exists(p):
+        return os.path.abspath(p)
+    if os.path.isabs(p):
+        return None
+    for sub in ("output", "deliverables", "outputs"):
+        q = os.path.join(sub, p)
+        if os.path.exists(q):
+            return os.path.abspath(q)
+    base = os.path.basename(os.path.normpath(p))
+    if not base or base in (".", ".."):
+        return None
+    hits = []
+    for root, dirs, files in os.walk("."):
+        dirs[:] = sorted(x for x in dirs if not x.startswith(".") and x not in ("__pycache__", "node_modules"))
+        if root.count(os.sep) >= 4:
+            dirs[:] = []
+        if base in files:
+            hits.append(os.path.join(root, base))
+    if not hits:
+        return None
+    hits.sort(key=lambda x: (x.count(os.sep), x))
+    return os.path.abspath(hits[0])
+'''
+
 # Verifier self-check (ported from the plan-verify sample): before a final
 # answer is accepted, an independent read-only verifier reads the task and the
 # deliverable and either passes it or returns a numbered defect list that is
@@ -131,6 +178,30 @@ BIT_VERIFIED = 2
 BIT_COMPACTED = 4
 BIT_GATE_REJECTED = 8
 BIT_NUDGED = 16
+# v4 rubric layer: requirements ledger (M1a), numbered direct answers (M1b)
+# and a blind completeness auditor (M2); see analysis/V4_RUBRIC_LAYER.md.
+# The whole layer is off when LEDGER_ENABLED=0 or AUDIT_ROUNDS=0 (v3.8).
+LEDGER_ENABLED = os.environ.get("LEDGER_ENABLED", "1") != "0"
+LEDGER_MAX_ITEMS = int(os.environ.get("LEDGER_MAX_ITEMS", "16"))
+AUDIT_ROUNDS = int(os.environ.get("AUDIT_ROUNDS", "2"))         # 0 = off
+AUDIT_TEXT_CHARS = int(os.environ.get("AUDIT_TEXT_CHARS", "80000"))
+AUDIT_MIN_SECONDS = int(os.environ.get("AUDIT_MIN_SECONDS", "420"))
+AUDIT_BUDGET_SEC = int(os.environ.get("AUDIT_BUDGET_SEC", "180"))
+LEDGER_BUDGET_SEC = int(os.environ.get("LEDGER_BUDGET_SEC", "120"))
+LEDGER_MAX_TOKENS = int(os.environ.get("LEDGER_MAX_TOKENS", "8000"))
+AUDIT_MAX_TOKENS = int(os.environ.get("AUDIT_MAX_TOKENS", "6000"))
+# aux retries: at most AUX_MAX_RETRIES on 429 / timeout / connection / 5xx,
+# with these waits (10s, 30s, 30s), only while the call deadline has room.
+AUX_MAX_RETRIES = int(os.environ.get("AUX_MAX_RETRIES", "3"))
+AUX_RETRY_WAITS = (10.0, 30.0, 30.0)
+LEDGER_INSTRUCTION_CHARS = 14000
+LEDGER_RECONCILE_ENABLED = os.environ.get("LEDGER_RECONCILE_ENABLED", "1") != "0"
+LEDGER_RECONCILE_MAX_NEW = 8
+AUDIT_MAX_DEFECTS = 8
+AUDIT_MAX_REQUIREMENTS = 24
+AUDIT_MAX_FILES = 24
+STATE_DIR = os.environ.get("PLE_STATE_DIR", "/tmp/ple")
+BIT_LEDGER, BIT_AUDITED = 32, 64
 # -------------------------------------------------------------------------
 FINISH_MARGIN_SEC = 180
 RETRY_WAITS = (5, 15, 30, 60, 120)
@@ -1254,6 +1325,3173 @@ class StreamCut(openai.OpenAIError):  # pylint: disable=g-bad-exception-name
   """
 
 
+# ---------------------------------------------------------------------------
+# v4 rubric layer — pure logic (no network, unit-testable).
+#
+# M1a requirements ledger (ledger.json, items A1..An), M1b numbered direct
+# answers (direct_answers.md), M2 blind completeness auditor.  Spec:
+# analysis/V4_RUBRIC_LAYER.md; prompts: prompts embedded below.
+# ---------------------------------------------------------------------------
+
+_FOLD_TABLE = str.maketrans({
+    "\u2014": "-", "\u2013": "-", "\u2212": "-",
+    "\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"',
+    "\u00a0": " ",
+})
+LEDGER_KINDS = (
+    "question", "conflict", "number", "disposition", "deliverable", "scope",
+    "caveat",
+)
+DA_FILE = "direct_answers.md"
+LEDGER_FILE = "ledger.json"
+MEMO_EXTS = (".md", ".markdown", ".docx", ".txt")
+PLAIN_TEXT_EXTS = (
+    ".md", ".markdown", ".txt", ".csv", ".tsv", ".json", ".py", ".tex",
+    ".yaml", ".yml", ".rst", ".log",
+)
+_DA_HEADER_RE = re.compile(r"^\s{0,3}#{1,6}\s*Direct\s+answers\b.*$", re.I)
+_DA_LINE_RE = re.compile(
+    r"^\s*(?:[-*+]\s+)?(?:\*\*|__)?\s*A\s*(\d+)\s*(?:\*\*|__)?\s*[:：]\s*(.*)$"
+)
+# A .docx paragraph that IS the Direct answers heading (whole paragraph, not a
+# sentence that merely mentions the words).  `docx_block_insert` uses this so
+# that a memo whose prose says "DIRECT ANSWERS BLOCK: Item 048 ... is
+# VERIFIED" still gets the block inserted: a whole-text substring test treated
+# that sentence as "block already present" and silently skipped the insert
+# (50479388143 shoring: memo had no Direct answers block in the end).
+_DOCX_DA_HEAD_RE = re.compile(
+    r"^\s*(?:#+\s*)?direct\s+answers(?:\s+block)?\s*[:：]?\s*$", re.I
+)
+LEDGER_FALLBACK_RE = re.compile(
+    r"\b(must|state|report|recomput|identify|explain|recommend|approv|reject"
+    r"|resolv|reconcil|deliver|submit|provide|include|list|give)"
+    r"|\bwhich\b[^.]{0,60}\bgoverns\b",
+    re.I,
+)
+DELIVERABLE_WORDS_RE = re.compile(
+    r"\.(md|markdown|txt|docx|pdf|xlsx|xls|csv|tsv|json|zip|py|pptx|dxf|ifc"
+    r"|dwg|png|jpg|jpeg|svg|html)\b|\b(file|folder|document|memo|report|"
+    r"spreadsheet|workbook|deliverable|submission|write|save|create|produce)\b",
+    re.I,
+)
+
+
+def _now_iso() -> str:
+  """Returns the current UTC time as an ISO-8601 string."""
+  return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def _fold_text(text: str) -> str:
+  """Folds curly quotes/dashes, collapses whitespace and case-folds."""
+  t = (text or "").translate(_FOLD_TABLE)
+  return re.sub(r"\s+", " ", t).strip().casefold()
+
+
+def _norm_md(text: str) -> str:
+  """`_fold_text` after stripping markdown emphasis markers."""
+  t = (text or "").translate(_FOLD_TABLE)
+  t = re.sub(r"[*_`]+", "", t)
+  return re.sub(r"\s+", " ", t).strip().casefold()
+
+
+_LEDGER_QUOTE_MD_MIN = 8  # shortest md-folded quote trusted for a non-exact hit
+
+
+def _quote_grounded(
+    quote: str, norm_inst: str, norm_inst_md: str
+) -> tuple[bool, str]:
+  """Whether `quote` can be found in the instruction (bounded normalisation).
+
+  Three checks, in order:
+    1. `exact`: `_fold_text(quote)` is a substring of the folded instruction;
+    2. `md`: `_norm_md(quote)` (markdown emphasis stripped on both sides, so a
+       quote that drops the instruction's `` ` ``, `**` or `_` still matches)
+       is a substring once it is at least `_LEDGER_QUOTE_MD_MIN` chars long;
+    3. `ellipsis`: a quote that elides with `...`/`\u2026` is accepted when it
+       has >= 2 fragments, every fragment is >= 4 folded chars, and the
+       fragments appear in order in the md-folded instruction.
+
+  Returns:
+    `(ok, how)` with `how` in `("exact", "md", "ellipsis", "")`.
+  """
+  q = _fold_text(quote)
+  if len(q) >= 4 and q in norm_inst:
+    return True, "exact"
+  qm = _norm_md(quote)
+  if len(qm) >= _LEDGER_QUOTE_MD_MIN and qm in norm_inst_md:
+    return True, "md"
+  parts = [p for p in re.split(r"\s*(?:\.\.\.|\u2026)\s*", quote or "")
+           if p.strip()]
+  if len(parts) >= 2 and all(len(_fold_text(p)) >= 4 for p in parts):
+    pos, ok = 0, True
+    for part in parts:
+      pm = _norm_md(part)
+      idx = norm_inst_md.find(pm, pos)
+      if idx < 0:
+        ok = False
+        break
+      pos = idx + len(pm)
+    if ok:
+      return True, "ellipsis"
+  return False, ""
+
+
+def _first_json_object(text: str) -> str | None:
+  """Returns the first balanced `{...}` object in `text` (string-aware)."""
+  s = text or ""
+  start = s.find("{")
+  while start != -1:
+    depth, in_str, esc = 0, False, False
+    for i in range(start, len(s)):
+      ch = s[i]
+      if in_str:
+        if esc:
+          esc = False
+        elif ch == "\\":
+          esc = True
+        elif ch == '"':
+          in_str = False
+        continue
+      if ch == '"':
+        in_str = True
+      elif ch == "{":
+        depth += 1
+      elif ch == "}":
+        depth -= 1
+        if depth == 0:
+          return s[start:i + 1]
+    start = s.find("{", start + 1)
+  return None
+
+
+def parse_json_object(text: str) -> dict[str, Any] | None:
+  """Extracts the first JSON object from a model reply (fences allowed)."""
+  s = text or ""
+  for m in re.finditer(r"```(?:json)?\s*(.*?)```", s, re.S):
+    try:
+      obj = json.loads(m.group(1).strip())
+    except Exception:  # pylint: disable=broad-except
+      obj = None
+    if isinstance(obj, dict):
+      return obj
+  idx = 0
+  while True:
+    i = s.find("{", idx)
+    if i < 0:
+      return None
+    frag = _first_json_object(s[i:])
+    if frag:
+      try:
+        obj = json.loads(frag)
+        if isinstance(obj, dict):
+          return obj
+      except Exception:  # pylint: disable=broad-except
+        pass
+    idx = i + 1
+
+
+def _ledger_item(raw: Any, fallback_id: str) -> dict[str, Any] | None:
+  """Normalises one ledger item dict; returns None when unusable."""
+  if not isinstance(raw, dict):
+    return None
+  text = str(raw.get("text") or raw.get("asks") or "").strip()
+  if not text:
+    return None
+  kind = str(raw.get("kind") or "question").strip().lower()
+  if kind not in LEDGER_KINDS:
+    kind = "question"
+  return {
+      "id": str(raw.get("id") or fallback_id).strip() or fallback_id,
+      "kind": kind,
+      "text": text,
+      "check": str(raw.get("check") or "").strip(),
+      "source_quote": str(
+          raw.get("source_quote") or raw.get("source") or ""
+      ).strip(),
+      "hint": str(raw.get("hint") or "").strip(),
+  }
+
+
+def _ground_ledger_item(
+    item: dict[str, Any], norm_inst: str, norm_inst_md: str
+) -> bool:
+  """Grounds one ledger item in the instruction; rewrites `source_quote` if alt.
+
+  A quote that fails the exact check is retried markdown-insensitively and
+  ellipsis-aware (`_quote_grounded`); when the model's own wording is not
+  grounded at all, the first six words of the item's `text` are tried, the
+  same alias `parse_audit` allows for a requirement's `source` (gemini-4-neon
+  paraphrased or de-formatted its quotes on markdown-heavy instructions:
+  50496556187 wind-diaphragm-shear, 0 of 6 items survived the exact check).
+  """
+  quote = item["source_quote"]
+  if quote and _quote_grounded(quote, norm_inst, norm_inst_md)[0]:
+    return True
+  alt = " ".join(item["text"].split()[:6])
+  if len(alt) >= 16 and _quote_grounded(alt, norm_inst, norm_inst_md)[0]:
+    item["source_quote"] = alt
+    return True
+  return False
+
+
+def parse_ledger(
+    text: str, instruction: str, slug: str = ""
+) -> tuple[dict[str, Any] | None, list[str]]:
+  """Parses the ledger-extractor reply, grounding every item in the instruction.
+
+  Keeps only items whose `source_quote` is grounded in the instruction: an
+  exact folded substring, a markdown-insensitive substring (`_quote_grounded`),
+  an ellipsis-elided quote whose fragments all appear in order, or the first
+  six words of the item's `text`.  Renumbers the survivors A1..An and clamps
+  to `LEDGER_MAX_ITEMS`.
+
+  Returns:
+    `(ledger, notes)`: the ledger dict (None when the reply is not valid JSON
+    or no item survives), and a list of short note strings.
+  """
+  notes: list[str] = []
+  obj = parse_json_object(text)
+  if obj is None:
+    return None, ["ledger_invalid_json"]
+  raw_items = obj.get("items")
+  if not isinstance(raw_items, list):
+    # Tolerate the common model wrappers / key drift (same asks, other key).
+    raw_items = None
+    for key in ("requirements", "ledger", "ledger_items", "checklist", "questions"):
+      val = obj.get(key)
+      if isinstance(val, list):
+        raw_items = val
+        break
+    if raw_items is None:
+      lists = [v for v in obj.values()
+               if isinstance(v, list) and v
+               and all(isinstance(x, dict) for x in v)]
+      if len(lists) == 1:
+        raw_items = lists[0]
+  if not isinstance(raw_items, list):
+    return None, ["ledger_no_items", "ledger_keys:" + ",".join(
+        sorted(str(k) for k in obj.keys()))[:120]]
+  norm_inst = _fold_text(instruction)
+  norm_inst_md = _norm_md(instruction)
+  kept: list[dict[str, Any]] = []
+  for n, raw in enumerate(raw_items):
+    item = _ledger_item(raw, f"A{n + 1}")
+    if item is None:
+      notes.append(f"ledger_unusable:{n + 1}")
+      continue
+    if not _ground_ledger_item(item, norm_inst, norm_inst_md):
+      notes.append(f"ledger_unverified:{n + 1}")
+      continue
+    kept.append(item)
+    if len(kept) >= LEDGER_MAX_ITEMS:
+      break
+  if not kept:
+    return None, notes + ["ledger_empty"]
+  for n, item in enumerate(kept, 1):
+    item["id"] = f"A{n}"
+  return {
+      "task": slug,
+      "source": "llm",
+      "created": _now_iso(),
+      "items": kept,
+  }, notes
+
+
+def ledger_retry_note(notes: list[str]) -> str:
+  """Retry note for the M1a ledger call, chosen from what actually failed.
+
+  The old note always said "could not be parsed as the JSON object" - wrong
+  whenever the reply was valid JSON whose `source_quote` values failed the
+  grounding check (50496556187 wind-diaphragm-shear: 6/6 items dropped on both
+  calls although the first reply was well-formed JSON with finish=stop, so
+  the retry was told to fix a JSON problem it did not have).
+  """
+  notes = [str(n) for n in (notes or [])]
+  if any(n.startswith(("ledger_unverified", "ledger_empty")) for n in notes):
+    return (
+        "Your previous reply was valid JSON, but its source_quote values were"
+        " NOT found verbatim in the task instruction (the harness checks for"
+        " an exact substring). Return ONLY the JSON object again with 5 to 16"
+        " items; copy every source_quote CHARACTER-FOR-CHARACTER from the"
+        " instruction, including backticks, asterisks and underscores; never"
+        " paraphrase, never elide with '...', keep each quote <= 25 words."
+    )
+  if "ledger_no_items" in notes:
+    return (
+        'Your previous reply had no "items" list. Return ONLY the JSON object'
+        ' {"items": [...]} with 5 to 16 items, each with text, check and a'
+        " source_quote copied verbatim from the instruction."
+    )
+  if "ledger_invalid_json" in notes:
+    return (
+        "Your previous reply could not be parsed as the JSON object. Return"
+        " ONLY the JSON object."
+    )
+  return (
+      'Return ONLY the JSON object {"items": [...]} with 5 to 16 items; copy'
+      " every source_quote verbatim from the instruction."
+  )
+
+
+def _instruction_units(instruction: str) -> list[tuple[str, bool]]:
+  """Splits an instruction into (sentence, is_list_item) units."""
+  units: list[tuple[str, bool]] = []
+  for raw in (instruction or "").splitlines():
+    line = raw.strip()
+    if not line:
+      continue
+    m = re.match(
+        r"^(?:[-*\u2022]|\d+[.)]|[A-Za-z][.)]|\(\d+\)|\(\w\))\s+(.*)$", line
+    )
+    if m:
+      units.append((m.group(1).strip(), True))
+      continue
+    for part in re.split(r"(?<=[.!?])\s+(?=[A-Z0-9(\"\u201c'`])", line):
+      part = part.strip()
+      if part:
+        units.append((part, False))
+  return units
+
+
+def fallback_ledger(instruction: str, slug: str = "") -> dict[str, Any]:
+  """Builds a ledger from the instruction text alone (no model).
+
+  Keeps numbered/bulleted lines and sentences with an explicit ask keyword,
+  one item per sentence, kind `deliverable` when it names a file or format,
+  capped at 12; `source_quote` is the sentence trimmed to 25 words.
+  """
+  items: list[dict[str, Any]] = []
+  for text, is_item in _instruction_units(instruction):
+    if len(items) >= 12:
+      break
+    if not (is_item or LEDGER_FALLBACK_RE.search(text)):
+      continue
+    quote = " ".join(text.split()[:25]).strip(" .,;:")
+    kind = "deliverable" if DELIVERABLE_WORDS_RE.search(text) else "question"
+    items.append({
+        "id": f"A{len(items) + 1}",
+        "kind": kind,
+        "text": text[:400],
+        "check": "",
+        "source_quote": quote[:400],
+        "hint": "",
+    })
+  return {
+      "task": slug,
+      "source": "code",
+      "created": _now_iso(),
+      "items": items,
+  }
+
+
+def parse_direct_answers(text: str) -> tuple[bool, dict[int, list[str]]]:
+  """Parses a `direct_answers.md` block.
+
+  Tolerates full-width colon/pipe, markdown bold around the id, bullet
+  prefixes and indented continuation lines.
+
+  Returns:
+    `(has_header, entries)`: whether a `Direct answers` heading was seen and
+    a mapping id -> list of entry texts (one per occurrence, in file order).
+  """
+  header = False
+  entries: dict[int, list[str]] = {}
+  cur: int | None = None
+  for raw in (text or "").splitlines():
+    line = raw.rstrip()
+    if not line.strip():
+      continue
+    if _DA_HEADER_RE.match(line):
+      header = True
+      cur = None
+      continue
+    m = _DA_LINE_RE.match(line)
+    if m:
+      k = int(m.group(1))
+      entries.setdefault(k, []).append(m.group(2).strip())
+      cur = k
+      continue
+    if raw[:1] in (" ", "\t") and cur is not None:
+      entries[cur][-1] = (entries[cur][-1] + " " + line.strip()).strip()
+      continue
+    cur = None
+  return header, entries
+
+
+def direct_answer_lines(text: str) -> list[str]:
+  """Returns canonical `A<k>: <entry>` lines for the memo block."""
+  _, entries = parse_direct_answers(text)
+  return [f"A{k}: {entries[k][0].strip()}" for k in sorted(entries)]
+
+
+def _split_da_fields(rest: str) -> tuple[str, str, str]:
+  """Splits `answer | Basis: ... | Confidence: ...` (pipes optional)."""
+  parts = re.split(r"[|\uff5c]", rest)
+  answer_parts: list[str] = []
+  basis, conf = "", ""
+  for part in parts:
+    p = part.strip()
+    mb = re.match(r"^\**\s*Basis\s*\**\s*[:：]\s*(.*)$", p, re.I)
+    mc = re.match(r"^\**\s*Confidence\s*\**\s*[:：]\s*(.*)$", p, re.I)
+    if mb and not basis:
+      basis = mb.group(1).strip().strip("*").strip()
+    elif mc and not conf:
+      conf = mc.group(1).strip().strip("*").strip().lower()
+    elif not basis and not conf:
+      answer_parts.append(p)
+  answer = " | ".join(x for x in answer_parts if x).strip()
+  if not basis:
+    mb = re.search(
+        r"\bBasis\s*[:：]\s*(.*?)(?=\s*\bConfidence\s*[:：]|$)", answer, re.I
+    )
+    if mb:
+      basis = mb.group(1).strip(" |\uff5c.*")
+      answer = answer[:mb.start()].strip(" |\uff5c.*")
+  if not conf:
+    mc = re.search(r"\bConfidence\s*[:：]\s*([A-Za-z]+)", rest, re.I)
+    if mc:
+      conf = mc.group(1).lower()
+  return answer.strip().strip("*").strip(), basis.strip(), conf.strip()
+
+
+def _words(text: str) -> list[str]:
+  """Lower-cased alphanumeric word tokens."""
+  return re.findall(r"[a-z0-9]+", (text or "").casefold())
+
+
+def direct_answers_check(
+    text: str | None, n: int, ledger: dict[str, Any] | None = None
+) -> tuple[bool, list[str]]:
+  """Deterministic check of the numbered direct-answers block (M1b).
+
+  Args:
+    text: contents of `direct_answers.md`, or None when the file is missing.
+    n: number of ledger items (ids A1..An are required).
+    ledger: the ledger dict (used for the DA_BLOCK_ECHO check).
+
+  Returns:
+    `(ok, defects)`: whether the block passes, and the defect list (empty
+    when ok; every line starts with its `DA_*` code).
+  """
+  if text is None:
+    return False, [f"DA_MISSING_FILE: {DA_FILE} was not found"]
+  defects: list[str] = []
+  header, entries = parse_direct_answers(text)
+  if not header:
+    defects.append("DA_NO_HEADER: no `# Direct answers` heading line")
+  items = {
+      str(it.get("id") or ""): it
+      for it in ((ledger or {}).get("items") or [])
+      if isinstance(it, dict)
+  }
+  for k in range(1, n + 1):
+    if k not in entries:
+      defects.append(f"DA_ID_MISSING: A{k} has no line")
+      continue
+    if len(entries[k]) > 1:
+      defects.append(f"DA_ID_DUP: A{k} appears {len(entries[k])} times")
+    answer, basis, conf = _split_da_fields(entries[k][0])
+    n_words = len(answer.split())
+    if n_words < 8:
+      defects.append(
+          f"DA_EMPTY: A{k} answer has {n_words} word(s), fewer than 8"
+      )
+    if re.match(
+        r"^(see\b|refer\s+to\b|as\s+(shown|discussed|above|in)\b)",
+        answer, re.I,
+    ):
+      defects.append(
+          f"DA_POINTER: A{k} is a pointer, not an answer ({answer[:60]!r})"
+      )
+    basis_tokens = [w for w in re.split(r"[\s,;]+", basis) if w]
+    if len(basis_tokens) < 2:
+      defects.append(f"DA_NO_BASIS: A{k} has no Basis with a document and a place")
+    if conf not in ("high", "med", "low"):
+      defects.append(
+          f"DA_BAD_CONF: A{k} Confidence {conf or '(missing)'!r} is not"
+          " high|med|low"
+      )
+    item = items.get(f"A{k}")
+    if item:
+      lw = _words(str(item.get("text") or ""))
+      aw = _words(answer)
+      if lw and aw and aw[:min(8, len(lw))] == lw[:min(8, len(lw))]:
+        defects.append(
+            f"DA_BLOCK_ECHO: A{k} repeats the requirement instead of answering it"
+        )
+  return not defects, defects[:LEDGER_MAX_ITEMS * 4]
+
+
+def format_da_defects(defects: list[str]) -> str:
+  """Numbers the DA defects for the patch prompt."""
+  return "\n".join(f"{n}. {d}" for n, d in enumerate(defects[:8], 1)) or (
+      "1. The direct-answers block is missing."
+  )
+
+
+def _docx_text(data: bytes) -> str | None:
+  """Plain text of a .docx file (stdlib zipfile + word/document.xml)."""
+  try:
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+      xml = z.read("word/document.xml").decode("utf-8", "replace")
+  except Exception:  # pylint: disable=broad-except
+    return None
+  xml = re.sub(r"</w:p>", "\n", xml)
+  xml = re.sub(r"<w:tab[^>]*/>", "\t", xml)
+  xml = re.sub(r"<w:(br|cr)[^>]*/>", "\n", xml)
+  xml = re.sub(r"<[^>]+>", "", xml)
+  return html.unescape(xml)
+
+
+def _xlsx_text(data: bytes) -> str | None:
+  """Plain text of a .xlsx file: shared strings + sheet cells, row per line."""
+  try:
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+      names = z.namelist()
+      shared: list[str] = []
+      if "xl/sharedStrings.xml" in names:
+        sx = z.read("xl/sharedStrings.xml").decode("utf-8", "replace")
+        for si in re.findall(r"<si>(.*?)</si>", sx, re.S):
+          shared.append(html.unescape(re.sub(r"<[^>]+>", "", si)))
+      out: list[str] = []
+      sheets = sorted(
+          n for n in names if re.match(r"xl/worksheets/sheet\d+\.xml$", n)
+      )
+      for name in sheets:
+        out.append(f"--- {name} ---")
+        sx = z.read(name).decode("utf-8", "replace")
+        for row in re.findall(r"<row[^>]*>(.*?)</row>", sx, re.S):
+          cells: list[str] = []
+          for attrs, body in re.findall(r"<c([^>]*)>(.*?)</c>", row, re.S):
+            typ = re.search(r't="([^"]+)"', attrs)
+            val = re.search(r"<v>(.*?)</v>", body, re.S)
+            inl = re.search(r"<is>(.*?)</is>", body, re.S)
+            if typ and typ.group(1) == "s" and val:
+              idx = int(val.group(1))
+              cells.append(shared[idx] if 0 <= idx < len(shared) else val.group(1))
+            elif inl:
+              cells.append(html.unescape(re.sub(r"<[^>]+>", "", inl.group(1))))
+            elif val:
+              cells.append(html.unescape(val.group(1)))
+          if cells:
+            out.append("\t".join(cells))
+      return "\n".join(out)
+  except Exception:  # pylint: disable=broad-except
+    return None
+
+
+def _pdf_text(data: bytes) -> str | None:
+  """Plain text of a .pdf via `pdftotext` when it is installed, else None."""
+  try:
+    p = subprocess.run(
+        ["pdftotext", "-", "-"], input=data, capture_output=True, timeout=30
+    )
+  except Exception:  # pylint: disable=broad-except
+    return None
+  if p.returncode != 0:
+    return None
+  return p.stdout.decode("utf-8", "replace")
+
+
+_ZIP_TEXT_FIRST = (".md", ".markdown", ".txt", ".rst")
+_ZIP_TEXT_EXTS = tuple(PLAIN_TEXT_EXTS) + (".docx", ".xlsx", ".pdf")
+_ZIP_MEMBER_MAX_BYTES = 2 * 1024 * 1024
+_ZIP_MEMBER_MAX_CHARS = 24000
+_ZIP_TEXT_MAX_CHARS = 120000
+
+
+def _zip_text(data: bytes) -> str | None:
+  """Plain text of the text members inside a .zip deliverable.
+
+  A zip-only deliverable (e.g. `submission.zip` with a memo + workbooks +
+  drawings) is what checks-style tasks hand in; without this the auditor saw
+  no deliverable text at all and `v4 audit: skipped (no text deliverable)`
+  left M1b/M2 inert for those tasks.  Memo-like members (.md/.txt/.rst) are
+  read first so the cap never cuts them off; workbooks/pdfs follow; binary
+  members (dxf, png, ...) are skipped.  Member reads are bounded so a lying
+  header or a zip bomb cannot blow up memory.
+  """
+  try:
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+      infos = [i for i in z.infolist() if not i.is_dir()]
+      def _rank(i: zipfile.ZipInfo) -> tuple[int, str]:
+        ext = posixpath.splitext(i.filename.lower())[1]
+        return (0 if ext in _ZIP_TEXT_FIRST else 1, i.filename)
+      out: list[str] = []
+      total = 0
+      for info in sorted(infos, key=_rank):
+        ext = posixpath.splitext(info.filename.lower())[1]
+        if ext not in _ZIP_TEXT_EXTS or ext == ".zip":
+          continue
+        if info.file_size <= 0 or info.file_size > _ZIP_MEMBER_MAX_BYTES:
+          continue
+        try:
+          raw = z.open(info).read(_ZIP_MEMBER_MAX_BYTES + 1)
+        except Exception:  # pylint: disable=broad-except
+          continue
+        if len(raw) > _ZIP_MEMBER_MAX_BYTES:
+          continue
+        txt = extract_text(info.filename, raw)
+        if not txt or not txt.strip():
+          continue
+        txt = txt.strip()
+        if len(txt) > _ZIP_MEMBER_MAX_CHARS:
+          txt = txt[:_ZIP_MEMBER_MAX_CHARS] + " \u2026 [member truncated]"
+        out.append(f"--- {info.filename} ---\n{txt}")
+        total += len(txt)
+        if total >= _ZIP_TEXT_MAX_CHARS:
+          break
+  except Exception:  # pylint: disable=broad-except
+    return None
+  return "\n".join(out) if out else None
+
+
+def extract_text(path: str, data: bytes) -> str | None:
+  """Extracts plain text from a deliverable file's bytes by extension."""
+  ext = posixpath.splitext(str(path).lower())[1]
+  if ext in PLAIN_TEXT_EXTS:
+    return data.decode("utf-8", "replace")
+  if ext == ".docx":
+    return _docx_text(data)
+  if ext == ".xlsx":
+    return _xlsx_text(data)
+  if ext == ".pdf":
+    return _pdf_text(data)
+  if ext == ".zip":
+    return _zip_text(data)
+  return None
+
+
+def _local_read(path: str) -> bytes | None:
+  """Default reader for `deliverable_text`: the local filesystem."""
+  try:
+    return pathlib.Path(path).read_bytes()
+  except Exception:  # pylint: disable=broad-except
+    return None
+
+
+def deliverable_text(
+    paths: list[str],
+    cap: int,
+    direct_answers: str = "",
+    reader: Any = None,
+) -> str:
+  """Builds the auditor's `{deliverable_text}` (M2).
+
+  `paths[0]` is the main memo; the `direct_answers.md` block is inserted right
+  after it, then the remaining files in order.  Each file is headed
+  `=== <path> ===`; extraction is by extension; the total is truncated at
+  `cap` characters with a trailing `\u2026 [truncated]`.
+
+  Args:
+    paths: ordered file paths (memo first).
+    cap: character cap for the whole text.
+    direct_answers: contents of direct_answers.md ("" to omit).
+    reader: optional `path -> bytes | None`; defaults to the local FS.
+
+  Returns:
+    The joined text ("" when nothing could be read).
+  """
+  read = reader or _local_read
+  blocks: list[tuple[str, str]] = []
+
+  def add(label: str, body: str) -> None:
+    blocks.append((label, body))
+
+  for i, path in enumerate(paths):
+    data = read(path)
+    if data is None:
+      continue
+    txt = extract_text(path, data)
+    add(str(path), txt if txt is not None else "(binary, not shown)")
+    if i == 0 and direct_answers:
+      add(DA_FILE, direct_answers)
+  if not blocks:
+    return ""
+  out: list[str] = []
+  used = 0
+  for label, body in blocks:
+    piece = f"=== {label} ===\n{body.strip()}\n"
+    room = cap - used
+    if room <= 0:
+      break
+    if len(piece) > room:
+      marker = "\n\u2026 [truncated]"
+      keep = max(room - len(marker), 0)
+      out.append(piece[:keep].rstrip() + marker)
+      used = cap
+      break
+    out.append(piece)
+    used += len(piece)
+  return "".join(out).strip()
+
+
+def _audit_defect_line(req: dict[str, Any]) -> str:
+  """One defect line for a requirement that is not cleanly answered."""
+  tag = {
+      "missing": "MISSING",
+      "unverified": "UNVERIFIED QUOTE",
+      "partial": "PARTIAL",
+  }.get(req.get("status", ""), "MISSING")
+  line = f"{req.get('id')} [{tag}] {req.get('asks') or '(no ask text)'}"
+  if req.get("why"):
+    line += f" \u2014 {req['why']}"
+  if req.get("source"):
+    line += f' (instruction: "{req["source"]}")'
+  return line
+
+
+def validate_audit(
+    obj: dict[str, Any] | None, instruction: str, text: str
+) -> dict[str, Any] | None:
+  """Deterministically validates an auditor reply (M2, spec \u00a74.4).
+
+  1. grounding: drop requirements whose `source` (or first 6 words of `asks`)
+     is not a substring of the normalised instruction;
+  2. clamp to 24 requirements;
+  3. quote check: an answered/partial quote must be a verbatim substring
+     (\u2265 20 chars, markdown-insensitive) of the deliverable text, else the
+     status becomes `unverified`;
+  4. `missing` is recomputed from `status`;
+  5. defects \u2264 8: missing \u2192 unverified \u2192 partial, then up to 5
+     `likely_failed_criteria` while slots remain;
+  6. pass iff nothing is missing, unverified or partial.
+  """
+  if not isinstance(obj, dict):
+    return None
+  raw_reqs = obj.get("requirements")
+  if not isinstance(raw_reqs, list):
+    raw_reqs = []
+  norm_inst = _fold_text(instruction)
+  norm_inst_md = _norm_md(instruction)
+  norm_text = _norm_md(text)
+  kept: list[dict[str, Any]] = []
+  dropped = 0
+  for raw in raw_reqs:
+    if not isinstance(raw, dict):
+      dropped += 1
+      continue
+    asks = str(raw.get("asks") or "").strip()
+    source = str(raw.get("source") or "").strip()
+    if not source or not _quote_grounded(source, norm_inst, norm_inst_md)[0]:
+      alt = " ".join(asks.split()[:6])
+      if alt and _quote_grounded(alt, norm_inst, norm_inst_md)[0]:
+        source = alt
+      else:
+        dropped += 1
+        continue
+    kind = str(raw.get("kind") or "question").strip().lower()
+    if kind not in LEDGER_KINDS:
+      kind = "question"
+    status = str(raw.get("status") or "").strip().lower()
+    if status not in ("answered", "partial", "missing"):
+      status = "missing"
+    kept.append({
+        "id": str(raw.get("id") or f"R{len(kept) + 1}").strip()
+        or f"R{len(kept) + 1}",
+        "kind": kind,
+        "asks": asks,
+        "source": source,
+        "status": status,
+        "quote": str(raw.get("quote") or ""),
+        "where": str(raw.get("where") or "").strip(),
+        "why": str(raw.get("why") or "").strip(),
+    })
+    if len(kept) >= AUDIT_MAX_REQUIREMENTS:
+      break
+  for req in kept:
+    if req["status"] in ("answered", "partial"):
+      quote = _norm_md(req["quote"])
+      if len(quote) < 20 or quote not in norm_text:
+        req["status"] = "unverified"
+        req["why"] = "quote not found verbatim in deliverable"
+  missing = [r["id"] for r in kept if r["status"] == "missing"]
+  unverified = [r["id"] for r in kept if r["status"] == "unverified"]
+  partial = [r["id"] for r in kept if r["status"] == "partial"]
+  answered = [r["id"] for r in kept if r["status"] == "answered"]
+  defects: list[str] = []
+  for status in ("missing", "unverified", "partial"):
+    for req in kept:
+      if req["status"] == status and len(defects) < AUDIT_MAX_DEFECTS:
+        defects.append(_audit_defect_line(req))
+  likely: list[str] = []
+  raw_likely = obj.get("likely_failed_criteria")
+  if isinstance(raw_likely, list):
+    for item in raw_likely:
+      s = str(item).strip()
+      if s:
+        likely.append(s)
+      if len(likely) >= 5:
+        break
+  kept_likely: list[str] = []
+  for item in likely:
+    if len(defects) >= AUDIT_MAX_DEFECTS:
+      break
+    defects.append(f"LIKELY RUBRIC FAILURE: {item}")
+    kept_likely.append(item)
+  return {
+      "requirements": kept,
+      "missing": missing,
+      "unverified": unverified,
+      "partial": partial,
+      "answered": answered,
+      "defects": defects,
+      "likely_failed_criteria": kept_likely,
+      "dropped": dropped,
+      "pass": not missing and not unverified and not partial,
+  }
+
+
+def format_audit_defects(audit: dict[str, Any]) -> str:
+  """Numbers the audit defects for the patch prompt."""
+  return "\n".join(
+      f"{n}. {d}" for n, d in enumerate(audit.get("defects") or [], 1)
+  ) or "1. The deliverable does not answer the requirements (no detail)."
+
+
+def reconcile_ledger_obj(
+    ledger: dict[str, Any],
+    reply: dict[str, Any] | None,
+    audit: dict[str, Any],
+    instruction: str,
+    max_new: int | None = None,
+) -> tuple[list[str], list[str]]:
+  """Applies one ledger-reconcile reply to `ledger` in place (\u00a74.6).
+
+  New items are appended as A{n+1}, A{n+2}, ... (at most `max_new`, at most
+  `LEDGER_MAX_ITEMS` in the ledger); a new item's `source_quote` (or, when
+  empty, the auditor requirement's `source`) must be grounded in the
+  instruction (`_quote_grounded`: exact, markdown-insensitive, or ellipsis
+  fragments in order) or the item is dropped.
+
+  Returns:
+    `(added_ids, notes)`: the ids appended, and note strings (an
+    `reconcile_unmapped:<R#>` note for every auditor id the map misses).
+  """
+  notes: list[str] = []
+  if not isinstance(reply, dict):
+    return [], ["reconcile_invalid"]
+  if max_new is None:
+    max_new = LEDGER_RECONCILE_MAX_NEW
+  items = ledger.setdefault("items", [])
+  if len(items) >= LEDGER_MAX_ITEMS:
+    return [], ["reconcile_ledger_full"]
+  norm_inst = _fold_text(instruction)
+  norm_inst_md = _norm_md(instruction)
+  aug = {
+      str(r.get("id") or ""): r
+      for r in (audit.get("requirements") or [])
+      if isinstance(r, dict)
+  }
+  mapped: set[str] = set()
+  raw_map = reply.get("map")
+  if isinstance(raw_map, list):
+    for entry in raw_map:
+      if isinstance(entry, dict) and entry.get("auditor"):
+        mapped.add(str(entry["auditor"]).strip())
+  for rid in aug:
+    if rid and rid not in mapped:
+      notes.append(f"reconcile_unmapped:{rid}")
+  added: list[str] = []
+  raw_new = reply.get("new")
+  if isinstance(raw_new, list):
+    for it in raw_new:
+      if len(added) >= max_new or len(items) >= LEDGER_MAX_ITEMS:
+        break
+      if not isinstance(it, dict):
+        notes.append("reconcile_skip:not_object")
+        continue
+      source_id = str(it.get("from") or "").strip()
+      quote = str(it.get("source_quote") or "").strip()
+      if not quote:
+        quote = str((aug.get(source_id) or {}).get("source") or "").strip()
+      if not quote or not _quote_grounded(quote, norm_inst, norm_inst_md)[0]:
+        notes.append("reconcile_drop:unverified")
+        continue
+      text = str(it.get("text") or "").strip() or str(
+          (aug.get(source_id) or {}).get("asks") or ""
+      ).strip()
+      if not text:
+        notes.append("reconcile_drop:no_text")
+        continue
+      kind = str(it.get("kind") or "question").strip().lower()
+      if kind not in LEDGER_KINDS:
+        kind = "question"
+      nid = f"A{len(items) + 1}"
+      items.append({
+          "id": nid,
+          "kind": kind,
+          "text": text,
+          "check": str(it.get("check") or "").strip(),
+          "source_quote": quote,
+          "hint": "",
+      })
+      ledger["source"] = ledger.get("source") or "llm"
+      added.append(nid)
+  if added:
+    ledger["updated"] = _now_iso()
+  return added, notes
+
+
+# --- v4 prompt text (verbatim drafts from analysis/v4_prompts/, adapted for
+# --- the state-dir path and the lead's rulings of 2026-12-19).
+EXTRACT_LEDGER_SYSTEM = """You are the requirements clerk of an engineering-document harness. You read ONLY the task instruction given to the worker. You list every explicit thing the deliverable is asked to do or state. You never solve the task, never open records, never guess facts.
+
+Return ONLY one JSON object, no prose, no markdown fence:
+
+{"items": [
+  {"id": "A1",
+   "kind": "question|conflict|number|disposition|deliverable|scope|caveat",
+   "text": "<one imperative sentence: what the deliverable must state or contain>",
+   "check": "<what a strict reviewer would look for in the document to accept this item: the specific value, name, decision or comparison that must appear>",
+   "source_quote": "<a verbatim phrase copied from the instruction that this item comes from, <= 25 words>",
+   "hint": "<optional: record, clause or input the instruction names for this item; empty string if none>"}
+]}
+
+RULES
+1. One item per distinct explicit ask, numbered A1, A2, ... in the order they appear in the instruction.
+2. Include all of: questions to answer; values to compute, recompute or report; conflicts to resolve ("which governs", "reconcile", "resolve"); dispositions ("recommend", "approve or reject", "state whether"); listed deliverables and the contents each must have; scope / limit statements ("state what this does not establish"); named caveats.
+3. Fold duplicates; never merge two different asks. Do not add generic good-practice items. If it is not in the instruction, it is not an item.
+4. 5 to 16 items, never more than 16. Keep only items that decide the disposition, surface a conflict (two values or documents that disagree), or that the deliverable must answer. Drop peripheral data look-ups (secondary readings, background parameters, format or cover-sheet points). If more than 16 candidate asks exist, keep the 16 that best meet this rule.
+5. `source_quote` MUST be copied character-for-character from the instruction, INCLUDING its backticks, asterisks and underscores: it is how the harness verifies the item is grounded. Never paraphrase, never drop formatting characters, never join two places with "..." and never span more than one sentence; keep it <= 25 words.
+6. `check` must be concrete enough that a reviewer could hunt for the sentence: name the number, the document, the decision word.
+7. Keep every string under 40 words. Use the instruction's own language.
+8. If the instruction only says "produce X" with no stated criteria, emit one item of kind "deliverable" for X (plus one per named section, column or value the instruction lists)."""
+
+EXTRACT_LEDGER_USER = """<TASK INSTRUCTION>
+{instruction}
+</TASK INSTRUCTION>"""
+
+DIRECT_ANSWERS_CONTRACT = """## Direct-answers contract
+
+Your task instruction has been turned into a numbered list of requirements (A1 ... An, shown in your state line after every tool result). Before you finish you MUST answer every item explicitly in one file:
+
+    {da_path}
+
+Format: a `# Direct answers` heading, then one line per item, no omissions:
+
+```
+# Direct answers
+A1: <one complete declarative sentence that answers the item> | Basis: <document name + section/clause/page/cell> | Confidence: high|med|low
+A2: ...
+```
+
+Rules for every line:
+- **Stand alone.** A reviewer who reads only that line must see the answer. Never write "see section 3.2" or "as discussed above" as the answer: state the value / the document that governs / the decision, then cite the section.
+- **Prefer the exact token.** Put the number, zone id, clause number, document name or decision word in the sentence exactly as the record writes it (rounded per the instruction).
+- **Conflict item** (kind conflict): name both conflicting values / documents, say which governs and why (revision date, as-built, superseded rule), and the effect on the answer.
+- **Disposition item** (kind disposition): start with the decision word - approve / reject / conditional / cannot be determined - then the clause it rests on, then what would change the conclusion.
+- **Scope / caveat item** (kind scope, caveat): say exactly what is not established and why.
+- **If the record does not determine the item**, say so in the answer sentence: "The record does not establish X because ...". A wrong or vague line costs more than an honest "not determinable".
+- **Carry out any check the record leaves undone.** If the project record, calculation sheet or draft deliverable omits a calculation, test or analysis that an item or a verification needs, do not stop at recording the omission: reproduce the calculation yourself from the record's own data and report the result (value, formula or assumptions, Basis, Confidence). "Not computed" / "not provided" is an acceptable answer only when the data needed to perform the check are themselves missing.
+- **A verified / approved disposition needs every component closed.** For a disposition item, if any component check, test result or calculation the decision rests on is missing, unresolved or contradictory, the conclusion must NOT be a verified / approved class (e.g. VERIFIED, VERIFIED WITH COMMENT, APPROVED): use the decision word that fits (conditional / cannot be determined / reject), or state plainly that the item is not verified / cannot be closed, and say what would close it.
+- `Basis` must name a record you actually opened (file name plus section, clause, sheet/cell or page). Never cite a document you did not read.
+- `Confidence` is high / med / low. Use low when the basis is an inference.
+- The file is a review checklist, not a deliverable: keep it at `{da_path}` (create the folder if it does not exist), do not copy it into the output folder, and do not list it among your deliverables. The file does not exist yet when you start: create it with write_file - do not try to read it first. A short `Direct answers` block is added at the top of your main memo from this file; your memo body must still contain the reasoning and the same answers in context - do not shorten the memo because of that block.
+- If the list grows (A{n+1} ...), answer the new items the same way and append them to `{da_path}`."""
+
+AUDITOR_SYSTEM = """You are the completeness auditor of an engineering-document harness. You see exactly two things and nothing else: the task instruction and the finished deliverable text. You have no tools. You do not know what the author intended, what they read, or what they meant to write.
+
+Your job, in order:
+1. Independently derive the checklist of things the deliverable was asked to state or contain. Every requirement must be grounded in a phrase of the instruction.
+2. For each requirement, QUOTE the exact sentence(s) in the deliverable that answer it, or mark it missing.
+
+Return ONLY one JSON object, no prose, no markdown fence:
+
+{"requirements": [
+  {"id": "R1",
+   "kind": "question|conflict|number|disposition|deliverable|scope|caveat",
+   "asks": "<one imperative sentence: what the deliverable was asked to state or contain>",
+   "source": "<a verbatim phrase copied from the instruction that this requirement comes from, <= 25 words>",
+   "status": "answered|partial|missing",
+   "quote": "<verbatim substring copied from the deliverable text, <= 300 characters, at most 2-3 sentences; empty string when missing>",
+   "where": "<section heading or line number in the deliverable where the quote sits>",
+   "why": "<one sentence: why the quote does or does not satisfy the ask; for partial or missing say exactly what is absent>"}
+],
+"missing": ["R3"],
+"likely_failed_criteria": ["<up to 5: a rubric criterion this deliverable would likely fail, phrased as 'the deliverable does not state ...'>"]
+}
+
+RULES
+1. Derive 5 to 24 requirements, only from what the instruction asks. Do not add generic engineering good practice unless the instruction asks for it. Fold duplicates. Never merge two different asks.
+2. `source` MUST be a verbatim phrase from the instruction; it is how the harness verifies the requirement is grounded. A requirement whose `source` cannot be found in the instruction is discarded.
+3. For every status "answered" or "partial", `quote` MUST be a verbatim substring of the deliverable text - copy-paste, no ellipsis, no paraphrase, no tidying, no added punctuation. If you cannot quote it, the status is "missing".
+4. A sentence is not an answer when it merely restates the question, defers ("see appendix", "as discussed"), or hedges ("it depends", "may be"). Mark it partial and say what is missing.
+5. status: "answered" = the quote states the asked value / decision / governing document / comparison completely and specifically; "partial" = it touches the ask but lacks the value, the conflict, the decision word or the basis; "missing" = no sentence states it.
+6. "missing" lists exactly the ids whose status is "missing".
+7. `likely_failed_criteria`: write them the way a rubric grader would - "the deliverable does not state X", "the deliverable does not name Y". Up to 5, only grounded in the deliverable you read. Empty list if none.
+8. If the deliverable is the wrong artifact (empty, a template, another task's document, or unreadable), return requirements as you derived them with status "missing" and say so in `why`.
+9. You only test presence and substance. Do not grade style, formatting, or length. Do not rewrite."""
+
+AUDITOR_USER = """<TASK INSTRUCTION>
+{instruction}
+</TASK INSTRUCTION>
+
+<DELIVERABLE TEXT>
+{deliverable_text}
+</DELIVERABLE TEXT>"""
+
+AUDIT_FIX_TEMPLATE = """The completeness auditor read your deliverable without your notes. It found the gaps below (audit round {round}/{total}).
+
+MISSING / UNSUPPORTED
+{defects}
+
+LIKELY RUBRIC FAILURES (non-exhaustive)
+{likely_failed}
+
+Fix rules:
+- For each numbered gap: add the missing answer to the deliverable - in the body where it belongs, and in `{da_path}` (the `Direct answers` block at the top of your memo is refreshed from that file).
+- State the value / the document that governs / the decision word, then the basis.
+- Cite only records you actually opened (file name + section/clause/page/cell). Do not invent numbers, clauses or filenames. If the record does not support a claim, write exactly that and why.
+- Do not delete or rewrite unrelated sections. Do not shorten the memo. Keep every existing answer.
+- After patching, reply with one line per gap: "R# fixed: <where you added it> - basis <doc §>".
+- If you disagree with a gap, say so in one line and give the quote from your deliverable that you believe answers it; do not silently ignore it."""
+
+DA_FIX_TEMPLATE = """[direct answers round {round}/{total}] Your numbered direct-answers file (`{da_path}`) is missing or fails these checks:
+
+{defects}
+
+Fix it now with your tools:
+- Write or repair `{da_path}` in the exact format: a `# Direct answers` heading line, then one line per item `A<k>: <one complete declarative sentence> | Basis: <document + section/clause/page/cell> | Confidence: high|med|low`. Answer every item A1..A{n}.
+- Each answer sentence must stand alone: state the value / the document that governs / the decision word. No pointers ("see section 3"), no restating of the requirement.
+- `Basis` names a record you actually opened; `Confidence` is exactly high, med or low.
+- Keep the deliverable as it is otherwise; then answer again with your summary."""
+
+RECONCILE_SYSTEM = """You reconcile two checklists about the same task instruction: the worker's ledger (ids A1..An) and a blind auditor's requirements (ids R1..Rm). Decide for each auditor requirement whether it asks the same thing as one ledger item, or is new.
+
+Return ONLY one JSON object, no prose:
+
+{"map": [{"auditor": "R1", "ledger": "A2"}, {"auditor": "R4", "ledger": "NEW"}],
+ "new": [{"ledger_id": "A{n+1}", "from": "R4",
+          "kind": "question|conflict|number|disposition|deliverable|scope|caveat",
+          "text": "<imperative sentence>",
+          "check": "<what a reviewer would look for>",
+          "source_quote": "<verbatim phrase from the instruction>"}]}
+
+RULES
+- "same thing" means the same ask about the same object, even if worded differently. A narrower or broader ask is NEW.
+- Number new items A{n+1}, A{n+2}, ... in the order the auditor listed them. Copy `source_quote` from the auditor requirement's `source` field.
+- Every auditor id appears exactly once in "map". At most 8 new items; if more, keep the 8 that name a concrete value, decision or conflict.
+- Keep strings under 40 words. Use the instruction's language."""
+
+RECONCILE_USER = """<TASK INSTRUCTION>
+{instruction}
+</TASK INSTRUCTION>
+
+<LEDGER>
+{ledger_json}
+</LEDGER>
+
+<AUDITOR REQUIREMENTS>
+{auditor_requirements_json}
+</AUDITOR REQUIREMENTS>
+
+<EXISTING NEW IDS: A{n+1} onward>
+{next_id}
+</EXISTING NEW IDS>"""
+
+
+def ledger_messages(instruction: str, retry_note: str = "") -> list[dict[str, str]]:
+  """Messages for the M1a ledger-extraction call."""
+  user = EXTRACT_LEDGER_USER.replace(
+      "{instruction}", (instruction or "")[:LEDGER_INSTRUCTION_CHARS]
+  )
+  if retry_note:
+    user += "\n\n" + retry_note
+  return [
+      {"role": "system", "content": EXTRACT_LEDGER_SYSTEM},
+      {"role": "user", "content": user},
+  ]
+
+
+def auditor_messages(instruction: str, text: str) -> list[dict[str, str]]:
+  """Messages for one blind M2 audit call (no tools, no ledger, no history)."""
+  user = AUDITOR_USER.replace(
+      "{instruction}", (instruction or "")[:LEDGER_INSTRUCTION_CHARS]
+  ).replace("{deliverable_text}", text or "")
+  return [
+      {"role": "system", "content": AUDITOR_SYSTEM},
+      {"role": "user", "content": user},
+  ]
+
+
+def reconcile_messages(
+    instruction: str, ledger: dict[str, Any], audit: dict[str, Any]
+) -> list[dict[str, str]]:
+  """Messages for the optional ledger-reconcile call (\u00a74.6)."""
+  n = len(ledger.get("items") or [])
+  user = (
+      RECONCILE_USER.replace(
+          "{instruction}", (instruction or "")[:LEDGER_INSTRUCTION_CHARS]
+      )
+      .replace(
+          "{ledger_json}",
+          json.dumps(ledger.get("items") or [], ensure_ascii=False)[:20000],
+      )
+      .replace(
+          "{auditor_requirements_json}",
+          json.dumps(audit.get("requirements") or [], ensure_ascii=False)[:20000],
+      )
+      .replace("{n+1}", str(n + 1))
+  )
+  return [
+      {"role": "system", "content": RECONCILE_SYSTEM},
+      {"role": "user", "content": user},
+  ]
+
+
+def audit_model() -> str:
+  """Model alias for the v4 ledger/auditor calls.
+
+  The harness's own judge alias (`MODEL_JUDGE`, or `AUDITOR_MODEL`) wins when
+  one is configured; otherwise the worker's own alias (`MODEL`) is used.
+  The evaluator's grader variables (`JUDGE_MODEL` / `JUDGE_BASE_URL`, which
+  serve the task grader and not the harness) are deliberately NOT read here.
+  """
+  return _first_env("MODEL_JUDGE", "AUDITOR_MODEL") or MODEL
+
+
+MEMO_NAME_WORDS = (
+    "memo", "report", "review", "summary", "response", "letter", "note",
+    "narrative", "submittal", "recommendation",
+)
+
+
+def _looks_like_memo(path: str, text: str) -> bool:
+  """Whether a .txt deliverable reads like a memo (and not a strict-format file).
+
+  `.md` / `.docx` deliverables are memos by default; a plain `.txt` only when
+  its name says so, it has a markdown heading, or it is long (>= 1200 chars).
+  A short machine-checked text file (e.g. "exactly two lines") is left alone.
+  """
+  name = posixpath.basename(str(path)).lower()
+  if any(w in name for w in MEMO_NAME_WORDS):
+    return True
+  if re.search(r"^\s{0,3}#{1,6}\s+\S", text or "", re.M):
+    return True
+  return len(text or "") >= 1200
+
+
+def direct_answers_contract_text(da_path: str, n: int) -> str:
+  """Renders the M1b contract appended once to the first user message."""
+  return (
+      DIRECT_ANSWERS_CONTRACT.replace("{da_path}", da_path)
+      .replace("{n+1}", str(n + 1))
+  )
+
+
+def md_block_present(text: str) -> bool:
+  """Whether a `Direct answers` heading already exists in the text."""
+  return bool(
+      re.search(r"^\s{0,3}#{1,6}\s*Direct\s+answers\b", text or "", re.M | re.I)
+  )
+
+
+def md_block_insert(text: str, lines: list[str]) -> str | None:
+  """Inserts the `## Direct answers` block after the title of a text memo.
+
+  Returns the new text, or None when the block is already there.
+  """
+  if not lines or md_block_present(text):
+    return None
+  block = "## Direct answers\n\n" + "\n".join(lines) + "\n"
+  src = text or ""
+  parts = src.splitlines(keepends=True)
+  idx: int | None = None
+  for i, ln in enumerate(parts):
+    if re.match(r"^\s{0,3}#{1,6}\s+\S", ln):
+      idx = i
+      break
+  if idx is None:
+    for i, ln in enumerate(parts):
+      if ln.strip():
+        if len(ln.strip()) <= 120:
+          idx = i
+        break
+  if idx is None:
+    return block + ("\n" + src.lstrip("\n") if src.strip() else "")
+  head = "".join(parts[: idx + 1])
+  rest = "".join(parts[idx + 1:])
+  if not head.endswith("\n"):
+    head += "\n"
+  return head + "\n" + block + rest.lstrip("\n")
+
+
+def _xml_escape(text: str) -> str:
+  """Escapes text for a WordprocessingML `<w:t>` run."""
+  return (
+      str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+  )
+
+
+def _w_para(text: str, bold: bool = False) -> str:
+  """One WordprocessingML paragraph holding a single run of `text`."""
+  rpr = "<w:rPr><w:b/></w:rPr>" if bold else ""
+  return (
+      "<w:p><w:r>" + rpr + '<w:t xml:space="preserve">' + _xml_escape(text)
+      + "</w:t></w:r></w:p>"
+  )
+
+
+def docx_block_insert(data: bytes, lines: list[str]) -> bytes | None:
+  """Returns a new .docx with the Direct answers block after the title.
+
+  The block goes after the first Heading/Title paragraph (or the first
+  paragraph when the memo has no styled title); returns None when the block is
+  already present or the file is not a readable .docx.
+
+  "Already present" means a paragraph that IS the heading (`Direct answers` /
+  `Direct answers block`, whole paragraph) followed by at least one `A<n>:`
+  paragraph — not a sentence in the body that merely mentions the words
+  (e.g. "DIRECT ANSWERS BLOCK: Item 048 ... is VERIFIED"), which used to
+  suppress the insert silently.  A bare heading with no `A<n>:` lines under
+  it gets the lines added right below it (never a second heading).
+  """
+  if not lines:
+    return None
+  try:
+    with zipfile.ZipFile(io.BytesIO(data)) as zin:
+      names = zin.namelist()
+      if "word/document.xml" not in names:
+        return None
+      xml = zin.read("word/document.xml").decode("utf-8", "replace")
+      paras = list(re.finditer(r"<w:p[ >].*?</w:p>", xml, re.S))
+      if not paras:
+        return None
+      texts = [
+          html.unescape(re.sub(r"<[^>]+>", "", m.group(0))) for m in paras
+      ]
+      hi = next(
+          (i for i, t in enumerate(texts) if _DOCX_DA_HEAD_RE.match(t.strip())),
+          None,
+      )
+      if hi is not None:
+        j = hi + 1
+        while j < len(texts) and not texts[j].strip():
+          j += 1
+        if j < len(texts) and _DA_LINE_RE.match(texts[j].strip()):
+          return None                      # heading + A<n>: lines = present
+        added = "".join(_w_para(line) for line in lines)
+        at = paras[hi].end()
+      else:
+        target = paras[0]
+        for m in paras:
+          if re.search(
+              r'<w:pStyle[^>]*w:val="[^"]*(Heading|Title)[^"]*"', m.group(0)
+          ):
+            target = m
+            break
+        added = _w_para("Direct answers", bold=True) + "".join(
+            _w_para(line) for line in lines
+        )
+        at = target.end()
+      xml2 = xml[:at] + added + xml[at:]
+      out = io.BytesIO()
+      with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zout:
+        for name in names:
+          if name == "word/document.xml":
+            zout.writestr(name, xml2.encode("utf-8"))
+          else:
+            zout.writestr(name, zin.read(name))
+      return out.getvalue()
+  except Exception:  # pylint: disable=broad-except
+    return None
+
+
+def md_block_replace(text: str, lines: list[str]) -> str | None:
+  """Rewrites the existing `Direct answers` block lines in a text memo.
+
+  Returns the new text, or None when there is no block, the block holds no
+  `A<n>:` lines to rewrite, or the block already holds exactly `lines`
+  (so repeating the sync is a no-op).
+  """
+  if not lines:
+    return None
+  parts = (text or "").splitlines(keepends=True)
+  i0: int | None = None
+  for i, ln in enumerate(parts):
+    if _DA_HEADER_RE.match(ln.rstrip("\r\n")):
+      i0 = i
+      break
+  if i0 is None:
+    return None
+  j = i0 + 1
+  while j < len(parts) and not parts[j].strip():
+    j += 1
+  old: list[str] = []
+  k = j
+  while k < len(parts) and _DA_LINE_RE.match(parts[k].rstrip("\r\n")):
+    old.append(parts[k].strip())
+    k += 1
+  if not old or old == [str(x).strip() for x in lines]:
+    return None
+  head = "".join(parts[:j])
+  if head and not head.endswith("\n"):
+    head += "\n"
+  tail = "".join(parts[k:])
+  block = "\n".join(lines) + "\n"
+  if tail and not tail.startswith("\n"):
+    block += "\n"
+  return head + block + tail
+
+
+def docx_block_replace(data: bytes, lines: list[str]) -> bytes | None:
+  """Rewrites the existing Direct answers block paragraphs in a .docx.
+
+  The block is the `Direct answers` paragraph followed by the consecutive
+  `A<n>:` paragraphs.  Returns a new .docx, or None when there is no such
+  block, when it cannot be delimited safely, or when it already holds exactly
+  `lines`.
+  """
+  if not lines:
+    return None
+  try:
+    with zipfile.ZipFile(io.BytesIO(data)) as zin:
+      names = zin.namelist()
+      if "word/document.xml" not in names:
+        return None
+      xml = zin.read("word/document.xml").decode("utf-8", "replace")
+      paras = list(re.finditer(r"<w:p[ >].*?</w:p>", xml, re.S))
+      if not paras:
+        return None
+      texts = [
+          html.unescape(re.sub(r"<[^>]+>", "", m.group(0))) for m in paras
+      ]
+      # Prefer a paragraph that IS the heading; fall back to the first
+      # paragraph that mentions the words (a block written by the worker).
+      i0 = next(
+          (i for i, t in enumerate(texts)
+           if _DOCX_DA_HEAD_RE.match(t.strip())),
+          None,
+      )
+      if i0 is None:
+        i0 = next(
+            (i for i, t in enumerate(texts)
+             if re.search(r"Direct\s+answers", t, re.I)),
+            None,
+        )
+      if i0 is None:
+        return None
+      old: list[str] = []
+      k = i0 + 1
+      while k < len(paras) and _DA_LINE_RE.match(texts[k].strip()):
+        old.append(texts[k].strip())
+        k += 1
+      if not old or old == [str(x).strip() for x in lines]:
+        return None
+      added = "".join(_w_para(line) for line in lines)
+      xml2 = (
+          xml[: paras[i0 + 1].start()] + added + xml[paras[k - 1].end():]
+      )
+      out = io.BytesIO()
+      with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zout:
+        for name in names:
+          if name == "word/document.xml":
+            zout.writestr(name, xml2.encode("utf-8"))
+          else:
+            zout.writestr(name, zin.read(name))
+      return out.getvalue()
+  except Exception:  # pylint: disable=broad-except
+    return None
+
+
+
+# ===========================================================================
+# v4 hard-check layer (M6 output contract, M4 register precision-first,
+# M5 truth alignment, M3 conflict & disposition discipline, M7 budget gate).
+# Harness-only, deterministic, no task-specific strings; see
+# analysis/V4_PLAN.md section 2 and analysis/V4_HARDCHECK_IMPL.md.
+# Off when HARDCHECK_ENABLED=0 or HC_ROUNDS=0.
+# ===========================================================================
+HARDCHECK_ENABLED = os.environ.get("HARDCHECK_ENABLED", "1") != "0"
+HC_ROUNDS = int(os.environ.get("HC_ROUNDS", "2"))          # 0 = layer off
+HC_MIN_SECONDS = int(os.environ.get("HC_MIN_SECONDS", "240"))
+# W1 (50496556187 data-hall-mep-routing): at the convergence round cap the
+# run calls wrap_up_gates() before finish() - the v4 gate (Phase A log-only
+# DA check + "audit skipped (convergence mode)") and a forced, non-bouncing
+# hc_gate pass - so the log always carries the v4/hc verdicts.  The verifier
+# (an autonomous tool loop, VERIFY_BUDGET_SEC) stays off at the cap unless
+# this switch is on: its verdict could no longer be acted on.
+HC_WRAPUP_VERIFY = os.environ.get("HC_WRAPUP_VERIFY", "0") != "0"
+HC_PROBE_TIMEOUT = int(os.environ.get("HC_PROBE_TIMEOUT", "120"))
+HC_CORPUS_TIMEOUT = int(os.environ.get("HC_CORPUS_TIMEOUT", "180"))
+HC_SCRIPT_TIMEOUT = int(os.environ.get("HC_SCRIPT_TIMEOUT", "240"))
+HC_SCRIPT_RUN = os.environ.get("HC_SCRIPT_RUN", "1") != "0"
+HC_DOC_MAX_BYTES = int(os.environ.get("HC_DOC_MAX_BYTES", str(6 * 1024 * 1024)))
+HC_DOC_MAX_FILES = int(os.environ.get("HC_DOC_MAX_FILES", "400"))
+HC_REGISTER_PRECISION_FLOOR = float(
+    os.environ.get("HC_REGISTER_PRECISION_FLOOR", "0.60")
+)
+HC_REGISTER_MAX_CLAUSES = 3
+HC_REGISTER_MAX_NUMBERS = 8
+HC_REGISTER_MAX_PROSE = 300
+HC_REGISTER_ROW_CAP = 150
+HC_MAX_DEFECTS = 8
+HC_BUDGET_MINUTES = float(os.environ.get("HC_BUDGET_MINUTES", "90"))
+HC_BUDGET_PROMPT_TOKENS = int(os.environ.get("HC_BUDGET_PROMPT_TOKENS", "2500000"))
+# Cost stop-loss hard caps (lead 16:42Z): unlike the soft budget above, these
+# are NEVER deferred until the first v4 audit - crossing either one turns
+# convergence on immediately and logs
+#   v4 hc: convergence ON (hard cap prompt tokens N >= M)
+#   v4 hc: convergence ON (hard cap cost $X >= $45)
+# Estimated spend = cum_prompt/1e6 * 3 + cum_completion/1e6 * 15 (USD).
+# Set either to 0 to disable that branch.
+HC_HARD_PROMPT_TOKENS = int(
+    os.environ.get("HC_HARD_PROMPT_TOKENS", "12000000") or "0"
+)
+HC_HARD_COST_USD = float(os.environ.get("HC_HARD_COST_USD", "45") or "0")
+HC_PROMPT_USD_PER_MTOK = 3.0
+HC_COMPLETION_USD_PER_MTOK = 15.0
+# M7 gate: token/elapsed budget convergence is deferred until v4_gate has run
+# at least one audit call (audit_calls >= 1 or audit_pass).  Without it a long
+# task hits the token line before its first deliverable gate, convergence
+# turns on, and v4_gate skips (convergence and not audit_pass) -> no DA check,
+# no audit, M1b+M2 structurally inert (runs 50479388143, 50490260705).
+# Set HC_BUDGET_DEFER_AUDIT=0 to restore the legacy behaviour.
+HC_BUDGET_DEFER_AUDIT = (
+    os.environ.get("HC_BUDGET_DEFER_AUDIT", "1").strip().lower()
+    not in ("0", "false", "no", "off")
+)
+HC_CONVERGE_MAX_ROUNDS = int(os.environ.get("HC_CONVERGE_MAX_ROUNDS", "30"))
+# Hard-cap-triggered convergence is tighter than the soft budget's 30 rounds:
+# prompt hard cap -> at most 10 more tool rounds (worst-case ~14.7M prompt);
+# cost hard cap -> 0 extra rounds (wrap up immediately).  Set to 0 to wrap up
+# immediately on the prompt hard cap too.  Cost always wins if both are hit.
+HC_HARD_CONVERGE_MAX_ROUNDS = max(
+    0, int(os.environ.get("HC_HARD_CONVERGE_MAX_ROUNDS") or "10")
+)
+BIT_HC = 128
+HC_CONTRACT_FILE = "contract.json"
+HC_REGISTER_FILE = "register_check.json"
+HC_TRUTH_FILE = "truth_check.json"
+HC_STATE_FILE = "hardchecks.json"
+HC_PROBE_SCRIPT = "hc_probe.py"
+HC_CORPUS_SCRIPT = "hc_corpus.py"
+HC_REGISTER_SCRIPT = "hc_register.py"
+
+HC_NUMBER_WORDS = {
+    "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
+    "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11,
+    "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15,
+    "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19,
+    "twenty": 20,
+}
+HC_FILE_EXTS = (
+    ".xlsx", ".dxf", ".md", ".pdf", ".csv", ".py", ".zip", ".json",
+    ".docx", ".txt", ".ifc",
+)
+HC_TEXT_DOC_EXTS = (
+    ".pdf", ".docx", ".xlsx", ".xlsm", ".csv", ".txt", ".md", ".json",
+    ".dxf", ".ifc", ".ply", ".tsv", ".rst", ".log", ".yml", ".yaml",
+    ".html", ".htm", ".xml", ".doc",
+)
+# Column-head synonyms used only to map a "one row per ..." phrase to the
+# column that holds the key (e.g. "global axis" -> `direction`).
+HC_COL_SYNONYMS = {
+    "axis": ("direction", "dir"), "direction": ("direction", "dir"),
+    "zone": ("zone",), "pier": ("pier", "panel"), "chord": ("chord",),
+    "line": ("line",), "scenario": ("scenario", "case"), "case": ("scenario", "case"),
+    "station": ("station", "frac"), "level": ("level",), "item": ("item",),
+    "face": ("face",), "location": ("location",), "key": ("key",),
+    "sheet": ("sheet",), "panel": ("panel", "pier"), "mark": ("panel", "mark"),
+}
+HC_STOP_TOKENS = {
+    "wind", "seismic", "lateral", "gravity", "global", "the", "a", "an", "of",
+    "each", "every", "all", "per", "row", "one", "for", "and", "or", "with",
+}
+
+
+def _hc_base(path: str) -> str:
+  """Basename of a path (trailing slashes stripped)."""
+  return posixpath.basename(str(path or "").rstrip("/"))
+
+
+def _hc_key(text: Any) -> str:
+  """Header/sheet key: lowercase, non-alphanumerics collapsed to `_`."""
+  return re.sub(r"[^a-z0-9]+", "_", str(text or "").strip().lower()).strip("_")
+
+
+def _hc_word_num(word: str) -> int | None:
+  w = str(word or "").strip().lower()
+  if w.isdigit():
+    return int(w)
+  return HC_NUMBER_WORDS.get(w)
+
+
+def _hc_paragraphs(text: str) -> list[str]:
+  """Unwraps hard-wrapped text: headings/bullets/numbered items start a line."""
+  out: list[str] = []
+  buf: list[str] = []
+
+  def flush() -> None:
+    if buf:
+      out.append(" ".join(buf).strip())
+      buf.clear()
+
+  for raw in (text or "").splitlines():
+    s = raw.strip()
+    if not s:
+      flush()
+      continue
+    if (
+        s.startswith("#")
+        or re.match(r"^(?:\*\*|\*|-|\u2022)\s*\S", s)
+        or re.match(r"^\d+[.)]\s+\S", s)
+    ):
+      flush()
+      buf.append(s)
+      continue
+    buf.append(s)
+  flush()
+  return [p for p in out if p]
+
+
+_HC_DELIVER_HEAD = re.compile(
+    r"^#{1,4}\s*\**(?:what you must deliver|what to deliver|deliverables?\b|"
+    r"expected output|what you deliver|what you are asked to produce|"
+    r"output format|what to hand (?:in|over))",
+    re.I,
+)
+_HC_ENTRY_BOLD = re.compile(
+    r"^\*\*\s*(?:\d+\s*[.)]\s*)?`?([\w./\-]+\.(?:xlsx|dxf|md|pdf|csv|py|zip"
+    r"|json|docx|txt|ifc))`?\s*\*\*\s*(.*)$",
+    re.I,
+)
+_HC_ENTRY_HEAD = re.compile(
+    r"^#{2,4}\s*(?:\d+\s*[.)]\s*)?`?([\w./\-]+\.(?:xlsx|dxf|md|pdf|csv|py|zip"
+    r"|json|docx|txt|ifc))`?\s*(?:[\u2014\-:]\s*)?(.*)$",
+    re.I,
+)
+_HC_ENTRY_NUMBOLD = re.compile(
+    r"^\d+\s*[.)]\s*\*\*\s*`?([\w./\-]+\.(?:xlsx|dxf|md|pdf|csv|py|zip"
+    r"|json|docx|txt|ifc))`?\s*\*\*\s*[\u2014\-:]?\s*(.*)$",
+    re.I,
+)
+_HC_ENTRY_NUMB = re.compile(
+    r"^\d+\s*[.)]\s*`?([\w./\-]+\.(?:xlsx|dxf|md|pdf|csv|py|zip|json|docx"
+    r"|txt|ifc))`?\s*(?:[\u2014\-:]\s*)?(.*)$",
+    re.I,
+)
+_HC_ENTRY_BULLET = re.compile(
+    r"^[*-]\s+(?:\*\*)?`?([\w./\-]+\.(?:xlsx|dxf|md|pdf|csv|py|zip|json|docx"
+    r"|txt|ifc))`?(?:\*\*)?\s*(?:[\u2014\-:]\s*)?(.*)$",
+    re.I,
+)
+
+
+def _hc_deliverable_section(instruction: str) -> str:
+  """Returns the deliverable-contract section of the instruction (or "")."""
+  paras = _hc_paragraphs(instruction or "")
+  start, level = None, 0
+  for i, p in enumerate(paras):
+    if not p.startswith("#"):
+      continue
+    m = re.match(r"^(#{1,4})\s*(.*)$", p)
+    if start is None:
+      if _HC_DELIVER_HEAD.match(p):
+        start, level = i, len(m.group(1))
+      continue
+    if len(m.group(1)) <= level and not _HC_DELIVER_HEAD.match(p):
+      return "\n".join(paras[start:i])
+  if start is not None:
+    return "\n".join(paras[start:])
+  # No explicit deliverable heading: anchor on the hand-back/produce line that
+  # names the output archive (e.g. "Hand back `output/submission.zip` containing"),
+  # and stop at the next heading.  Without this, M6 saw archive=None, files=[].
+  for i, p in enumerate(paras):
+    if p.startswith("#"):
+      continue
+    if not re.search(r"(?:output/)?[\w./\-]+\.zip\b", p, re.I):
+      continue
+    if re.search(r"\b(containing|contains?|hand back|hand in|produce)\b", p, re.I):
+      j = i + 1
+      while j < len(paras) and not paras[j].startswith("#"):
+        j += 1
+      return "\n".join(paras[i:j])
+  return ""
+
+
+def _hc_extract_columns(text: str) -> list[str]:
+  """First run of backticked identifiers in `text` -> column-name list."""
+  toks = [(m.start(), m.end(), m.group(1)) for m in re.finditer(r"`([^`\n]{1,300})`", text)]
+  runs: list[list[str]] = []
+  cur: list[str] = []
+  last = -1
+  for s, e, val in toks:
+    if cur and re.fullmatch(r"[\s,;]*(?:and)?[\s,;]*", text[last:s] or ""):
+      cur.append(val)
+    else:
+      if cur:
+        runs.append(cur)
+      cur = [val]
+    last = e
+  if cur:
+    runs.append(cur)
+  for run in runs:
+    items: list[str] = []
+    for piece in run:
+      items += [x.strip().strip("`").strip() for x in piece.split(",")]
+    items = [x for x in items if x]
+    if len(items) >= 2 and all(
+        re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", x) for x in items
+    ):
+      return items
+  return []
+
+
+def _hc_row_rule(text: str) -> str:
+  """Extracts the 'one row per ...' phrase of a sheet description."""
+  m = re.search(r"one row (?:per|for each|for every)\s+(.+?)(?:\.\s|\.$|;|$)", text, re.I)
+  if not m:
+    return ""
+  rr = m.group(1).split("\u2014")[0]
+  rr = re.sub(r"[*`]", "", rr).strip().strip(",;:").strip()
+  rr = re.split(r",\s*(?:summing|each|with|where|all|and the)\b", rr, flags=re.I)[0]
+  return rr[:80].strip()
+
+
+def _hc_parse_sheets(paras: list[str]) -> list[dict[str, Any]]:
+  """Parses `* `Sheet`: ... `col, col` ...` bullets of a workbook entry."""
+  sheets: list[dict[str, Any]] = []
+  for p in paras:
+    m = re.match(
+        r"^[*-]\s+(?:`([^`]{1,40})`|\*\*([^*]{1,40})\*\*)\s*[:\uff1a\u2014\-]\s*(.*)$",
+        p,
+    )
+    if not m:
+      continue
+    sname = (m.group(1) or m.group(2)).strip()
+    if not re.fullmatch(r"[A-Za-z][\w \-]{0,39}", sname):
+      continue
+    rest = m.group(3)
+    cols = _hc_extract_columns(rest)
+    if len(cols) < 2:
+      continue
+    sheets.append({
+        "name": sname, "key": _hc_key(sname), "columns": cols,
+        "row_rule": _hc_row_rule(p),
+    })
+  if sheets:
+    return sheets
+  # Markdown-table sheet specs ("| `Sections` | `number`, `title`, ... |").
+  # _hc_paragraphs joins the whole table into one paragraph, so scan cells.
+  joined = "\n".join(paras)
+  if "|" in joined:
+    cells = joined.split("|")
+    for idx, cell in enumerate(cells):
+      m = re.fullmatch(r"\s*`?([A-Za-z][\w \-]{0,30})`?\s*", cell)
+      if not m or idx + 1 >= len(cells):
+        continue
+      sname = m.group(1).strip()
+      if sname.lower() in ("sheet", "columns"):
+        continue
+      rest = cells[idx + 1]
+      cols = _hc_extract_columns(rest)
+      if len(cols) < 2:
+        continue
+      sheets.append({
+        "name": sname, "key": _hc_key(sname), "columns": cols,
+        "row_rule": _hc_row_rule(rest),
+      })
+  return sheets
+
+
+def _hc_parse_register_sheets(body: str) -> list[dict[str, Any]]:
+  """Parses 'sheet `Register`, columns `a, b, ...`' from a register entry."""
+  m = re.search(r"\bsheet\s+`?([A-Za-z][\w \-]{0,30})`?", body, re.I)
+  sname = m.group(1).strip() if m else "Register"
+  sname = re.sub(r"\b(?:with|columns?|has|whose)\b.*$", "", sname, flags=re.I).strip()
+  tail = body[m.end():] if m else body
+  cols = _hc_extract_columns(tail)
+  if len(cols) < 2:
+    m2 = re.search(r"columns?\s*:?\s*(.+)$", body, re.I | re.S)
+    if m2:
+      cols = _hc_extract_columns(m2.group(1))
+  if len(cols) < 2:
+    return []
+  return [{
+      "name": sname or "Register", "key": _hc_key(sname or "Register"),
+      "columns": cols, "row_rule": _hc_row_rule(body),
+  }]
+
+
+def _hc_role(name: str, ext: str, body: str) -> str:
+  low = name.lower()
+  if ext == ".xlsx":
+    if "register" in low or re.search(r"\bsheet\s+`?register`?\b", body, re.I):
+      return "register"
+    return "workbook"
+  if ext in (".md", ".txt"):
+    return "memo"
+  if ext == ".pdf":
+    return "pdf"
+  if ext == ".dxf":
+    return "drawing"
+  if ext == ".py":
+    return "script"
+  if ext == ".zip":
+    return "archive"
+  return "file"
+
+
+def _hc_runtime_sec(text: str) -> int | None:
+  """'run headless in 300 s' / 'within 120 seconds' -> 300 / 120."""
+  m = re.search(
+      r"(?:run|runs|running|runtime|within|finish(?:es)?\s+(?:in|within)|"
+      r"under)\b[^.]{0,40}?(\d{2,4})\s*(?:s\b|sec\b|secs\b|seconds\b)",
+      text or "", re.I,
+  )
+  if m:
+    v = int(m.group(1))
+    if 5 <= v <= 7200:
+      return v
+  return None
+
+
+def _hc_file_from_entry(
+    entry: dict[str, Any], block: str, instruction: str = ""
+) -> dict[str, Any]:
+  """One contract file record from a scanned deliverable entry."""
+  name = _hc_base(entry["name"])
+  ext = posixpath.splitext(name)[1].lower()
+  para_text = "\n".join([entry.get("lead") or ""] + list(entry.get("body") or []))
+  f: dict[str, Any] = {
+      "name": name, "ext": ext, "role": _hc_role(name, ext, para_text),
+      "lead": (entry.get("lead") or "")[:200],
+      "_body_chars": len(para_text),
+  }
+  if f["role"] == "register":
+    f["sheets"] = _hc_parse_register_sheets(para_text)
+  elif f["role"] == "workbook":
+    f["sheets"] = _hc_parse_sheets(entry.get("body") or [])
+    m = re.search(r"\b(\w+)\s+(?:work)?sheets\b", para_text, re.I)
+    if m and _hc_word_num(m.group(1)):
+      f["sheet_count"] = _hc_word_num(m.group(1))
+  if f["role"] == "script":
+    whole = (block or "") + "\n" + (instruction or "")
+    f["runtime_sec"] = (
+        _hc_runtime_sec(para_text) or _hc_runtime_sec(block)
+        or _hc_runtime_sec(instruction)
+    )
+    f["argv_output"] = "sys.argv[1]" in whole
+    m = re.search(r"default\s+`?([\w./\-]+\.\w+)`?", block)
+    if m:
+      f["default_output"] = _hc_base(m.group(1))
+    f["deps"] = [f"{a}=={b}" for a, b in re.findall(
+        r"`?([A-Za-z][A-Za-z0-9_]+)==([\d.]+)`?", whole)]
+  return f
+
+
+_HC_SINGLE_FILE_RE = re.compile(
+    r"\b(?:save|write|deliver(?:able)?|return|output|produce|create|submit"
+    r"|export|hand\s+in|hand\s+back|named?)\b[^.;\n]{0,180}?"
+    r"`?([\w./\-]+\.(?:docx|md|csv))`?",
+    re.I,
+)
+
+
+def _hc_single_named_file(instruction: str) -> dict[str, Any] | None:
+  """Fallback for a single instruction-named .docx/.md/.csv deliverable.
+
+  Many non-zip tasks name their one output only in prose, e.g.
+  "Save it as /filesystem/ALN-108_PreApplication_Response.docx." or
+  "Return your work as a single Word document named Memo.docx."  There is no
+  Deliverable heading or bullet list for _hc_deliverable_section() to parse,
+  so M6 used to see files=[] and pass without checking anything.
+  Only called when the normal contract parser found no files; takes the last
+  explicit output verb -> filename match in the instruction, so an earlier
+  template/input file mention is not mistaken for the deliverable.
+  """
+  text = instruction or ""
+  matches = list(_HC_SINGLE_FILE_RE.finditer(text))
+  if not matches:
+    return None
+  m = matches[-1]
+  raw = m.group(1)
+  name = _hc_base(raw)
+  if not name:
+    return None
+  ext = posixpath.splitext(name)[1].lower()
+  if ext not in (".docx", ".md", ".csv"):
+    return None
+  return {
+      "name": name,
+      "ext": ext,
+      # Presence/non-empty contract check for all three prose-named types.
+      # Do not route .md through the memo text-length heuristic here: a named
+      # single-file contract can be a short machine-readable note, and only
+      # the file's existence/size is stated by this fallback.
+      "role": "file",
+      "lead": text[max(0, m.start()):min(len(text), m.end())][:160],
+      "shorthand": True,
+  }
+
+
+_HC_TABLE_FILE_CELL = re.compile(
+    r"^(?:\*\*|`)?([\w./\-]+\.(?:xlsx|dxf|md|pdf|csv|py|zip|json|docx"
+    r"|txt|ifc))(?:\*\*|`)?$",
+    re.I,
+)
+
+
+def _hc_table_file_entries(block: str) -> list[dict[str, Any]]:
+  """Markdown-table deliverable rows: a pipe cell holding only a filename.
+
+  _hc_paragraphs joins the whole table into one paragraph (needed by the
+  sheet-cell parser), so split the block on pipes and take cells that are a
+  lone deliverable filename; the next cell is its description/body lead.
+  """
+  entries: list[dict[str, Any]] = []
+  seen: set[str] = set()
+  cells = (block or "").split("|")
+  for i, cell in enumerate(cells[:-1]):
+    m = _HC_TABLE_FILE_CELL.fullmatch(cell.strip())
+    if not m:
+      continue
+    name = m.group(1)
+    if name.lower() in seen:
+      continue
+    seen.add(name.lower())
+    entries.append({
+        "name": name,
+        "lead": cells[i + 1].strip(),
+        "body": [],
+    })
+  return entries
+
+
+_HC_ARCHIVE_HINT_RE = re.compile(
+    r"\b(?:write|save|deliver(?:able)?|return|output|produce|create|submit"
+    r"|export|hand\s+in|hand\s+back|package|packaging|pack)\b"
+    r"[^.\n]{0,180}?`?([\w./\-]+\.zip)`?",
+    re.I,
+)
+
+
+def _hc_archive_from_instruction(instruction: str) -> str | None:
+  """Falls back to an explicit output/packaging `.zip` path in the instruction.
+
+  Some briefs put the packaging sentence outside the `## What to deliver`
+  section (frame-extension-method: "package them into a single zip at
+  `output/submission.zip`"), so block-only archive detection saw archive=None.
+  Takes the last explicit output verb -> zip path, not input/template zips.
+  """
+  matches = list(_HC_ARCHIVE_HINT_RE.finditer(instruction or ""))
+  if not matches:
+    return None
+  return _hc_base(matches[-1].group(1))
+
+
+def parse_contract_spec(instruction: str) -> dict[str, Any]:
+  """M6: parses the instruction's deliverable contract (files/sheets/columns).
+
+  Returns `{"archive": name|None, "files": [...], "source": head of the
+  section}`.  An empty `files` list means no contract was found (the
+  hard-check layer then skips M6/M5 for this task).  When no Deliverable
+  heading/bullets are present, falls back to a single instruction-named
+  `.docx`/`.md`/`.csv` deliverable (e.g. pre-application's "Save it as
+  /filesystem/ALN-108_PreApplication_Response.docx.").
+  """
+  block = _hc_deliverable_section(instruction or "")
+  spec: dict[str, Any] = {"archive": None, "files": [], "source": block[:240]}
+  if not block:
+    single = _hc_single_named_file(instruction or "")
+    if single:
+      spec["files"] = [single]
+      spec["source"] = (instruction or "")[:240]
+    return spec
+  m = re.search(r"`?([\w./\-]+\.zip)`?", block, re.I)
+  if m:
+    spec["archive"] = _hc_base(m.group(1))
+  else:
+    arc = _hc_archive_from_instruction(instruction or "")
+    if arc:
+      spec["archive"] = arc
+  paras = block.splitlines()
+  entries: list[dict[str, Any]] = _hc_table_file_entries(block)
+  # A table entry may be described further under a later filename heading
+  # (e.g. `### temporary_works.json`); merge that body instead of dropping it.
+  by_name = {e["name"].lower(): e for e in entries}
+  cur: dict[str, Any] | None = None
+  for p in paras:
+    if p.startswith("#") and _HC_DELIVER_HEAD.match(p):
+      continue
+    mm = (
+        _HC_ENTRY_BOLD.match(p) or _HC_ENTRY_NUMBOLD.match(p)
+        or _HC_ENTRY_NUMB.match(p) or _HC_ENTRY_HEAD.match(p)
+        or _HC_ENTRY_BULLET.match(p)
+    )
+    if mm:
+      nm = mm.group(1)
+      existing = by_name.get(nm.lower())
+      if existing is not None:
+        # Keep the table's description as lead; append the heading body.
+        if (mm.group(2) or "").strip():
+          existing["body"].append((mm.group(2) or "").strip())
+        cur = existing
+      else:
+        cur = {"name": nm, "lead": (mm.group(2) or "").strip(), "body": []}
+        entries.append(cur)
+        by_name[nm.lower()] = cur
+      continue
+    if cur is not None:
+      cur["body"].append(p)
+  files: list[dict[str, Any]] = []
+  seen: set[str] = set()
+  for e in entries:
+    f = _hc_file_from_entry(e, block, instruction)
+    if f["role"] == "archive" or f["name"].lower() in seen:
+      continue
+    if f["role"] in ("workbook", "register") and not f.get("sheets"):
+      # A bare file name with neither lead text nor a description is not a
+      # contract entry.
+      if len((f.get("lead") or "").strip()) < 3 and f.get("_body_chars", 0) < 60:
+        continue
+    seen.add(f["name"].lower())
+    files.append(f)
+  if not files:
+    # Fallback: plain paragraph naming a file, e.g. "One self-contained Python
+    # script at `output/solution.py` that ... writes ... sys.argv[1]".
+    span = re.search(
+        r"(?:script|program|code|file|module|tool)\b[^.]{0,120}?"
+        r"`([\w./\-]+\.(?:py|xlsx|md|pdf|dxf|csv|json|txt))`",
+        block, re.I,
+    )
+    if span:
+      name = _hc_base(span.group(1))
+      ext = posixpath.splitext(name)[1].lower()
+      f = {"name": name, "ext": ext, "role": _hc_role(name, ext, block),
+           "lead": block[:160], "shorthand": True}
+      if ext == ".py":
+        whole = block + "\n" + (instruction or "")
+        f["runtime_sec"] = _hc_runtime_sec(instruction) or _hc_runtime_sec(block)
+        f["argv_output"] = "sys.argv[1]" in whole
+        mm = re.search(r"default\s+`?([\w./\-]+\.\w+)`?", block)
+        if mm:
+          f["default_output"] = _hc_base(mm.group(1))
+        f["deps"] = [f"{a}=={b}" for a, b in re.findall(
+            r"`?([A-Za-z][A-Za-z0-9_]+)==([\d.]+)`?", whole)]
+      files.append(f)
+  if not files:
+    single = _hc_single_named_file(instruction or "")
+    if single:
+      files.append(single)
+  spec["files"] = files
+  return spec
+
+
+def _hc_expected_scenarios(instruction: str) -> int | None:
+  """'twelve wind scenarios' -> 12 (used for the M5 scenario-count check)."""
+  hits: list[int] = []
+  for w in re.findall(
+      r"\b(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|"
+      r"twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|"
+      r"twenty)\s+(?:[a-z][a-z-]*\s+){0,2}scenarios?\b",
+      instruction or "", re.I,
+  ):
+    n = _hc_word_num(w)
+    if n and 1 <= n <= 60:
+      hits.append(n)
+  return max(hits) if hits else None
+
+
+def _hc_find_file(snap: dict[str, Any], name: str) -> dict[str, Any] | None:
+  """Snapshot record for a contract file name (matched on basename)."""
+  files = snap.get("files") or {}
+  return files.get(_hc_base(name).lower())
+
+
+def _hc_sheet_map(frec: dict[str, Any]) -> dict[str, dict[str, Any]]:
+  return {s.get("key") or _hc_key(s.get("name")): s for s in frec.get("sheets") or []}
+
+
+def validate_contract(spec: dict[str, Any], snap: dict[str, Any]) -> list[str]:
+  """M6: deliverable contract defects (missing file/sheet/column, empty...)."""
+  defects: list[str] = []
+  if not spec:
+    return defects
+  arch = spec.get("archive")
+  if arch:
+    arec = _hc_find_file(snap, arch)
+    if arec is None:
+      hints = ", ".join(sorted((snap.get("files") or {}).keys())[:6]) or "(none)"
+      defects.append(
+          f"C_MISSING_ARCHIVE: 交付路径下找不到 `{arch}`（现有文件: {hints}）"
+      )
+      return defects
+    if arec.get("zip_ok") is False or arec.get("error"):
+      defects.append(
+          f"C_BAD_ARCHIVE: `{arch}` 不是可读的 zip 压缩包（{str(arec.get('error') or 'zip_ok=False')[:100]}）"
+      )
+      return defects
+  for f in spec.get("files") or []:
+    name = f["name"]
+    e = _hc_find_file(snap, name)
+    if e is None:
+      where = f"`{arch}` 中" if arch else "交付路径下"
+      defects.append(f"C_MISSING_FILE: {where}缺 `{name}`")
+      continue
+    if e.get("error"):
+      defects.append(f"C_BAD_FILE: `{name}` 无法解析（{str(e.get('error'))[:100]}）")
+      continue
+    if int(e.get("size") or 0) <= 0:
+      defects.append(f"C_EMPTY_FILE: `{name}` 是空文件")
+      continue
+    role = f.get("role")
+    if role in ("workbook", "register"):
+      sheets = _hc_sheet_map(e)
+      actual = [s.get("name") for s in e.get("sheets") or []]
+      want_n = f.get("sheet_count")
+      if want_n and len(actual) < int(want_n):
+        defects.append(
+            f"C_SHEET_COUNT: `{name}` 应有 {want_n} 张工作表，实有 {len(actual)} 张（{', '.join(str(a) for a in actual[:12])}）"
+        )
+      for sh in f.get("sheets") or []:
+        sk = sh["key"]
+        s = sheets.get(sk)
+        if s is None:
+          defects.append(
+              f"C_MISSING_SHEET: `{name}` 缺工作表 `{sh['name']}`（现有: {', '.join(str(a) for a in actual[:14])}）"
+          )
+          continue
+        hdr = set(s.get("headers") or [])
+        missing = [c for c in sh["columns"] if _hc_key(c) not in hdr]
+        if missing:
+          defects.append(
+              f"C_MISSING_COLUMN: `{name}`/`{sh['name']}` 缺列 {', '.join(missing[:8])}（现有表头: {', '.join((s.get('headers') or [])[:14])}）"
+          )
+        if int(s.get("n_rows") or 0) == 0:
+          defects.append(f"C_EMPTY_SHEET: `{name}`/`{sh['name']}` 没有数据行")
+    elif role == "pdf":
+      magic = str(e.get("magic") or "")
+      if not magic.startswith("%PDF"):
+        defects.append(f"C_BAD_PDF: `{name}` 不是合法 PDF（magic={magic[:8]!r}）")
+    elif role == "drawing":
+      if int(e.get("size") or 0) < 200:
+        defects.append(f"C_BAD_DXF: `{name}` 过小（{e.get('size')} bytes），不像一张图")
+      elif e.get("dxf_ok") is False:
+        defects.append(f"C_BAD_DXF: `{name}` 不是可解析的 ASCII DXF（缺 SECTION/ENTITIES 段）")
+    elif role == "memo":
+      if int(e.get("chars") or 0) < 40:
+        defects.append(f"C_EMPTY_MEMO: `{name}` 内容过短（{e.get('chars')} 字符）")
+    elif role == "script":
+      if int(e.get("size") or 0) < 120:
+        defects.append(f"C_TOO_SMALL: 脚本 `{name}` 过小（{e.get('size')} bytes）")
+  return defects[:HC_MAX_DEFECTS]
+
+
+def format_hc_defects(defects: list[str]) -> str:
+  """Numbered defect list for the hard-check patch prompt."""
+  return "\n".join(f"{i}. {d}" for i, d in enumerate(defects[:HC_MAX_DEFECTS], 1))
+
+
+# ===========================================================================
+# v4 hard-checks: M5 truth alignment, M4 register verdict, M3 conflict
+# discipline, prompts.
+# ===========================================================================
+_HC_TEXT_DOC_EXTS = (
+    ".pdf", ".docx", ".xlsx", ".xlsm", ".csv", ".txt", ".md", ".json",
+    ".dxf", ".ifc", ".tsv", ".rst", ".log", ".yml", ".yaml", ".html", ".htm",
+    ".xml", ".doc",
+)
+_HC_RULE_STOP = set(
+    "the a an each every all per one row rows for and or of to in on with its "
+    "their it this that is are be as at by from into over under".split()
+)
+_HC_RULE_SYN = {
+    "axis": "direction", "dir": "direction", "zone": "zone_id",
+    "wall": "line", "case": "scenario", "chord": "chord_id",
+    "collector": "chord_id", "pier": "pier_id", "station": "station_frac",
+    "report": "station_frac", "mesh": "level", "cost": "item",
+    "deck": "deck_code",
+}
+_HC_KEY_WORDS = set(
+    "scenario line direction level panel location face case zone chord pier "
+    "station item".split()
+)
+_HC_SIGN_EXEMPT = (
+    "delta", "offset", "elev", "slope", "dx", "dy", "change", "drop", "diff",
+    "defect", "deficit",
+)
+_GOVERN_RE = re.compile(
+    r"\b(govern\w*|supersed\w*|as[- ]built|latest|controls?|precedence|"
+    r"prevail\w*|current revision|void\w*|replace\w*|takes? priority|"
+    r"authoritative|rules?)\b",
+    re.I,
+)
+_CONFLICT_RE = re.compile(
+    r"\b(conflict\w*|discrepan\w*|disagree\w*|differ\w*|varies|versus|vs\.?|"
+    r"rather than|instead of|supersed\w*|contradict\w*|inconsistent|"
+    r"mismatch\w*|two different|both say)\b",
+    re.I,
+)
+_DECISION_RE = re.compile(
+    r"\b(approv\w*|reject\w*|conditional(?:ly)?|not approved|deny|denied|"
+    r"accept\w*|recommend\w*|no objection|concur\w*|declin\w*|decline|"
+    r"declined)\b",
+    re.I,
+)
+_BASIS_RE = re.compile(
+    r"(\u00a7\s*\d|\b(sec(?:tion)?\.?|clause|table|tab\.?|rev(?:ision)?|"
+    r"article|art\.?|para(?:graph)?)\s*[A-Z]?\d|\b[A-Z]{1,6}-\d{2,}\b|"
+    r"\b\d+(?:\.\d+)+\b|\bp\.?\s*\d+)",
+    re.I,
+)
+_CHANGE_RE = re.compile(
+    r"\b(would change|would alter|would reverse|would flip|revisit|"
+    r"reconsider|conditional (?:on|upon)|provided that|unless|subject to|"
+    r"only if|if the .{0,60}(?:changes?|shows?|is|were)|"
+    r"changes? (?:this|the) (?:conclusion|verdict|outcome|recommendation))\b",
+    re.I,
+)
+
+
+def _hc_rule_columns(rule: str, cols: list[str], sheet: dict[str, Any]) -> list[str]:
+  """Columns named by a sheet's 'one row per ...' rule (order kept)."""
+  # "deck zone" is one entity (a zone that carries a deck), not the Cartesian
+  # product deck_code x zone_id: a sheet with one row per deck zone has one
+  # row per zone even when two zones use two different deck codes.
+  low = re.sub(r"\bdeck\s+zone\b", "zone", (rule or "").lower())
+  toks = [
+      t for t in re.findall(r"[a-z][a-z0-9_]+", low)
+      if t not in _HC_RULE_STOP and len(t) >= 3
+  ]
+  hdrs = [h for h in (sheet.get("headers") or []) if h]
+  out: list[str] = []
+  for t in toks:
+    syn = _HC_RULE_SYN.get(t)
+    h = ""
+    # exact header first, then the exact synonym header, then prefix / suffix
+    if t in hdrs:
+      h = t
+    elif syn and syn in hdrs:
+      h = syn
+    else:
+      cands = [
+          x for x in hdrs
+          if x == t + "s" or x.startswith(t + "_") or x.endswith("_" + t)
+          or ("_" + t + "_") in x
+      ]
+      if not cands and syn:
+        cands = [
+            x for x in hdrs
+            if x.startswith(syn + "_") or x.endswith("_" + syn)
+            or ("_" + syn + "_") in x
+        ]
+      if cands:
+        cands.sort(key=lambda x: (0 if x.startswith(syn or t) else 1, len(x)))
+        h = cands[0]
+    if h and h not in out:
+      out.append(h)
+  return out
+
+
+def _hc_is_key_col(h: str) -> bool:
+  if h == "scenario" or h.endswith("_id"):
+    return True
+  return h in _HC_KEY_WORDS
+
+
+def validate_truth(
+    spec: dict[str, Any], snap: dict[str, Any], ctx: dict[str, Any] | None = None
+) -> list[str]:
+  """M5: row-grid completeness, cross-sheet key consistency, scenarios,
+  signs, fractions, placeholder density and id grounding."""
+  ctx = ctx or {}
+  defects: list[str] = []
+  files = (snap or {}).get("files") or {}
+  scen = int(ctx.get("expected_scenarios") or 0)
+  magnitudes = bool(ctx.get("magnitudes"))
+  id_stats = ctx.get("id_stats") or {}
+  for f in (spec or {}).get("files") or []:
+    if f.get("role") not in ("workbook", "register"):
+      continue
+    rec = _hc_find_file(snap, f["name"])
+    if not rec or not rec.get("sheets"):
+      continue
+    by_key = _hc_sheet_map(rec)
+    name = f["name"]
+    masters: dict[str, dict[str, Any]] = {}
+    for sh in f.get("sheets") or []:
+      s = by_key.get(sh["key"])
+      if s is None or int(s.get("n_rows") or 0) == 0:
+        continue
+      n_rows = int(s.get("n_rows") or 0)
+      cols = s.get("cols") or {}
+      hdrs = s.get("headers") or []
+      # --- placeholder density -------------------------------------------
+      cells = n_rows * max(1, len(hdrs))
+      if cells and int(s.get("placeholders") or 0) / cells >= 0.30:
+        defects.append(
+            f"T_PLACEHOLDER: `{name}`/`{sh['name']}` 有 {s.get('placeholders')}/{cells} 个空/占位单元格（≥30%）— 占位符会被判整包零分或该行无效"
+        )
+      # --- scenario count -------------------------------------------------
+      if scen and "scenario" in cols:
+        nd = int(cols["scenario"].get("n_distinct") or 0)
+        if nd and nd != scen:
+          defects.append(
+              f"T_SCEN_COUNT: `{name}`/`{sh['name']}` 的 scenario 只有 {nd} 个不同的取值，题面要求 {scen} 个工况"
+          )
+      # --- one-row-per rule -> cartesian grid ----------------------------
+      rule = sh.get("row_rule") or ""
+      rcols = _hc_rule_columns(rule, sh.get("columns") or [], s)
+      if len(rcols) >= 2:
+        exp = 1
+        for c in rcols:
+          exp *= max(1, int(cols.get(c, {}).get("n_distinct") or 0))
+        if 0 < exp <= 4000:
+          if n_rows < exp:
+            defects.append(
+                f"T_GRID_INCOMPLETE: `{name}`/`{sh['name']}` 按规则「{rule[:70]}」应为 {' × '.join(rcols)} 全组合 = {exp} 行，实际只有 {n_rows} 行（缺 {exp - n_rows} 行）"
+            )
+          elif n_rows > exp:
+            defects.append(
+                f"T_GRID_DUPE: `{name}`/`{sh['name']}` 按规则「{rule[:70]}」应为 {' × '.join(rcols)} 全组合 = {exp} 行，实际有 {n_rows} 行（多 {n_rows - exp} 行，疑重复或维度取值不一致）"
+            )
+      elif len(rcols) == 1:
+        nd = int(cols.get(rcols[0], {}).get("n_distinct") or 0)
+        if nd and n_rows != nd:
+          defects.append(
+              f"T_GRID_DUPE: `{name}`/`{sh['name']}` 规则「{rule[:60]}」要求每个 {rcols[0]} 一行：{nd} 个取值却有 {n_rows} 行"
+          )
+      # --- signs / fractions ---------------------------------------------
+      for h, cs in cols.items():
+        if magnitudes and int(cs.get("n_neg") or 0) > 0 and not any(k in h for k in _HC_SIGN_EXEMPT):
+          defects.append(
+              f"T_SIGN: `{name}`/`{sh['name']}` 列 `{h}` 有 {cs.get('n_neg')} 个负值，题面要求按 magnitudes（正值）报"
+          )
+        if (h.endswith("_frac") or h == "frac" or "fraction" in h) and cs.get("numeric"):
+          mn, mx = cs.get("min"), cs.get("max")
+          if mn is not None and mx is not None and (float(mn) < -1e-9 or float(mx) > 1.0001):
+            defects.append(
+                f"T_FRAC: `{name}`/`{sh['name']}` 列 `{h}` 取值 [{mn}, {mx}] 不在 [0,1] 分数范围（或应写成百分比）"
+            )
+      # --- shared key catalogue ------------------------------------------
+      for h in hdrs:
+        if not _hc_is_key_col(h):
+          continue
+        nd = int(cols.get(h, {}).get("n_distinct") or 0)
+        if 2 <= nd <= 60 and n_rows == nd:
+          cur = masters.get(h)
+          if cur is None or nd > int(cur["cols"][h]["n_distinct"]):
+            masters[h] = s
+    # --- cross-sheet key subset ------------------------------------------
+    for h, master in masters.items():
+      mv = set((master.get("cols") or {})[h].get("distinct") or [])
+      if not mv or len(mv) > 60:
+        continue
+      for s in rec.get("sheets") or []:
+        if s is master:
+          continue
+        cs = (s.get("cols") or {}).get(h)
+        if not cs:
+          continue
+        vals = set(cs.get("distinct") or [])
+        missing = sorted(v for v in mv if v not in vals)
+        if missing and cs.get("n_distinct", 0) < len(mv):
+          defects.append(
+              f"T_REF: `{name}`/`{s['name']}` 的 `{h}` 只用了 {cs.get('n_distinct')}/{len(mv)} 个取值（缺 {', '.join(missing[:8])}；母线见 `{master['name']}`）— 每个 {h} 都要覆盖"
+          )
+  # --- id grounding against the corpus -----------------------------------
+  for label, st in id_stats.items():
+    if not isinstance(st, dict):
+      continue
+    n = int(st.get("n") or 0)
+    if n >= 2 and int(st.get("sup") or 0) > 0 and int(st.get("gov") or 0) == 0:
+      defects.append(
+          f"T_STALE_IDS: 交付物列 `{label}` 的 {n} 个取值只在 superseded/被替代文档里出现（例: {', '.join(st.get('sup_examples') or [])}），governing 文档里 0 次 — 先用 governing 模型的 id/数量重算"
+      )
+  return defects[:HC_MAX_DEFECTS]
+
+
+def conflict_discipline_check(
+    text: str, ledger_items: list[dict[str, Any]] | None
+) -> list[str]:
+  """M3: every ledger conflict / disposition item must be resolved in the text
+  with (governing source + resolution), (verdict + clause basis + what would
+  change it)."""
+  defects: list[str] = []
+  low = (text or "").strip().lower()
+  if not low or not ledger_items:
+    return defects
+  for it in ledger_items:
+    kind = str(it.get("kind") or "").lower()
+    iid = str(it.get("id") or "?")
+    body = " ".join(
+        str(it.get(k) or "") for k in ("text", "check", "hint")
+    ).lower()
+    if kind == "conflict":
+      if not (_GOVERN_RE.search(body) or _GOVERN_RE.search(low)):
+        defects.append(
+            f"CF_NO_GOVERNING: 台账冲突项 {iid} 只说数字不一致，没说哪份文件 governs（要写出两边的数值、governing 文件/修订及其优先级依据、采用值/解决方式、对答案的影响）: {str(it.get('text') or '')[:80]}"
+        )
+      elif not (_CONFLICT_RE.search(body) or _CONFLICT_RE.search(low)):
+        defects.append(
+            f"CF_NO_CONFLICT: 台账冲突项 {iid} 记为 conflict，但正文没有把两个矛盾数值并排写出并说明取舍: {str(it.get('text') or '')[:80]}"
+        )
+    elif kind == "disposition":
+      both = body + " " + low
+      if not (_DECISION_RE.search(body) or _DECISION_RE.search(low)):
+        defects.append(
+            f"DP_NO_DECISION: 台账处置项 {iid} 没有明确 approve / reject / conditional（不得只有描述）: {str(it.get('text') or '')[:80]}"
+        )
+      elif not (_BASIS_RE.search(both)):
+        defects.append(
+            f"DP_NO_BASIS: 台账处置项 {iid} 的结论没有引用所依据的 clause / 文件编号 / 表号"
+        )
+      elif not (_CHANGE_RE.search(both)):
+        defects.append(
+            f"DP_NO_CHANGE: 台账处置项 {iid} 没有写 'what would change this conclusion'（条件：批准前提 / 什么新信息会翻转结论）"
+        )
+  return defects[:HC_MAX_DEFECTS]
+
+
+def _hc_collect_id_queries(
+    spec: dict[str, Any], snap: dict[str, Any]
+) -> dict[str, list[str]]:
+  """Id-like columns in the workbook deliverables worth grounding in the
+  corpus (short, distinct 2..60)."""
+  out: dict[str, list[str]] = {}
+  for f in (spec or {}).get("files") or []:
+    if f.get("role") not in ("workbook", "register"):
+      continue
+    rec = _hc_find_file(snap, f["name"])
+    if not rec:
+      continue
+    for s in rec.get("sheets") or []:
+      cols = s.get("cols") or {}
+      for h, cs in cols.items():
+        if not (_hc_is_key_col(h) or h in ("panel", "line", "chord_id", "zone_id")):
+          continue
+        vals = [str(v) for v in (cs.get("distinct") or [])]
+        nd = int(cs.get("n_distinct") or 0)
+        if 2 <= nd <= 60 and 0 < len(vals) <= 60:
+          label = h if h not in out else f"{h}@{s.get('name')}"
+          out.setdefault(label, vals)
+  return out
+
+
+def _hc_register_defects(
+    out: dict[str, Any] | None, floor: float | None = None
+) -> list[str]:
+  """M4 verdict: precision-first register gate."""
+  defects: list[str] = []
+  if not out:
+    return defects
+  if out.get("error"):
+    defects.append(f"R_UNREADABLE: register 无法检查（{str(out['error'])[:100]}）")
+    return defects
+  rows = int(out.get("rows") or 0)
+  if rows == 0:
+    defects.append(
+        "R_EMPTY: constraint_register 没有任何数据行（空表 => precision 0 => 整表作废，p=0）"
+    )
+    return defects
+  fl = float(floor if floor is not None else (out.get("floor") or HC_REGISTER_PRECISION_FLOOR))
+  wrong = int(out.get("wrong") or 0)
+  verified = int(out.get("verified") or 0)
+  pe = float(out.get("precision_est") if out.get("precision_est") is not None else 1.0)
+  br = out.get("by_reason") or {}
+  makeup = ", ".join(f"{k}={v}" for k, v in sorted(br.items()))
+  susp = "; ".join(
+      f"r{s.get('row')}:{s.get('reason')}({s.get('document', '')}/{s.get('clause', '')})"
+      for s in (out.get("suspects") or [])[:8]
+  )
+  if pe < fl:
+    defects.append(
+        f"R_PRECISION: register 估计精度 {pe:.2f} 低于地板 {fl:.2f}（verified {verified} / wrong {wrong}；构成 {makeup}）— 按规则 precision 低于 {fl:.2f} 整表作废、p 归零。必须立即删改不可逐字验证的行（document 不在资料里 / 出自 superseded 文档 / clause 在文档里找不到 / 数字不在该文档 printed numbers ±2% 内），宁缺毋滥。可疑行: {susp}"
+    )
+  elif wrong >= max(2, int(0.10 * (verified + wrong))):
+    defects.append(
+        f"R_SUSPECT: register 有 {wrong} 行不可逐字验证（precision_est {pe:.2f}；构成 {makeup}）— 先修/删这些行再补正确的行。可疑行: {susp}"
+    )
+  fm = [k for k in ("too_many_clauses", "too_many_numbers") if br.get(k)]
+  if fm:
+    defects.append(
+        f"R_FORMAT: {sum(int(br[k]) for k in fm)} 行超出单行上限（≤{HC_REGISTER_MAX_CLAUSES} 个 clause、≤{HC_REGISTER_MAX_NUMBERS} 个数字、要求叙述 ≤{HC_REGISTER_MAX_PROSE} 字符），拆行或删减"
+    )
+  return defects[:HC_MAX_DEFECTS]
+
+
+def _hc_now() -> str:
+  return time.strftime("%H:%M:%SZ", time.gmtime())
+
+
+def hc_fix_prompt(defects: list[str], round_no: int, total: int) -> str:
+  """Patch prompt sent back to the worker on a hard-check bounce."""
+  head = (
+      f"[harness hard-check] round {round_no}/{total} — {len(defects)} "
+      "mechanical defect(s) found in the deliverables on disk. Fix them in "
+      "place now (rewrite the affected files), then continue:\n"
+  )
+  tail = (
+      "\nRules: only the deliverable files on disk count; keep the required "
+      "file names, sheet names and column headers exactly; do not add extra "
+      "files; after fixing, end your turn with a one-line completion note."
+  )
+  return head + format_hc_defects(defects) + tail
+
+
+HC_CONVERGE_NOTICE = (
+    "[harness] Convergence mode is on. Stop new analysis and stop opening new "
+    "lines of investigation. From here on only three kinds of actions are "
+    "allowed: (1) patch the existing deliverables on disk against the "
+    "numbered defects and the requirement ledger items still open; (2) make "
+    "sure a complete, parseable deliverable set is on disk; (3) finish with a "
+    "short honest summary. Do not start new analyses."
+)
+
+M3_CONTRACT = (
+    "Conflict & disposition discipline: whenever two source documents "
+    "disagree, state both values side by side, say which document governs "
+    "and why (revision date / as-built / supersedes clause), which value you "
+    "adopt, and the effect on the answers. Every recommendation or "
+    "disposition must say approve / reject / conditional, cite the clause it "
+    "rests on, and state what would change the conclusion."
+)
+
+
+# ===========================================================================
+# v4 hard-check container scripts (written to the state dir and run with the
+# task container's python3; stdlib first, openpyxl / pymupdf / pdfplumber when
+# present).  They only read: the deliverables and the project document corpus.
+# ===========================================================================
+_HC_PRELUDE = r'''
+import io, json, math, os, re, subprocess, zipfile
+
+PLACEHOLDER = re.compile(r"^\s*(tbd|tba|to be (determined|advised)|n/?a|xx+|\?+|-+|none|todo|<fill[^>]*>|nan|inf)\s*$", re.I)
+
+
+def norm(h):
+    return re.sub(r"[^a-z0-9]+", "_", str(h or "").strip().lower()).strip("_")
+
+
+def _xml_sheets(data):
+    import xml.etree.ElementTree as ET
+    NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+    R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+    z = zipfile.ZipFile(io.BytesIO(data))
+    names = set(z.namelist())
+    shared = []
+    if "xl/sharedStrings.xml" in names:
+        root = ET.fromstring(z.read("xl/sharedStrings.xml"))
+        for si in root.findall(NS + "si"):
+            shared.append("".join(t.text or "" for t in si.iter(NS + "t")))
+    wb = ET.fromstring(z.read("xl/workbook.xml"))
+    rels = {}
+    if "xl/_rels/workbook.xml.rels" in names:
+        rr = ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))
+        for rel in rr:
+            rels[rel.get("Id")] = rel.get("Target")
+    out = []
+    for sh in wb.iter(NS + "sheet"):
+        nm = sh.get("name") or ""
+        tgt = rels.get(sh.get(R + "id"), "") or ""
+        tgt = tgt.lstrip("/")
+        if tgt and not tgt.startswith("xl/"):
+            tgt = "xl/" + tgt
+        if tgt not in names:
+            continue
+        root = ET.fromstring(z.read(tgt))
+        rows = []
+        for row in root.iter(NS + "row"):
+            cells = {}
+            for c in row.findall(NS + "c"):
+                ref = c.get("r") or ""
+                col = 0
+                for ch in ref:
+                    if ch.isalpha():
+                        col = col * 26 + (ord(ch.upper()) - 64)
+                    else:
+                        break
+                t = c.get("t")
+                v = c.find(NS + "v")
+                if t == "s" and v is not None and v.text is not None:
+                    try:
+                        idx = int(v.text)
+                        val = shared[idx] if idx < len(shared) else ""
+                    except Exception:
+                        val = ""
+                elif t == "inlineStr":
+                    is_el = c.find(NS + "is")
+                    val = "".join(x.text or "" for x in is_el.iter(NS + "t")) if is_el is not None else ""
+                else:
+                    val = v.text if v is not None else None
+                cells[col] = val
+            if cells:
+                rows.append([cells.get(i) for i in range(1, max(cells) + 1)])
+            else:
+                rows.append([])
+        out.append((nm, rows))
+    return out
+
+
+def read_sheets(data):
+    try:
+        import openpyxl
+        wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True, read_only=True)
+        out = []
+        for ws in wb.worksheets:
+            rows = [list(r) for r in ws.iter_rows(values_only=True)]
+            out.append((ws.title, rows))
+        try:
+            wb.close()
+        except Exception:
+            pass
+        return out, ""
+    except Exception as e:
+        try:
+            return _xml_sheets(data), ""
+        except Exception as e2:
+            return [], "xlsx unreadable: %s / %s" % (str(e)[:70], str(e2)[:70])
+
+
+def _num_or_none(v):
+    if v is None or isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    s = str(v).strip().replace(",", "").replace("$", "")
+    if not s or PLACEHOLDER.match(s):
+        return None
+    m = re.match(r"^[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?", s)
+    if not m:
+        return None
+    try:
+        return float(m.group(0))
+    except ValueError:
+        return None
+
+
+def analyze_sheet(name, rows):
+    rows = [list(r) for r in rows]
+    while rows and all(c in (None, "") for c in rows[-1]):
+        rows.pop()
+    key = norm(name)
+    if not rows:
+        return {"name": name, "key": key, "headers": [], "n_rows": 0, "placeholders": 0, "cols": {}, "dup_headers": []}
+    hi = 0
+    for i, r in enumerate(rows[:5]):
+        if sum(1 for c in r if c not in (None, "")) >= 2:
+            hi = i
+            break
+    raw_h = [str(c).strip() if c not in (None, "") else "" for c in rows[hi]]
+    seen, headers, dups = {}, [], []
+    for h in raw_h:
+        k = norm(h)
+        if not k:
+            continue
+        if k in seen:
+            dups.append(k)
+        seen[k] = seen.get(k, 0) + 1
+        headers.append(k)
+    body = [r for r in rows[hi + 1:] if any(c not in (None, "") for c in r)]
+    n = len(body)
+    cols, ph_total = {}, 0
+    for ci, h in enumerate(headers):
+        if h in cols:
+            continue
+        distinct, nulls, neg, nnum = [], 0, 0, 0
+        mn = mx = None
+        for r in body:
+            v = r[ci] if ci < len(r) else None
+            if v is None or (isinstance(v, str) and (not v.strip() or PLACEHOLDER.match(v))):
+                nulls += 1
+                continue
+            fv = _num_or_none(v)
+            if fv is not None:
+                nnum += 1
+                if fv < 0:
+                    neg += 1
+                if mn is None or fv < mn:
+                    mn = fv
+                if mx is None or fv > mx:
+                    mx = fv
+            s = str(v).strip()
+            if len(s) > 40:
+                s = s[:40]
+            if s not in distinct:
+                distinct.append(s)
+        ph_total += nulls
+        cols[h] = {"n_distinct": len(distinct), "distinct": sorted(distinct)[:30],
+                   "n_null": nulls, "n_neg": neg, "min": mn, "max": mx,
+                   "numeric": bool(n and nnum == n - nulls and nnum > 0)}
+    return {"name": name, "key": key, "headers": headers, "n_rows": n,
+            "placeholders": ph_total, "dup_headers": sorted(set(dups)), "cols": cols}
+
+
+def extract_text(path):
+    ext = os.path.splitext(path)[1].lower()
+    try:
+        if ext == ".pdf":
+            try:
+                import fitz
+                d = fitz.open(path)
+                t = "\n".join(p.get_text() for p in d)
+                d.close()
+                if t.strip():
+                    return t
+            except Exception:
+                pass
+            try:
+                import pdfplumber
+                with pdfplumber.open(path) as pdf:
+                    t = "\n".join((p.extract_text() or "") for p in pdf.pages)
+                if t.strip():
+                    return t
+            except Exception:
+                pass
+            try:
+                r = subprocess.run(["pdftotext", "-layout", path, "-"], capture_output=True, timeout=30)
+                if r.stdout.strip():
+                    return r.stdout.decode("utf-8", "replace")
+            except Exception:
+                pass
+            return re.sub(r"[^\x20-\x7e\n]+", " ", open(path, "rb").read().decode("latin1", "replace"))
+        if ext == ".docx":
+            z = zipfile.ZipFile(path)
+            xml = z.read("word/document.xml").decode("utf-8", "replace")
+            xml = re.sub(r"</w:p>", "\n", xml)
+            return re.sub(r"<[^>]+>", "", xml)
+        if ext in (".xlsx", ".xlsm"):
+            z = zipfile.ZipFile(path)
+            out = []
+            for n in z.namelist():
+                if n.startswith("xl/") and n.endswith(".xml"):
+                    x = z.read(n).decode("utf-8", "replace")
+                    out += re.findall(r"<t[^>]*>(.*?)</t>", x, flags=re.S)
+                    out += re.findall(r"<v[^>]*>(.*?)</v>", x, flags=re.S)
+            return " ".join(out)
+        return open(path, "rb").read().decode("utf-8", "replace")
+    except Exception:
+        return ""
+
+
+def doc_flags(rel, name, text):
+    p = (rel + "/" + name).lower().replace("_", " ").replace("-", " ")
+    head = text[:1800].lower().replace("_", " ")
+    sup = any(w in p for w in ("archive", "superseded", "obsolete", " void", "/void", "old ", " draft", "not for construction"))
+    if not sup:
+        # Text-based status: only an explicit statement that THIS document is
+        # superseded counts.  A bare occurrence of the word "superseded"
+        # anywhere in the first 1800 chars is not a status: live documents
+        # say "That value is superseded" (TS-2026-02), "Superseded
+        # correspondence" (AHJ letter) or list old issues in a transmittal
+        # (T-204).  In 50496556187 all three were flagged superseded and every
+        # register row citing them was charged wrong (row 24, TS-2026-02).
+        sup = bool(re.search(
+            r"\bthis\s+(?:document|revision|issue|drawing|sheet|report|criteria|study|letter|memorandum)"
+            r"\s+(?:is|was|has been)\s+(?:superseded|obsolete|void|cancelled)\b"
+            r"|\b(?:superseded|obsolete)\s+by\s+(?:revision|rev\.?|drawing|document|issue|the\s+20\d\d)\b"
+            r"|\bstatus\s*[:\-]\s*(?:superseded|obsolete|void|cancelled)\b"
+            r"|\b(?:not for construction|do not use|record only)\b",
+            head,
+        ))
+    as_built = bool(re.search(r"as ?built|field verified|measured|point cloud|scan|federated model|laser", p + " " + head[:500]))
+    yrs = [int(y) for y in re.findall(r"(?<!\d)(19[5-9]\d|20[0-4]\d)(?!\d)", name + " " + text[:500])]
+    rev = ""
+    m = re.search(r"rev(?:ision)?[ ._-]*([a-z0-9]{1,2})(?![a-z0-9])", name.lower())
+    if m:
+        rev = m.group(1)
+    return {"superseded": sup, "as_built": as_built, "year": max(yrs) if yrs else 0, "rev": rev}
+
+
+def walk_docs(roots, state_dir, max_files=400, max_bytes=6 * 1024 * 1024):
+    exts = (".pdf", ".docx", ".xlsx", ".xlsm", ".csv", ".txt", ".md", ".json", ".dxf",
+            ".ifc", ".ply", ".tsv", ".rst", ".log", ".yml", ".yaml", ".html", ".htm", ".xml", ".doc")
+    state = os.path.realpath(state_dir) if state_dir else ""
+    seen, out = set(), []
+    for root in roots or []:
+        if not root or not os.path.isdir(root):
+            continue
+        base_depth = root.rstrip("/").count(os.sep)
+        for d, dirs, files in os.walk(root):
+            dirs[:] = sorted(x for x in dirs if not x.startswith(".")
+                             and x not in ("__pycache__", "node_modules", "output", "templates", "template"))
+            if d.rstrip("/").count(os.sep) - base_depth >= 5:
+                dirs[:] = []
+            for fn in sorted(files):
+                if fn.startswith("."):
+                    continue
+                if os.path.splitext(fn)[1].lower() not in exts:
+                    continue
+                p = os.path.join(d, fn)
+                rp = os.path.realpath(p)
+                if rp in seen or (state and (rp == state or rp.startswith(state + os.sep))):
+                    continue
+                try:
+                    if os.path.getsize(rp) > max_bytes:
+                        continue
+                except OSError:
+                    continue
+                seen.add(rp)
+                out.append((p, d, fn))
+                if len(out) >= max_files:
+                    return out
+    return out
+'''
+
+HC_PROBE_PY = r'''#!/usr/bin/env python3
+"""PLE v4 hard-check probe (M6/M5 snapshot of the deliverables)."""
+''' + _HC_PRELUDE + r'''
+def analyze_file(base, data, src):
+    ext = os.path.splitext(base)[1].lower()
+    rec = {"base": base, "from": src, "size": len(data), "ext": ext}
+    if ext in (".xlsx", ".xlsm"):
+        sheets, err = read_sheets(data)
+        rec["sheets"] = [analyze_sheet(n, rows) for n, rows in sheets]
+        if err:
+            rec["error"] = err
+    elif ext == ".pdf":
+        rec["magic"] = data[:5].decode("latin1", "replace")
+    elif ext in (".md", ".txt", ".csv"):
+        t = data.decode("utf-8", "replace")
+        rec["chars"] = len(t)
+        rec["lines"] = t.count("\n") + 1
+    elif ext == ".dxf":
+        t = data[:400000].decode("latin1", "replace").upper()
+        rec["dxf_ok"] = ("SECTION" in t and "ENTITIES" in t)
+    elif ext == ".py":
+        t = data.decode("utf-8", "replace")
+        rec["chars"] = len(t)
+        rec["has_argv1"] = ("argv[1]" in t)
+        rec["has_main"] = ("def main" in t or "__main__" in t)
+    return rec
+
+
+def main():
+    cfg = json.loads(os.environ.get("PLE_HC_IN") or "{}")
+    out_path = cfg["out"]
+    cwd = os.getcwd()
+    files, dirs = {}, []
+    for p in (cfg.get("deliverables") or [])[:8]:
+        rp = p if os.path.isabs(p) else os.path.join(cwd, p)
+        if not os.path.exists(rp):
+            continue
+        if os.path.isdir(rp):
+            dirs.append(rp)
+            n = 0
+            base_depth = rp.rstrip("/").count(os.sep)
+            for d, dd, ff in os.walk(rp):
+                dd[:] = sorted(x for x in dd if not x.startswith(".") and x != "__pycache__")
+                if d.rstrip("/").count(os.sep) - base_depth >= 3:
+                    dd[:] = []
+                for fn in sorted(ff):
+                    if fn.startswith("."):
+                        continue
+                    fp = os.path.join(d, fn)
+                    try:
+                        sz = os.path.getsize(fp)
+                    except OSError:
+                        continue
+                    b = fn.lower()
+                    if b in files or sz > 2 * 1024 * 1024:
+                        continue
+                    if os.path.splitext(b)[1].lower() in (".xlsx", ".xlsm", ".pdf", ".md", ".txt", ".csv", ".dxf", ".py", ".json"):
+                        try:
+                            files[b] = analyze_file(b, open(fp, "rb").read(), "loose:" + fp)
+                            n += 1
+                        except Exception:
+                            pass
+                    if n >= 60:
+                        break
+            continue
+        b = os.path.basename(rp).lower()
+        try:
+            size = os.path.getsize(rp)
+        except OSError:
+            continue
+        if os.path.splitext(b)[1].lower() == ".zip":
+            rec = {"base": b, "from": "loose:" + rp, "size": size, "ext": ".zip",
+                   "entries": 0, "zip_ok": False}
+            try:
+                z = zipfile.ZipFile(rp)
+                rec["zip_ok"] = True
+                for m in z.infolist():
+                    if m.is_dir() or m.file_size > 8 * 1024 * 1024:
+                        continue
+                    mb = os.path.basename(m.filename.rstrip("/")).lower()
+                    if not mb:
+                        continue
+                    rec["entries"] += 1
+                    if mb in files or mb == b:
+                        continue
+                    try:
+                        files[mb] = analyze_file(mb, z.read(m), "archive:" + b)
+                    except Exception as exc:
+                        files[mb] = {"base": mb, "from": "archive:" + b, "size": 0, "error": "unreadable member: %s" % str(exc)[:60]}
+                try:
+                    z.close()
+                except Exception:
+                    pass
+            except Exception as exc:
+                rec["error"] = "bad zip: %s" % str(exc)[:80]
+            files[b] = rec
+        else:
+            try:
+                files[b] = analyze_file(b, open(rp, "rb").read(), "loose:" + rp)
+            except Exception as exc:
+                files[b] = {"base": b, "from": "loose:" + rp, "size": size, "error": str(exc)[:80]}
+    with open(out_path, "w") as f:
+        json.dump({"files": files, "dirs": dirs}, f)
+
+
+if __name__ == "__main__":
+    main()
+'''
+
+HC_CORPUS_PY = r'''#!/usr/bin/env python3
+"""PLE v4 hard-check corpus scan (M5): governing-document flags + id hits."""
+''' + _HC_PRELUDE + r'''
+def main():
+    cfg = json.loads(os.environ.get("PLE_HC_IN") or "{}")
+    out_path = cfg["out"]
+    roots = cfg.get("roots") or []
+    docs = []
+    texts = []
+    for p, d, fn in walk_docs(roots, cfg.get("state_dir") or "", int(cfg.get("max_files") or 400),
+                              int(cfg.get("max_bytes") or 6 * 1024 * 1024)):
+        t = extract_text(p)
+        rel = os.path.relpath(d, roots[0]) if roots else d
+        fl = doc_flags(rel, fn, t)
+        docs.append({"name": fn, "rel": rel[:120], "chars": len(t), **fl})
+        texts.append((fn, t.lower(), fl["superseded"]))
+    id_stats = {}
+    for label, queries in (cfg.get("id_queries") or {}).items():
+        gov = sup = none = 0
+        sup_ex, gov_ex, none_ex = [], [], []
+        for q in queries[:24]:
+            ql = str(q).strip().lower()
+            if not ql:
+                continue
+            pat = re.compile(r"(?<![a-z0-9])" + re.escape(ql) + r"(?![a-z0-9])")
+            g = s = False
+            for fn, low, is_sup in texts:
+                if ql not in low:
+                    continue
+                if not pat.search(low):
+                    continue
+                if is_sup:
+                    s = True
+                else:
+                    g = True
+                if g and s:
+                    break
+            if g:
+                gov += 1
+                if len(gov_ex) < 4:
+                    gov_ex.append(ql)
+            elif s:
+                sup += 1
+                if len(sup_ex) < 6:
+                    sup_ex.append(ql)
+            else:
+                none += 1
+                if len(none_ex) < 6:
+                    none_ex.append(ql)
+        id_stats[label] = {"n": gov + sup + none, "gov": gov, "sup": sup, "none": none,
+                           "sup_examples": sup_ex, "gov_examples": gov_ex, "none_examples": none_ex}
+    quotes = []
+    for fn, low, is_sup in texts:
+        for m in re.finditer(r"[^.\n]{0,90}(?:supersed\w*|in lieu of|voids?\b)[^.\n]{0,90}", low):
+            q = " ".join(m.group(0).split())
+            if 20 <= len(q) <= 200 and len(quotes) < 8:
+                quotes.append(fn + ": " + q)
+    with open(out_path, "w") as f:
+        json.dump({"docs": docs[:80], "n_docs": len(docs), "id_stats": id_stats, "quotes": quotes}, f)
+
+
+if __name__ == "__main__":
+    main()
+'''
+
+HC_REGISTER_PY = r'''#!/usr/bin/env python3
+"""PLE v4 hard-check register verifier (M4): quote-verifies every register row."""
+''' + _HC_PRELUDE + r'''
+STOPW = {"document", "documents", "doc", "the", "and", "for", "of", "rev", "revision", "pdf",
+         "xlsx", "dxf", "docx", "csv", "table", "section", "clause", "report", "study", "plan", "file"}
+CLAUSE_WORDS = re.compile(r"\b(par|para|paragraph|clause|section|sec|art|article|item|table|tab|note|no|part|general|div|division|appendix|app|figure|fig|chapter|ch|subsection|rev)\b")
+
+
+def norm_clause(s):
+    s = (s or "").lower()
+    s = CLAUSE_WORDS.sub(" ", s)
+    s = re.sub(r"[^a-z0-9.()/ \-]+", " ", s)
+    return " ".join(s.split())
+
+
+def norm_doc_text(s):
+    return re.sub(r"[^a-z0-9.()/\-]+", " ", (s or "").lower())
+
+
+def numbers_in(*fields):
+    out = []
+    for f in fields:
+        txt = str(f or "")
+        txt = re.sub(r"\b[A-Za-z]{1,6}-[A-Za-z0-9]{1,4}(-[A-Za-z0-9]{1,3})?\b", " ", txt)
+        txt = re.sub(r"\b\d{2}[\s.\-]\d{2}[\s.\-]\d{2}\b", " ", txt)
+        txt = re.sub(r"\b0\d{5}\b", " ", txt)
+        txt = re.sub(r"\b(19|20)\d{2}\b", " ", txt)
+        txt = re.sub(r"\b(29\s*cfr|ufc)\s*[\d.\-]+", " ", txt, flags=re.I)
+        for m in re.finditer(r"[-+]?\d*\.?\d+(?:e[-+]?\d+)?", txt, re.I):
+            try:
+                v = float(m.group(0))
+            except ValueError:
+                continue
+            if math.isfinite(v):
+                out.append(v)
+    return out
+
+
+def close(a, b, rel=0.02, abs_=1e-6):
+    if a == b:
+        return True
+    return abs(a - b) <= max(abs_, rel * max(abs(a), abs(b)))
+
+
+def resolve_doc(cit, docs):
+    n = " ".join(re.findall(r"[a-z0-9]+", str(cit or "").lower()))
+    if not n:
+        return None
+    nc = n.replace(" ", "")
+    toks = [t for t in n.split() if len(t) >= 3 and t not in STOPW]
+    mrev = re.search(r"(?<![a-z0-9])rev(?:ision)?[ ._-]*([0-9]{1,2}|[a-z])(?![a-z0-9])",
+                     " ".join(re.findall(r"[a-z0-9]+", str(cit or "").lower())))
+    cited_rev = mrev.group(1) if mrev else ""
+    best, best_score = None, -1
+    for d in docs:
+        k = d["key"]
+        score = 0
+        # Tiered: an exact key containment (nc inside the filename key, e.g.
+        # "..._Structural_Design_Criteria_Rev2" in "..._Rev2.pdf") must beat
+        # any fuzzy token overlap.  The old scores (60+len(k) exact vs up to
+        # 100+10*hits fuzzy) let a superseded sibling win: citing
+        # "..._Rev2" resolved to "..._Rev0_SUPERSEDED.pdf" at 7/8 tokens = 157
+        # vs 105 for the exact Rev2 file (50496556187 wind: 20 register rows
+        # charged wrong as "superseded").
+        if k and nc and (nc in k or (k in nc and len(k) >= 6)) and len(k) >= 4:
+            score = 1000 + len(k)
+        elif len(nc) >= 6 and nc in d.get("alnum", ""):
+            score = 500 + len(nc)
+        elif toks:
+            hit = sum(1 for t in toks if any(t == x or (len(t) >= 4 and (x.startswith(t) or t.startswith(x))) for x in d["tokens"]))
+            if hit and hit / len(toks) >= 0.6:
+                score = int(100 * hit / len(toks)) + 10 * hit
+        if score and cited_rev:
+            # a citation that names a revision only matches that revision
+            drev = str(d.get("rev") or "")
+            if drev and drev != cited_rev:
+                score = 0
+        if score <= 0:
+            continue
+        if score > best_score or (
+                score == best_score and best is not None
+                and best.get("superseded") and not d.get("superseded")):
+            best, best_score = d, score
+    return best
+
+
+def find_register(cfg, cwd):
+    reg = cfg.get("register") or {}
+    fname = (reg.get("file") or "constraint_register.xlsx").lower()
+    arch = cfg.get("archive")
+    data, label = None, ""
+    def in_zip(zp):
+        try:
+            z = zipfile.ZipFile(zp)
+            for m in z.infolist():
+                mb = os.path.basename(m.filename.rstrip("/")).lower()
+                if mb == fname or ("register" in mb and mb.endswith(".xlsx")):
+                    return z.read(m), mb
+        except Exception:
+            return None, ""
+        return None, ""
+    for p in (cfg.get("deliverables") or [])[:8]:
+        rp = p if os.path.isabs(p) else os.path.join(cwd, p)
+        if os.path.isfile(rp) and os.path.splitext(rp)[1].lower() == ".zip":
+            data, label = in_zip(rp)
+            if data:
+                break
+        elif os.path.isfile(rp) and os.path.basename(rp).lower() == fname:
+            data, label = open(rp, "rb").read(), fname
+            break
+    if data is None:
+        return None, label
+    return data, label
+
+
+def main():
+    cfg = json.loads(os.environ.get("PLE_HC_IN") or "{}")
+    out_path = cfg["out"]
+    cwd = os.getcwd()
+    data, label = find_register(cfg, cwd)
+    out = {"rows": 0, "verified": 0, "wrong": 0, "precision_est": 1.0,
+           "floor": float(cfg.get("floor") or 0.6), "by_reason": {}, "suspects": [],
+           "docs": 0, "error": ""}
+    if not data:
+        out["error"] = "register workbook not found"
+        with open(out_path, "w") as f:
+            json.dump(out, f)
+        return
+    sheets, err = read_sheets(data)
+    if err:
+        out["error"] = err
+    want_sheet = (cfg.get("register") or {}).get("sheet") or "register"
+    ws = None
+    for nm, rows in sheets:
+        if norm(nm) == norm(want_sheet):
+            ws = rows
+            break
+    if ws is None and sheets:
+        ws = sheets[0][1]
+    if ws is None:
+        out["error"] = "no worksheets"
+        with open(out_path, "w") as f:
+            json.dump(out, f)
+        return
+    rows = [list(r) for r in ws]
+    while rows and all(c in (None, "") for c in rows[-1]):
+        rows.pop()
+    hi = 0
+    for i, r in enumerate(rows[:5]):
+        if sum(1 for c in r if c not in (None, "")) >= 2:
+            hi = i
+            break
+    hdr = [norm(c) for c in rows[hi]]
+    def find_col(*names):
+        for nm in names:
+            for i, h in enumerate(hdr):
+                if h == nm or h.startswith(nm + "_") or h.endswith("_" + nm) or (nm in h and len(nm) > 3):
+                    return i
+        return None
+    ci = {"document": find_col("document", "doc", "source", "reference"),
+          "clause": find_col("clause", "section", "provision", "citation"),
+          "requirement": find_col("requirement", "text", "description", "statement"),
+          "value": find_col("value", "limit"),
+          "units": find_col("units", "unit"),
+          "items": find_col("items", "item", "applies", "applies_to")}
+    if ci["document"] is None or ci["clause"] is None:
+        # positional fallback: the contract's column list or first columns
+        cols = (cfg.get("register") or {}).get("columns") or []
+        idx = {norm(c): i for i, c in enumerate(cols)}
+        for k, alts in (("document", ("document", "doc")), ("clause", ("clause", "section")),
+                        ("requirement", ("requirement",)), ("value", ("value",)),
+                        ("units", ("units", "unit")), ("items", ("items", "applies_to", "applies"))):
+            for a in alts:
+                if a in idx:
+                    ci[k] = idx[a]
+                    break
+    def cell(r, key):
+        i = ci.get(key)
+        if i is None or i >= len(r) or r[i] is None:
+            return ""
+        return str(r[i]).strip()
+    body = [r for r in rows[hi + 1:] if any(c not in (None, "") for c in r)]
+    # corpus
+    docs = []
+    for p, d, fn in walk_docs(cfg.get("roots") or [], cfg.get("state_dir") or "",
+                              int(cfg.get("max_files") or 400), int(cfg.get("max_bytes") or 6 * 1024 * 1024)):
+        t = extract_text(p)
+        rel = os.path.relpath(d, (cfg.get("roots") or [d])[0]) if cfg.get("roots") else d
+        fl = doc_flags(rel, fn, t)
+        low = t.lower()
+        key = re.sub(r"[^a-z0-9]+", "", fn.lower())
+        toks = [x for x in re.findall(r"[a-z0-9]+", fn.lower()) if len(x) >= 2]
+        ndt = norm_doc_text(low)
+        docs.append({"name": fn, "key": key, "tokens": toks, "superseded": fl["superseded"],
+                     "rev": fl.get("rev") or "",
+                     "norm": ndt, "compact": re.sub(r"\s+", "", ndt), "low": low,
+                     "alnum": re.sub(r"[^a-z0-9]+", "", low),
+                     "nums": [float(x) for x in re.findall(r"[-+]?\d*\.?\d+", low.replace(",", ""))][:60000]})
+    out["docs"] = len(docs)
+    max_clauses = int(cfg.get("max_clauses") or 3)
+    max_numbers = int(cfg.get("max_numbers") or 8)
+    max_prose = int(cfg.get("max_prose") or 300)
+    by_reason, suspects = {}, []
+    verified = 0
+    wrong = 0
+    total = 0
+    def add(reason, i, row, detail=""):
+        by_reason[reason] = by_reason.get(reason, 0) + 1
+        if len(suspects) < 15:
+            suspects.append({"row": i + 1, "document": row.get("document", "")[:40],
+                             "clause": row.get("clause", "")[:30], "reason": reason,
+                             "detail": detail[:90]})
+    for i, r in enumerate(body):
+        row = {k: cell(r, k) for k in ("document", "clause", "requirement", "value", "units", "items")}
+        if not any(row[k] for k in ("document", "clause", "value", "requirement")):
+            continue
+        total += 1
+        if total > int(cfg.get("row_cap") or 150):
+            break
+        clauses = [c for c in re.split(r"[;,/|]|\band\b", row["clause"]) if c.strip()]
+        nums = numbers_in(row["value"], row["requirement"])
+        reason = None
+        detail = ""
+        if not row["document"]:
+            reason = "nodoc"
+        else:
+            doc = resolve_doc(row["document"], docs)
+            if doc is None:
+                reason = "nodoc"
+                detail = "document not in corpus"
+            elif doc["superseded"]:
+                reason = "superseded"
+                detail = doc["name"]
+            elif len(clauses) > max_clauses:
+                reason = "too_many_clauses"
+                detail = "%d clauses" % len(clauses)
+            elif len(nums) > max_numbers:
+                reason = "too_many_numbers"
+                detail = "%d numbers" % len(nums)
+            else:
+                okc = False
+                for c in clauses:
+                    ncl = norm_clause(c)
+                    if len(ncl.strip(" .()-")) < 1:
+                        continue
+                    pat = r"(?<![a-z0-9])" + re.escape(ncl) + r"(?![a-z0-9])"
+                    if re.search(pat, doc["norm"]):
+                        okc = True
+                        break
+                    ncc = re.sub(r"\s+", "", ncl)
+                    if len(ncc) >= 3 and ncc in doc.get("compact", ""):
+                        okc = True
+                        break
+                if not okc:
+                    reason = "noclause"
+                    detail = "clause not found in " + doc["name"][:40]
+                elif nums:
+                    bad = None
+                    dn = doc["nums"]
+                    for v in nums:
+                        hit = any(close(v, a) for a in dn) or any(close(v * 100.0, a) for a in dn) or any(close(v / 100.0, a) for a in dn)
+                        if not hit:
+                            bad = v
+                            break
+                    if bad is not None:
+                        reason = "badnum"
+                        detail = "number %g not printed in %s" % (bad, doc["name"][:30])
+                if reason is None and len(row["requirement"]) > max_prose:
+                    reason = "prose"
+                    detail = "requirement prose %d chars" % len(row["requirement"])
+        if reason in (None, "prose"):
+            verified += 1
+        else:
+            wrong += 1
+            add(reason, i, row, detail)
+    out.update({"rows": total, "verified": verified, "wrong": wrong,
+                "precision_est": round(verified / max(1, verified + wrong), 4),
+                "by_reason": by_reason, "suspects": suspects})
+    with open(out_path, "w") as f:
+        json.dump(out, f)
+
+
+if __name__ == "__main__":
+    main()
+'''
+
+
 class Agent:
   """Manages the conversation, tool execution, and context compaction loop."""
 
@@ -1293,6 +4531,39 @@ class Agent:
     self.verify_rounds = 0
     self.bits = 0
     self.compactions = 0
+    # v4 rubric layer state: ledger, direct-answers cache, audit round budget
+    self.ledger: dict[str, Any] | None = None
+    self.audit_round = 0        # patch rounds used (DA or audit), max AUDIT_ROUNDS
+    self.audit_last_round = -1  # the audit_round value the last audit ran at
+    self.audit_calls = 0
+    self.audit_pass = False
+    self._budget_defer_logged = False
+    self.audit_log: list[dict[str, Any]] = []
+    self.events: list[str] = []
+    self._da_cache: dict[str, Any] = {}
+    # diagnostics of the latest aux call (finish reason, token usage, text size)
+    self.aux_last: dict[str, Any] = {}
+    # v4 hard-check layer state (M6 contract, M4 register, M5 truth, M3
+    # conflict discipline, M7 budget & convergence)
+    self.hc_round = 0
+    self.hc_last_round = -1
+    self.hc_pass = False
+    self.hc_contract: dict[str, Any] | None = None
+    self.hc_snapshot: dict[str, Any] | None = None
+    self.hc_corpus: dict[str, Any] = {}
+    self.hc_corpus_done = False
+    self.hc_log: list[dict[str, Any]] = []
+    self.hc_last: dict[str, Any] = {}
+    # deliverable text (no state direct_answers.md) seen by the last M3 check
+    self._hc_m3_text: str | None = None
+    self.convergence = False
+    self.conv_rounds = 0
+    self.conv_cap = max(0, HC_CONVERGE_MAX_ROUNDS)
+    self.conv_trigger = ""
+    self.conv_hard_trigger = ""
+    self.verify_fails = 0
+    self.cum_prompt_tokens = 0
+    self.cum_completion_tokens = 0
 
   def state_line(self) -> str:
     """One-line summary of the bit ledger for harness-injected messages."""
@@ -1302,13 +4573,34 @@ class Agent:
         (BIT_COMPACTED, "compacted"),
         (BIT_GATE_REJECTED, "gate_rejected"),
         (BIT_NUDGED, "nudged"),
+        (BIT_LEDGER, "ledger"),
+        (BIT_AUDITED, "audited"),
+        (BIT_HC, "hardchecked"),
     )
     on = ",".join(n for b, n in names if self.bits & b) or "none"
-    return (
+    line = (
         f"[state] bits={on}; verifier rounds {self.verify_rounds}/{VERIFY_ROUNDS};"
         f" gate rejects {self.gate_attempts}/{DELIVERABLE_GATE_ATTEMPTS};"
         f" compactions {self.compactions}"
     )
+    if (self.bits & BIT_LEDGER) and self.ledger:
+      n = len(self.ledger.get("items") or [])
+      line += (
+          f"; [ledger] n={n} (A1..A{n}); direct answers REQUIRED"
+          f" (direct_answers.md at {self.state_path(DA_FILE)} + memo top)."
+          f" Next unanswered: {self._next_unanswered()}"
+      )
+    if getattr(self, "convergence", False):
+      line += (
+          f"; [conv] ON (round {self.conv_rounds}/{self.conv_cap})"
+          " - patch the existing deliverables only, no new analysis"
+      )
+    elif HARDCHECK_ENABLED and HC_ROUNDS > 0:
+      line += (
+          f"; [hc] round {self.hc_round}/{HC_ROUNDS}"
+          + (" pass" if self.hc_pass else "")
+      )
+    return line
 
   async def run(self) -> str:
     """Runs the agent tool-calling loop until the task is complete.
@@ -1336,9 +4628,53 @@ class Agent:
         },
         {"role": "user", "content": self.session.instruction},
     ]
+    if LEDGER_ENABLED and AUDIT_ROUNDS > 0:
+      await self.extract_ledger()
     # head: the text of an answer cut off at the output limit
     nudges, head = 0, ""
     while True:
+      if HARDCHECK_ENABLED and HC_ROUNDS > 0 and not self.convergence:
+        reason = self.hc_budget_reason()
+        if reason:
+          await self.enter_convergence(reason)
+          if self.conv_cap <= 0:
+            await self.wrap_up_gates()
+            await self.save_hc_state()
+            msg = (
+                "Hard cost cap reached; delivering the current state."
+                if self.conv_hard_trigger == "cost"
+                else "Hard cap reached; delivering the current state."
+            )
+            return await self.finish(msg)
+        elif not self._budget_defer_logged:
+          deferred = self.hc_budget_deferred_reason()
+          if deferred:
+            self._budget_defer_logged = True
+            await self.session.log(
+                f"v4 hc: budget convergence deferred ({deferred}; waiting for"
+                f" first v4 audit call, audit_calls={self.audit_calls})"
+            )
+      elif HARDCHECK_ENABLED and HC_ROUNDS > 0 and self.convergence:
+        # Soft-budget/verifier convergence can run long enough to cross a hard
+        # cap, and prompt-hard-cap convergence can cross the nominal cost cap
+        # during its extra rounds.  Reuse _hc_hard_cap_reason() pricing; only
+        # the not-yet-triggered cap(s) apply so a prompt-cap entry does not
+        # immediately re-exit on its own prompt condition.
+        hard = ""
+        if not self.conv_hard_trigger:
+          hard = self._hc_hard_cap_reason()
+        elif self.conv_hard_trigger == "prompt":
+          hard = self._hc_cost_cap_reason()
+        if hard:
+          self.conv_hard_trigger = "guard"
+          await self.session.log(
+              f"v4 hc: hard cap reached in convergence ({hard}); wrapping up"
+          )
+          await self.wrap_up_gates()
+          await self.save_hc_state()
+          return await self.finish(
+              "Hard cap reached during convergence; delivering the current state."
+          )
       left = self.session.time_left()
       if left is not None and left < self.finish_margin:
         return await self.finish("Time is almost up.")
@@ -1426,6 +4762,26 @@ class Agent:
           # what it did produce so the task is not a guaranteed zero.
           if await self.ensure_deliverable(text):
             self.bits |= BIT_DELIVERABLE
+        # v4 rubric layer + hard-check layer: run whenever a deliverable is in
+        # place.  They used to live inside the gate-passed branch only, so a
+        # task that exhausted the deliverable gate skipped both layers
+        # (2026-12-19, 50463916023 footing: ledger n=15, but no DA / audit / hc
+        # line ever appeared).
+        if self.bits & BIT_DELIVERABLE:
+          # v4 rubric layer: direct-answers check, then the blind auditor
+          # (before the v3.8 verifier; a bounce re-enters the worker loop).
+          if LEDGER_ENABLED and AUDIT_ROUNDS > 0:
+            if await self.v4_gate() == "bounce":
+              nudges, head = 0, ""
+              continue
+          # v4 hard-check layer (deterministic, harness-only): M6 contract ->
+          # M4 register -> M5 truth -> M3 conflict discipline, before the
+          # v3.8 verifier.  A bounce re-enters the worker loop; a pass (or
+          # spent rounds) falls through to the verifier.
+          if HARDCHECK_ENABLED and HC_ROUNDS > 0:
+            if await self.hc_gate() == "bounce":
+              nudges, head = 0, ""
+              continue
         # Verifier self-check (plan-verify port): a final answer is not
         # accepted until an independent read-only verifier passes it, or the
         # round budget is used up.
@@ -1440,6 +4796,7 @@ class Agent:
               + ("PASS" if passed else f"FAIL {issues!r}"[:800])
           )
           if not passed:
+            self.verify_fails += 1
             self.messages.append({
                 "role": "user",
                 "content": (
@@ -1456,9 +4813,26 @@ class Agent:
                     + self.state_line()
                 ),
             })
+            # M7: two verifier FAILs force convergence mode.
+            if (
+                HARDCHECK_ENABLED and HC_ROUNDS > 0
+                and self.verify_fails >= 2 and not self.convergence
+            ):
+              await self.enter_convergence(
+                  f"verifier FAILED {self.verify_fails} times"
+              )
             nudges, head = 0, ""
             continue
           self.bits |= BIT_VERIFIED
+        # v4 layer: the Direct answers block is inserted before the verifier,
+        # but a worker that rewrites the memo after a verifier FAIL drops it
+        # (2 of 4 tasks in the 2026-12-19 paired run).  Re-insert it once here,
+        # idempotently, before the final answer is accepted.
+        if (
+            (self.bits & BIT_LEDGER) and self.ledger
+            and self._da_cache.get("ok")
+        ):
+          await self.insert_memo_block(tag="re-inserted")
         if visible(reply.text) or nudges >= 2:
           return text or self.session.final_message
         nudges += 1  # only consecutive empty turns end the run
@@ -1491,13 +4865,26 @@ class Agent:
       if self.prompt_tokens > self.compact_at():
         await self.compact()
       self.tool_rounds += 1
+      if (self.bits & BIT_LEDGER) and self.ledger:
+        await self.refresh_da_state()
       await self.nudge_deliverable()
+      if HARDCHECK_ENABLED and HC_ROUNDS > 0 and self.convergence:
+        self.conv_rounds += 1
+        if self.conv_rounds >= self.conv_cap:
+          await self.wrap_up_gates()
+          await self.save_hc_state()
+          return await self.finish(
+              "Convergence round budget reached; delivering the current state."
+          )
 
   async def check_deliverables(self) -> tuple[bool, str]:
     """Checks the deliverable paths parsed from the instruction, in-container.
 
     A deliverable counts as usable when the file exists, is non-empty, and (for
-    `.zip` files) opens as a valid zip archive.
+    `.zip` files) opens as a valid zip archive.  A path is resolved as given,
+    then under `output/` (and `deliverables/`, `outputs/`), then anywhere below
+    the workspace by exact basename (`DELIVERABLE_RESOLVE_PY`), so a bare
+    `memo.docx` is found at `output/memo.docx`.
 
     Returns:
       (ok, detail): whether at least one usable deliverable exists, and a short
@@ -1511,28 +4898,32 @@ class Agent:
         + shlex.quote(json.dumps(self.deliverables[:6]))
         + " python3 - <<'PY'\n"
         "import json, os, zipfile\n"
+        + DELIVERABLE_RESOLVE_PY +
         "paths = json.loads(os.environ['PLE_DELIVERABLE_PATHS'])\n"
         "out = []\n"
         "for p in paths:\n"
-        "    if os.path.exists(p):\n"
-        "        if os.path.isdir(p):\n"
-        "            n, b = 0, 0\n"
-        "            for root, _, files in os.walk(p):\n"
-        "                for fn in files:\n"
-        "                    try: sz = os.path.getsize(os.path.join(root, fn))\n"
-        "                    except OSError: continue\n"
-        "                    if sz > 0: n += 1; b += sz\n"
-        "            out.append({'path': p, 'dir': True, 'n_files': n, 'size': b})\n"
-        "            continue\n"
-        "        d = {'path': p, 'size': os.path.getsize(p)}\n"
-        "        if p.lower().endswith('.zip'):\n"
-        "            try:\n"
-        "                z = zipfile.ZipFile(p)\n"
-        "                d['files'] = z.namelist()[:40]\n"
-        "                d['bad'] = z.testzip()\n"
-        "            except Exception as e:\n"
-        "                d['zip_error'] = str(e)[:200]\n"
-        "        out.append(d)\n"
+        "    rp = resolve_deliverable(p)\n"
+        "    if rp is None:\n"
+        "        continue\n"
+        "    if os.path.isdir(rp):\n"
+        "        n, b = 0, 0\n"
+        "        for root, _, files in os.walk(rp):\n"
+        "            for fn in files:\n"
+        "                try: sz = os.path.getsize(os.path.join(root, fn))\n"
+        "                except OSError: continue\n"
+        "                if sz > 0: n += 1; b += sz\n"
+        "        out.append({'path': p, 'resolved': rp, 'dir': True,"
+        " 'n_files': n, 'size': b})\n"
+        "        continue\n"
+        "    d = {'path': p, 'resolved': rp, 'size': os.path.getsize(rp)}\n"
+        "    if rp.lower().endswith('.zip'):\n"
+        "        try:\n"
+        "            z = zipfile.ZipFile(rp)\n"
+        "            d['files'] = z.namelist()[:40]\n"
+        "            d['bad'] = z.testzip()\n"
+        "        except Exception as e:\n"
+        "            d['zip_error'] = str(e)[:200]\n"
+        "    out.append(d)\n"
         "print(json.dumps(out))\n"
         "PY"
     )
@@ -1548,23 +4939,26 @@ class Agent:
     for d in info:
       size = int(d.get("size", 0))
       name = os.path.basename(str(d.get("path", "")).rstrip("/")) or str(d.get("path"))
+      rp = str(d.get("resolved") or "")
+      label = f"{name}/" if d.get("dir") else name
+      at = "" if not rp or rp == str(d.get("path") or "") else f" (at {rp})"
       if d.get("dir"):
         nf = int(d.get("n_files", 0))
         if nf > 0:
           good = True
-          notes.append(f"{name}/: {nf} file(s), {size} bytes")
+          notes.append(f"{label}{at}: {nf} file(s), {size} bytes")
         else:
-          notes.append(f"{name}/: directory exists but holds no non-empty file")
+          notes.append(f"{label}{at}: directory exists but holds no non-empty file")
         continue
       if d.get("zip_error"):
-        notes.append(f"{name}: {size} bytes, unreadable zip ({d['zip_error']})")
+        notes.append(f"{name}{at}: {size} bytes, unreadable zip ({d['zip_error']})")
       elif d.get("bad"):
-        notes.append(f"{name}: {size} bytes, corrupt zip member {d['bad']}")
+        notes.append(f"{name}{at}: {size} bytes, corrupt zip member {d['bad']}")
       elif size <= 0:
-        notes.append(f"{name}: empty file")
+        notes.append(f"{name}{at}: empty file")
       else:
         good = True
-        note = f"{name}: {size} bytes"
+        note = f"{name}{at}: {size} bytes"
         if d.get("files"):
           note += f", {len(d['files'])} entries: " + ", ".join(d["files"][:12])
         notes.append(note)
@@ -1577,6 +4971,14 @@ class Agent:
     extension and does not end in a slash); otherwise puts `answer.md` inside
     the first directory the instruction names.
 
+    A concrete path keeps its name only when it is already a plain-text
+    document (`.md` / `.txt` / `.markdown`).  For any other extension
+    (`.docx`, `.xlsx`, `.pdf`, `.zip`, ...) the fallback goes to a sibling
+    `<stem>.md`: the payload is text, and a text stub under the real
+    deliverable's own name sits exactly where a grader's Output Dependencies
+    look for the real file (50463916023 footing: a 3.6 KB `.docx` stub at the
+    root shadowed the 42 KB memo in output/).
+
     Returns:
       An absolute or workdir-relative path, or None when the instruction names
       no deliverable at all.
@@ -1587,19 +4989,26 @@ class Agent:
       if not q:
         continue
       if re.search(r"\.[A-Za-z0-9]{1,8}$", q) and not p.endswith("/"):
-        return p
+        stem, ext = posixpath.splitext(q)
+        if ext.lower() in FALLBACK_TEXT_EXTS:
+          return q
+        return stem + ".md"
       dirs.append(q)
     if dirs:
       return dirs[0] + "/answer.md"
     return None
 
   async def ensure_deliverable(self, text: str = "") -> bool:
-    """Writes one best-effort deliverable when the task requires files and none exists.
+    """Writes one best-effort fallback deliverable when the task requires files
+    and none exists.
 
     A run that answers well but leaves the requested file missing scores zero,
     so before the run ends this writes whatever the model did produce (its final
-    summary, or a short note plus the last visible answer) to the most likely
-    deliverable path, then reads the file back to confirm it is non-empty.
+    summary, or a short note plus the last visible answer) to the fallback path
+    from `fallback_target()` -- never to a real deliverable's own name when
+    that extension is not plain text (see `fallback_target`), and never over an
+    existing non-empty file -- then reads the file back to confirm it is
+    non-empty.
 
     Args:
       text: Text to store, usually the model's final summary.
@@ -1620,6 +5029,29 @@ class Agent:
     target = self.fallback_target()
     if not target:
       return False
+    # keep a real file that already sits at the fallback path: the stub is
+    # only for "nothing was written", never a replacement for the model's own
+    # content.
+    try:
+      cur = await self.session.read_file(target)
+    except Exception:  # pylint: disable=broad-except
+      cur = b""
+      try:
+        r = await self.session.exec(
+            f"test -s {shlex.quote(target)} && echo NONEMPTY || true"
+        )
+        if "NONEMPTY" in (r.get("output") or ""):
+          await self.session.log(
+              f"deliverable fallback: kept existing {target} (non-empty)"
+          )
+          return True
+      except Exception:  # pylint: disable=broad-except
+        pass
+    if cur and cur.strip():
+      await self.session.log(
+          f"deliverable fallback: kept existing {target} ({len(cur)} bytes)"
+      )
+      return True
     body = visible(text or "") or visible(self.session.final_message or "")
     body = body.strip()
     if not body:
@@ -1668,12 +5100,20 @@ class Agent:
     if self.deliverable_nudges >= len(DELIVERABLE_NUDGE_AT):
       return
     try:
-      checks = " ; ".join(
-          f"test -e {json.dumps(p)} && echo YES {json.dumps(p)}"
-          for p in self.deliverables[:6]
+      cmd = (
+          "PLE_DELIVERABLE_PATHS="
+          + shlex.quote(json.dumps(self.deliverables[:6]))
+          + " python3 - <<'PY'\n"
+          "import json, os\n"
+          + DELIVERABLE_RESOLVE_PY +
+          "paths = json.loads(os.environ['PLE_DELIVERABLE_PATHS'])\n"
+          "print('YES' if any(resolve_deliverable(p) for p in paths) else 'NO')\n"
+          "PY"
       )
-      res = await self.session.exec(checks)
-      present = bool(res.get("output", "").strip())
+      res = await self.session.exec(cmd)
+      present = any(
+          ln.strip() == "YES" for ln in (res.get("output") or "").splitlines()
+      )
     except Exception:  # pylint: disable=broad-except
       return
     if present:
@@ -1688,10 +5128,1337 @@ class Agent:
           " working version of the deliverable now, even if rough, then keep"
           " improving it in place."
       )
+      if (self.bits & BIT_LEDGER) and self.ledger:
+        nd = len(self.ledger.get("items") or [])
+        self.messages[-1]["content"] += (
+            f"\n[ledger] Also write {self.state_path(DA_FILE)} with one line"
+            f" per ledger item A1..A{nd}: `A<k>: <answer sentence> | Basis:"
+            " <document + section/clause/page/cell> | Confidence: high|med|low`"
+            " (see the Direct-answers contract above)."
+        )
     await self.session.log(
         f"deliverable nudge #{self.deliverable_nudges} at round"
         f" {self.tool_rounds}"
     )
+
+# --- v4 rubric layer hooks (M1a ledger, M1b direct answers, M2 auditor) ---
+
+  def state_path(self, name: str) -> str:
+    """Path of a v4 state file in the task container's state dir."""
+    return posixpath.join(STATE_DIR, name)
+
+  async def read_state(self, name: str) -> str | None:
+    """Reads a v4 state file from the task container (None when missing)."""
+    try:
+      data = await self.session.read_file(self.state_path(name))
+    except Exception:  # pylint: disable=broad-except
+      return None
+    if isinstance(data, (bytes, bytearray)):
+      return bytes(data).decode("utf-8", "replace")
+    return str(data)
+
+  async def write_state(self, name: str, text: str) -> None:
+    """Writes a v4 state file into the task container (best effort)."""
+    try:
+      await self.session.write_file(self.state_path(name), text)
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.session.log(
+          f"v4 state: write {name} failed ({str(exc)[:160]})"
+      )
+
+  async def read_da_text(self) -> str | None:
+    """Reads direct_answers.md from the state dir (None when missing)."""
+    return await self.read_state(DA_FILE)
+
+  def _next_unanswered(self) -> str:
+    """Short 'Next unanswered: ...' summary from the cached DA check."""
+    n = len((self.ledger or {}).get("items") or [])
+    if not n:
+      return "none"
+    if not self._da_cache.get("text"):
+      return "A1"
+    missing = self._da_cache.get("missing") or []
+    if not missing:
+      return "none (all answered)"
+    shown = ", ".join(f"A{k}" for k in missing[:3])
+    if len(missing) > 3:
+      shown += f", ... (+{len(missing) - 3})"
+    return shown
+
+  async def refresh_da_state(self) -> None:
+    """Re-reads direct_answers.md and caches its deterministic check result."""
+    if not ((self.bits & BIT_LEDGER) and self.ledger):
+      return
+    n = len(self.ledger.get("items") or [])
+    text = await self.read_da_text()
+    # The cache key is (text, n): a reconcile call can grow the ledger without
+    # touching direct_answers.md, and the old result would then pass new items.
+    if text == self._da_cache.get("text") and n == self._da_cache.get("n"):
+      return
+    ok, defects = direct_answers_check(text, n, self.ledger)
+    _, entries = parse_direct_answers(text or "")
+    missing = [k for k in range(1, n + 1) if k not in entries]
+    found = sum(1 for k in range(1, n + 1) if k in entries)
+    self._da_cache = {
+        "text": text, "n": n, "ok": ok, "defects": defects,
+        "missing": missing, "found": found,
+    }
+
+  async def aux_complete(
+      self,
+      messages: list[dict[str, str]],
+      max_tokens: int,
+      timeout_sec: float,
+      model: str | None = None,
+  ) -> tuple[str, Any]:
+    """One no-tools chat completion for the v4 layer (temperature 0).
+
+    Args:
+      messages: The fresh message list (system + user).
+      max_tokens: Completion cap.
+      timeout_sec: Wall-clock cap for the call.
+      model: Model alias; defaults to `audit_model()`.
+
+    Returns:
+      `(text, usage)`: the reply text and the raw API usage object.
+    """
+    name = model or audit_model()
+    cli = client  # the evaluator's gateway: the only endpoint the harness calls
+    left = self.session.time_left()
+    if left is not None:
+      timeout_sec = max(5.0, min(float(timeout_sec), left - self.finish_margin))
+    deadline = time.monotonic() + float(timeout_sec)
+    # `reasoning_effort: "none"` stops a reasoning model from spending the
+    # whole max_tokens budget on hidden thinking: nemotron counts reasoning
+    # tokens in max_tokens, so max_tokens=1600/2400 returned finish=length
+    # with an empty content on every v4 call of the 2026-12-19 paired run.
+    kw: dict[str, Any] = {
+        "temperature": 0,
+        "max_tokens": max_tokens,
+        "reasoning_effort": "none",
+        # The dev in-job LiteLLM proxy runs with litellm_settings.drop_params:
+        # true on an `openai/<upstream>` entry; LiteLLM's openai provider does
+        # not list reasoning_effort among its supported params, so the proxy
+        # silently DROPS it (measured 2026-12-19 through the same proxy config:
+        # upstream received no reasoning_effort, finish=length, content="";
+        # with the escape hatch below: finish=stop, 24/24 ledger items).  The
+        # proxy honours `allowed_openai_params` in the request body, which the
+        # openai SDK sends when it is put in extra_body.  Direct endpoints
+        # that reject the extra key answer 400 naming it and the fallback
+        # below drops it while keeping reasoning_effort.
+        "extra_body": {"allowed_openai_params": ["reasoning_effort"]},
+    }
+    waits = list(AUX_RETRY_WAITS)  # 429 / timeout back-off, at most 3 retries
+    retries = 0
+    cons = None
+    while True:
+      remaining = deadline - time.monotonic()
+      if remaining <= 1.0:
+        raise asyncio.TimeoutError("aux_complete budget exhausted")
+      try:
+        cons = await asyncio.wait_for(
+            cli.chat.completions.create(
+                model=name, messages=messages, **kw
+            ),
+            remaining,
+        )
+        break
+      except openai.BadRequestError as exc:
+        msg = str(exc).lower()
+        if "allowed_openai_params" in msg and "extra_body" in kw:
+          # direct endpoint refuses the LiteLLM-only escape hatch
+          kw.pop("extra_body", None)
+          continue
+        if "reasoning" in msg and (
+            "reasoning_effort" in kw or "extra_body" in kw
+        ):
+          kw.pop("reasoning_effort", None)
+          kw.pop("extra_body", None)
+          continue
+        if "max_tokens" in msg and "max_completion_tokens" not in kw:
+          kw.pop("max_tokens", None)
+          kw["max_completion_tokens"] = max_tokens
+          continue
+        if "temperature" in msg and "temperature" in kw:
+          kw.pop("temperature", None)
+          continue
+        raise
+      except (
+          openai.RateLimitError, openai.APITimeoutError,
+          openai.APIConnectionError, openai.InternalServerError,
+          asyncio.TimeoutError,
+      ) as exc:
+        if retries >= AUX_MAX_RETRIES or not waits:
+          raise
+        wait = waits.pop(0)
+        if time.monotonic() + wait >= deadline:
+          raise  # no budget left for the wait plus the next call
+        retries += 1
+        await self.session.log(
+            f"v4 aux: {type(exc).__name__} -> retry {retries}/"
+            f"{AUX_MAX_RETRIES} in {wait:.0f}s (model={name})"
+        )
+        await asyncio.sleep(wait)
+        continue
+    msg = cons.choices[0].message if cons.choices else None
+    finish = cons.choices[0].finish_reason if cons.choices else None
+    text = (getattr(msg, "content", None) or "") if msg is not None else ""
+    usage = getattr(cons, "usage", None)
+    cd = getattr(usage, "completion_tokens_details", None) if usage else None
+    self.aux_last = {
+        "model": name,
+        "finish": finish,
+        "raw_len": len(text),
+        "prompt_tokens": int(getattr(usage, "prompt_tokens", 0) or 0) if usage else 0,
+        "completion_tokens": int(getattr(usage, "completion_tokens", 0) or 0) if usage else 0,
+        "reasoning_tokens": int(getattr(cd, "reasoning_tokens", 0) or 0) if cd else 0,
+        "retries": retries,
+        "effort": "reasoning_effort" in kw,
+    }
+    await self.session.log(
+        f"v4 aux: model={name} finish={finish} len={len(text)} "
+        f"completion={self.aux_last['completion_tokens']} "
+        f"reasoning={self.aux_last['reasoning_tokens']} "
+        f"effort={'on' if 'reasoning_effort' in kw else 'off'} "
+        f"retries={retries}"
+    )
+    return text, usage
+
+  def aux_meta(self) -> str:
+    """Compact diagnostics of the latest aux call for log lines."""
+    m = self.aux_last or {}
+    if not m:
+      return "no aux call"
+    return (
+        f"finish={m.get('finish')} raw_len={m.get('raw_len')} "
+        f"completion={m.get('completion_tokens')} "
+        f"reasoning={m.get('reasoning_tokens')}"
+    )
+
+  async def report_aux(self, model: str, usage: Any) -> None:
+    """Adds one auxiliary call's token usage to the task's reported usage."""
+    if usage is None:
+      return
+    pt = int(getattr(usage, "prompt_tokens", 0) or 0)
+    ct = int(getattr(usage, "completion_tokens", 0) or 0)
+    details = getattr(usage, "prompt_tokens_details", None)
+    cached = int(getattr(details, "cached_tokens", 0) or 0)
+    self.cum_prompt_tokens += pt
+    self.cum_completion_tokens += ct
+    self.total_tokens += pt + ct
+    await self.session.usage(model, pt, ct, cached)
+
+  async def extract_ledger(self) -> dict[str, Any] | None:
+    """M1a: one no-tools call turns the instruction into ledger items A1..An.
+
+    On a JSON failure the call is retried once; when that fails too the
+    deterministic fallback ledger is used.  On success the ledger is written
+    to `<state>/ledger.json`, BIT_LEDGER is set, and the direct-answers
+    contract is appended once to the first user message.
+    """
+    instruction = self.session.instruction or ""
+    task = getattr(self.session, "task", None)
+    slug = ""
+    if isinstance(task, dict):
+      slug = str(task.get("id") or task.get("task_id") or task.get("name") or "")
+    name = audit_model()
+    ledger: dict[str, Any] | None = None
+    notes: list[str] = []
+    raw = ""
+    call_ok = False
+    try:
+      raw, usage = await self.aux_complete(
+          ledger_messages(instruction), LEDGER_MAX_TOKENS, LEDGER_BUDGET_SEC,
+          model=name,
+      )
+      call_ok = True
+      await self.report_aux(name, usage)
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.session.log(
+          f"v4 ledger: extraction call failed ({str(exc)[:200]})"
+      )
+    if raw:
+      ledger, notes = parse_ledger(raw, instruction, slug)
+      if ledger is None:
+        try:
+          raw2, usage2 = await self.aux_complete(
+              ledger_messages(instruction, ledger_retry_note(notes)),
+              LEDGER_MAX_TOKENS, LEDGER_BUDGET_SEC, model=name,
+          )
+          await self.report_aux(name, usage2)
+          if raw2:
+            ledger, notes2 = parse_ledger(raw2, instruction, slug)
+            notes = notes + notes2
+          else:
+            await self.session.log(
+                f"v4 ledger: retry returned empty content ({self.aux_meta()})"
+            )
+        except Exception as exc:  # pylint: disable=broad-except
+          await self.session.log(f"v4 ledger: retry failed ({str(exc)[:200]})")
+    elif call_ok:
+      await self.session.log(
+          f"v4 ledger: extraction returned empty content ({self.aux_meta()})"
+      )
+    if ledger is None or not ledger.get("items"):
+      ledger = fallback_ledger(instruction, slug)
+      notes = notes + ["ledger_fallback"]
+    if not ledger.get("items"):
+      await self.session.log("v4 ledger: empty; v4 layer inert for this task")
+      return None
+    self.ledger = ledger
+    self.bits |= BIT_LEDGER
+    await self.write_state(
+        LEDGER_FILE, json.dumps(ledger, indent=2, ensure_ascii=False) + "\n"
+    )
+    contract = direct_answers_contract_text(
+        self.state_path(DA_FILE), len(ledger["items"])
+    )
+    for m in self.messages:
+      if m.get("role") == "user":
+        m["content"] = (m.get("content") or "") + "\n\n" + contract
+        break
+    await self.refresh_da_state()
+    await self.session.log(
+        f"v4 ledger: n={len(ledger['items'])} source={ledger.get('source')}"
+        f" notes={notes[:6]!r}"[:600]
+    )
+    return ledger
+
+  async def save_ledger_state(self) -> None:
+    """Writes the ledger (with the audit state so far) back to the state dir."""
+    if not (self.ledger and self.ledger.get("items")):
+      return
+    self.ledger["state"] = {
+        "da_ok": bool(self._da_cache.get("ok")),
+        "da_found": int(self._da_cache.get("found", 0)),
+        "audit_round": self.audit_round,
+        "audit_calls": self.audit_calls,
+        "audit_pass": self.audit_pass,
+        "audits": self.audit_log[-6:],
+    }
+    await self.write_state(
+        LEDGER_FILE, json.dumps(self.ledger, indent=2, ensure_ascii=False) + "\n"
+    )
+
+  async def list_deliverable_files(self) -> list[dict[str, Any]]:
+    """Lists the non-empty files under the deliverable paths, newest first.
+
+    Runs one python3 snippet in the task container; hidden directories, the
+    state dir and files over 4 MB are skipped.  A relative / bare-name
+    deliverable is resolved with `DELIVERABLE_RESOLVE_PY` (as given, then
+    `output/<p>`, then by exact basename below the workspace).  Returns dicts
+    with `path`, `size`, `mtime` (newest first, at most 200 entries).
+    """
+    if not self.deliverables:
+      return []
+    cmd = (
+        "PLE_DELIVERABLE_PATHS="
+        + shlex.quote(json.dumps(self.deliverables[:6]))
+        + " PLE_STATE_DIR=" + shlex.quote(STATE_DIR)
+        + " python3 - <<'PY'\n"
+        "import json, os\n"
+        + DELIVERABLE_RESOLVE_PY +
+        "paths = json.loads(os.environ['PLE_DELIVERABLE_PATHS'])\n"
+        "state = os.path.realpath(os.environ.get('PLE_STATE_DIR') or '/tmp/ple')\n"
+        "out, seen = [], set()\n"
+        "def add(p):\n"
+        "    try:\n"
+        "        rp = os.path.realpath(p)\n"
+        "        if rp in seen or rp == state or rp.startswith(state + os.sep):\n"
+        "            return\n"
+        "        st = os.stat(rp)\n"
+        "    except OSError:\n"
+        "        return\n"
+        "    if not os.path.isfile(rp) or st.st_size <= 0: return\n"
+        "    seen.add(rp)\n"
+        "    out.append([rp, st.st_size, st.st_mtime])\n"
+        "for root in paths:\n"
+        "    rp = resolve_deliverable(root)\n"
+        "    if not rp: continue\n"
+        "    if os.path.isfile(rp):\n"
+        "        add(rp); continue\n"
+        "    if not os.path.isdir(rp): continue\n"
+        "    base = rp.rstrip('/').count(os.sep)\n"
+        "    for d, dirs, files in os.walk(rp):\n"
+        "        dirs[:] = sorted(x for x in dirs if not x.startswith('.')"
+        " and x not in ('__pycache__', 'node_modules'))\n"
+        "        if d.rstrip('/').count(os.sep) - base >= 3: dirs[:] = []\n"
+        "        for fn in sorted(files):\n"
+        "            if fn.startswith('.'): continue\n"
+        "            add(os.path.join(d, fn))\n"
+        "out.sort(key=lambda e: -e[2])\n"
+        "print(json.dumps(out[:200]))\n"
+        "PY"
+    )
+    try:
+      res = await self.session.exec(cmd, timeout_sec=60)
+      lines = (res.get("output") or "").strip().splitlines()
+      data = json.loads(lines[-1]) if lines else []
+    except Exception:  # pylint: disable=broad-except
+      return []
+    files: list[dict[str, Any]] = []
+    for e in data if isinstance(data, list) else []:
+      if isinstance(e, (list, tuple)) and len(e) >= 2:
+        files.append({
+            "path": str(e[0]),
+            "size": int(e[1] or 0),
+            "mtime": float(e[2]) if len(e) > 2 else 0.0,
+        })
+    return files
+
+  async def memo_target(self) -> str | None:
+    """The main text memo among the deliverables (newest first).
+
+    `.md` / `.docx` files qualify directly; a `.txt` must also look like a
+    memo (`_looks_like_memo`), so a strict-format text deliverable is never
+    modified.
+    """
+    for f in await self.list_deliverable_files():
+      ext = posixpath.splitext(f["path"].lower())[1]
+      if ext not in MEMO_EXTS:
+        continue
+      if ext != ".txt":
+        return f["path"]
+      try:
+        text = (await self.session.read_file(f["path"])).decode(
+            "utf-8", "replace"
+        )
+      except Exception:  # pylint: disable=broad-except
+        continue
+      if _looks_like_memo(f["path"], text):
+        return f["path"]
+    return None
+
+  async def collect_audit_text(
+      self, include_da: bool = True
+  ) -> tuple[str, list[str]]:
+    """Builds the auditor's `{deliverable_text}` from the task container.
+
+    Order: the newest text memo first, then direct_answers.md (inserted by
+    `deliverable_text` when `include_da`), then the other extractable files
+    newest first.  Returns `(text, paths_used)`.
+    """
+    files = await self.list_deliverable_files()
+    memo: str | None = await self.memo_target()
+    text_exts = tuple(
+        set(MEMO_EXTS) | set(PLAIN_TEXT_EXTS) | {".xlsx", ".pdf", ".zip"}
+    )
+    others = [
+        f["path"] for f in files
+        if f["path"] != memo
+        and posixpath.splitext(f["path"].lower())[1] in text_exts
+    ]
+    order = ([memo] if memo else []) + others[: max(0, AUDIT_MAX_FILES - 1)]
+    if not order:
+      return "", []
+    mem: dict[str, bytes | None] = {}
+    for p in order:
+      try:
+        mem[p] = await self.session.read_file(p)
+      except Exception:  # pylint: disable=broad-except
+        mem[p] = None
+    da_text = ((await self.read_da_text()) or "") if include_da else ""
+    return deliverable_text(
+        order, AUDIT_TEXT_CHARS, da_text, reader=mem.get
+    ), order
+
+  async def insert_memo_block(self, tag: str = "inserted") -> bool:
+    """Syncs the Direct answers block at the top of the main text memo.
+
+    Only a loose .md/.txt/.docx memo is touched; archives (e.g. submission.zip)
+    and other deliverables are never modified.  When the block is absent it is
+    inserted after the title; when it is already there it is rewritten in
+    place from the current direct_answers.md so the memo never keeps a stale
+    snapshot.  Idempotent: an unchanged block is left alone (returns False).
+    """
+    da_text = await self.read_da_text()
+    if not da_text:
+      return False
+    lines = direct_answer_lines(da_text)
+    if not lines:
+      return False
+    memo = await self.memo_target()
+    if not memo:
+      return False
+    try:
+      data = await self.session.read_file(memo)
+    except Exception:  # pylint: disable=broad-except
+      return False
+    ext = posixpath.splitext(memo.lower())[1]
+    replaced = False
+    if ext == ".docx":
+      new: bytes | None = docx_block_replace(data, lines)
+      if new is not None:
+        replaced = True
+      else:
+        new = docx_block_insert(data, lines)
+    else:
+      src = data.decode("utf-8", "replace")
+      new_text = md_block_replace(src, lines)
+      if new_text is not None:
+        replaced = True
+      else:
+        new_text = md_block_insert(src, lines)
+      new = new_text.encode("utf-8") if new_text is not None else None
+    if new is None:
+      await self.session.log(
+          f"v4 memo block: {tag} no-op (block already in sync, or no anchor"
+          f" for it in {memo})"
+      )
+      return False
+    try:
+      await self.session.write_file(memo, new)
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.session.log(f"v4 memo block: write failed ({str(exc)[:160]})")
+      return False
+    await self.session.log(
+        f"v4 memo block: {tag}"
+        + (" (replaced)" if replaced else "")
+        + f" after the title of {memo}"
+    )
+    return True
+
+  async def run_audit(self, text: str) -> dict[str, Any] | None:
+    """One blind M2 audit call: fresh two-message array, no tools, T=0."""
+    instruction = self.session.instruction or ""
+    msgs = auditor_messages(instruction, text)
+    name = audit_model()
+    try:
+      raw, usage = await self.aux_complete(
+          msgs, AUDIT_MAX_TOKENS, AUDIT_BUDGET_SEC, model=name
+      )
+      await self.report_aux(name, usage)
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.session.log(f"v4 audit: call failed ({str(exc)[:200]})")
+      return None
+    obj = parse_json_object(raw)
+    if obj is None:
+      await self.session.log(
+          f"v4 audit: reply was not a JSON object"
+          f" (raw_len={len(raw)}, {self.aux_meta()})"
+      )
+      return None
+    audit = validate_audit(obj, instruction, text)
+    if audit is None:
+      return None
+    if audit.get("dropped"):
+      await self.session.log(
+          f"auditor_requirements_dropped: {audit['dropped']}"
+      )
+    return audit
+
+  async def reconcile_ledger(self, audit: dict[str, Any]) -> list[str]:
+    """Optional post-audit reconcile: grows the ledger with auditor-only asks."""
+    if not (LEDGER_RECONCILE_ENABLED and self.ledger):
+      return []
+    items = self.ledger.get("items") or []
+    if len(items) >= LEDGER_MAX_ITEMS:
+      return []
+    name = audit_model()
+    try:
+      raw, usage = await self.aux_complete(
+          reconcile_messages(
+              self.session.instruction or "", self.ledger, audit
+          ),
+          LEDGER_MAX_TOKENS, LEDGER_BUDGET_SEC, model=name,
+      )
+      await self.report_aux(name, usage)
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.session.log(f"v4 reconcile: call failed ({str(exc)[:160]})")
+      return []
+    reply = parse_json_object(raw)
+    if reply is None:
+      await self.session.log(
+          f"v4 reconcile: reply was not a JSON object"
+          f" (raw_len={len(raw)}, {self.aux_meta()})"
+      )
+      return []
+    added, notes = reconcile_ledger_obj(
+        self.ledger, reply, audit, self.session.instruction or ""
+    )
+    if added:
+      await self.audit_log_event(
+          f"reconcile: +{len(added)} ({added[0]}..{added[-1]})"
+      )
+      await self.write_state(
+          LEDGER_FILE, json.dumps(self.ledger, indent=2, ensure_ascii=False) + "\n"
+      )
+      # refresh now so the state line appended by v4_gate names the new items
+      await self.refresh_da_state()
+    if notes:
+      await self.session.log("v4 reconcile notes: " + ", ".join(notes[:8]))
+    return added
+
+  async def audit_log_event(self, line: str) -> None:
+    """Logs one short v4 event to the session log and the audit trail."""
+    self.events.append(line[:300])
+    await self.session.log("v4 " + line[:400])
+
+  def da_fix_prompt(self, defects: list[str]) -> str:
+    """Patch prompt for a failed direct-answers check (no auditor call)."""
+    return DA_FIX_TEMPLATE.replace(
+        "{round}", str(self.audit_round)
+    ).replace("{total}", str(AUDIT_ROUNDS)).replace(
+        "{da_path}", self.state_path(DA_FILE)
+    ).replace("{n}", str(len((self.ledger or {}).get("items") or []))).replace(
+        "{defects}", format_da_defects(defects)
+    )
+
+  def audit_fix_prompt(self, audit: dict[str, Any]) -> str:
+    """Patch prompt after a failed audit round (numbered defects)."""
+    return AUDIT_FIX_TEMPLATE.replace(
+        "{round}", str(self.audit_round)
+    ).replace("{total}", str(AUDIT_ROUNDS)).replace(
+        "{da_path}", self.state_path(DA_FILE)
+    ).replace("{defects}", format_audit_defects(audit)).replace(
+        "{likely_failed}",
+        "\n".join(f"- {s}" for s in (audit.get("likely_failed_criteria") or []))
+        or "- (none predicted)",
+    )
+
+  async def v4_gate(self) -> str:
+    """Runs the v4 layer after the deliverable gate, before the v3.8 verifier.
+
+    Order (lead ruling): M1b direct-answers check first - a failure is returned
+    to the worker as a patch prompt (one round of the same budget, no auditor
+    call); when it passes the in-memo block is inserted and the blind M2
+    auditor runs once.  A failed audit bounces the worker with the numbered
+    defects while `audit_round < AUDIT_ROUNDS`, then reconciles the ledger.
+    After the last allowed audit round the flow continues to the v3.8 verifier.
+
+    Returns:
+      "bounce" (a patch prompt was appended; the caller continues the loop),
+      "skip" (layer inert/unavailable) or "pass" (audited, or out of budget).
+    """
+    if not (LEDGER_ENABLED and AUDIT_ROUNDS > 0):
+      return "skip"
+    # c) convergence gate sits right before the auditor call (lead 14:50Z;
+    # QA Phase A): the free deterministic direct-answers check runs and logs
+    # its verdict first; under convergence it never patches/bounces the
+    # finishing task and the blind auditor call is skipped.
+    conv = bool(getattr(self, "convergence", False)) and not self.audit_pass
+    left = self.session.time_left()
+    if left is not None and left <= AUDIT_MIN_SECONDS:
+      await self.session.log("v4 audit: skipped (little time left)")
+      return "skip"
+    if self.audit_pass:
+      return "pass"
+    if not conv and (
+        self.audit_round > AUDIT_ROUNDS or self.audit_last_round == self.audit_round
+    ):
+      return "skip"
+    da_defects: list[str] = []
+    n = len((self.ledger or {}).get("items") or [])
+    if not n:
+      # No ledger -> no direct-answers contract was ever injected: the layer is
+      # inert for this task, so do not spend a blind-auditor call on it.
+      if conv:
+        await self.session.log(
+            "v4 audit: skipped (convergence mode; no ledger; layer inert)")
+        return "skip"
+      await self.session.log("v4 audit: skipped (no ledger; layer inert)")
+      await self.save_ledger_state()
+      return "skip"
+    await self.refresh_da_state()
+    da_defects = list(self._da_cache.get("defects") or [])
+    ok_da = bool(self._da_cache.get("ok"))
+    if conv:
+      note = " (convergence mode; log only, no patch)"
+      await self.session.log(
+          ("v4 direct answers: ok" + note) if ok_da else
+          ("v4 direct answers: FAIL " + repr(da_defects[:5]) + note)[:600]
+      )
+      await self.session.log("v4 audit: skipped (convergence mode)")
+      return "skip"
+    await self.session.log(
+        "v4 direct answers: ok"
+        if ok_da else f"v4 direct answers: FAIL {da_defects[:5]!r}"[:600]
+    )
+    if not ok_da:
+      if self.audit_round < AUDIT_ROUNDS:
+        self.audit_round += 1
+        self.messages.append({
+            "role": "user",
+            "content": self.da_fix_prompt(da_defects) + "\n" + self.state_line(),
+        })
+        await self.audit_log_event(
+            f"direct answers: patch round {self.audit_round}/{AUDIT_ROUNDS}"
+        )
+        return "bounce"
+      # Rounds are used up and the direct answers still fail: per the lead
+      # ruling the auditor is only called once the DA check passes, so the
+      # layer stops here and the v3.8 verifier takes over.
+      await self.save_ledger_state()
+      await self.audit_log_event(
+          "direct answers: final round reached; residual="
+          f"{format_da_defects(da_defects)[:300]}"
+      )
+      return "skip"
+    await self.insert_memo_block()
+    text, used = await self.collect_audit_text()
+    if not text.strip():
+      await self.session.log("v4 audit: skipped (no text deliverable)")
+      await self.save_ledger_state()
+      return "skip"
+    # The last allowed audit round cannot bounce (a FAIL there is only logged
+    # as a residual).  When the previous audit round already had missing=[]
+    # (only unverified / partial quotes were left), that last call buys
+    # nothing: skip it and let the hard-checks / verifier take over.
+    if self.audit_round >= AUDIT_ROUNDS and self.audit_log:
+      prev = self.audit_log[-1]
+      if not (prev.get("missing") or []):
+        self.audit_last_round = self.audit_round
+        await self.save_ledger_state()
+        await self.audit_log_event(
+            "audit: skipped (last round; previous missing=[]; residual "
+            f"unverified={(prev.get('unverified') or [])[:8]}"
+            f" partial={(prev.get('partial') or [])[:8]})"
+        )
+        return "pass"
+    audit = await self.run_audit(text)
+    self.audit_last_round = self.audit_round
+    if audit is None:
+      await self.session.log("v4 audit: skipped (no parsable reply)")
+      await self.save_ledger_state()
+      return "skip"
+    self.audit_calls += 1
+    summary = {
+        "round": self.audit_round,
+        "pass": bool(audit.get("pass")),
+        "requirements": len(audit.get("requirements") or []),
+        "missing": audit.get("missing") or [],
+        "unverified": audit.get("unverified") or [],
+        "partial": audit.get("partial") or [],
+        "dropped": audit.get("dropped", 0),
+        "files": len(used),
+    }
+    self.audit_log.append(summary)
+    await self.session.log(
+        f"v4 audit round {self.audit_round}: "
+        + ("PASS" if audit.get("pass") and audit.get("requirements") else
+           f"FAIL missing={summary['missing'][:8]} unverified="
+           f"{summary['unverified'][:8]} partial={summary['partial'][:8]}")
+        + f" ({summary['requirements']} requirements, {len(used)} files)"
+    )
+    if audit.get("pass") and audit.get("requirements"):
+      self.audit_pass = True
+      self.bits |= BIT_AUDITED
+      await self.save_ledger_state()
+      await self.audit_log_event("audit: PASS")
+      return "pass"
+    if not audit.get("requirements"):
+      await self.session.log("v4 audit: no grounded requirements; skipped")
+      await self.save_ledger_state()
+      return "skip"
+    if self.audit_round < AUDIT_ROUNDS:
+      self.audit_round += 1
+      await self.reconcile_ledger(audit)
+      self.messages.append({
+          "role": "user",
+          "content": self.audit_fix_prompt(audit) + "\n" + self.state_line(),
+      })
+      await self.audit_log_event(
+          f"audit: patch round {self.audit_round}/{AUDIT_ROUNDS}"
+          f" missing={summary['missing'][:8]}"
+      )
+      return "bounce"
+    await self.save_ledger_state()
+    await self.audit_log_event(
+        "audit: final round reached; residual missing="
+        f"{summary['missing'][:8]}"
+    )
+    return "pass"
+
+# --- v4 hard-check layer hooks (M6 contract, M4 register, M5 truth, M3
+#     conflict & disposition discipline, M7 budget & convergence gate) ---
+
+  async def hc_run_script(
+      self, script_name: str, body: str, cfg: dict[str, Any], timeout: int
+  ) -> dict[str, Any] | None:
+    """Runs a hard-check helper script in the task container.
+
+    The script text is written to the state dir, run with the container's
+    `python3`, and the JSON it leaves at `cfg["out"]` is parsed and returned
+    (None on any failure).
+    """
+    spath = self.state_path(script_name)
+    out_name = script_name + ".out.json"
+    cfg = dict(cfg)
+    cfg.setdefault("state_dir", STATE_DIR)
+    cfg["out"] = self.state_path(out_name)
+    await self.write_state(script_name, body)
+    cmd = (
+        "PLE_HC_IN=" + shlex.quote(json.dumps(cfg, ensure_ascii=False))
+        + " python3 " + shlex.quote(spath) + " >/dev/null 2>&1"
+    )
+    try:
+      res = await self.session.exec(cmd, timeout_sec=timeout)
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.session.log(
+          f"v4 hc: {script_name} exec failed ({str(exc)[:140]})"
+      )
+      return None
+    raw = await self.read_state(out_name)
+    if not raw or not raw.strip():
+      tail = ""
+      if isinstance(res, dict):
+        tail = str(res.get("output") or "")[-160:]
+      await self.session.log(
+          f"v4 hc: {script_name} produced no output (rc="
+          f"{res.get('exit_code') if isinstance(res, dict) else '?'} {tail})"
+      )
+      return None
+    try:
+      data = json.loads(raw)
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.session.log(
+          f"v4 hc: {script_name} output is not JSON ({str(exc)[:120]})"
+      )
+      return None
+    return data if isinstance(data, dict) else None
+
+  def hc_candidate_roots(self) -> list[str]:
+    """Directories that may hold the project document corpus (read-only)."""
+    roots: list[str] = []
+    wd = (getattr(self.session, "workdir", "") or "").rstrip("/")
+    if wd:
+      roots.append(wd)
+    for p in (self.deliverables or [])[:8]:
+      if not str(p).startswith("/"):
+        continue
+      d = posixpath.dirname(str(p).rstrip("/"))
+      if posixpath.basename(d).lower() == "output":
+        d = posixpath.dirname(d)
+      if d and d not in roots and not any(
+          d == r or d.startswith(r + "/") for r in roots
+      ):
+        roots.append(d)
+    return roots[:4]
+
+  def hc_floor(self) -> float:
+    """Register precision floor: the instruction's own number, else default."""
+    m = re.search(
+        r"precision[^.]{0,80}?\bbelow\b\D{0,8}?([0-9]*\.?[0-9]+)",
+        self.session.instruction or "", re.I,
+    )
+    if m:
+      try:
+        v = float(m.group(1))
+        if 0.2 <= v <= 0.95:
+          return v
+      except ValueError:
+        pass
+    return HC_REGISTER_PRECISION_FLOOR
+
+  async def hc_probe(self) -> dict[str, Any] | None:
+    """Read-only snapshot of the deliverables (xlsx sheets, files, flags)."""
+    if self.hc_snapshot is not None:
+      return self.hc_snapshot
+    cfg = {"deliverables": list(self.deliverables or [])[:8]}
+    data = await self.hc_run_script(
+        HC_PROBE_SCRIPT, HC_PROBE_PY, cfg, HC_PROBE_TIMEOUT
+    )
+    if data is None or not isinstance(data.get("files"), dict):
+      return None
+    self.hc_snapshot = data
+    return data
+
+  async def hc_contract_check(self) -> tuple[list[str], dict[str, Any]]:
+    """M6: parse the instruction's output contract and validate the files."""
+    if self.hc_contract is None:
+      try:
+        self.hc_contract = parse_contract_spec(self.session.instruction or "")
+      except Exception as exc:  # pylint: disable=broad-except
+        await self.session.log(
+            f"v4 hc M6: contract parse failed ({str(exc)[:140]})"
+        )
+        self.hc_contract = {}
+    spec = self.hc_contract or {}
+    info: dict[str, Any] = {
+        "files": [f.get("name") for f in spec.get("files") or []],
+        "archive": spec.get("archive"),
+        "codes": [],
+    }
+    if not spec.get("files") and not spec.get("archive"):
+      return [], info
+    snap = await self.hc_probe()
+    if not snap:
+      return [], info
+    try:
+      defects = validate_contract(spec, snap)
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.session.log(f"v4 hc M6: validate failed ({str(exc)[:140]})")
+      return [], info
+    info["codes"] = sorted({d.split(":", 1)[0] for d in defects})
+    await self.hc_save_contract(spec, snap, defects)
+    return defects, info
+
+  async def hc_save_contract(
+      self, spec: dict[str, Any], snap: dict[str, Any], defects: list[str]
+  ) -> None:
+    """Writes the parsed contract + M6 verdict to the state dir."""
+    try:
+      slim = {"archive": spec.get("archive"), "files": []}
+      for f in spec.get("files") or []:
+        slim["files"].append({
+            "name": f.get("name"), "role": f.get("role"),
+            "sheet_count": f.get("sheet_count"),
+            "runtime_sec": f.get("runtime_sec"), "deps": f.get("deps"),
+            "sheets": [
+                {"name": s.get("name"), "columns": s.get("columns"),
+                 "row_rule": s.get("row_rule")}
+                for s in (f.get("sheets") or [])
+            ],
+        })
+      await self.write_state(HC_CONTRACT_FILE, json.dumps({
+          "contract": slim, "defects": defects,
+          "snapshot_files": sorted((snap.get("files") or {}).keys()),
+      }, ensure_ascii=False)[:180000])
+    except Exception:  # pylint: disable=broad-except
+      pass
+
+  async def hc_register_check(
+      self, spec: dict[str, Any]
+  ) -> tuple[list[str], dict[str, Any]]:
+    """M4: quote-verify every constraint_register row against the corpus."""
+    reg = None
+    for f in (spec or {}).get("files") or []:
+      if f.get("role") == "register":
+        reg = f
+        break
+    if reg is None:
+      return [], {}
+    snap = self.hc_snapshot or {}
+    if snap and _hc_find_file(snap, reg["name"]) is None:
+      return [], {}  # M6 already reports the missing archive / file
+    sheet = ""
+    cols: list[str] = []
+    for sh in reg.get("sheets") or []:
+      if not sheet:
+        sheet = str(sh.get("name") or "")
+        cols = list(sh.get("columns") or [])
+      if sh.get("key") == "register":
+        sheet = str(sh.get("name") or "")
+        cols = list(sh.get("columns") or [])
+        break
+    cfg = {
+        "archive": spec.get("archive") or "",
+        "deliverables": list(self.deliverables or [])[:8],
+        "roots": self.hc_candidate_roots(),
+        "register": {"file": reg["name"], "sheet": sheet or "Register",
+                     "columns": cols},
+        "floor": self.hc_floor(),
+        "max_clauses": HC_REGISTER_MAX_CLAUSES,
+        "max_numbers": HC_REGISTER_MAX_NUMBERS,
+        "max_prose": HC_REGISTER_MAX_PROSE,
+        "row_cap": HC_REGISTER_ROW_CAP,
+        "max_files": HC_DOC_MAX_FILES,
+        "max_bytes": HC_DOC_MAX_BYTES,
+    }
+    out = await self.hc_run_script(
+        HC_REGISTER_SCRIPT, HC_REGISTER_PY, cfg, HC_SCRIPT_TIMEOUT
+    )
+    if out is None:
+      return [], {"error": "script_failed"}
+    await self.write_state(
+        HC_REGISTER_FILE, json.dumps(out, ensure_ascii=False)[:120000]
+    )
+    return _hc_register_defects(out, cfg["floor"]), out
+
+  async def hc_truth_check(
+      self, spec: dict[str, Any], snap: dict[str, Any]
+  ) -> tuple[list[str], dict[str, Any]]:
+    """M5: row-grid, key coverage, scenarios, signs and id grounding."""
+    instruction = self.session.instruction or ""
+    ctx: dict[str, Any] = {
+        "expected_scenarios": _hc_expected_scenarios(instruction),
+        "magnitudes": bool(
+            re.search(r"\bas\s+\*{0,2}magnitudes\*{0,2}\b", instruction, re.I)
+        ),
+        "id_stats": {},
+    }
+    queries = _hc_collect_id_queries(spec, snap)
+    if queries and not self.hc_corpus_done:
+      cfg = {
+          "roots": self.hc_candidate_roots(),
+          "id_queries": queries,
+          "max_files": HC_DOC_MAX_FILES,
+          "max_bytes": HC_DOC_MAX_BYTES,
+      }
+      corpus = await self.hc_run_script(
+          HC_CORPUS_SCRIPT, HC_CORPUS_PY, cfg, HC_CORPUS_TIMEOUT
+      )
+      self.hc_corpus = corpus or {}
+      self.hc_corpus_done = True
+      try:
+        await self.write_state(
+            "hc_corpus.json",
+            json.dumps(
+                {k: v for k, v in self.hc_corpus.items() if k != "docs"},
+                ensure_ascii=False,
+            )[:60000],
+        )
+      except Exception:  # pylint: disable=broad-except
+        pass
+    ctx["id_stats"] = (self.hc_corpus or {}).get("id_stats") or {}
+    defects: list[str] = []
+    try:
+      defects = validate_truth(spec, snap, ctx)
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.session.log(f"v4 hc M5: validate failed ({str(exc)[:140]})")
+      defects = []
+    await self.write_state(
+        HC_TRUTH_FILE,
+        json.dumps({"defects": defects, "ctx": ctx}, ensure_ascii=False)[:120000],
+    )
+    return defects, ctx
+
+  async def hc_conflict_check(self) -> tuple[list[str], dict[str, Any]]:
+    """M3: ledger conflict / disposition items must be resolved in the text.
+
+    Two readings are checked: the deliverable text only (memo / docx / other
+    deliverable files, never the state `direct_answers.md`) and the full
+    author-visible text (deliverable + `direct_answers.md`).
+
+      * a requirement met only in the state `direct_answers.md` is a
+        `state-only` warning (that file is never graded, so editing it alone
+        changes nothing in the deliverable);
+      * a defect that survives in the full text only bounces when the
+        deliverable text changed since the last M3 check; otherwise it is an
+        `unchanged-text` warning (another bounce would ask the worker to edit
+        a deliverable that did not move).
+
+    Returns `(defects_to_bounce, info)`; `info["warnings"]` lists what was
+    only logged.
+    """
+    items = (self.ledger or {}).get("items") or []
+    rel = [
+        it for it in items
+        if str(it.get("kind") or "").lower() in ("conflict", "disposition")
+    ]
+    if not rel:
+      return [], {}
+    ids = [it.get("id") for it in rel]
+    deliv = ""
+    try:
+      deliv, _used = await self.collect_audit_text(include_da=False)
+    except Exception:  # pylint: disable=broad-except
+      deliv = ""
+    if not (deliv or "").strip():
+      deliv = self.session.final_message or ""
+    if not (deliv or "").strip():
+      return [], {"items": ids}
+    da_text = ""
+    try:
+      da_text = (await self.read_da_text()) or ""
+    except Exception:  # pylint: disable=broad-except
+      da_text = ""
+    full = deliv + ("\n" + da_text if da_text.strip() else "")
+    hard = conflict_discipline_check(full, rel)
+    deliv_defects = conflict_discipline_check(deliv, rel)
+    state_only = [d for d in deliv_defects if d not in hard]
+    warnings = [f"state-only: {d}" for d in state_only]
+    changed = deliv != self._hc_m3_text
+    self._hc_m3_text = deliv
+    if hard and not changed:
+      warnings.extend(f"unchanged-text: {d}" for d in hard)
+      hard = []
+    info = {
+        "items": ids,
+        "changed": changed,
+        "state_only": len(state_only),
+        "warnings": warnings,
+    }
+    return hard, info
+
+  def hc_elapsed_minutes(self) -> float | None:
+    """Minutes elapsed since the task started (None when unknown)."""
+    limits = getattr(self.session, "limits", None) or {}
+    total = limits.get("agent_timeout_sec")
+    left = self.session.time_left()
+    if not isinstance(total, (int, float)) or total <= 0 or left is None:
+      return None
+    return max(0.0, (float(total) - float(left)) / 60.0)
+
+  def hc_est_cost_usd(self) -> float:
+    """Estimated spend so far: prompt $3/M + completion $15/M."""
+    return (self.cum_prompt_tokens / 1_000_000 * HC_PROMPT_USD_PER_MTOK
+            + self.cum_completion_tokens / 1_000_000
+            * HC_COMPLETION_USD_PER_MTOK)
+
+  def _hc_cost_cap_reason(self) -> str:
+    """Nominal cost hard-cap trigger (same pricing as hc_est_cost_usd)."""
+    cost = self.hc_est_cost_usd()
+    if HC_HARD_COST_USD and cost >= HC_HARD_COST_USD:
+      return (
+          f"hard cap cost ${cost:.2f} >= ${HC_HARD_COST_USD:g}"
+      )
+    return ""
+
+  def _hc_hard_cap_reason(self) -> str:
+    """Hard-cap M7 triggers: prompt tokens / estimated cost (never deferred)."""
+    if HC_HARD_PROMPT_TOKENS and self.cum_prompt_tokens >= HC_HARD_PROMPT_TOKENS:
+      return (
+          f"hard cap prompt tokens {self.cum_prompt_tokens} >="
+          f" {HC_HARD_PROMPT_TOKENS}"
+      )
+    return self._hc_cost_cap_reason()
+
+  def _hc_budget_raw_reason(self) -> str:
+    """Token/cost/elapsed M7 triggers alone (ignores the v4-audit-first gate).
+
+    Hard caps (HC_HARD_PROMPT_TOKENS / HC_HARD_COST_USD) are checked first.
+    """
+    hard = self._hc_hard_cap_reason()
+    if hard:
+      return hard
+    if self.cum_prompt_tokens >= HC_BUDGET_PROMPT_TOKENS:
+      return (
+          f"prompt tokens {self.cum_prompt_tokens} >= {HC_BUDGET_PROMPT_TOKENS}"
+      )
+    el = self.hc_elapsed_minutes()
+    if el is not None and el >= HC_BUDGET_MINUTES:
+      return f"{el:.0f} min elapsed >= {HC_BUDGET_MINUTES:.0f} min"
+    return ""
+
+  def hc_budget_deferred_reason(self) -> str:
+    """Soft budget trigger held back for the first v4 audit ('' = none held).
+
+    Hard-cap triggers are never deferred (they return '' here even when no
+    audit call has run yet).
+    """
+    if self._hc_hard_cap_reason():
+      return ""
+    reason = self._hc_budget_raw_reason()
+    if (reason and HC_BUDGET_DEFER_AUDIT
+        and not (self.audit_calls >= 1 or self.audit_pass)):
+      return reason
+    return ""
+
+  def hc_budget_reason(self) -> str:
+    """M7 trigger: why convergence mode should switch on now ('' = no).
+
+    verify_fails >= 2 always fires.  Hard caps (HC_HARD_PROMPT_TOKENS,
+    HC_HARD_COST_USD) always fire, even before the first v4 audit call.  The
+    soft token/elapsed triggers only fire once v4_gate has run at least one
+    audit call (audit_calls >= 1) or the audit passed; before that they are
+    deferred (see HC_BUDGET_DEFER_AUDIT).
+    """
+    if self.verify_fails >= 2:
+      return f"verifier FAILED {self.verify_fails} times"
+    if self.hc_budget_deferred_reason():
+      return ""
+    return self._hc_budget_raw_reason()
+
+  async def enter_convergence(self, reason: str) -> None:
+    """M7: turns convergence mode on once (notice appended to the loop)."""
+    if self.convergence:
+      return
+    self.convergence = True
+    self.conv_rounds = 0
+    cap = max(0, HC_CONVERGE_MAX_ROUNDS)
+    trigger = ""
+    kind = "soft"
+    if reason.startswith("hard cap cost"):
+      trigger, kind, cap = "cost", "hard_cap_cost", 0
+    elif reason.startswith("hard cap prompt tokens"):
+      trigger, kind = "prompt", "hard_cap_prompt"
+      cap = min(cap, HC_HARD_CONVERGE_MAX_ROUNDS)
+    self.conv_cap = max(0, cap)
+    self.conv_trigger = kind
+    self.conv_hard_trigger = trigger
+    self.messages.append({
+        "role": "user",
+        "content": HC_CONVERGE_NOTICE + "\n" + self.state_line(),
+    })
+    self.hc_log.append(
+        {"t": _hc_now(), "event": "convergence", "reason": reason,
+         "conv_cap": self.conv_cap, "trigger": kind}
+    )
+    await self.session.log(f"v4 hc: convergence ON ({reason})")
+    if self.conv_cap != HC_CONVERGE_MAX_ROUNDS:
+      await self.session.log(
+          f"v4 hc: convergence round cap {self.conv_cap} ({reason})"
+      )
+    await self.save_hc_state()
+
+  async def save_hc_state(self) -> None:
+    """Writes the hard-check ledger (hardchecks.json) to the state dir."""
+    try:
+      data = {
+          "enabled": bool(HARDCHECK_ENABLED),
+          "rounds": HC_ROUNDS,
+          "round": self.hc_round,
+          "pass": self.hc_pass,
+          "convergence": self.convergence,
+          "conv_rounds": self.conv_rounds,
+          "conv_cap": self.conv_cap,
+          "conv_trigger": self.conv_trigger,
+          "verify_fails": self.verify_fails,
+          "cum_prompt_tokens": self.cum_prompt_tokens,
+          "cum_completion_tokens": self.cum_completion_tokens,
+          "last": self.hc_last,
+          "log": self.hc_log[-40:],
+      }
+      await self.write_state(HC_STATE_FILE, json.dumps(data, ensure_ascii=False))
+    except Exception:  # pylint: disable=broad-except
+      pass
+
+  async def hc_gate(self, force: bool = False) -> str:
+    """Runs M6 -> M4 -> M5 -> M3 after the rubric gate, before the verifier.
+
+    Zero defects sets BIT_HC and returns "pass".  With defects and rounds
+    left it appends one numbered patch prompt and returns "bounce"; once the
+    rounds are spent the residual defects are logged and the verifier takes
+    over ("pass").
+
+    Args:
+      force: Re-run the checks even when `hc_pass` is already set or the
+        current round was already checked (used by `wrap_up_gates()` at the
+        convergence round cap, where the deliverables changed after the last
+        pass).  Never causes a bounce.
+
+    In convergence mode a defect list is logged only, never bounced: the
+    finishing task is not sent back to the worker (lead 13:50Z).
+    """
+    if not HARDCHECK_ENABLED or HC_ROUNDS <= 0:
+      return "skip"
+    left = self.session.time_left()
+    if left is not None and left <= HC_MIN_SECONDS:
+      await self.session.log("v4 hc: skipped (little time left)")
+      return "skip"
+    conv = bool(getattr(self, "convergence", False))
+    if self.hc_pass and not force:
+      return "pass"
+    if not force and (
+        self.hc_round > HC_ROUNDS or self.hc_last_round == self.hc_round
+    ):
+      return "skip"
+    self.hc_last_round = self.hc_round
+    self.hc_snapshot = None  # deliverables may have changed since last pass
+    defects: list[str] = []
+    spec: dict[str, Any] = {}
+    # M6: output contract
+    try:
+      d6, info6 = await self.hc_contract_check()
+      spec = self.hc_contract or {}
+      defects += d6
+      await self.session.log(
+          f"v4 hc M6 contract: files={info6.get('files')} archive="
+          f"{info6.get('archive')} defects={len(d6)} {info6.get('codes') or ''}"
+      )
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.session.log(f"v4 hc M6 failed ({str(exc)[:160]})")
+    snap = self.hc_snapshot
+    # M4: register precision-first
+    try:
+      d4, info4 = await self.hc_register_check(spec)
+      defects += d4
+      await self.session.log(
+          f"v4 hc M4 register: rows={info4.get('rows')} verified="
+          f"{info4.get('verified')} wrong={info4.get('wrong')} "
+          f"precision_est={info4.get('precision_est')} defects={len(d4)}"
+      )
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.session.log(f"v4 hc M4 failed ({str(exc)[:160]})")
+    # M5: truth alignment
+    if snap:
+      try:
+        d5, _ctx5 = await self.hc_truth_check(spec, snap)
+        defects += d5
+        await self.session.log(
+            f"v4 hc M5 truth: defects={len(d5)} "
+            f"{[d.split(':', 1)[0] for d in d5]}"
+        )
+      except Exception as exc:  # pylint: disable=broad-except
+        await self.session.log(f"v4 hc M5 failed ({str(exc)[:160]})")
+    # M3: conflict & disposition discipline
+    m3_warn: list[str] = []
+    try:
+      d3, info3 = await self.hc_conflict_check()
+      defects += d3
+      m3_warn = list(info3.get("warnings") or [])
+      await self.session.log(
+          f"v4 hc M3 conflict: items={info3.get('items') or []} "
+          f"defects={len(d3)}"
+          + (f" warnings={len(m3_warn)}" if m3_warn else "")
+      )
+      for w in m3_warn[:6]:
+        await self.session.log(f"v4 hc M3 warning: {w[:200]}")
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.session.log(f"v4 hc M3 failed ({str(exc)[:160]})")
+    defects = defects[:HC_MAX_DEFECTS]
+    self.hc_last = {
+        "round": self.hc_round, "defects": defects,
+        "codes": [d.split(":", 1)[0] for d in defects],
+        "warnings": [w[:120] for w in m3_warn[:8]],
+    }
+    if not defects:
+      if m3_warn:
+        # M3 warnings only (state-only direct answers, or deliverable text
+        # unchanged since the last M3 check): no bounce; the verifier takes
+        # over and the warnings stay in hardchecks.json / the log.
+        self.hc_log.append({
+            "t": _hc_now(), "event": "warn", "round": self.hc_round,
+            "codes": ["M3_WARN:" + w.split(":", 1)[0] for w in m3_warn[:8]],
+        })
+        await self.session.log(
+            f"v4 hc: M3 warning only ({len(m3_warn)} item(s)); not bouncing, "
+            "the verifier takes over"
+        )
+        await self.save_hc_state()
+        return "pass"
+      self.hc_pass = True
+      self.bits |= BIT_HC
+      self.hc_log.append(
+          {"t": _hc_now(), "event": "pass", "round": self.hc_round}
+      )
+      await self.session.log(
+          f"v4 hc: PASS (round {self.hc_round}/{HC_ROUNDS})"
+      )
+      await self.save_hc_state()
+      return "pass"
+    if conv:
+      # Convergence mode: the budget guard has fired - the finishing task is
+      # never bounced back to the worker; the findings stay in the log and in
+      # hardchecks.json.
+      self.hc_log.append({
+          "t": _hc_now(), "event": "convergence_logged", "round": self.hc_round,
+          "codes": self.hc_last["codes"],
+      })
+      await self.session.log(
+          f"v4 hc: convergence mode - {len(defects)} defect(s) logged "
+          f"(no bounce): {', '.join(self.hc_last['codes'][:8])}"
+      )
+      await self.save_hc_state()
+      return "pass"
+    if self.hc_round < HC_ROUNDS:
+      self.hc_round += 1
+      self.messages.append({
+          "role": "user",
+          "content": hc_fix_prompt(defects, self.hc_round, HC_ROUNDS)
+          + "\n" + self.state_line(),
+      })
+      self.hc_log.append({
+          "t": _hc_now(), "event": "bounce", "round": self.hc_round,
+          "codes": self.hc_last["codes"],
+      })
+      await self.session.log(
+          f"v4 hc: bounce {self.hc_round}/{HC_ROUNDS} ({len(defects)} "
+          f"defect(s): {', '.join(self.hc_last['codes'][:8])})"
+      )
+      await self.save_hc_state()
+      return "bounce"
+    self.hc_log.append({
+        "t": _hc_now(), "event": "residual", "round": self.hc_round,
+        "codes": self.hc_last["codes"],
+    })
+    await self.session.log(
+        f"v4 hc: rounds used up with {len(defects)} residual defect(s): "
+        f"{', '.join(self.hc_last['codes'][:8])}"
+    )
+    await self.save_hc_state()
+    return "pass"
 
   async def verify(self) -> tuple[bool, list[str], str]:
     """Runs one independent, read-only verifier round on the current state.
@@ -1881,6 +6648,67 @@ class Agent:
       self.bits, self.compactions = saved_bits, saved_compactions
     return passed, issues, detail
 
+  async def wrap_up_gates(self) -> None:
+    """Final, non-bouncing pass of the v4/hc gates at the convergence cap.
+
+    The convergence round-cap exit used to call `finish()` directly, so a run
+    that ended there left no v4/hc/verifier line at all (50496556187
+    data-hall-mep-routing: convergence ON at step 524, 30 tool rounds, then
+    `done after 411 request(s)` with 0 v4 lines).  This runs, log-only:
+      * v4_gate(): in convergence mode it performs the free deterministic
+        direct-answers check and logs `v4 direct answers: ok|FAIL ...` plus
+        `v4 audit: skipped (convergence mode)` (QA Phase A);
+      * hc_gate(force=True): M6 -> M4 -> M5 -> M3 on the final deliverables;
+        defects are logged, never bounced; if it already passed and `force`
+        re-runs with defects, the pass bit is not cleared (a prior pass stands);
+      * the verifier only when HC_WRAPUP_VERIFY=1 (default off: a 24-step
+        tool loop whose verdict could no longer be acted on at the cap).
+    Nothing is appended to `self.messages`; the caller goes straight to
+    `finish()`.
+    """
+    if not (self.bits & BIT_DELIVERABLE) and self.deliverables:
+      ok, _ = await self.check_deliverables()
+      if ok:
+        self.bits |= BIT_DELIVERABLE
+    if LEDGER_ENABLED and AUDIT_ROUNDS > 0:
+      try:
+        await self.v4_gate()
+      except Exception as exc:  # pylint: disable=broad-except
+        await self.session.log(
+            f"v4 wrap-up: v4_gate failed ({str(exc)[:160]})"
+        )
+    if HARDCHECK_ENABLED and HC_ROUNDS > 0:
+      try:
+        await self.hc_gate(force=True)
+      except Exception as exc:  # pylint: disable=broad-except
+        await self.session.log(
+            f"v4 wrap-up: hc_gate failed ({str(exc)[:160]})"
+        )
+    left = self.session.time_left()
+    if (
+        VERIFY_ROUNDS > self.verify_rounds
+        and (left is None or left > VERIFY_MIN_SECONDS)
+    ):
+      if not HC_WRAPUP_VERIFY:
+        await self.session.log(
+            "verifier: skipped (convergence round cap; wrap-up is log-only)"
+        )
+        return
+      self.verify_rounds += 1
+      try:
+        passed, issues, _detail = await self.verify()
+        await self.session.log(
+            f"verifier round {self.verify_rounds}/{VERIFY_ROUNDS}: "
+            + ("PASS" if passed else f"FAIL {issues!r}"[:800])
+            + " (convergence wrap-up; log only)"
+        )
+        if passed:
+          self.bits |= BIT_VERIFIED
+        else:
+          self.verify_fails += 1
+      except Exception as exc:  # pylint: disable=broad-except
+        await self.session.log(f"verifier wrap-up failed ({str(exc)[:160]})")
+
   async def finish(self, why: str) -> str:
     """Prompts the model for a final summary without tools when time is up.
 
@@ -1915,6 +6743,13 @@ class Agent:
     # Time ran out with no file written: store the summary so the task is not a
     # guaranteed zero, and say so in the log.
     await self.ensure_deliverable(text)
+    # v4: also before a wrap-up answer, put the Direct answers block back if a
+    # late rewrite dropped it (idempotent; same gate as the run() re-insert).
+    if (
+        (self.bits & BIT_LEDGER) and self.ledger
+        and self._da_cache.get("ok")
+    ):
+      await self.insert_memo_block(tag="re-inserted")
     return text
 
   async def connect_mcp(self) -> str:
@@ -2463,6 +7298,8 @@ class Agent:
       self.prompt_tokens = self.estimate_prompt_tokens()
       return
     self.prompt_tokens = reply.usage.prompt_tokens or 0
+    self.cum_prompt_tokens += reply.usage.prompt_tokens or 0
+    self.cum_completion_tokens += reply.usage.completion_tokens or 0
     self.total_tokens += (reply.usage.prompt_tokens or 0) + (
         reply.usage.completion_tokens or 0
     )

@@ -18,6 +18,10 @@ import tempfile
 os.environ.setdefault("MODEL_NAME", "deepseek-ai/DeepSeek-V3.2")
 os.environ.setdefault("MODEL_BASE_URL", "https://example.invalid/v1")
 os.environ.setdefault("MODEL_API_KEY", "dummy")
+# this suite pins the v3.8 baseline: the v4 rubric layer off (it has its own
+# suite, tests/test_v4_rubric.py)
+os.environ.setdefault("LEDGER_ENABLED", "0")
+os.environ.setdefault("HARDCHECK_ENABLED", "0")
 
 sys.path.insert(
     0, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

@@ -61,6 +61,10 @@ def main():
       "MAX_OUTPUT_TOKENS": "8192",
       "COMPACT_AT_TOKENS": "180000",
       "DELIVERABLE_GATE_ATTEMPTS": "2",
+      # v3.8 wire contract only: v4 rubric + hard-check layers off
+      "LEDGER_ENABLED": "0",
+      "HARDCHECK_ENABLED": "0",
+      "PLE_STATE_DIR": os.path.join(workdir, ".ple_state"),
   })
   proc = subprocess.Popen(
       [sys.executable, s2.SERVE], cwd=ROOT, env=env,

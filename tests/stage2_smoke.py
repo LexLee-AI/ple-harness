@@ -285,6 +285,12 @@ def main():
       "REASONING_EFFORT": "high",
       "MAX_OUTPUT_TOKENS": "65536",
       "COMPACT_AT_TOKENS": "200000",
+      # this smoke reproduces the Stage 2 (v3.8) wire contract with a fixed
+      # scripted model; the v4 rubric layer has its own suite
+      # (tests/test_v4_rubric.py) and its state dir is kept in the workdir
+      "LEDGER_ENABLED": "0",
+      "HARDCHECK_ENABLED": "0",
+      "PLE_STATE_DIR": os.path.join(workdir, ".ple_state"),
   })
   start = time.time()
   proc = subprocess.Popen(
