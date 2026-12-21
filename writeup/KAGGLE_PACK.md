@@ -21,10 +21,10 @@ Kaggle asks for the 40-character SHA of the submitted commit **at the top of the
 Put this line as the first line of the Project Description (before the team line):
 
 ```
-<FINAL_MASTER_SHA_40 — git -C ple-main rev-parse origin/master at paste time>
+27333cccfd79a903e070fbe637a6587b3d4ed389
 ```
 
-At paste time take `git -C ple-main rev-parse origin/master` (40 hex) after the writeup PR is merged.
+FINAL state (filled 2026-12-21): SHA of the frozen submission commit (`agent/f-wave1-final` commit A = master `d0386f2` + 16-task artifacts, non-artifacts files identical to master). Paste-time rule: after the final master merge, re-fill this line and the first line of §4 with `git rev-parse origin/master` (40 hex).
 Text references: submitted tree = master (serve.py lineage from `5888e0a`); sweep harness tree `9d3af53`,
 serve.py `68f39326` (disclosed in §4 of the text).
 
@@ -55,6 +55,7 @@ There are **no markdown tables** left in the text: if the editor only allows ima
 Gallery, upload `run_table.png` as a 4th gallery item and insert it inline from there.
 
 <!-- BEGIN DESCRIPTION -->
+27333cccfd79a903e070fbe637a6587b3d4ed389
 **Team lex-ple-harness · v5.0 · Apache-2.0**
 
 **TL;DR.** PLE grades engineering documents, not chat answers. Failures were rarely "the model cannot do the physics": the deliverable never reached the grader, the memo never stated what the rubric asks for, it said *can close* over planted conflicts, or it reused a nearby number. We added harness-only mechanisms around an unchanged ReAct worker: deliverable nudges, a final-answer gate, a read-only verifier forced to inspect and recompute before PASS, and a state ledger. On the 29-task dev sweep all 29 tasks ship usable artifacts (mean reward 0.1354; rubric tasks 0.2326, best 0.9147), and spend does not buy score: the six zeros cost 14.6 M prompt tokens on average, the 23 scorers 4.5 M.
