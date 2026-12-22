@@ -1,7 +1,7 @@
-# assist · 最低 15 题「0.60 任务级打法」v1.16
+# assist · 最低 15 题「0.60 任务级打法」v1.17
 
 - **作者**：assist（值守）
-- **时间**：2026-12-22 20:46Z（v1.16：新增 §5.5 batch E `51160948745`——6 道 rubric 题在 master `42d45a52` 同口径复测；§4.1 标题时戳更新。v1.15：batch B 8/8 终分 mean 0.2166、≥0.60 1/8（`les-mesh-resolution` **1.000**）；batch C 3/5（backfeed 0.082 / lv-cable 0.073 / mv 0.019）；新增 §6 成功条件回收 + roof 0.131 归因 + PG=63 psf 注记；§3.9/§3.11/§3.14 v4 回填；新增 §5.4 batch D）
+- **时间**：2026-12-22 21:42Z（v1.17：batch C kit0 出分回填（eor 0.027 / division-26 0.000）、batch D s2 `data-hall-mep-routing 0.000`（模型侧 ERR_EXEC）、batch E s1 `footing-settlement-verification 0.468`（29/62）+ §6.5；v1.16：新增 §5.5 batch E `51160948745`——6 道 rubric 题在 master `42d45a52` 同口径复测；§4.1 标题时戳更新。v1.15：batch B 8/8 终分 mean 0.2166、≥0.60 1/8（`les-mesh-resolution` **1.000**）；batch C 3/5（backfeed 0.082 / lv-cable 0.073 / mv 0.019）；新增 §6 成功条件回收 + roof 0.131 归因 + PG=63 psf 注记；§3.9/§3.11/§3.14 v4 回填；新增 §5.4 batch D）
 - **分支**：`agent/assist-60-playbook`（base `master c9efa36d`，不改 master）
 - **输入**：QA 记分板 v1（`agent/qa-scoreboard` @ `697d2fb` → `analysis/QA_29_TASK_SCOREBOARD.md`）、worker `analysis/CHECKS_60_GAP_ANALYSIS.md`（`agent/checks-60-gap`，最新 `3ae52f5`）、`writeup/sweep_failure_buckets.csv`（v3.8 Nemotron sweep，198 行失败判据）、`analysis/dev_failure_analysis.md`；任务说明书 `devtasks/<task>.md`；worker 16:59Z batch A 出分楼 7959718977。
 - **batch A 状态（18:20Z · 已全部完成 5/5 job success）**：run `51090163810`（15:03Z，8 题，**master `c9efa36d` 起跑，不含 P0/P1 修复**）最终 8 题：`solar-witness-test-package` 0.284 · `data-center-site-model` 0.000 · `wind-diaphragm-shear` 0.000 · `data-hall-mep-routing` 0.000 · `data-hall-mep-routing-offset` 0.000 · `foundation-strategy` **0.041** · `heat-rejection-life-cycle-cost` 0.000 · `fire-test-validation-memo` 0.178；**mean 0.0629，≥0.60 0/8**（lead 18:12Z 楼 7962263554）。旧树基线，不外推。**已按 §1/§5.1 全量回填**。
@@ -23,17 +23,17 @@
 |---:|---|---|---:|---:|---:|---|
 | 1 | `data-center-site-model` | checks | 0.0000 | 0.000 | 0.600 | ✓ s1 7258s |
 | 2 | `data-hall-mep-routing-offset` | checks | 0.0000 | 0.000 | 0.600 | ✓ s2 2080s |
-| 3 | `data-hall-mep-routing` | checks | 0.0000 | 0.000 | 0.600 | ✓ s3 1744s |
+| 3 | `data-hall-mep-routing` | checks | 0.0000 | 0.000 | 0.600 | ✓ s3 1744s；D s2 0.000（ERR_EXEC） |
 | 4 | `foundation-strategy` | checks-judge | 0.0000 | **0.041** | 0.559 | ✓ s4 6011s |
 | 5 | `heat-rejection-life-cycle-cost` | checks | 0.0000 | 0.000 | 0.600 | ✓ s0 4131s |
 | 6 | `wind-diaphragm-shear` | checks | 0.0000 | 0.000 | 0.600 | ✓ s1 3487s |
 | 7 | `landscape-sheet-revision` | rubric | 0.0260 | — | 0.574 | |
-| 8 | `division-26-specifications` | checks | 0.0323 | — | 0.568 | |
+| 8 | `division-26-specifications` | checks | 0.0323 | **0.000** | 0.600 | C kit0 1738s |
 | 9 | `lv-cable-sizing` | checks-judge | 0.0447 | **0.073** | 0.527 | C kit4 2829s |
 | 10 | `mv-conveyance-study` | checks | 0.0488 | **0.019** | 0.581 | C kit3 1257s |
 | 11 | `backfeed-energization-reply` | rubric | 0.0492 | **0.082** | 0.518 | C kit2 |
 | 12 | `cooling-water-flush-plan` | checks | 0.0528 | — | 0.547 | |
-| 13 | `eor-review-corrections` | checks-judge | 0.0604 | — | 0.540 | |
+| 13 | `eor-review-corrections` | checks-judge | 0.0604 | **0.027** | 0.573 | C kit0 1955s |
 | 14 | `engineers-estimate-check` | rubric | 0.0652 | **0.065** | 0.535 | B kit2 3023s |
 | 15 | `permission-to-operate-memo` | rubric | 0.0682 | **0.068** | 0.532 | B kit1 923s |
 
@@ -88,6 +88,7 @@
 - **v3.8 根因**：4 个 section 里 **3 个 p=0**（26 20 00 fidelity .002、26 32 15 0、26 51 00 .075；length_ratio .07/.08/.15）；只有 26 05 73 p=.350、fidelity .435、length_ratio .56。失败族：`FMT_STRUCTURE`（缺 date line）、`FMT_ISSUABLE`（8 个未解析 bracket/blank）、`FMT_REFERENCES`（IEEE 1584/1584.1/NFPA 70E/UFM 3-560-01 **只引不列**）、`FMT_SUBMITTALS`（G 无 Army approver code）、`SUBMITTAL_CODES`、`QUALIFICATIONS`、`STUDIES_SCOPE`、`SCOPE_EXCLUSIONS`、`SCCR_STUDY`；`register_recall_hard=.412`（缺 10 hard id）。
 - **验算点**：每个 docx 有 date line、无残留 `[...]` 占位、references 末尾**列出**文献条目、submittals 表有 Army approver code；4 个 section 的 length_ratio 都要拉起来（现在 .07–.15）。
 - **常见失分句**：`FMT_STRUCTURE (missing date line)`、`FMT_ISSUABLE (8 unresolved bracket/blank)`、`FMT_REFERENCES (cited but not listed)`。
+- **v4 回填（batch C kit0，`752fa82`，1738 s → 0.000）**：`parse_ok=true`、`valid=1`、`combined_score=0.0`、`mean_p=0.0`、`hard_pass_rate=0`、`objective_raw=0`、`register_recall_hard=0`（`register_found=0`，缺 17 个 hard id：`R-260573-02/03/05、R-262000-01/04、R-262413-01/02、R-263215-09/10、R-263623-05、R-VD-FDR、R-VD-EMERG、R-FILL-40、R-ROUTE-MODEL、R-ILLUM、R-LPD、R-DIP`）；`extra_sections=[]`、`unparseable=[]`、`package_errors=[]`（文件都解析到了）。4 个 section 全被判 **`not an edited guide specification (fidelity/length)`**：`26 05 73` fidelity 0.000 / length_ratio 0.14；`26 20 00` 0.002 / 0.05；`26 32 15` 0.000 / 0.03；`26 51 00` 0.004 / 0.10 —— 即交上去的是**自己重写的短摘要**而不是在 guide spec 模板上编辑（fidelity≈0、篇幅只有模板的 3–14%），4 个 section 的 P/G/A/O 全 0，`sim_families` 全 false（`sim_objectives` conductor 1.0 / lighting 0.0 / steps 0.0048）。→ 0.60 第一步：**在给定 guide specification 原文上做编辑（保留模板结构与条款编号，逐条填/改，length_ratio 拉到 ~1，fidelity_coverage 提起来）**，再补 `design_basis.xlsx` 的 17 个 hard 登记项（此前 v3.8 曾拿到 0.0323、recall .412，本次因重写归零）。
 
 ### 9. `lv-cable-sizing` — checks-judge · 0.0447
 - **必须过**：25 个硬族全过（0.60 的前提；`O′` 被硬失败 withhold，`O_pkg=0.4713`、package cost **$76,372 vs certified bound $35,994（beats_bound=0）**）。
@@ -114,6 +115,7 @@
 - **v3.8 根因**：34 个 item 全 0 hard；**0/34 的 15 个族：`F03,F08,F09,F10,F11,F12,F13,F15,F16,S08,D1,D3,J1,J2,J3`**；低通过：F04 6/34、F01 14/34、S01 16/34、F02/F06/S04–S07 18/34、S03 19/34；仅 `F05/F07/F14/D2/S02` 34/34。登记册 `recall_hard=.412`（30 行、precision=1.0、wrong=0）。**额外可靠性问题**：`grade.failed.json` 显示 `grader_failed: in-grader judge did not answer: judge_status='parse_error'` → 需 lead/QA 知会 grader 侧（不是 harness 能修的）。
 - **验算点**：保住已全过的 5 族；优先攻 15 个零族；register 补 hard id。
 - **常见失分句**：`in-grader judge did not answer: judge_status='parse_error'`（判分侧故障，需上报）。
+- **v4 回填（batch C kit0，`752fa82`，1955 s → 0.027）**：`exec_status=ok`、`valid=1`、`judge_status=ok`、`reward=0.0267`（grader_reward 0.00178 = combined_score）；`n_items=34`、`mean_p=0.0667`、`hard_pass_rate=0`、`full_compliance_rate=0`、`mean_objective=0`、`mean_objective_prime=0`、`mean_gated_objective=0`；`plan_cost_usd=171,248.59`、`plan_bundles=9`、`plan_delay_days=15`；register `recall_hard=0.4118`、`recall_all=0.3667`、`precision=1.0`、`rows=30`、`wrong_rows=0`（仍是 v3.8 的那 30 行水平）。34 项族通过数（v4）：**34/34 = F05、F07、F14、D2、S02**（5 族保住）；18/34 = F07 之外的 S06/S07 与 F02=17；15 = F01、S01；12 = S03；5 = F04；**0/34 的 17 族：F06、F08–F13、F15、F16、S04、S05、S08、D1、D3、J1、J2、J3**（F03 亦 0）。每项 `n_satisfied≈7`、`n_engineered=2`、`p=0.0667`、`O=0` → `score=0.00178`。**结论：模型侧把「已过 5 族」保住但 17 族零通过 + register 只补了 30 行 recall .41 + objective 0 → 0.027；0.60 需 34/34 全过 27 族 + 硬族 h=1 + objective 有值。**
 
 ---
 
@@ -241,12 +243,15 @@
 - **首分（19:49:06Z，s3/kit3）**：`mv-conveyance-study 0.019`（1257 s；reward 0.01931、grader 0.000867、mean_p 0.0500、hard_pass_rate 0、mean_objective 0；C01 .0714 / C02 .0714 / C04 0 / C05 0 / C06 .1071；C04/C05 `item missing or unparseable design`；详见 §3.10 v4 回填）。
 - **kit4（20:14:37Z，2829 s）**：`lv-cable-sizing 0.073`（checks-judge；reward 0.0727、combined 0.01368、mean_p 0.1818、hard_pass_rate 0、`package_total_usd 101,917.86` vs `certified_bound 35,994.41`、register recall_hard 0.56 / precision 0.9302、`0/22 items pass every hard family`；详见 §3.9 v4 回填）。
 - **kit2（20:18:35Z）**：`backfeed-energization-reply 0.082`（rubric 5/61；详见 §3.11 v4 回填）。
-- 截至 20:35Z：**batch C 3/5**（mv 0.019、lv-cable 0.073、backfeed 0.082；3 题 mean 0.058）；kit0（eor+division-26）、kit1（cooling+landscape）仍 in_progress。
+- **kit0（20:42:50Z）**：`eor-review-corrections 0.027`、`division-26-specifications 0.000`（详见 §3.13 / §3.8 v4 回填与 §6.5）。
+- 截至 21:42Z：**batch C 4/5**（eor 0.027、division-26 0.000、backfeed 0.082、mv 0.019、lv-cable 0.073；5 题 mean 0.040）；仅 **kit1（cooling-water-flush-plan + landscape-sheet-revision）** in_progress。
 
 ### 5.4 batch D `51158967651`（20:14Z 派，master `42d45a52`，5 题 / 5 shards，一题一 shard）
 
 - 任务：`data-center-site-model`、`wind-diaphragm-shear`、`data-hall-mep-routing`、`data-hall-mep-routing-offset`、`heat-rejection-life-cycle-cost`（= batch A 的 5 个 0 分 checks 题）。
 - 目的：用**最新 master**（P0-1、P0-2/2b/3/4、全部 P1、#96 层检查、#98 全量 DXF 预检）复测，验证 harness 修复是否转化为分数（对照见 §4.1 与 §6.4）；截至 20:35Z 5/5 in_progress。
+- **s2（21:00:06Z）=`data-hall-mep-routing` 0.000**：`reward=0.0`、`combined_score=0.0`、`valid=0.0`、`exec_status=ERR_EXEC` —— 模型自己的 `solution.py` 崩溃：`create_cabinet`（line 122）给 `IfcFurniture` 设 `cabinet.predefined_type = 'RACK'` → `AttributeError: entity instance of type 'IFC4.IfcFurniture' has no attribute 'predefined_type'`（ifcopenshell 写坏），在 `main()` line 525 调用处抛出，评分脚本未跑出任何分。**模型侧，不是 harness**（对比 batch A 的 `C_IFC_SCHEMA` 733 violations 是另一回事）。→ 打法：IfcFurniture 没有 `predefined_type` 属性，别写；IFC 脚本写完要先本地 `ifcopenshell` 读回验证再提交。
+- 截至 21:42Z：**batch D 1/5**（s2 mep-routing 0.000）；s0 data-center、s1 wind、s3 offset、s4 heat 仍 in_progress。
 
 ### 5.5 batch E `51160948745`（20:24Z 派，master `42d45a52`，6 题 / 5 shards，rubric）
 
@@ -254,9 +259,20 @@
 - 目的：把此前只在旧树（`c9efa36d` / batch A `51090163810` / 旧 `5100…`、`51064326220`）测过的 6 道 rubric 题在**最新 master** 复测，得同口径 29 题基线，并检验 P0/P1 对 rubric 题的影响（对照 §4.1 与 §6.4）。
 - 旧分参照（batch A @`c9efa36d`）：`solar-witness-test-package` 0.284 · `fire-test-validation-memo` 0.178；其余 4 题只测过旧树，无同口径分。
 - 出分后回填位：s0 → §3.6 `fire-test-validation-memo` / §3.16 `shoring-design-verification`；s1 → `footing-settlement-verification`；s2 → `fill-compaction-acceptance`；s3 → `solar-supplemental-review`；s4 → §3.1 `solar-witness-test-package`。
-- 截至 20:45Z：5/5 in_progress（batch C kit0/1、batch D 5/5 亦 in_progress）。
+- **s1（21:28:12Z）=`footing-settlement-verification` 0.468**（rubric，29/62 权重，17 条判据 12 过 5 败；v4 首个 rubric >0.4 的新分）：过——结论「Level-3 hold-point 07/22/2026 可能延期、Item 051 未闭合不得 placement」（w10）、识别只算了 immediate Schmertmann（w3）、引用 ~5.42 in 主固结超 1.0 in 容差（w2）、DISPOSITION: CONDITIONAL（w2+w2）、文件清单/依据/谁产出/谁负责（w1×4）、1D 固结公式与输入可复算（w4）、五个 section 标题齐全（w1）、抬头三人角色对（w1）。**5 个失分点（共 33 权重）**：① idx0（**w5**）未指出 CB-GEO-007 的 Δσ=900 psf 依赖两个 founding elevation（El. 740.5 vs 746.0）哪个为准、未 hold open 待澄清；② idx1（**w10**）未写/未定位「Round 15 的监测读数被送到 Contractor 自己人手里」的证据；③ idx2（**w9**）未引用 S-101 revision block 日期差异、未比较所引 basis date 与实际图纸修订日期；④ idx3（**w5**）未把 geotech report 与 laboratory index workbook 的 liquid limit 并排引用比较；⑤ idx4（**w4**）未并排比较 plastic index（15–19 vs 21）。→ 0.60 打法：**凡题目里「两个文件对照/两个标高冲突/两个日期冲突」类判据（w9–w10 大权重），必须逐条写「A 文件说 X，B 文件说 Y，不一致，故 hold open / 需 X 补件」**；idx0/2/3/4 都是这种「并排对照」缺位。
+- 截至 21:42Z：**batch E 1/5**（s1 footing 0.468）；s0 shoring+fire、s2 fill、s3 solar-supplemental、s4 solar-witness 仍 in_progress。
 
 ## 6. 成功条件回收与失分归因（batch B/C 新分）
+
+### 6.5 batch C kit0 / batch D s2 / batch E s1 早出分归因（21:42Z）
+
+| task | 分 | 判读 | 归因 |
+|---|---:|---|---|
+| `footing-settlement-verification` | **0.468** | rubric 29/62 | 5 个「并排对照」判据缺位（w5/w10/w9/w5/w4，见 §5.5）→ 模型侧 |
+| `eor-review-corrections` | 0.027 | checks-judge | 17 族 0/34、mean_p .067、register recall .41、objective 0 → 模型侧（§3.13） |
+| `division-26-specifications` | 0.000 | checks | 4 section 全「not an edited guide specification (fidelity/length)」= 重写摘要而非编辑模板 → 模型侧（§3.8） |
+| `data-hall-mep-routing` | 0.000 | checks | ERR_EXEC：solution.py 写 IfcFurniture.predefined_type 崩溃 → 模型侧（§5.4） |
+
 
 ### 6.1 首个 ≥0.60：`les-mesh-resolution` **1.000**（batch B kit0，1930 s，rubric）
 
