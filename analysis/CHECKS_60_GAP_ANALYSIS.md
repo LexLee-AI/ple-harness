@@ -83,6 +83,17 @@
 
 ## 4. Harness（M3–M7）可验证修复清单（按优先级）
 
+### P0-0 v4 rubric 层误挂 checks 题（新发现，batch A `data-hall-mep-routing` 轨迹证据）
+
+`serve.py:4698` 在 `run()` 开头无条件执行 `if LEDGER_ENABLED and AUDIT_ROUNDS > 0: await self.extract_ledger()`；`extract_ledger()` 会从**任意**任务说明抽 requirements（fallback 也会），把 ledger 写到 `/tmp/ple/ledger.json` 并把 `DIRECT_ANSWERS_CONTRACT` 追加进首条 user message 进入 agent 上下文。对 `grading=checks` 的工程计算题这是层错配：
+
+- batch A 新 `data-hall-mep-routing`（`grading=checks`）轨迹 step 2 写了 `ledger.json` 9926 B；轨迹中 taskbridge 轮询 `read_file /tmp/ple/direct_answers.md` 143 次（缺失），模型最终未写 direct_answers，只留下 `solution.py`（22,430 B），1744 s 时 final_message 被截断在修 `add_crahs` 的 TypeError，`model.ifc`/`reconciliation.json` 均未产出 → 0.000。
+- master 现有 artifacts 复核：**8/15 个 checks 题**有 ledger 活跃（device/frame/seismic/roof/cooling/division/data-hall-mep-routing/wind），其中 4 题模型写了 `direct_answers.md`、4 题没写；其余 7 题 ledger inert。
+- **修复**：按 task `grading`（`ple/eval/dev_set.yaml` 有 `grading: rubric` 14 题 / `checks` / `checks-judge` 15 题）或 rubric 14 题 slug allowlist，仅 `rubric` 走 M1a/M1b/M2（`extract_ledger`、direct_answers、auditor）；`checks`/`checks-judge` 只保留 M3–M7。最小热修可给 checks 题传 `LEDGER_ENABLED=0`。
+- **单测**：上述 8 个 checks 题 skip；`solar-witness-test-package` 等 rubric 题仍启用。
+
+以下 P0-1~P1-4 为 checks 契约/硬检查层修复（与 P0-0 分开，互补）。
+
 以下都是**纯契约/schema/一致性检查**，不硬编码答案，不依赖 grader 私有 oracle；每条都给出可回放的 v3.8 fixture 与期望 defect。
 
 ### P0-1 修 M6 契约解析覆盖（当前 15 题里 8 题几乎没解析）
@@ -133,7 +144,12 @@
 ### P1-4 任务态可解释输出（便于下轮 LLM 修）
 - 所有 `C_*`/`T_*` defect 统一附「首个样例 + 计数」，例如 `C_IFC_SCHEMA: 204 violations, first: ...`、`C_MISSING_JSON_KEY: foundation CR-P1/F1 missing B_in (found B)`；避免只报"失败"导致模型盲目重试。
 
-## 5. batch A 出分后的复核清单（下一轮）
+## 5. v4 batch A 实测与复核清单（持续回填）
+
+### 5.0 已出分（截至 15:59Z，run `51090163810` 仍 4/5 in_progress）
+
+- **kit (3) completed 15:37:18Z**：`data-hall-mep-routing 0.000 ok (1744 s)`（v3.8 同为 0；新 trajectory 见 §4 P0-0）。新 artifact `files/.../output/` 只有 `solution.py` 22,430 B，无 `model.ifc`/`reconciliation.json`；final_message 73 B 被截断在修 `add_crahs` TypeError。v4 hardcheck 已做 deliverable 探测但未及在时限内修完。
+- 其余 4 个 shard（kit 0/1/2/4）仍 in_progress；出分后按 §2 同表填 v4 列。
 
 1. 10–15 分钟巡一次 `51090163810` 五个 kit job；完成即取各 job log，抓 `v4 hc:` / `hardchecks.json` / `contract.json` / `register_check.json` / `truth_check.json` 行，填回本表 v4 列。
 2. 逐题对比：v4 是否已在提交前发出上述 defect、bounce 了几轮、最终是否仍 0；特别是 data-center/mep/offset/foundation/heat 是否被 P0 修复拦截。
