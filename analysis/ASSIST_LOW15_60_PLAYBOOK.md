@@ -5,7 +5,7 @@
 - **分支**：`agent/assist-60-playbook`（base `master c9efa36d`，不改 master）
 - **输入**：QA 记分板 v1（`agent/qa-scoreboard` @ `697d2fb` → `analysis/QA_29_TASK_SCOREBOARD.md`）、worker `analysis/CHECKS_60_GAP_ANALYSIS.md`（`agent/checks-60-gap`，最新 `3ae52f5`）、`writeup/sweep_failure_buckets.csv`（v3.8 Nemotron sweep，198 行失败判据）、`analysis/dev_failure_analysis.md`；任务说明书 `devtasks/<task>.md`；worker 16:59Z batch A 出分楼 7959718977。
 - **batch A 状态（16:58Z）**：run `51090163810`（15:03Z，8 题，**master `c9efa36d` 起跑，不含 P0-0/P0-2**）→ kit 2/3/4 完成（16:52Z），kit 0/1 仍 in_progress（solar+heat、data-center+wind）。已出 4 题：`data-hall-mep-routing` 0.000 · `foundation-strategy` **0.041** · `data-hall-mep-routing-offset` 0.000 · `fire-test-validation-memo`(rubric) 0.178（非最低 15）。**已按 §1/§5.1 回填**。
-- **master 现状（16:58Z）**：`482e5f1`（= PR #83 P0-2 IFC 预检 `5bf238dd` + PR #84 P0-0 rubric 层门控 `482e5f1`）。batch B 将在含 P0-0/P0-2/P0-2b 的 master 上派。
+- **master 现状（17:40Z）**：`90b0a63`（= P0-3 `db6332be` + P0-2 `5bf238dd` + P0-0 `482e5f1` + P0-2b `dd3b5672` + P0-4 `90b0a63`；**P0-1 PR #87 复核中**）。batch A 为旧树 `c9efa36d`；batch B `51125230051` 于 17:37Z 派于 `90b0a63`（见 §5.2）。
 
 ## 0. 口径（所有题共用）
 
@@ -185,6 +185,12 @@
 | in_progress | kit (0)(1) | 待出分（各 2 题） | kit(0/1)：solar-witness-test-package + heat-rejection-life-cycle-cost（s0?）；data-center-site-model + wind-diaphragm-shear。出分后回填本表 + QA 记分板 v4。 |
 
 - **P0-0（worker 新发现，影响所有 checks 题）**：v4 `serve.py:4698` 的 ledger / `direct_answers` / 盲审层**无条件对所有任务启用**，checks 题也被追加 `DIRECT_ANSWERS_CONTRACT`，`/tmp/ple/direct_answers.md` 被 `refresh_da_state` 轮询 143–208 次（`data-hall-mep-routing` 143、`cooling-water-flush-plan` 152、`wind-diaphragm-shear` 208）→ 白耗 steps/上下文。修复：按 `grading == "rubric"` 才启用 M1a/M1b/M2；checks/checks-judge 只保留 M3–M7（worker 已进 fixes PR 清单，P0-0 不替代 IFC/JSON/解析修复）。
+### 5.2 batch B `51125230051`（17:37:32Z 派，master `90b0a63`，8 题 / 5 shards / Nemotron 3.5 Lightning）
+
+- 任务：`les-mesh-resolution, data-hall-device-takeoff, emergency-spillway-check, frame-extension-method, seismic-diaphragm-shear, roof-deck-design, permission-to-operate-memo, engineers-estimate-check`。
+- **与本「最低 15 题」的交集（2 题，均 rubric）**：`permission-to-operate-memo`（§3.15）、`engineers-estimate-check`（§3.14）→ 这两题的「必答句 + 权重 + 验算点」已在 §3 写好，出分后逐条对照哪条判据仍丢分（预期：4 个 10 分数字 $5,384,000 / $1,303,717.70 / 2.36=10 EA / 2.38=$15,083.70；PTO 的「cannot issue on 08/04/2025」+「withheld」结论方向）。
+- 其余 6 题不在最低 15（属 29 题升序 16–26 段）：出分后记入 §1 之外，用于校核「rubric 必答句打法」与「checks 先落 gate 文件打法」在新 master（含 P0-0/P0-2/2b/P0-3/P0-4，**不含 P0-1**）上的效果。
+
 - `51090163810`（batch A 8 题）：**起跑基线 `c9efa36d` 不含 P0-0/P0-2** → 本批 `foundation-strategy` 回填里 `v4 ledger n=14` 等是旧层残留；master 16:58Z 已到 `482e5f1`（含 PR #83 P0-2 `5bf238dd` + PR #84 P0-0 `482e5f1`），batch B 起不带 ledger 层；P0-2b（offset/mep-routing `files=[]` 兜底）待 fixes 提 PR。
 - 余 15 题（batch B 8 + C 7）待 lead 派。
 - 来源链接：`analysis/QA_29_TASK_SCOREBOARD.md`（QA `697d2fb`）；`analysis/CHECKS_60_GAP_ANALYSIS.md`（worker `3ae52f5`）；`writeup/sweep_failure_buckets.csv`；`analysis/dev_failure_analysis.md`。
