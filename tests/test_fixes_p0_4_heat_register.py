@@ -214,6 +214,62 @@ def test_heat_fixture_replay_when_available():
         assert not any("C_BAD_DXF" in x for x in defects), defects
 
 
+def test_pseudo_dxf_flagged_bad_dxf():
+    """Batch A s0 (XdsES9Y): pseudo-DXF text with SECTION/ENTITIES words but no DXF structure."""
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(os.path.join(d, "output"))
+        os.makedirs(os.path.join(d, "state"))
+        pseudo = ("COOLING TOWER SCHEDULE\n" + "SECTION ENTITIES LAYER M-CTWR-SCHD\n" * 12).encode()
+        with zipfile.ZipFile(os.path.join(d, "output", "submission.zip"), "w") as z:
+            z.writestr("CT_SCHEDULE_CUP.dxf", pseudo)
+        snap = _probe(d, os.path.join(d, "state", "snap.json"))
+        rec = snap["files"]["ct_schedule_cup.dxf"]
+        assert rec["dxf_ok"] is False and rec.get("dxf_err"), rec
+        spec = {"files": [{"name": "CT_SCHEDULE_CUP.dxf", "role": "drawing"}], "archive": "submission.zip"}
+        defects = serve.validate_contract(spec, snap)
+        assert any(x.startswith("C_BAD_DXF: `CT_SCHEDULE_CUP.dxf`") for x in defects), defects
+
+
+def test_schedule_layer_without_rows():
+    """A structurally valid DXF with the schedule layer but no TEXT rows → T_REF."""
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(os.path.join(d, "output"))
+        os.makedirs(os.path.join(d, "state"))
+        os.makedirs(os.path.join(d, "vendor_data"))
+        with open(os.path.join(d, "vendor_data", "submittal.txt"), "w") as f:
+            f.write("Cooling tower submittal model CTX-250.\n")
+        dxf = ("999\n" + "P" * 180 + "\n0\nSECTION\n2\nENTITIES\n"
+               "0\nLINE\n8\nM-CTWR-SCHD\n10\n0\n20\n0\n0\nENDSEC\n0\nEOF\n").encode()
+        with zipfile.ZipFile(os.path.join(d, "output", "submission.zip"), "w") as z:
+            z.writestr("CT_SCHEDULE_CUP.dxf", dxf)
+        snap = _probe(d, os.path.join(d, "state", "snap.json"))
+        rec = snap["files"]["ct_schedule_cup.dxf"]
+        assert rec["dxf_ok"] is True and rec.get("schedule_layer") is True, rec
+        spec = {"files": [{"name": "CT_SCHEDULE_CUP.dxf", "role": "drawing"}], "archive": "submission.zip"}
+        defects = serve.validate_contract(spec, snap)
+        assert any("M-CTWR-SCHD" in x and x.startswith("T_REF:") for x in defects), defects
+
+
+def test_bom_prefixed_dxf_still_valid():
+    """UTF-8 BOM (latin1 \xef\xbb\xbf) before the first group code must not break dxf_structure."""
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(os.path.join(d, "output"))
+        os.makedirs(os.path.join(d, "state"))
+        os.makedirs(os.path.join(d, "vendor_data"))
+        with open(os.path.join(d, "vendor_data", "submittal.txt"), "w") as f:
+            f.write("Cooling tower submittal model CTX-250.\n")
+        body = "999\n" + "P" * 180 + "\n" + "\n".join(
+            ["0", "SECTION", "2", "ENTITIES",
+             "0", "TEXT", "8", "M-CTWR-SCHD", "1", "CT-1 MODEL CTX-250",
+             "0", "ENDSEC", "0", "EOF"]) + "\n"
+        with zipfile.ZipFile(os.path.join(d, "output", "submission.zip"), "w") as z:
+            z.writestr("CT_SCHEDULE_CUP.dxf", b"\xef\xbb\xbf" + body.encode())
+        snap = _probe(d, os.path.join(d, "state", "snap.json"))
+        rec = snap["files"]["ct_schedule_cup.dxf"]
+        assert rec["dxf_ok"] is True, rec
+        assert rec["schedule"]["cells"]["CT-1"]["MODEL"] == "CTX-250", rec.get("schedule")
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     for fn in fns:

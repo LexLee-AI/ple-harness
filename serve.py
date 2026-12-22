@@ -3809,7 +3809,11 @@ def validate_contract(spec: dict[str, Any], snap: dict[str, Any]) -> list[str]:
         if int(e.get("size") or 0) < 200:
           defects.append(f"C_BAD_DXF: `{name}` 过小（{e.get('size')} bytes），不像一张图")
         elif e.get("dxf_ok") is False:
-          defects.append(f"C_BAD_DXF: `{name}` 不是可解析的 ASCII DXF（缺 SECTION/ENTITIES 段）")
+          defects.append(f"C_BAD_DXF: `{name}` 不是可解析的 ASCII DXF（{str(e.get('dxf_err') or '缺 SECTION/ENTITIES 段')[:90]}）")
+        elif e.get("schedule_layer"):
+          sch = e.get("schedule") or {}
+          if not (sch.get("cells") or {}) and not (sch.get("plant") or {}):
+            defects.append(f"T_REF: {name}: M-CTWR-SCHD 图层没有任何 <TAG> <KEY> <VALUE> 的 TEXT/MTEXT 行（需要 cell 行与 PLANT 行；grader 会报 no PLANT rows / schedule not parseable）")
         for msg in (e.get("schedule_missing") or [])[:8]:
           defects.append(f"T_REF: {name}: {msg}")
       elif role == "json":
@@ -4623,6 +4627,39 @@ def analyze_ifc(data):
 HC_PROBE_PY = r'''#!/usr/bin/env python3
 """PLE v4 hard-check probe (M6/M5 snapshot of the deliverables)."""
 ''' + _HC_PRELUDE + r'''
+def dxf_structure(text):
+    """Validate ASCII DXF group-code structure; count entities / TEXT-MTEXT."""
+    lines = text.lstrip("\ufeff\xef\xbb\xbf").splitlines()
+    if lines:
+        lines[0] = lines[0].lstrip("\ufeff\xef\xbb\xbf\x00")
+    pairs = ents = texts = 0
+    has_sec = has_end = False
+    for i in range(0, len(lines) - 1, 2):
+        c = lines[i].strip()
+        if not re.fullmatch(r"-?\d+", c):
+            return {"dxf_ok": False, "dxf_err": "non-integer group code at line %d" % (i + 1),
+                    "dxf_pairs": pairs, "dxf_entities": ents, "dxf_texts": texts}
+        v = lines[i + 1].strip()
+        pairs += 1
+        if c == "0":
+            u = v.upper()
+            if u == "SECTION":
+                has_sec = True
+            elif u == "ENDSEC":
+                has_end = True
+            elif u == "EOF":
+                pass
+            else:
+                ents += 1
+                if u in ("TEXT", "MTEXT"):
+                    texts += 1
+    ok = bool(has_sec and has_end and pairs >= 4)
+    out = {"dxf_ok": ok, "dxf_pairs": pairs, "dxf_entities": ents, "dxf_texts": texts}
+    if not ok:
+        out["dxf_err"] = ("no 0/SECTION..ENDSEC structure or too few group-code pairs (%d)" % pairs)
+    return out
+
+
 def parse_dxf_schedule(text):
     """P0-4: read TEXT/MTEXT entities on M-CTWR-SCHD as `<TAG> <KEY> <VALUE>` rows."""
     out = {"cells": {}, "plant": {}, "n": 0}
@@ -4779,8 +4816,13 @@ def analyze_file(base, data, src):
     elif ext == ".dxf":
         raw = data.decode("latin1", "replace")
         t = raw[:400000].upper()
-        rec["dxf_ok"] = ("SECTION" in t and "ENTITIES" in t)
+        try:
+            rec.update(dxf_structure(raw))
+        except Exception as exc:
+            rec["dxf_ok"] = False
+            rec["dxf_err"] = "dxf: " + str(exc)[:80]
         if "M-CTWR-SCHD" in t:
+            rec["schedule_layer"] = True
             try:
                 rec["schedule"] = parse_dxf_schedule(raw)
             except Exception as exc:
