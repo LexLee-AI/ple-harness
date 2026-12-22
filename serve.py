@@ -41,6 +41,7 @@ import asyncio
 import html
 import io
 import json
+import math
 import os
 import pathlib
 import posixpath
@@ -3066,6 +3067,8 @@ def _hc_role(name: str, ext: str, body: str) -> str:
     return "script"
   if ext == ".zip":
     return "archive"
+  if ext == ".json":
+    return "json"
   return "file"
 
 
@@ -3340,6 +3343,96 @@ def _hc_sheet_map(frec: dict[str, Any]) -> dict[str, dict[str, Any]]:
   return {s.get("key") or _hc_key(s.get("name")): s for s in frec.get("sheets") or []}
 
 
+_HC_JSON_REQ_ALIASES = {
+    "B_in": ("B", "b", "width_in", "width"),
+    "L_in": ("L", "l", "length_in", "length"),
+    "thickness_in": ("th", "t", "thickness", "h"),
+}
+_HC_DESIGN_BASIS_KEYS = ("frost", "pads", "campus", "rejected_criteria")
+
+
+def _hc_is_number(v: Any) -> bool:
+  return (isinstance(v, (int, float)) and not isinstance(v, bool)
+          and math.isfinite(v))
+
+
+def _hc_json_schema_defects(name: str, e: dict[str, Any]) -> list[str]:
+  """P0-3: exact JSON schema pre-checks (foundation-strategy deliverables)."""
+  defects: list[str] = []
+  if e.get("json_ok") is False:
+    return [f"C_BAD_JSON: `{name}` 不是合法 JSON（{str(e.get('error') or '')[:100]}）"]
+  base = name.lower()
+  doc = e.get("json_doc")
+  if "foundation_geometry" in base:
+    if not isinstance(doc, dict) or not isinstance(doc.get("pads"), (dict, list)):
+      keys = ", ".join(str(k) for k in list(doc)[:8]) if isinstance(doc, dict) else type(doc).__name__
+      return [f"C_MISSING_JSON_KEY: `{name}` 顶层缺 `pads`（现有键: {keys}）"]
+    pads = doc["pads"]
+    items = list(pads.items()) if isinstance(pads, dict) else list(enumerate(pads))
+    missing: list[str] = []
+    for pid, pad in items:
+      if not isinstance(pad, dict):
+        missing.append(f"pads/{pid} 不是对象")
+        continue
+      founds = pad.get("foundations")
+      if isinstance(founds, dict):
+        fitems = list(founds.items())
+      elif isinstance(founds, list):
+        fitems = list(enumerate(founds))
+      else:
+        missing.append(f"pads/{pid} 缺 `foundations`")
+        continue
+      if not fitems:
+        missing.append(f"pads/{pid}/foundations 为空")
+      for fid, fnd in fitems:
+        if not isinstance(fnd, dict):
+          missing.append(f"pads/{pid}/foundations/{fid} 不是对象")
+          continue
+        for key, aliases in _HC_JSON_REQ_ALIASES.items():
+          if key in fnd and _hc_is_number(fnd.get(key)):
+            continue
+          hit = next((a for a in aliases if a in fnd), None)
+          if key in fnd:
+            missing.append(f"{pid}/{fid}.{key} 非数值（{str(fnd.get(key))[:24]}）")
+          elif hit:
+            missing.append(
+                f"{pid}/{fid} 缺 `{key}`（发现别名 `{hit}`，grader 只认 `{key}`）")
+          else:
+            missing.append(f"{pid}/{fid} 缺 `{key}`")
+    if missing:
+      more = f" 等共 {len(missing)} 处" if len(missing) > 6 else ""
+      defects.append(
+          f"C_MISSING_JSON_KEY: `{name}` foundations 字段不合 schema："
+          + "; ".join(missing[:6]) + more)
+  elif "ground_improvement_plan" in base:
+    if doc in (None, {}, []) and (e.get("json_ok") is False
+                                  or int(e.get("chars") or 0) < 40):
+      defects.append(f"C_EMPTY_JSON: `{name}` 是空 JSON（{e.get('chars')} 字符）")
+  return defects
+
+
+def _hc_design_basis_defects(name: str, e: dict[str, Any]) -> list[str]:
+  """P0-3: design_basis.md must open with a parseable fenced json block."""
+  head = str(e.get("head") or "")
+  if not head:
+    return []
+  h = head.lstrip("\ufeff \t\r\n")
+  m = re.match(r"```json[ \t]*\r?\n(.*?)\r?\n```", h, re.S)
+  if not m:
+    return [f"C_BAD_DESIGN_BASIS: `{name}` 未以 fenced ```json 块开头（grader 只读开头 JSON 块）"]
+  try:
+    doc = json.loads(m.group(1))
+  except Exception as exc:  # pylint: disable=broad-except
+    return [f"C_BAD_DESIGN_BASIS: `{name}` 开头 ```json 块无法解析（{str(exc)[:80]}）"]
+  if not isinstance(doc, dict):
+    return [f"C_BAD_DESIGN_BASIS: `{name}` 开头 JSON 块不是对象"]
+  miss = [k for k in _HC_DESIGN_BASIS_KEYS if k not in doc]
+  if miss:
+    return [f"C_MISSING_JSON_KEY: `{name}` 开头 JSON 块缺键 {', '.join(miss)}"
+            "（应含 frost/pads/campus/rejected_criteria）"]
+  return []
+
+
 def validate_contract(spec: dict[str, Any], snap: dict[str, Any]) -> list[str]:
   """M6: deliverable contract defects (missing file/sheet/column, empty...)."""
   defects: list[str] = []
@@ -3406,9 +3499,13 @@ def validate_contract(spec: dict[str, Any], snap: dict[str, Any]) -> list[str]:
         defects.append(f"C_BAD_DXF: `{name}` 过小（{e.get('size')} bytes），不像一张图")
       elif e.get("dxf_ok") is False:
         defects.append(f"C_BAD_DXF: `{name}` 不是可解析的 ASCII DXF（缺 SECTION/ENTITIES 段）")
+    elif role == "json":
+      defects.extend(_hc_json_schema_defects(name, e))
     elif role == "memo":
       if int(e.get("chars") or 0) < 40:
         defects.append(f"C_EMPTY_MEMO: `{name}` 内容过短（{e.get('chars')} 字符）")
+      elif name.lower().endswith("design_basis.md"):
+        defects.extend(_hc_design_basis_defects(name, e))
     elif role == "script":
       if int(e.get("size") or 0) < 120:
         defects.append(f"C_TOO_SMALL: 脚本 `{name}` 过小（{e.get('size')} bytes）")
@@ -4083,6 +4180,20 @@ def analyze_file(base, data, src):
         t = data.decode("utf-8", "replace")
         rec["chars"] = len(t)
         rec["lines"] = t.count("\n") + 1
+        if ext == ".md":
+            rec["head"] = t[:20000]
+    elif ext == ".json":
+        t = data.decode("utf-8", "replace")
+        rec["chars"] = len(t)
+        try:
+            doc = json.loads(t)
+            rec["json_ok"] = True
+            rec["json_top"] = list(doc)[:24] if isinstance(doc, dict) else None
+            if len(t) <= 200000:
+                rec["json_doc"] = doc
+        except Exception as exc:
+            rec["json_ok"] = False
+            rec["error"] = "json: " + str(exc)[:120]
     elif ext == ".dxf":
         t = data[:400000].decode("latin1", "replace").upper()
         rec["dxf_ok"] = ("SECTION" in t and "ENTITIES" in t)

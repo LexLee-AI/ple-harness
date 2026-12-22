@@ -415,7 +415,7 @@ def test_parse_contract_table_deliverables():
         ("construction_sequence.csv", "file"),
         ("stability_check.csv", "file"),
         ("occupancy_report.csv", "file"),
-        ("temporary_works.json", "file"),
+        ("temporary_works.json", "json"),
         ("constraint_register.csv", "file"),
         ("method_note.md", "memo"),
     ], sp["files"]
