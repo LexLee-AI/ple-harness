@@ -1,6 +1,6 @@
 # 29 题记分板素材 · checks / checks-judge 15 题（worker 维护）
 
-> 供 QA 回填 `analysis/QA_29_TASK_SCOREBOARD.md` 的 v4 列；v3.8 基线来自 `writeup/sweep29.json`，v4 来自 batch A `51090163810`（base `c9efa36d`）/ batch B `51125230051`（base `90b0a63`）。更新：2026-12-22 19:18Z。
+> 供 QA 回填 `analysis/QA_29_TASK_SCOREBOARD.md` 的 v4 列；v3.8 基线来自 `writeup/sweep29.json`，v4 来自 batch A `51090163810`（base `c9efa36d`）/ batch B `51125230051`（base `90b0a63`）。更新：2026-12-22 20:02Z。
 
 | task | grading | v3.8 | v4 | v4 来源 | 备注 |
 |---|---|---:|---:|---|---|
@@ -10,7 +10,7 @@
 | roof-deck-design | checks | 0.0714 | — | batch B in_progress | cost=Inf |
 | eor-review-corrections | checks-judge | 0.0604 | — | batch C 未派 | 34 item hard=0；曾有 judge parse_error |
 | cooling-water-flush-plan | checks | 0.0528 | — | batch C 未派 | 缺 4 hard register id |
-| mv-conveyance-study | checks | 0.0488 | — | batch C 未派 | 5/5 register forfeit；缺 34 hard id |
+| mv-conveyance-study | checks | 0.0488 | **0.019** | batch C kit3 19:49:06Z | 1257 s；C04/C05 缺失或不可解析 design；C01 H10 66.5 vs 16.5 kA；S06 profit 20 vs 7.9494；3/5 register forfeit |
 | lv-cable-sizing | checks-judge | 0.0447 | — | batch C 未派 | 0/22 item 过硬族；cost 超 bound |
 | division-26-specifications | checks | 0.0323 | — | batch C 未派 | 缺 10 hard id |
 | data-center-site-model | checks | 0.0000 | **0.000** | batch A kit1 18:10:09Z | model.ifc 损坏→parser SIGSEGV（P0-2 待 batch C 验证） |
