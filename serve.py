@@ -185,6 +185,97 @@ BIT_NUDGED = 16
 LEDGER_ENABLED = os.environ.get("LEDGER_ENABLED", "1") != "0"
 LEDGER_MAX_ITEMS = int(os.environ.get("LEDGER_MAX_ITEMS", "16"))
 AUDIT_ROUNDS = int(os.environ.get("AUDIT_ROUNDS", "2"))         # 0 = off
+
+# P0-0: grading-kind aware rubric layer.  Only rubric-graded tasks pay for the
+# rubric layer (M1a ledger / M1b direct_answers / M2 blind auditor); checks and
+# checks-judge tasks are scored by deterministic checks and run M3–M7 only.
+# Classification order: TASK_GRADING env override -> task metadata slug ->
+# conservative instruction heuristic -> "rubric" (preserve legacy behaviour).
+RUBRIC_TASKS = frozenset({
+    "fire-solve-convergence", "pre-application-capacity-response",
+    "footing-settlement-verification", "solar-witness-test-package",
+    "les-mesh-resolution", "fire-test-validation-memo",
+    "emergency-spillway-check", "shoring-design-verification",
+    "fill-compaction-acceptance", "permission-to-operate-memo",
+    "engineers-estimate-check", "solar-supplemental-review",
+    "backfeed-energization-reply", "landscape-sheet-revision",
+})
+CHECKS_JUDGE_TASKS = frozenset({
+    "eor-review-corrections", "lv-cable-sizing", "foundation-strategy",
+})
+CHECKS_TASKS = frozenset({
+    "data-hall-device-takeoff", "frame-extension-method",
+    "seismic-diaphragm-shear", "roof-deck-design",
+    "cooling-water-flush-plan", "mv-conveyance-study",
+    "division-26-specifications", "data-center-site-model",
+    "data-hall-mep-routing-offset", "data-hall-mep-routing",
+    "heat-rejection-life-cycle-cost", "wind-diaphragm-shear",
+})
+_GRADING_ALIASES = {
+    "rubric": "rubric", "rubric-judge": "rubric", "llm": "rubric",
+    "checks": "checks", "check": "checks", "mechanical": "checks",
+    "checks-judge": "checks-judge", "checks_judge": "checks-judge",
+    "judge": "checks-judge",
+}
+_CHECKS_INST_RE = re.compile(
+    r"(checked\s+mechanically|scoring\s*[:=]|graded\s+mechanically|"
+    r"hard[- ]gate|schema\s+gate|clash\s+gate|connectivity\s+gate|"
+    r"hard\s+famil|hard\s+check)", re.I)
+
+
+def _norm_grading(value: Any) -> str:
+  key = re.sub(r"[^a-z\-]+", "-", str(value or "").strip().lower()).strip("-")
+  return _GRADING_ALIASES.get(key, "")
+
+
+def _task_slug_candidates(task: Any) -> list[str]:
+  """Slug strings found anywhere in the evaluator's task metadata."""
+  out: list[str] = []
+
+  def walk(v: Any, depth: int = 0) -> None:
+    if depth > 3 or v is None:
+      return
+    if isinstance(v, str):
+      out.append(v)
+    elif isinstance(v, dict):
+      for k in ("id", "task_id", "task_name", "name", "slug", "task",
+                "path", "task_path", "metadata"):
+        if k in v:
+          walk(v[k], depth + 1)
+    elif isinstance(v, (list, tuple)):
+      for x in v[:6]:
+        walk(x, depth + 1)
+
+  walk(task)
+  return out
+
+
+def task_grading_kind(instruction: str, task: Any = None) -> str:
+  """'rubric' | 'checks' | 'checks-judge' (never empty)."""
+  env = os.environ.get("TASK_GRADING") or os.environ.get("PLE_TASK_GRADING") or ""
+  got = _norm_grading(env)
+  if got:
+    return got
+  for raw in _task_slug_candidates(task):
+    low = str(raw).strip().lower().replace("\\", "/")
+    for seg in [low] + low.split("/"):
+      base = seg.split("__")[0].strip()
+      for kind, names in (("rubric", RUBRIC_TASKS),
+                          ("checks-judge", CHECKS_JUDGE_TASKS),
+                          ("checks", CHECKS_TASKS)):
+        if base in names or (
+            len(base) >= 18 and any(n.startswith(base) for n in names)):
+          return kind
+  if _CHECKS_INST_RE.search(instruction or ""):
+    return "checks"
+  return "rubric"
+
+
+def rubric_layer_enabled(instruction: str, task: Any = None) -> bool:
+  """True when M1a ledger / M1b direct_answers / M2 auditor should run."""
+  if not (LEDGER_ENABLED and AUDIT_ROUNDS > 0):
+    return False
+  return task_grading_kind(instruction, task) == "rubric"
 AUDIT_TEXT_CHARS = int(os.environ.get("AUDIT_TEXT_CHARS", "80000"))
 AUDIT_MIN_SECONDS = int(os.environ.get("AUDIT_MIN_SECONDS", "420"))
 AUDIT_BUDGET_SEC = int(os.environ.get("AUDIT_BUDGET_SEC", "180"))
@@ -4709,6 +4800,12 @@ class Agent:
     self.bits = 0
     self.compactions = 0
     # v4 rubric layer state: ledger, direct-answers cache, audit round budget
+    # P0-0: grading kind ('rubric' | 'checks' | 'checks-judge'); only rubric
+    # tasks enable the ledger / direct_answers / auditor layer.
+    self.grading_kind = task_grading_kind(
+        session.instruction, getattr(session, "task", None))
+    self.rubric_layer = rubric_layer_enabled(
+        session.instruction, getattr(session, "task", None))
     self.ledger: dict[str, Any] | None = None
     self.audit_round = 0        # patch rounds used (DA or audit), max AUDIT_ROUNDS
     self.audit_last_round = -1  # the audit_round value the last audit ran at
@@ -4806,8 +4903,13 @@ class Agent:
         },
         {"role": "user", "content": self.session.instruction},
     ]
-    if LEDGER_ENABLED and AUDIT_ROUNDS > 0:
+    if self.rubric_layer:
       await self.extract_ledger()
+    else:
+      await self.session.log(
+          "rubric layer: skipped (grading=%s; checks tasks run M3-M7 only)"
+          % self.grading_kind
+      )
     # head: the text of an answer cut off at the output limit
     nudges, head = 0, ""
     while True:
@@ -4948,7 +5050,7 @@ class Agent:
         if self.bits & BIT_DELIVERABLE:
           # v4 rubric layer: direct-answers check, then the blind auditor
           # (before the v3.8 verifier; a bounce re-enters the worker loop).
-          if LEDGER_ENABLED and AUDIT_ROUNDS > 0:
+          if self.rubric_layer:
             if await self.v4_gate() == "bounce":
               nudges, head = 0, ""
               continue
@@ -5928,7 +6030,7 @@ class Agent:
       "bounce" (a patch prompt was appended; the caller continues the loop),
       "skip" (layer inert/unavailable) or "pass" (audited, or out of budget).
     """
-    if not (LEDGER_ENABLED and AUDIT_ROUNDS > 0):
+    if not getattr(self, "rubric_layer", False):
       return "skip"
     # c) convergence gate sits right before the auditor call (lead 14:50Z;
     # QA Phase A): the free deterministic direct-answers check runs and logs
@@ -6928,7 +7030,7 @@ class Agent:
       ok, _ = await self.check_deliverables()
       if ok:
         self.bits |= BIT_DELIVERABLE
-    if LEDGER_ENABLED and AUDIT_ROUNDS > 0:
+    if getattr(self, "rubric_layer", False):
       try:
         await self.v4_gate()
       except Exception as exc:  # pylint: disable=broad-except
