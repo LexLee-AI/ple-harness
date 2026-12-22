@@ -1,12 +1,12 @@
 # 29 题记分板素材 · checks / checks-judge 15 题（worker 维护）
 
-> 供 QA 回填 `analysis/QA_29_TASK_SCOREBOARD.md` 的 v4 列；v3.8 基线来自 `writeup/sweep29.json`，v4 来自 batch A `51090163810`（base `c9efa36d`）/ batch B `51125230051`（base `90b0a63`）。更新：2026-12-22 18:45Z。
+> 供 QA 回填 `analysis/QA_29_TASK_SCOREBOARD.md` 的 v4 列；v3.8 基线来自 `writeup/sweep29.json`，v4 来自 batch A `51090163810`（base `c9efa36d`）/ batch B `51125230051`（base `90b0a63`）。更新：2026-12-22 19:18Z。
 
 | task | grading | v3.8 | v4 | v4 来源 | 备注 |
 |---|---|---:|---:|---|---|
 | data-hall-device-takeoff | checks | 0.1565 | — | batch C 未派 | 硬 4/14，O′=1，最接近 0.60 |
 | frame-extension-method | checks | 0.1217 | **0.085** | batch B kit3 18:14:58Z | 0→硬family仅 4/14 全过；P0-0 首次生效 |
-| seismic-diaphragm-shear | checks | 0.0824 | — | batch B in_progress | 21 硬族，O′=1 |
+| seismic-diaphragm-shear | checks | 0.0824 | **0.000** | batch B kit4 19:11:25Z | 5225 s；提交 5 文件但 register 仅 30 行自由文本（无 R01–R40 硬 id）；21 硬族 |
 | roof-deck-design | checks | 0.0714 | — | batch B in_progress | cost=Inf |
 | eor-review-corrections | checks-judge | 0.0604 | — | batch C 未派 | 34 item hard=0；曾有 judge parse_error |
 | cooling-water-flush-plan | checks | 0.0528 | — | batch C 未派 | 缺 4 hard register id |
