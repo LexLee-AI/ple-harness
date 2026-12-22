@@ -1,7 +1,7 @@
-# assist · 最低 15 题「0.60 任务级打法」v1.13
+# assist · 最低 15 题「0.60 任务级打法」v1.14
 
 - **作者**：assist（值守）
-- **时间**：2026-12-22 19:58Z（v1.13：**PR #98 已合 → master `42d45a52`**；batch C 首分 `mv-conveyance-study 0.019`（kit3，1257 s）回填 §1/#10/§5.3）
+- **时间**：2026-12-22 20:08Z（v1.14：batch B kit1 出分——**最低 15 首分 rubric `permission-to-operate-memo 0.068`**（3/44 权重，仅格式 3 条过）+ `data-hall-device-takeoff 0.087`（非最低 15）；§1/#15/§5.2 回填）
 - **分支**：`agent/assist-60-playbook`（base `master c9efa36d`，不改 master）
 - **输入**：QA 记分板 v1（`agent/qa-scoreboard` @ `697d2fb` → `analysis/QA_29_TASK_SCOREBOARD.md`）、worker `analysis/CHECKS_60_GAP_ANALYSIS.md`（`agent/checks-60-gap`，最新 `3ae52f5`）、`writeup/sweep_failure_buckets.csv`（v3.8 Nemotron sweep，198 行失败判据）、`analysis/dev_failure_analysis.md`；任务说明书 `devtasks/<task>.md`；worker 16:59Z batch A 出分楼 7959718977。
 - **batch A 状态（18:20Z · 已全部完成 5/5 job success）**：run `51090163810`（15:03Z，8 题，**master `c9efa36d` 起跑，不含 P0/P1 修复**）最终 8 题：`solar-witness-test-package` 0.284 · `data-center-site-model` 0.000 · `wind-diaphragm-shear` 0.000 · `data-hall-mep-routing` 0.000 · `data-hall-mep-routing-offset` 0.000 · `foundation-strategy` **0.041** · `heat-rejection-life-cycle-cost` 0.000 · `fire-test-validation-memo` 0.178；**mean 0.0629，≥0.60 0/8**（lead 18:12Z 楼 7962263554）。旧树基线，不外推。**已按 §1/§5.1 全量回填**。
@@ -35,7 +35,7 @@
 | 12 | `cooling-water-flush-plan` | checks | 0.0528 | — | 0.547 | |
 | 13 | `eor-review-corrections` | checks-judge | 0.0604 | — | 0.540 | |
 | 14 | `engineers-estimate-check` | rubric | 0.0652 | — | 0.535 | |
-| 15 | `permission-to-operate-memo` | rubric | 0.0682 | — | 0.532 | |
+| 15 | `permission-to-operate-memo` | rubric | 0.0682 | **0.068** | 0.532 | B kit1 923s |
 
 ## 2. checks / checks-judge 11 题：先过硬的，再谈软分
 
@@ -166,6 +166,7 @@
   7. work package（**DER Program Backlog Review** 项目 / **Corwyn Office Complex PV**）：记录 determination **«withheld»** for 08/04/2025 on the record as it stands（w2）；并列出 Corwyn Realty Partners 签 written amendment 这一项（w1）。
 - **验算点**：日期 08/04/2025、07/08/2025、section 12.1、§5、AD-C1…AD-C5、SWBD-PV 全部逐字；work package 里状态词只能是 **withheld**。
 - **常见失分句**：`The memo states PTO may issue on 08/04/2025`；`Artifact records 'may issue' not 'withheld'`。
+- **v4 回填（batch B kit1，`90b0a63`，923 s → 0.068）**：rubric 44 权重只拿 **3**（`weighted_points=3/44`）。过的 3 条全是格式：idx8 文件名 `Corwyn_PTO_Memo.docx`（w1）、idx9 写给 Lena Kovalchuk（w1）、idx12 有 P.E. 审签栏（w1）。**全部实质判据 0 分**：idx0（w10）memo 结论写 `Permission to Operate may issue … on 08/04/2025` → 方向反了；idx1（w6）无 RTU station service/SWBD-PV；idx2（w2）称 TCS-02 §5 standing note 不适用、SOC 07/08 确认可用；idx3（w4）无 §12.1 书面修订；idx4（w2）无签署方；idx5（w1）无 Distribution Operations 切换；idx6（w9）无 per-inverter points 依赖带电 Facility；idx7（w4）无 AD-C1…AD-C5；idx10（w2）work package 记成 may issue 非 withheld；idx11（w1）缺 written amendment 条目。**0.60 打法**：第一句就写「Permission to Operate **cannot** issue on 08/04/2025 on the record as it stands」（w10），并逐条把 w6/w9/w4/w4/w2/w2/w2/w1/w1 的必答句写全；work package 状态只写 `withheld`。
 
 ---
 
@@ -223,7 +224,7 @@
 - **首分（18:14:58Z，s3/kit3）**：`frame-extension-method 0.085 ok (1921 s)`，reward 0.0847（metrics `combined_score=0.0121`、`field_eng score=0.0121`、`mean_p=0.2191`、`mean_O=0.9215`；v3.8 为 0.1217 → v4 略降，仍 <0.60，非最低 15）。
 - **s4/kit4（19:11:25Z，5225 s）**：`seismic-diaphragm-shear 0.000`（非最低 15）。`parse_ok=false`，唯一 parse error：`diaphragm_plan.dxf does not parse: Invalid group code "Building B - Continental Divide Data Center\n" at line 27.` → `paper_score=0.0, note="not gradable (parse_ok false)"`，7 items（S02/S03/S05/S08/S09/S10/S12）全 0；`exec_status=ok`、`valid=0`。交付 5 件齐全（design_record.json 13,884 B / seismic_calculations.xlsx 9,075 B / diaphragm_plan.dxf 3,967 B / constraint_register.xlsx 7,095 B / design_basis.md 20,747 B）。**根因（assist 本地 ezdxf 复现）**：手写伪 DXF，827 行里 **group code `1`（TEXT 值）出现 0 次**——`40`（字高）后直接跟文字串而无 `1`；另有双 `0` 码（`0/0/LWPOLYLINE`）与结尾 `2/EOF` 缺 `0`；ezdxf 报 `DXFStructureError: Invalid group code "Building B ..." at line 27`。harness v4 hc 最后一轮 `defects=0`（前两 bounce：`C_BAD_DESIGN_BASIS`、`C_MISSING_JSON_KEY`、残 `R_SUSPECT`），**C_BAD_DXF 未触发**（见 §4.1 备注 2 预检盲区）。→ 打法：用 ezdxf API 建 DXF 并 `readfile` 自检（§0 新条）。
 - 其余 6 题不在最低 15（属 29 题升序 16–26 段）：出分后记入 §1 之外，用于校核「rubric 必答句打法」与「checks 先落 gate 文件打法」在新 master（含 P0-0/P0-1/P0-2/2b/P0-3/P0-4，**不含 P1-1/1-2/1-3**；batch B 起跑 `90b0a63`）上的效果。
-- 截至 19:22Z：kit0/1/2 仍 in_progress（les+roof / device-takeoff+permission-to-operate / emergency-spillway+engineers-estimate）；kit3 0.085、kit4 0.000 → **batch B 2/5 出分**（含最低 15 的 `permission-to-operate-memo`、`engineers-estimate-check`，出分后按 §3.15/§3.14 逐条对照）。
+- 截至 20:08Z：kit0/2 仍 in_progress（les+roof / emergency-spillway+engineers-estimate）；**kit1 19:55:57Z completed**：`data-hall-device-takeoff 0.087`（2783 s，`reward=0.086957`、`combined_score=0.018904`、`p=5/23 h=4/14 O'=0.0143`；v4 hc M6/M5/M3 defects=0；M4 三轮 rows 23→18→13、wrong 10→7→2、precision .565→.611→.846，残留 1 个 `R_SUSPECT`）、**`permission-to-operate-memo 0.068`**（923 s，rubric 3/44，见 §3.15 v4 回填）。**batch B 3/5**（kit3 0.085、kit4 0.000、kit1 0.087+0.068）（les+roof / device-takeoff+permission-to-operate / emergency-spillway+engineers-estimate）；kit3 0.085、kit4 0.000 → **batch B 2/5 出分**（含最低 15 的 `permission-to-operate-memo`、`engineers-estimate-check`，出分后按 §3.15/§3.14 逐条对照）。
 
 - `51090163810`（batch A 8 题）：**起跑基线 `c9efa36d` 不含 P0-0/P0-2** → 本批 `foundation-strategy` 回填里 `v4 ledger n=14` 等是旧层残留；master 16:58Z 已到 `482e5f1`（含 PR #83 P0-2 `5bf238dd` + PR #84 P0-0 `482e5f1`），batch B 起不带 ledger 层；P0-2b（offset/mep-routing `files=[]` 兜底）待 fixes 提 PR。
 - 余 15 题（batch B 8 + C 7）待 lead 派。
