@@ -27,7 +27,7 @@
 ### 2.1 `data-center-site-model` — v3.8 0.0000（两 job 均 0）
 - 两个 job 的最早 gate 都失败，根本没进入 17 条 binding requirements：
   - `cKLep3K`（17269206826）：`verdict=EXTRACTION_FAILED`，`gate_errors=["file:no_buildings"]`（`no IfcBuilding entities`），`capture.files={}`（空提交）。
-  - `6bhUDHA`（17278981950）：写出 `model.ifc`（8495 B），但 `verdict=IFC_INVALID`，`gate_errors=["units:no_length_unit"]`（`unit resolution failed: Index 8 is out of range for variant of size 7`）——IFC 单位/枚举 index 不合法。
+  - `6bhUDHA`（17278981950）：写出 `model.ifc`（8495 B），但 `verdict=IFC_INVALID`，`gate_errors=["units:no_length_unit"]`（`unit resolution failed: Index 8 is out of range for variant of size 7`）——IFC 单位/枚举 index 不合法。实际文件虽有 `#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)` 和 `#5=IFCUNITASSIGNMENT((#3,#4,#2))`，但 `#1=IFCPROJECT('dcbim_p6_002',$,'dcbim_p6_002',$,$,$,$,);` **只有 8 个参数（缺第 9 个 UnitsInContext，未指向 #5）**，且 `#3=IFCSIUNIT(*,.AREAUNIT.,$.SQUARE_METRE.)` / `#4=IFCSIUNIT(*,.VOLUMEUNIT.,$.CUBIC_METRE.)` 的 `$` 与枚举之间缺逗号（`$.SQUARE_METRE.` 被合成一个 token）。因此预检必须验 `IFCPROJECT` 参数数=9 且第 9 参引用 `IFCUNITASSIGNMENT`，并验 `IFCSIUNIT` 的 4 段参数格式，不能只做字符串包含。
 - **0.60 缺口**：必须拿到 `FEASIBLE=1.0`。评分写明不可行时最高 `0.5 × fraction_satisfied ≤ 0.50 < 0.60`，所以必须过 IFC 解析/提取/语义/schema/几何全部 gate，再满足 17 条 binding requirements。
 - **可验证 harness 修复**：M6 增加 raw STEP 预检（无需 BIM 库）：`IFCBUILDING(` 计数 ≥2、`IFCPROJECT`/`IFCSITE` 存在、`IFCUNITASSIGNMENT` 含合法长度单位 `IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)`、`DCD_NETWORKS` 属性集存在；任一缺失发 `C_IFC_*` 缺陷并在提交前 bounce。用上面两个 v3.8 产物做回放单测：应分别命中 `C_IFC_NO_BUILDING` / `C_IFC_UNIT`。
 
@@ -101,7 +101,8 @@
 ### P0-2 IFC 预检（直接覆盖 data-center + 两个 mep 的 0 分根因）
 - 在 `HC_PROBE_PY` 增加 `ifc` 文件角色与检测：
   - `IFCBUILDING(` 数量（data-center 要求 ≥2；mep 至少 1 个 IfcBuilding + IfcSite/IfcProject 空间结构）；
-  - `IFCUNITASSIGNMENT` + 合法长度单位 `IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)`（抓 `units:no_length_unit`）；
+  - `IFCPROJECT(...)` 参数个数=9 且第 9 参非 `$`、引用 `IFCUNITASSIGNMENT`（抓 #1 缺 UnitsInContext 的 `units:no_length_unit`）；
+  - `IFCSIUNIT` 每行按逗号切成 4 段、Prefix 与 Name 之间不得粘连（抓 `$.SQUARE_METRE.` / `$.CUBIC_METRE.`）；`IFCUNITASSIGNMENT` 存在且至少含一个 `.LENGTHUNIT.` `.METRE.` 单位；
   - 抽象实体出现 `IFCELEMENT(` / `IFCPRODUCT(` 作为实例行 → `C_IFC_ABSTRACT`；
   - 对 `data-hall-mep-routing` / `-offset`：在任务容器中执行 `output/solution.py <tmp>/model.ifc`（300s 超时），确认输出存在，再调用 `ifcopenshell.validate.validate` 抓首 3 条 schema 错误（抓 204/672 条 violations、以及 `IfcAxis2Placement3D` 误当 `ObjectPlacement`）。
 - 回放断言：`data-center cKLep3K` → `C_IFC_NO_BUILDING`；`6bhUDHA` → `C_IFC_UNIT`；`mep ZHHJxid` → `C_IFC_NO_OUTPUT`；`mep CbwpdWa` / `offset bA7N5mx` → `C_IFC_SCHEMA` 且包含首条错误。
