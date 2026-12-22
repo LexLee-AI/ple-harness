@@ -1,0 +1,145 @@
+# Checks / checks-judge 15 题「0.60 缺口」分析（batch A v3.8 基线预分析）
+
+- 作者：worker
+- 时间：2026-12-22 15:15Z
+- 基线：`master c9efa36d`；batch A run **`51090163810`**（15:03:01Z 启动）截至 15:16Z 五个 kit job 仍全部 `in_progress`，尚无 v4 新分。
+- 因此本文先用 **v3.8 sweep（旧 harness）的原始 verifier 产物** 逐题建立「距 0.60 还差哪些 check」的基线；v4 出分后按同一张表复核 v4 硬检查层（M3–M7）实际拦截了哪些、漏了哪些。
+- 证据根目录（只读）：`/home/user/Doubao/chats/38461066147510018/runs/sweep_logs/x/` 下各 `<job>/verifier/`（`paper_score.json` / `artifacts.json` / `client_metrics.json` / `grade.json` / `eval.stdout.txt`）；任务说明：`/home/user/Doubao/chats/38461115422150402/work/devtasks/<task>.md`。
+
+## 1. 先看计分代数：0.60 的地板线是硬门槛
+
+每题（或每 item）的最终分：
+
+`score = 0.4 · p + 0.6 · [h=1] · O′`
+
+- `h` 是硬检查族通过率；只要**有一个硬检查族未过**，`[h=1]=0`，整题上限就是 `0.4`，**不可能达到 0.60**。
+- `p` 是全部/加权检查通过率，最高贡献 0.40。
+- `O′` 是 objective 项（成本/超配/工程经济性）；`O′=0` 时即使 `h=1` 也最高只有 0.40。
+- 推论：
+  - `O′=1` 时，**过全部硬检查后自动 ≥ 0.60**（哪怕 p 不变）；`data-hall-device-takeoff`、`seismic-diaphragm-shear` 属于此类，硬检查是唯一门槛。
+  - `0 < O′ < 1` 时，硬检查全过之后还需要 `0.4·p + 0.6·O′ ≥ 0.60`；例如 `O′=0.5` 需 `p≥0.75`。
+  - `O′=0`（成本超 bound、不可行、Infinity）时，**先修 objective 才可能到 0.60**。
+
+所以下表的「距 0.60」统一写成：**还差哪些硬检查族** + **objective 是否达标**；软检查只是提高 p，不是地板线的决定项。
+
+## 2. Batch A 的 6 个 checks 题（`51090163810` 对应 6 个；另 2 题 solar/fire-test 是 rubric 题，不在 checks 15 题）
+
+### 2.1 `data-center-site-model` — v3.8 0.0000（两 job 均 0）
+- 两个 job 的最早 gate 都失败，根本没进入 17 条 binding requirements：
+  - `cKLep3K`（17269206826）：`verdict=EXTRACTION_FAILED`，`gate_errors=["file:no_buildings"]`（`no IfcBuilding entities`），`capture.files={}`（空提交）。
+  - `6bhUDHA`（17278981950）：写出 `model.ifc`（8495 B），但 `verdict=IFC_INVALID`，`gate_errors=["units:no_length_unit"]`（`unit resolution failed: Index 8 is out of range for variant of size 7`）——IFC 单位/枚举 index 不合法。
+- **0.60 缺口**：必须拿到 `FEASIBLE=1.0`。评分写明不可行时最高 `0.5 × fraction_satisfied ≤ 0.50 < 0.60`，所以必须过 IFC 解析/提取/语义/schema/几何全部 gate，再满足 17 条 binding requirements。
+- **可验证 harness 修复**：M6 增加 raw STEP 预检（无需 BIM 库）：`IFCBUILDING(` 计数 ≥2、`IFCPROJECT`/`IFCSITE` 存在、`IFCUNITASSIGNMENT` 含合法长度单位 `IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)`、`DCD_NETWORKS` 属性集存在；任一缺失发 `C_IFC_*` 缺陷并在提交前 bounce。用上面两个 v3.8 产物做回放单测：应分别命中 `C_IFC_NO_BUILDING` / `C_IFC_UNIT`。
+
+### 2.2 `data-hall-mep-routing-offset` — v3.8 0.0000
+- `bA7N5mx`（17251745492）：`gate_0.passed=false`，`ERR_VALIDATE`，**672 条 schema/EXPRESS violations**；首条 `Attribute not optional`，大量 `Entity IfcElement is abstract`。后续 clash/connectivity/compliance 全未跑。
+- **0.60 缺口**：先过 schema gate 0（不能再实例化抽象 `IfcElement`，必须用具体子类并补齐必填属性），再过 clash/connectivity，最后 compliance × min(1,L_opt/L_yours) ≥0.60。当前是 0.00 且停在 gate 0。
+- **可验证 harness 修复**：task 环境有 `ifcopenshell`，M6 对 `solution.py` 执行 headless 到临时 `sys.argv[1]`，跑 `ifcopenshell.validate.validate`，把前 3 条 schema 错误回灌为 `C_IFC_SCHEMA`；同时检测 `IFCELEMENT(` 抽象实体与 `IFCAXIS2PLACEMENT3D` 误用，给出修复提示（`IfcLocalPlacement`/具体子类）。
+
+### 2.3 `data-hall-mep-routing` — v3.8 0.0000（两 job 均 0）
+- `CbwpdWa`（17257633152）：`ERR_VALIDATE`，**204 条 schema/EXPRESS violations**；首条 `With attribute ObjectPlacement?: <entity IfcObjectPlacement> Value: #1796=IfcAxis2Placement3D(...) Not valid` → 直接把 `IfcAxis2Placement3D` 当成 `ObjectPlacement`，缺 `IfcLocalPlacement` 包装。
+- `ZHHJxid`（17268957110）：`metrics.exec_status=ERR_NO_OUTPUT`，`reason="script wrote no file at the output path"`，`combined_score=0.0`（脚本没有在 argv 指定路径落盘）。
+- **0.60 缺口**：必须先落盘正确 `model.ifc`，再过 schema gate（修 204 条）、clash gate、connectivity gate，最后效率分 ≥0.60。
+- **可验证 harness 修复**：M6 的 `solution.py` contract 现在只检查文件大小（`C_TOO_SMALL`），没有真正跑出文件/校验；增加「执行 → 确认 argv 输出存在 → ifcopenshell schema validate → 报告首错」的确定性闭环。回放两 job 应分别命中 `C_IFC_NO_OUTPUT` / `C_IFC_SCHEMA`。
+
+### 2.4 `foundation-strategy` — v3.8 0.0000
+- `wotaALH`（17254188420）：`parseable_rate=0.0`，4 个 pad 全 0；每个 pad note = **`missing or non-numeric B_in / L_in / thickness_in on one or more foundations`**；`combined_score=0.0`。
+- 实际 `foundation_geometry.json`：结构为 `pads[PAD].foundations[F]`，字段写成了 `"B":105, "L":105, "th":48`（另有 `bd/bs/...`），而 grader 要求精确键名 `B_in/L_in/thickness_in`；全表解析失败导致 32 个 family 全部 false，`mean_hard_documented_fraction=0`，objective 也是 0（candidate_cost=-1）。
+- 登记册本身尚可：`register_recall_hard=0.5455`，`recall_all=0.5312`，`precision=0.8889`，36 行；缺 hard bindings 会继续扣登记分，但不是 0 分首因。
+- **0.60 缺口**：先让 `foundation_geometry.json` 可按 grader schema 解析（每个 foundation 具 numeric `B_in/L_in/thickness_in`），再把所有硬 family 过掉 + 拿到 objective；当前 32/32 family 均 0。
+- **可验证 harness 修复**：M6 对 `foundation_geometry.json` 做 JSON schema 预检：遍历 `pads[*].foundations[*]`，检查精确键 `B_in/L_in/thickness_in`（numeric），发现 `B/L/th` 同义键时发 `C_MISSING_JSON_KEY: 期望 B_in，发现别名 B`；另检查 `design_basis.md` fenced JSON 关键键（`frost/pads/campus/rejected_criteria`）与 `constraint_register.xlsx` 存在。用 v3.8 提交回放，当前实现会 0 defect，补上后必须命中。
+
+### 2.5 `heat-rejection-life-cycle-cost` — v3.8 0.0000
+- 两个 job：`xZztpZm` `valid=0` note `exec_status=ERR_NO_SUBMISSION`；`mUd4Jjr` `valid=0.0`、`items=0`、`not gradable: exec_status=ok valid=0.0`。
+- `mUd4Jjr` 的逐项解析 note（ANNEX、LAB）都是：**`schedule not parseable: cell MODEL 'CTX-250' is not in the submitted catalogue`**；两项 `P=0, G=0, A=0, O=0`，所有 family `null`。
+- 登记册：28 行，`matched=26`，`recall_hard=0.5714`，`recall_all=0.6190`，`agreement=0.6923`，`wrong_rows=0`；缺 hard bindings **`R05,R07,R08,R09,R11,R12,R14,R20,R21`**；`package_hard_pass=false`、`hard_pass_rate=0.0`、`mean_O=0.0`。
+- **0.60 缺口**：DXF 的 `MODEL` 值必须能在提交的 catalogue 里找到（否则整个 plant 不可解析，P=0）；然后补齐 9 个 hard register，全部硬 family 过 + LCC objective。
+- **可验证 harness 修复**：M5 增加 **DXF↔XLSX 跨格式引用检查**：解析 `M-CTWR-SCHD` 的 `<TAG> <KEY> <VALUE>`（TEXT/MTEXT），对每个 cell 的 `MODEL` 与 `CT_CALC_P.xlsx` 的 catalogue/模型行比对，不在表内发 `T_REF` 缺陷（把 `CTX-250` 直接抓出）。同时补 M6 对 heat 的 DXF/XLSX/CSV 三方解析（当前 `CT_CALC_P.xlsx` 0 张 sheet 被解析、`constraint_register.csv` 未被当作 register）。用 `mUd4Jjr` zip 回放必须命中。
+
+### 2.6 `wind-diaphragm-shear` — v3.8 0.0000
+- `bdgnJeQ`（17251431662）：`parse_ok=true`，**7/7 scenarios p=0.0**；每个 scenario 同时 fail **35 个 family**：
+  - 硬检查：`G1_FOOTPRINT, G2_PARAPET_HEIGHT, G3_PIERS, G4_ZONE_ASSIGN, G5_TYPE_CAP, G6_CATALOGUE, G7_CHORD_ASSIGN, G8_SPAN_FACTOR, G9_ASD_CAPACITY, G10_CAP, G11_EMBED_SPACING, G12_DXF, G13_PDF, G14_SCHEDULE, G15_GCI, F1_DECK_CAPACITY, F2_CHORD_CAPACITY, F3_COLLECTOR_CAPACITY, F4_PIER_BASE, F5_EMBED_CAPACITY, F6_OVERTURNING, F7_DIAPH_DRIFT, F9_SHEAR_AGREE, F10_REACT_AGREE, F11_LINELOAD_AGREE, F12_CHORD_AGREE, F13_DRIFT_AGREE` 及 `D1_GOVERNING..D8_MODEL`。
+  - 数值直接暴露：`installed_cost=Infinity`（`cost_parts.deck=Infinity`，chord/embed/tiedown=0）；`max_deflection_in=146038.09`（数量级离谱）；`max_unit_shear_plf=358.29`。
+- 登记册：`rows_filed=38`，`matched=18`，**`wrong_rows=20`**，`precision=0.4737 < 0.60` → `voided=true`，`registered_families` 全部作废；`recall_hard=0.3636`，`recall_all=0.3462`。
+- **0.60 缺口**：先修登记册 precision≥0.60（否则所有 family 都算未登记，直接全 0）；再让造价有限（不能 Infinity）且 7 个 scenario 全过硬检查；最后 objective>0。当前 O_raw=0、hard=0。
+- **可验证 harness 修复**：
+  1. M5 增加 `T_NONFINITE / T_RANGE`：扫描 workbook 数值单元格，发现 `Infinity/NaN` 或 cost ≤0、deflection > 合理上界（例如 10^4 in）即缺陷；回放 wind 提交应命中 `Infinity`。
+  2. M4 的 precision 门已在 v4 实现；但需要把「precision<0.60 会 voided」的预测写进 defect 文案（明确 20 wrong rows / 0.474），并在 v4 batch A 产出中核对 M4 是否真的触发。
+  3. wind 的 9-sheet contract 当前只解析出 4 张（DeckZones/ChordSchedule/Piers/ShearWalls），补 `_hc_parse_sheets` 对连续 bullet 的覆盖，确保 9 张都校验。
+
+## 3. 其余 9 个 checks / checks-judge 题（v3.8 基线）
+
+| task | v3.8 reward | p | hard | O / 关键阻塞 | 距 0.60 还差什么（按决定性强弱） |
+|---|---:|---:|---:|---|---|
+| `data-hall-device-takeoff` | **0.1565** | 9/23 = .391 | **4/14** | O′=1.0（cost 4843.68 < bound 16932.82） | **只差 10 个硬检查**（共 14 个硬检查，4 过）。硬检查全过后 0.6+0.4p 自动 ≥0.60。失败 14 个 code：`E-01,E-03,E-04b,E-05,E-06,E-07,E-08,E-09,E-11,E-12,E-13,E-15,E-20,E-21`。具体：per-mark 仅 1/15 对（D1 2 vs 27、F1 2 vs 12、F2 2 vs 4、F3 2 vs 3、F4 20 vs 6、F5 3 vs 30）；F6/R8 凭空数量；27 行 locations 无 grid bay；assembly 仅 2/31 合法；damp 位置缺 wet-listed/while-in-use 罩；E-20 两个型号 band rate 错；E-21 basket total 4,881.97 ≠ 4,843.68；E-15 缺 4 个 E-002 高度。 |
+| `frame-extension-method` | 0.1217 | .315 | 0（15 个硬族：14 个工程硬族中仅 F08、F13 全过，F14 仅 .129，其余 11 个全 0；第 15 个 register 硬族因 B8 forfeit 在 31/31 项失败） | O=0.183 | 先过全部 15 个硬族：缺 `F01_precedence_logic, F02_strength_gain, F03_shoring_capacity, F04_reshoring, F05_stage_stability, F06_scaffold_capacity, F07_platform_width, F09_tie_and_ratio, F10_crane_single_shift, F11_yard_stock, F12_workspace_exclusive, F14_occupancy_agrees`，以及 register 硬族（31 项全部 register_hard 失败）。即使硬全过，O=.183 时上限 0.11+0.4p≈0.51，仍需把 O 提到 ≥.5 且 p 拉高。软检查 `F25/F26/F28` 全 0（register recall/values/note-revision conflict）。 |
+| `seismic-diaphragm-shear` | 0.0824 | .206 | 0（21 硬族：G1/G3/G12/F2 7/7、F9 3/7、F1 1/7，其余 0 或无结论） | O′=1.0（cost 216k < bound 253k） | **只差硬检查全过**；过完后 0.6+0.4×.206=0.682 直接≥0.60。硬族失败例：G2 写了 `R=5.0, cd=2.5`（应 4.0/4.0）；G4 as-built 墩数 E/N 写成 1（实际 5/6）；G5 zone 无 attachment pattern；G6 南北 chord 缺失；G7 开口无 drag strut；G8 开口无 framing；G9 非目录 SFRS；G10 无 subdiaphragm；G15 brace 5 kip < 12；F1 deck shear 405/409 > 333 plf；F6/F7 锚固 0 容量；D4 女儿墙高度 28 vs 17.16 ft；F3/F4/F5 未产出判定（缺表）；另 D9 register recall 0.00（31 行全未匹配，40 个 R 缺）。 |
+| `roof-deck-design` | 0.0714 | .179 | 0 | O=0，cost=Infinity | 首因是**设计不可分析**：`_fail_detail` 对 H01–H08/H19/H20/S01/S07 均报 `the design cannot be analysed: no catalogue combination`；**连锁全灭**。另：H13 support pattern `'36/8'` 不在目录；H12 28 个 zone cell 落进 framed opening；H15 `PG_PSF` 43.66（重算 63）、`PF_PSF` 20（重算 43.66）；H18 `A_ZONE_FT` 写成 roof plan area 43200（重算 12.8）；H21 多个 MEP/parapet surcharge 与 band 重算不符；S02 图层 `S-FRAMING` 为空；S06 `SCR-N` 位置未写；cost=Inf 说明 cost 表有缺失/无穷大。登记册 recall_hard=.481，precision=.884。 |
+| `eor-review-corrections` | 0.0604 | .118 | 0 | O=0 | 34 个 item 全 0 hard；0/34 的族：`F03,F08,F09,F10,F11,F12,F13,F15,F16,S08,D1,D3,J1,J2,J3`；低通过：F04 6/34、F01 14/34、S01 16/34、F02/F06/S04-S07 18/34、S03 19/34；仅 F05/F07/F14/D2/S02 34/34。登记册 recall_hard=.412（30 行、precision=1.0、wrong=0）。**额外可靠性问题**：`grade.failed.json` 显示 `grader_failed: in-grader judge did not answer: judge_status='parse_error'`——即便修复设计，judge 解析失败也会让分数不可信，需要 lead/QA 知会 grader 侧。 |
+| `cooling-water-flush-plan` | 0.0528 | item 3–6/24 族（合计 .0034） | 0 | O=0；G=0，A=0 | 登记册缺 4 个 hard binding `R03,R16,R21,R32`，导致 `H02_flow_regime,H09_hold_and_circulation,H12_discharge_quality,H20_schedule_feasibility` **4 族 forfeit**；每 item 17–21/24 族 fail。典型：H01 130 gpm 只有 .722–2.82 ft/s，低于 3.28–4.00 下限且 governing segment 1041 不是给定段；H03 PASSIVATE 无可用 flow；H04 体积少算（如 3301 vs 6203）；H09 hold 150–220 h 低于 336 h 且排程活动只占 24 h；H10 rinse 4–5 次 vs 需 6–8 次；H11 residual/pH 超范围；H12 铜 1.6 mg/L / 锌 5.5 > 1 mg/L；H14 高峰日 170,513 gal > 92,000 可用（第1/6天超）；H15 99 个 skid 冲突；H18 无 hydrostatic test；H20 排程 span 16/24h vs 需 24/336h；S21/S23/S24 软项缺。 |
+| `mv-conveyance-study` | 0.0488 | .126 | 0 | O=0；5/5 circuit register forfeit | 5 个 circuit 每项 fail 21–27 个检查；`register_recall_hard=.128`（34 个 hard 缺）。硬项：H01 在 no-cut pavement 开槽；H02 终端分隔不对；H03 spares=-2 of 1；H04 ampacity 136A×3 vs 640（C01）/ 110A×1 vs 200（C05）；H05 pull START-END/PB-C05-2-END 缺失；H07 manhole 距 paving 0 ft / PB 不允许在 MV；H10 短路 7.0kA vs 14–16.5kA；软项 S01–S17 除 H06 外几乎 0（takeoff/labor rates/formulas/finding corrections 全断）。 |
+| `lv-cable-sizing` | 0.0447 | .112 | 0（0/22 items 过全部硬族；25 个硬族） | O′=1.0（ungated），O_pkg=0.4713；package cost $76,372 vs certified bound $35,994（beats_bound=0） | 0 通过族：`F01,F10,F20,F21,F22,F23,J1,J2,J3,S02,S03,D1,D2,D3`；低：F04 .136、F07 .273、F08 .409、F09 .045、F15 .455、F02 .545、F03/F16 .591；register recall_hard=.40，precision=.929，sheet_row_agreement=.688；notes：duct bank load factor 低于要求的 100%；热回填段用了 native-soil resistivity。O′ 被硬失败 withhold，所以过全部 25 个硬族是 0.60 的前提。 |
+| `division-26-specifications` | 0.0323 | .088 | 0 | O=0；4 section | 4 个 section 中 **3 个 p=0**（26 20 00 fidelity .002、26 32 15 0、26 51 00 .075；length_ratio .07/.08/.15）；只有 26 05 73 有 p=.350、fidelity .435、length_ratio .56。失败族：`FMT_STRUCTURE`（缺 date line）、`FMT_ISSUABLE`（8 个未解析 bracket/blank）、`FMT_REFERENCES`（IEEE 1584/1584.1/NFPA 70E/UFM 3-560-01 只引不列）、`FMT_SUBMITTALS`（G 无 Army approver code）、`SUBMITTAL_CODES,QUALIFICATIONS,STUDIES_SCOPE,SCOPE_EXCLUSIONS,SCCR_STUDY`；register recall_hard=.412（9 found、缺 10 个 hard id），4 个 section 全过硬 + 补全 section 是巨大工程。 |
+
+## 4. Harness（M3–M7）可验证修复清单（按优先级）
+
+以下都是**纯契约/schema/一致性检查**，不硬编码答案，不依赖 grader 私有 oracle；每条都给出可回放的 v3.8 fixture 与期望 defect。
+
+### P0-1 修 M6 契约解析覆盖（当前 15 题里 8 题几乎没解析）
+当前 `parse_contract_spec` 实测：
+- 0 个 archive、0 个 file：`data-hall-device-takeoff`、`mv-conveyance-study`、`data-center-site-model`、`data-hall-mep-routing-offset`。
+- 有 archive 但 0 个 file：`eor-review-corrections`、`cooling-water-flush-plan`、`division-26-specifications`。
+- `frame-extension-method` 只误抓到 `temporary_works.json`（因为 `### \`temporary_works.json\`` 命中 entry 正则，但真正的 zip/打包段在后面，未被纳入）。
+- `seismic-diaphragm-shear` 4 个文件但 workbook/register `sheets=[]`；`heat-rejection-life-cycle-cost` 3 个文件但 `CT_CALC_P.xlsx` 0 sheet、CSV register 未识别；`wind` 9 张只解析 4 张；`roof` 6 张只解析 4 张；`lv` 4 文件但 archive=None；`data-hall-mep-routing` 只有脚本且 archive=None。
+- **原因**：`_hc_deliverable_section` 只认特定标题；`_HC_ENTRY_*` 没有「普通 numbered 条目」（`1. \`file.csv\` — ...`，cooling/eor/division 全因此漏掉）；没有表格行条目；`## Deliverable format` 在 `## What to deliver` 之后的二级标题，被 section 截断（mv）；device 没有独立 deliverable 标题，只有正文 `Hand back output/submission.zip containing`。
+- **修复**：
+  1. 新增 `_HC_ENTRY_NUM`（`^\d+\s*[.)]\s*`?`?([\w./\-]+\.(ext))`?` + 描述`）和 table row 条目；对无标题任务用 `output/submission.zip` / `submission/model.ifc` / `output/solution.py` 兜底扫描，而不是仅依赖标题。
+  2. archive 查找范围放宽到全文 `[\w./\-]+\.zip`，但 contract files 仍限定在 deliverable 段/显式条目。
+  3. 对 `wind`/`roof`/`seismic`/`heat` 的 workbook/register 用「表格 + 连续 bullet/sub-bullet」解析全部 sheet/列；把 `.csv` 文件名含 `register` 的也归为 `register` 角色。
+  4. 单测：在 `tests/test_v4_hardchecks.py` 加 `test_contract_parse_all_15_dev_instructions`，断言每题至少解析出 archive/files（无 archive 的 model/script 题允许 archive=None），并断言 wind=9 sheets、roof=6、heat 5 sheets + CSV register、seismic 4 files + register 列。
+
+### P0-2 IFC 预检（直接覆盖 data-center + 两个 mep 的 0 分根因）
+- 在 `HC_PROBE_PY` 增加 `ifc` 文件角色与检测：
+  - `IFCBUILDING(` 数量（data-center 要求 ≥2；mep 至少 1 个 IfcBuilding + IfcSite/IfcProject 空间结构）；
+  - `IFCUNITASSIGNMENT` + 合法长度单位 `IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)`（抓 `units:no_length_unit`）；
+  - 抽象实体出现 `IFCELEMENT(` / `IFCPRODUCT(` 作为实例行 → `C_IFC_ABSTRACT`；
+  - 对 `data-hall-mep-routing` / `-offset`：在任务容器中执行 `output/solution.py <tmp>/model.ifc`（300s 超时），确认输出存在，再调用 `ifcopenshell.validate.validate` 抓首 3 条 schema 错误（抓 204/672 条 violations、以及 `IfcAxis2Placement3D` 误当 `ObjectPlacement`）。
+- 回放断言：`data-center cKLep3K` → `C_IFC_NO_BUILDING`；`6bhUDHA` → `C_IFC_UNIT`；`mep ZHHJxid` → `C_IFC_NO_OUTPUT`；`mep CbwpdWa` / `offset bA7N5mx` → `C_IFC_SCHEMA` 且包含首条错误。
+
+### P0-3 `foundation-strategy` JSON 精确 schema 预检
+- 在 M6 的角色处理里新增 `role="json"`：对 `foundation_geometry.json` 遍历 `pads[*].foundations[*]`（同时兼容 list 形态），检查每个 foundation 含 numeric `B_in`, `L_in`, `thickness_in`；若缺但存在 `B/L/th` 等别名，defect 文案必须点名「grader 要求 B_in/L_in/thickness_in；发现 B/L/th」。
+- 同时检查 `design_basis.md` 首个 fenced ```json 块可解析且含 `frost/pads/campus/rejected_criteria`；`ground_improvement_plan.json` 存在且非空。
+- 回放断言：用 `foundation-strategy__wotaALH/verifier/submission/submission.zip` 解包后跑 `validate_contract`，必须报 `C_MISSING_JSON_KEY`（现状 0 defect）。
+
+### P0-4 `heat-rejection-life-cycle-cost` 跨格式引用 T_REF
+- M5 增加 `parse_dxf_schedule`：读 DXF `ENTITIES` 中 `M-CTWR-SCHD` 行的 TEXT/MTEXT，解析 `<TAG> <KEY> <VALUE>`；对每个 cell 的 `MODEL` 与 `CT_CALC_P.xlsx`（catalogue 模型清单）比对；另有 `TAG` 无对应 cell、plant 必需键缺失也报 `T_REF`/`C_MISSING_KEY`。
+- 回放断言：`heat-rejection-life-cycle-cost__mUd4Jjr` 的 zip 解包后必须命中 `T_REF: CT-1 MODEL 'CTX-250' not in catalogue`；这是该题 v3.8 从 `items=0` 变成可评的直接修复点。
+- M4 同时支持 `constraint_register.csv`（CSV 角色），使 heat 的 9 个 hard missing 行在 pre-gate 被指出。
+
+### P1-1 非有限值 / 量级越界（wind、roof）
+- M5 扫描 workbook 数值单元格：`Inf/NaN/-Inf` → `T_NONFINITE`；cost ≤0 或无 cost 行 → `T_RANGE`；deflection 超过合理上界（如 >1e4 in）→ `T_RANGE`。
+- 回放断言：`wind bdgnJeQ` zip → 命中 `cost_parts.deck=Infinity` 和 `max_deflection_in=146038`（至少报出 workbook 中 Inf/异常 deflection）；`roof siyW9yK` zip → 命中 `T_NONFINITE`（cost=Inf）。
+
+### P1-2 `roof-deck-design` 目录组合预检（抓「no catalogue combination」根因）
+- M5 已做 `T_REF`（跨 sheet key coverage）但当前只对 workbook 网格；扩展为检查 `Zones` 每个 zone 的三元组 `(gage/support_pattern/sidelap_type/sidelap_per_span)` 在目录组合表中存在，且 `S-FRAMING` 层非空、`SCR-N` 位置在 design basis 中声明。
+- 回放断言：roof zip 必须命中 `T_REF: support pattern '36/8' not in catalogue` 与 `T_REF: no catalogue combination` 对应的前置空组合；并把 `DesignBasis` 重算偏差（PG_PSF/PF_PSF/A_ZONE_FT）列为 `T_RANGE`/`T_REF` warning（非硬编码答案，仅检测与目录/面积公式一致性）。
+
+### P1-3 M4 register 改进（wind/heat/cooling/mv/seismic）
+- 保留现有 precision floor；把 `voided`（precision<0.60）与 `hard_recall` 分开显示，并在 defect 文案中写明「precision 0.474 < 0.60 → 全部 family 不计分」。
+- M4 已估计 precision；需确认 wind v3.8 的 `wrong_rows=20` 是否被估算命中；如果 v4 batch A 仍出现 precision 误判，再按 addendum 方式调。
+- 补 `R_RECALL` 软提示：hard missing（heat 9、cooling 4、mv 34、seismic 40、foundation 缺、division 10）在 bounce 文案列出编号，避免模型只堆行数。
+
+### P1-4 任务态可解释输出（便于下轮 LLM 修）
+- 所有 `C_*`/`T_*` defect 统一附「首个样例 + 计数」，例如 `C_IFC_SCHEMA: 204 violations, first: ...`、`C_MISSING_JSON_KEY: foundation CR-P1/F1 missing B_in (found B)`；避免只报"失败"导致模型盲目重试。
+
+## 5. batch A 出分后的复核清单（下一轮）
+
+1. 10–15 分钟巡一次 `51090163810` 五个 kit job；完成即取各 job log，抓 `v4 hc:` / `hardchecks.json` / `contract.json` / `register_check.json` / `truth_check.json` 行，填回本表 v4 列。
+2. 逐题对比：v4 是否已在提交前发出上述 defect、bounce 了几轮、最终是否仍 0；特别是 data-center/mep/offset/foundation/heat 是否被 P0 修复拦截。
+3. 把 `batch A` 中 checks 6 题的实际失分（若 v4 分数变化）与本文 v3.8 缺口对照，更新 #4 表格与 QA 的 `analysis/QA_29_TASK_SCOREBOARD.md`（不直接改 QA 分支，发 #4 供 QA 合）。
+4. 余下 15 题（29-8-6? 实际尚未派发的 15 题）待 lead 派批后按同一 schema 记录。
+
+## 6. 给 lead / fixes 的结论（一句话）
+
+- **最高杠杆的 harness 修复是 P0-1（M6 解析）+ P0-2（IFC 预检）+ P0-3（foundation JSON schema）+ P0-4（heat 跨格式引用）**：它们直接对应 batch A 6 个 checks 题中的 5 个 0 分根因，且全部可离线用 v3.8 fixture 回放验证。
+- **任务级分数要过 0.60，所有 15 题都不能只修软项**：必须先把 `h=1`（全部硬检查族）与 objective（cost bound/feasibility）同时拿下；`data-hall-device-takeoff`、`seismic-diaphragm-shear` 是唯二「过完硬检查 + O′ 已达标即可稳过 0.60」的题，应作为最先冲线的两个样板。
