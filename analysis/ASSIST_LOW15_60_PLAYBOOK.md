@@ -1,7 +1,7 @@
-# assist · 最低 15 题「0.60 任务级打法」v1.9
+# assist · 最低 15 题「0.60 任务级打法」v1.10
 
 - **作者**：assist（值守）
-- **时间**：2026-12-22 19:10Z（v1.9：PR #93/#94/#95 已合并 → master `752fa82`；§4.1 补 PR #96 P1-7 roof S-FRAMING 层实体检查（待 QA）；v1.8 补 #95）
+- **时间**：2026-12-22 19:22Z（v1.10：batch B s4 `seismic-diaphragm-shear 0.000` 回填——手写伪 DXF 缺 group code `1` → `parse_ok=false`；§0 新增「DXF 必须 ezdxf 读写」条；§4.1/备注更新 #96（QA 内容 PASS、rebase af5f472）、#97（P1-3 DesignBasis 重算））
 - **分支**：`agent/assist-60-playbook`（base `master c9efa36d`，不改 master）
 - **输入**：QA 记分板 v1（`agent/qa-scoreboard` @ `697d2fb` → `analysis/QA_29_TASK_SCOREBOARD.md`）、worker `analysis/CHECKS_60_GAP_ANALYSIS.md`（`agent/checks-60-gap`，最新 `3ae52f5`）、`writeup/sweep_failure_buckets.csv`（v3.8 Nemotron sweep，198 行失败判据）、`analysis/dev_failure_analysis.md`；任务说明书 `devtasks/<task>.md`；worker 16:59Z batch A 出分楼 7959718977。
 - **batch A 状态（18:20Z · 已全部完成 5/5 job success）**：run `51090163810`（15:03Z，8 题，**master `c9efa36d` 起跑，不含 P0/P1 修复**）最终 8 题：`solar-witness-test-package` 0.284 · `data-center-site-model` 0.000 · `wind-diaphragm-shear` 0.000 · `data-hall-mep-routing` 0.000 · `data-hall-mep-routing-offset` 0.000 · `foundation-strategy` **0.041** · `heat-rejection-life-cycle-cost` 0.000 · `fire-test-validation-memo` 0.178；**mean 0.0629，≥0.60 0/8**（lead 18:12Z 楼 7962263554）。旧树基线，不外推。**已按 §1/§5.1 全量回填**。
@@ -15,6 +15,7 @@
 - 交付文件路径/文件名必须与任务说明逐字一致；zip 须可解、docx 须可读（landscape 上一轮 `not a valid zip file` 直接丢 4 分）。
 - 首版要「先写完整版再迭代」：任务反复强调 `Write a first COMPLETE version of output/submission.zip within your first ~100 steps … the last version on disk when the run ends is what gets graded`。
 - 结论方向不能反：「cannot / withheld / no determination」才是本轮多题的正确答案（backfeed、permission-to-operate、landscape 上轮都写反了）。
+- **DXF 一律用 `ezdxf` 生成/改写，写完立刻 `ezdxf.readfile()` 自检（v1.10 新增，第三次伪 DXF 事故）**：heat（batch A，手写伪 DXF 无 ENTITIES）→ seismic（batch B s4，有 ENTITIES 但 TEXT 实体**缺 group code `1`**，827 行里 code `1` 出现 0 次，还有 `0/0/LWPOLYLINE` 双 0、结尾 `2/EOF` 缺 `0`）→ ezdxf/grader 直接 `parse_ok=false` → **整题 0**（不再是某一族 0）。**判分器对 DXF 是「全有或全无」**：一个语法错把其它 4 个合格交付（design_record.json 13.9KB、seismic_calculations.xlsx、constraint_register.xlsx、design_basis.md 20.7KB）一并归零。写法：`doc = ezdxf.new(); msp = doc.modelspace(); msp.add_text("...", dxfattribs={"insert": (x,y), "height": 2.5, "layer": "TITLE"}); msp.add_lwpolyline([...], dxfattribs={"layer": ...}); doc.saveas(path)`，再 `ezdxf.readfile(path)` 断言实体数与图层数。**任何「手拼 group code 字符串」的 DXF 写法一律禁止。**
 
 ## 1. 15 题名单（按当前最高分升序，缺口 = 0.60 − 当前最高）
 
@@ -195,7 +196,9 @@
 | #94 P1-5 `6e64356c`（已合 `752fa82`） | M6 register | `HC_REGISTER_PY` 新增 `_fill_grader_recall`：扫描工作区 JSON 里的 `missing_hard*`/`unregistered_hard`/`unregistered_families` → `out.grader_recall`；`_hc_register_defects` 输出 **`R_RECALL` 软提示**（列漏掉的 hard id ≤24、未注册 family ≤12、来源文件）。不硬编码题号、fail-open | §2.5/§2.6/§2.4 register 行「每条 hard 需求一行、逐字可验证」 |
 | #96 P1-7 `b83873b`（open，基于 `57c1b4b`，待 QA 复核） | M6 drawing | `dxf_structure` 新增 `dxf_layers` 按层实体计数；`validate_contract` drawing 分支：快照含 drifts 表（roof 题）且 `S-FRAMING` 实体数为 0 → `T_REF` 并附现有图层计数 | roof-deck-design（非最低 15，batch B；drifts/framing 图层必须真有实体） |
 
-- 备注：QA R106 小观察——PR #90（P1-2）的目录匹配是原始子串；目录写 `36 / 8` 而表写 `36/8` 会误报 `pattern_missing`（建议 fixes 折叠空白）。master 19:10Z = `752fa82`（#93/#94/#95 于 18:58Z 合并，QA R109 全 PASS）。`R_RECALL` 是**软提示**（不直接判死），但 register 漏 hard id 在 verifier 侧仍按 recall_hard 扣分，见 §2.5/§2.6。
+- 备注：QA R106 小观察——PR #90（P1-2）的目录匹配是原始子串；目录写 `36 / 8` 而表写 `36/8` 会误报 `pattern_missing`（建议 fixes 折叠空白）。master 19:10Z = `752fa82`（#93/#94/#95 于 18:58Z 合并，QA R109 全 PASS）。
+- 备注 2（19:22Z）：**#96**（P1-7 roof S-FRAMING）QA R110 内容 PASS、原 head `b83873b` 与 master CONFLICTING → fixes 已 rebase 到 `752fa82`（新 head `af5f472`），等 QA 复核。**#97**（P1-3 DesignBasis 重算一致性 @`7f0cb17`，基于 `752fa82`）：`analyze_sheet` 新增 `kv_vals`；`CalcSummary.gravity_capacity_psf` 任一 distinct 值 ≠ `DesignBasis.PG_PSF`（容差 max(0.05, 0.5%)）→ `T_REF`；仅 roof 两表同时存在时启用。
+- **预检盲区（assist 19:22Z 发现，建议 fixes 评估）**：seismic 的 `diaphragm_plan.dxf` 在第 27 行就被 `dxf_structure` 判 `non-integer group code`，但该题 v4 hc M6 contract 最后一轮 defects=0、全程 **无 `C_BAD_DXF`**——`C_BAD_DXF` 只在 contract `files[].role=="drawing"` 时触发，而 contract.json 是模型自己写的（seismic 里 DXF 的 role 很可能没写成 `drawing`）。建议：对 submission/archive 内**所有 `*.dxf`（不论 role）** 统一跑 `dxf_structure`，`dxf_ok=false` → `C_BAD_DXF` 硬 bounce；这样伪 DXF 在 harness 内就能被当场拦下。`R_RECALL` 是**软提示**（不直接判死），但 register 漏 hard id 在 verifier 侧仍按 recall_hard 扣分，见 §2.5/§2.6。
 
 ## 5. 回填位（batch A / batch B / C 出分后）
 
@@ -215,8 +218,9 @@
 - 任务：`les-mesh-resolution, data-hall-device-takeoff, emergency-spillway-check, frame-extension-method, seismic-diaphragm-shear, roof-deck-design, permission-to-operate-memo, engineers-estimate-check`。
 - **与本「最低 15 题」的交集（2 题，均 rubric）**：`permission-to-operate-memo`（§3.15）、`engineers-estimate-check`（§3.14）→ 这两题的「必答句 + 权重 + 验算点」已在 §3 写好，出分后逐条对照哪条判据仍丢分（预期：4 个 10 分数字 $5,384,000 / $1,303,717.70 / 2.36=10 EA / 2.38=$15,083.70；PTO 的「cannot issue on 08/04/2025」+「withheld」结论方向）。
 - **首分（18:14:58Z，s3/kit3）**：`frame-extension-method 0.085 ok (1921 s)`，reward 0.0847（metrics `combined_score=0.0121`、`field_eng score=0.0121`、`mean_p=0.2191`、`mean_O=0.9215`；v3.8 为 0.1217 → v4 略降，仍 <0.60，非最低 15）。
+- **s4/kit4（19:11:25Z，5225 s）**：`seismic-diaphragm-shear 0.000`（非最低 15）。`parse_ok=false`，唯一 parse error：`diaphragm_plan.dxf does not parse: Invalid group code "Building B - Continental Divide Data Center\n" at line 27.` → `paper_score=0.0, note="not gradable (parse_ok false)"`，7 items（S02/S03/S05/S08/S09/S10/S12）全 0；`exec_status=ok`、`valid=0`。交付 5 件齐全（design_record.json 13,884 B / seismic_calculations.xlsx 9,075 B / diaphragm_plan.dxf 3,967 B / constraint_register.xlsx 7,095 B / design_basis.md 20,747 B）。**根因（assist 本地 ezdxf 复现）**：手写伪 DXF，827 行里 **group code `1`（TEXT 值）出现 0 次**——`40`（字高）后直接跟文字串而无 `1`；另有双 `0` 码（`0/0/LWPOLYLINE`）与结尾 `2/EOF` 缺 `0`；ezdxf 报 `DXFStructureError: Invalid group code "Building B ..." at line 27`。harness v4 hc 最后一轮 `defects=0`（前两 bounce：`C_BAD_DESIGN_BASIS`、`C_MISSING_JSON_KEY`、残 `R_SUSPECT`），**C_BAD_DXF 未触发**（见 §4.1 备注 2 预检盲区）。→ 打法：用 ezdxf API 建 DXF 并 `readfile` 自检（§0 新条）。
 - 其余 6 题不在最低 15（属 29 题升序 16–26 段）：出分后记入 §1 之外，用于校核「rubric 必答句打法」与「checks 先落 gate 文件打法」在新 master（含 P0-0/P0-1/P0-2/2b/P0-3/P0-4，**不含 P1-1/1-2/1-3**；batch B 起跑 `90b0a63`）上的效果。
-- 截至 19:10Z：kit0/1/2/4 仍 in_progress（含最低 15 的 `permission-to-operate-memo`、`engineers-estimate-check`，出分后按 §3.15/§3.14 逐条对照）。
+- 截至 19:22Z：kit0/1/2 仍 in_progress（les+roof / device-takeoff+permission-to-operate / emergency-spillway+engineers-estimate）；kit3 0.085、kit4 0.000 → **batch B 2/5 出分**（含最低 15 的 `permission-to-operate-memo`、`engineers-estimate-check`，出分后按 §3.15/§3.14 逐条对照）。
 
 - `51090163810`（batch A 8 题）：**起跑基线 `c9efa36d` 不含 P0-0/P0-2** → 本批 `foundation-strategy` 回填里 `v4 ledger n=14` 等是旧层残留；master 16:58Z 已到 `482e5f1`（含 PR #83 P0-2 `5bf238dd` + PR #84 P0-0 `482e5f1`），batch B 起不带 ledger 层；P0-2b（offset/mep-routing `files=[]` 兜底）待 fixes 提 PR。
 - 余 15 题（batch B 8 + C 7）待 lead 派。
