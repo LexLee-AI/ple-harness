@@ -3783,6 +3783,17 @@ def validate_contract(spec: dict[str, Any], snap: dict[str, Any]) -> list[str]:
             )
           if int(s.get("n_rows") or 0) == 0:
             defects.append(f"C_EMPTY_SHEET: `{name}`/`{sh['name']}` 没有数据行")
+        nf = list(e.get("nonfinite") or [])
+        for _s in e.get("sheets") or []:
+          nf += list(_s.get("nonfinite") or [])
+        if nf:
+          defects.append(f"T_NONFINITE: `{name}` 含 Inf/NaN/错误值单元格: {', '.join(str(x) for x in nf[:6])}（数值链路已断，必须修正）")
+        rhs = list(e.get("range_hits") or [])
+        for _s in e.get("sheets") or []:
+          rhs += list(_s.get("range_hits") or [])
+        rhs = list(dict.fromkeys(rhs))
+        for rh in rhs[:4]:
+          defects.append(f"T_RANGE: `{name}` {rh} 超出合理量级（疑似列错位/口径错误）")
       elif role == "pdf":
         magic = str(e.get("magic") or "")
         if not magic.startswith("%PDF"):
@@ -4128,7 +4139,7 @@ def _hc_register_defects(
   )
   if pe < fl:
     defects.append(
-        f"R_PRECISION: register 估计精度 {pe:.2f} 低于地板 {fl:.2f}（verified {verified} / wrong {wrong}；构成 {makeup}）— 按规则 precision 低于 {fl:.2f} 整表作废、p 归零。必须立即删改不可逐字验证的行（document 不在资料里 / 出自 superseded 文档 / clause 在文档里找不到 / 数字不在该文档 printed numbers ±2% 内），宁缺毋滥。可疑行: {susp}"
+        f"R_PRECISION: register 估计精度 {pe:.2f} 低于地板 {fl:.2f}（verified {verified} / wrong {wrong}；构成 {makeup}）— 按规则 precision 低于 {fl:.2f} 整表作废、p 归零，全部 family 不计分。必须立即删改不可逐字验证的行（document 不在资料里 / 出自 superseded 文档 / clause 在文档里找不到 / 数字不在该文档 printed numbers ±2% 内），宁缺毋滥。可疑行: {susp}"
     )
   elif wrong >= max(2, int(0.10 * (verified + wrong))):
     defects.append(
@@ -4345,6 +4356,29 @@ def analyze_sheet(name, rows):
         cols[h] = {"n_distinct": len(distinct), "distinct": sorted(distinct)[:30],
                    "n_null": nulls, "n_neg": neg, "min": mn, "max": mx,
                    "numeric": bool(n and nnum == n - nulls and nnum > 0)}
+    nonfinite, range_hits = [], []
+    try:
+        _errs = {"#NUM!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#N/A", "#NUM",
+                 "#DIV/0", "#N/A!", "INF", "INFINITY", "-INF", "NAN"}
+        for r in body:
+            for ci, h in enumerate(headers):
+                v = r[ci] if ci < len(r) else None
+                if isinstance(v, float) and (math.isnan(v) or math.isinf(v)):
+                    if len(nonfinite) < 8:
+                        nonfinite.append(f"{h}={v}")
+                elif isinstance(v, str) and v.strip().upper() in _errs:
+                    if len(nonfinite) < 8:
+                        nonfinite.append(f"{h}={v.strip()}")
+        for h, c in cols.items():
+            mx = c.get("max")
+            if mx is None:
+                continue
+            if re.search(r"deflect|drift", h) and abs(mx) > 1e4:
+                range_hits.append(f"{h} max={mx:g} (>1e4)")
+            elif re.search(r"(?:^|_)(?:cost_usd|unit_cost(?:_usd)?|total_usd)$", h) and abs(mx) > 1e6:
+                range_hits.append(f"{h} max={mx:g} (>1e6)")
+    except Exception:
+        pass
     kv_keys = []
     try:
         ne = [r for r in rows if any(c not in (None, "") for c in r)]
@@ -4357,7 +4391,7 @@ def analyze_sheet(name, rows):
         kv_keys = []
     return {"name": name, "key": key, "headers": headers, "n_rows": n,
             "placeholders": ph_total, "dup_headers": sorted(set(dups)), "cols": cols,
-            "kv_keys": kv_keys[:80]}
+            "kv_keys": kv_keys[:80], "nonfinite": nonfinite, "range_hits": range_hits}
 
 
 def extract_text(path):
