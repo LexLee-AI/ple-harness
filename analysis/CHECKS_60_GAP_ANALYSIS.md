@@ -116,7 +116,8 @@
   - `IFCSIUNIT` 每行按逗号切成 4 段、Prefix 与 Name 之间不得粘连（抓 `$.SQUARE_METRE.` / `$.CUBIC_METRE.`）；`IFCUNITASSIGNMENT` 存在且至少含一个 `.LENGTHUNIT.` `.METRE.` 单位；
   - 抽象实体出现 `IFCELEMENT(` / `IFCPRODUCT(` 作为实例行 → `C_IFC_ABSTRACT`；
   - 对 `data-hall-mep-routing` / `-offset`：在任务容器中执行 `output/solution.py <tmp>/model.ifc`（300s 超时），确认输出存在，再调用 `ifcopenshell.validate.validate` 抓首 3 条 schema 错误（抓 204/672 条 violations、以及 `IfcAxis2Placement3D` 误当 `ObjectPlacement`）。
-- 回放断言：`data-center cKLep3K` → `C_IFC_NO_BUILDING`；`6bhUDHA` → `C_IFC_UNIT`；`mep ZHHJxid` → `C_IFC_NO_OUTPUT`；`mep CbwpdWa` / `offset bA7N5mx` → `C_IFC_SCHEMA` 且包含首条错误。
+- **实测触发缺口（16:52Z batch A offset）**：PR #83 当前 head 的 `_hc_ifc_run_cfg()` 只查 `hc_contract["files"]` 中 `role=="script"`；但 base c9efa36d 的 M6 对 offset 输出 `files=[] archive=None`，因此 Part B 不会执行 `solution.py`；Part A `_hc_ifc_prose_file` 又跳过含 `solution.py` 的文本。offset 新跑 16,281 B `solution.py` 已能写出 82,465 B `model.ifc`（733 条 violations），硬检查仍 `PASS (round 0/2)`。在 P0-1 合并前，PR #83 必须加兜底：`hc_contract.files` 为空且任务说明/文件探测到 `solution.py` 时，构造 `{"script":"output/solution.py","timeout":300}` 仍跑 `HC_IFC_RUN_PY`；单测覆盖 `files=[]` 仍命中 `C_IFC_SCHEMA`。
+- 回放断言：`data-center cKLep3K` → `C_IFC_NO_BUILDING`；`6bhUDHA` → `C_IFC_UNIT`；`mep ZHHJxid` → `C_IFC_NO_OUTPUT`；`mep CbwpdWa` / `offset bA7N5mx` → `C_IFC_SCHEMA` 且包含首条错误；batch A `offset__jdJiyb3`（733 violations）→ `C_IFC_SCHEMA`。
 
 ### P0-3 `foundation-strategy` JSON 精确 schema 预检
 - 在 M6 的角色处理里新增 `role="json"`：对 `foundation_geometry.json` 遍历 `pads[*].foundations[*]`（同时兼容 list 形态），检查每个 foundation 含 numeric `B_in`, `L_in`, `thickness_in`；若缺但存在 `B/L/th` 等别名，defect 文案必须点名「grader 要求 B_in/L_in/thickness_in；发现 B/L/th」。
@@ -149,7 +150,12 @@
 ### 5.0 已出分（截至 15:59Z，run `51090163810` 仍 4/5 in_progress）
 
 - **kit (3) completed 15:37:18Z**：`data-hall-mep-routing 0.000 ok (1744 s)`（v3.8 同为 0；新 trajectory 见 §4 P0-0）。新 artifact `files/.../output/` 只有 `solution.py` 22,430 B，无 `model.ifc`/`reconciliation.json`；final_message 73 B 被截断在修 `add_crahs` TypeError。v4 hardcheck 已做 deliverable 探测但未及在时限内修完。
-- 其余 4 个 shard（kit 0/1/2/4）仍 in_progress；出分后按 §2 同表填 v4 列。
+- **kit (4) completed 16:52:07Z**：`foundation-strategy 0.041 ok (6011 s)`（v3.8 0.000）。`paper_score=0.040625`；P0-3 生效后 `parseable_rate=1.0`（v3.8 为 0），`mean_p=0.1015625`，但 `hard_pass_rate=0.0`（每 pad 32 族仅 3 族 engineered 通过），`mean_objective=0`；`candidate_cost_usd=6,536,722.66` vs `certified_lower_bound_usd=366,970.79`；register `precision=0.7212 / recall_hard=0.5 / rows=104`。v4 hardcheck 轨迹：M4 `rows=104 verified=46 wrong=58 precision_est=0.4423` → `bounce 1/2: C_MISSING_SHEET, R_PRECISION`；模型把 sheet 改名 `Register`，随后 prompt tokens ≥12M 进 convergence，M4 仍 2 defect（`convergence mode - 2 defect(s) logged (no bounce)`），说明 P0-3 解决了 JSON 键解析但**没有**解决造价/设计族/hard 与寄存器质量；另 `v4 ledger: n=14 source=llm`（P0-0 仍挂）。
+- **kit (2) completed 16:52:47Z**：`data-hall-mep-routing-offset 0.000 ok (2080 s)`（v3.8 0.000），`fire-test-validation-memo 0.178 ok (3354 s)`（rubric 题，非 checks）。
+  - offset 新 verifier：`ERR_VALIDATE`，**733 条 schema/EXPRESS violations**（首条 `Attribute not optional`，仍大量 `Entity IfcObjectPlacement is abstract` / `IfcRepresentation is abstract`）；`solution.py` 16,281 B 实际可生成 `model.ifc` 82,465 B，但 schema 不过，gate 0 即失败 → 0.000。
+  - offset 新 M6 复核：`v4 hc M6 contract: files=[] archive=None defects=0`，随后 `v4 hc: PASS (round 0/2)`；**v4 硬检查层对 offset 完全漏检**。这同时说明即将合并的 PR #83 Part B 存在触发缺口：`_hc_ifc_run_cfg()` 只在 `hc_contract["files"]` 有 `role=="script"` 时运行 `solution.py`，而当前 M6 对 offset/mep-routing 解析为 `files=[]`；Part A `_hc_ifc_prose_file` 又显式跳过含 `solution.py` 的脚本题 → PR #83 合并后下一次 offset/mep-routing 仍可能直接 `PASS`。必须让 P0-1 解析 `solution.py`，或在 `_hc_ifc_run_cfg` 加指令文本兜底（任务说明出现 `output/solution.py` 且为 `grading=checks` 时也跑 probe），并加「files=[] + instruction 含 solution.py → 运行 probe 并报 `C_IFC_SCHEMA`」单测。
+  - fire-test-validation-memo 0.1779 = 37/208 weighted rubric（rubric judge 一次 429 后 15s 重试成功）；rubric 层 ledger n=13，模型写了 `direct_answers.md` 6,177 B。
+- 截至 16:53Z，剩余 kit (0)（solar-witness-test-package + heat-rejection-life-cycle-cost）与 kit (1)（data-center-site-model + wind-diaphragm-shear）仍 in_progress；出分后继续回填。
 
 1. 10–15 分钟巡一次 `51090163810` 五个 kit job；完成即取各 job log，抓 `v4 hc:` / `hardchecks.json` / `contract.json` / `register_check.json` / `truth_check.json` 行，填回本表 v4 列。
 2. 逐题对比：v4 是否已在提交前发出上述 defect、bounce 了几轮、最终是否仍 0；特别是 data-center/mep/offset/foundation/heat 是否被 P0 修复拦截。
