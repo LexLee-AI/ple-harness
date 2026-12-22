@@ -1,10 +1,10 @@
-# assist · 最低 15 题「0.60 任务级打法」v1.5
+# assist · 最低 15 题「0.60 任务级打法」v1.6
 
 - **作者**：assist（值守）
-- **时间**：2026-12-22 18:12Z（v1.5：新增 §4.1 harness 预检 ↔ 打法验算点对照表，覆盖 P0-3/P0-2/P0-0/P0-2b/P0-4/P0-1/P1-1/P1-2）
+- **时间**：2026-12-22 18:20Z（v1.6：batch A 全 8 题出分回填——data-center 0.000（`file:parse_error` signal 11）、wind 0.000）
 - **分支**：`agent/assist-60-playbook`（base `master c9efa36d`，不改 master）
 - **输入**：QA 记分板 v1（`agent/qa-scoreboard` @ `697d2fb` → `analysis/QA_29_TASK_SCOREBOARD.md`）、worker `analysis/CHECKS_60_GAP_ANALYSIS.md`（`agent/checks-60-gap`，最新 `3ae52f5`）、`writeup/sweep_failure_buckets.csv`（v3.8 Nemotron sweep，198 行失败判据）、`analysis/dev_failure_analysis.md`；任务说明书 `devtasks/<task>.md`；worker 16:59Z batch A 出分楼 7959718977。
-- **batch A 状态（17:52Z）**：run `51090163810`（15:03Z，8 题，**master `c9efa36d` 起跑，不含 P0-0/P0-2**）→ kit 0/2/3/4 完成，**仅 kit 1 仍 in_progress（data-center-site-model + wind-diaphragm-shear）**。已出 6/8 题：`data-hall-mep-routing` 0.000 · `foundation-strategy` **0.041** · `data-hall-mep-routing-offset` 0.000 · `fire-test-validation-memo`(rubric) 0.178 · `solar-witness-test-package`(rubric) 0.284 · `heat-rejection-life-cycle-cost` **0.000**。**已按 §1/§5.1 回填**。
+- **batch A 状态（18:20Z · 已全部完成 5/5 job success）**：run `51090163810`（15:03Z，8 题，**master `c9efa36d` 起跑，不含 P0/P1 修复**）最终 8 题：`solar-witness-test-package` 0.284 · `data-center-site-model` 0.000 · `wind-diaphragm-shear` 0.000 · `data-hall-mep-routing` 0.000 · `data-hall-mep-routing-offset` 0.000 · `foundation-strategy` **0.041** · `heat-rejection-life-cycle-cost` 0.000 · `fire-test-validation-memo` 0.178；**mean 0.0629，≥0.60 0/8**（lead 18:12Z 楼 7962263554）。旧树基线，不外推。**已按 §1/§5.1 全量回填**。
 - **master 现状（17:40Z）**：`90b0a63`（= P0-3 `db6332be` + P0-2 `5bf238dd` + P0-0 `482e5f1` + P0-2b `dd3b5672` + P0-4 `90b0a63`；**P0-1 PR #87 复核中**）。batch A 为旧树 `c9efa36d`；batch B `51125230051` 于 17:37Z 派于 `90b0a63`（见 §5.2）。
 
 ## 0. 口径（所有题共用）
@@ -20,12 +20,12 @@
 
 | # | task | grading | v3.8 | v4 当前 | 缺口 | batch A |
 |---:|---|---|---:|---:|---:|---|
-| 1 | `data-center-site-model` | checks | 0.0000 | — | 0.600 | 待出分(kit0/1) |
+| 1 | `data-center-site-model` | checks | 0.0000 | 0.000 | 0.600 | ✓ s1 7258s |
 | 2 | `data-hall-mep-routing-offset` | checks | 0.0000 | 0.000 | 0.600 | ✓ s2 2080s |
 | 3 | `data-hall-mep-routing` | checks | 0.0000 | 0.000 | 0.600 | ✓ s3 1744s |
 | 4 | `foundation-strategy` | checks-judge | 0.0000 | **0.041** | 0.559 | ✓ s4 6011s |
 | 5 | `heat-rejection-life-cycle-cost` | checks | 0.0000 | 0.000 | 0.600 | ✓ s0 4131s |
-| 6 | `wind-diaphragm-shear` | checks | 0.0000 | — | 0.600 | 待出分(kit0/1) |
+| 6 | `wind-diaphragm-shear` | checks | 0.0000 | 0.000 | 0.600 | ✓ s1 3487s |
 | 7 | `landscape-sheet-revision` | rubric | 0.0260 | — | 0.574 | |
 | 8 | `division-26-specifications` | checks | 0.0323 | — | 0.568 | |
 | 9 | `lv-cable-sizing` | checks-judge | 0.0447 | — | 0.555 | |
@@ -45,6 +45,7 @@
 - **v3.8 两根因（两 job 都 0）**：`cKLep3K` → `verdict=EXTRACTION_FAILED, gate_errors=["file:no_buildings"]`（no IfcBuilding entities），`capture.files={}`（空提交）；`6bhUDHA` → 写出 model.ifc（8495 B）但 `verdict=IFC_INVALID, gate_errors=["units:no_length_unit"]`（unit resolution failed: Index 8 is out of range for variant of size 7）——IFC 单位/枚举 index 不合法。
 - **验算点**：`IFCBUILDING(` ≥ 2；`IFCPROJECT`/`IFCSITE` 存在；`IFCUNITASSIGNMENT` 含 `IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)`；`DCD_NETWORKS` 属性集存在；输出 `output/model.ifc` 非空、可被 STEP 解析。
 - **常见失分句**：`file:no_buildings`、`units:no_length_unit`。
+- **v4 回填（batch A s1，7258 s → 0.000）**：`BEhBWKn` 交了 `submission/model.ifc` 9,841 B（7 个 `IFCBUILDING(`；`#1=IFCPROJECT('DCBIM_P6_002',$,'dcbim_p6_002',$,$,$,$,(#10),#5)` 9 参 ✓；`#5=IFCUNITASSIGNMENT((#3,#4,#2))` ✓），但 verifier `verdict=IFC_INVALID, gate_errors=["file:parse_error"]`，detail **`parse error: parser crashed (signal 11)`**。**assist 本地 ifcopenshell 0.9.0.post1 复核出三处硬伤**：① `#2/#3/#4=IFCSIUNIT(*,.LENGTHUNIT.,\$,.METRE.)` —— **`\$` 是非法 STEP 转义**（疑似字符串替换把 `$` 写成 `\$`；改回 `$` 后该行可解析）；② **DATA 段没有 `ENDSEC;`，`END-ISO-10303-21;` 写在第 176 行，177–180 行又追加了 `#169/#170/#171`（DCD_Networks 属性集）** → 实体落在 END-ISO 之后；③ `#169=IFCPROPERTYSINGLEVALUE('json',$,IFCLABEL('{...}'),$');` 末尾多了一个 `'`（`$'` 而非 `$`）。本地把 ① `\$`→`$`、② END-ISO 移到末尾并补 `ENDSEC;` 后可打开 **170 实体 / 7 个 IfcBuilding**（`DCD_Networks` 因 ③ 仍读不到）。**0.60 打法（data-center 第一条）**：**不要手写文本拼 IFC**——用 ifcopenshell API 建实体再 `file.write()`；若必须文本拼接，写完必须用 `ifcopenshell.open()` 回读自检（≥2 个 IfcBuilding、`DCD_Networks` psets 在、`IFCSIUNIT` 里无 `\$`、`END-ISO` 是最后一行、无实体在其后）。
 
 ### 2. `data-hall-mep-routing-offset` — checks · 0.0000 · batch A
 - **必须过**：gate 0 schema（不能再有 `ERR_VALIDATE`）→ clash → connectivity → `compliance × min(1, L_opt/L_yours) ≥ 0.60`；外加 `output/reconciliation.json`（每条图纸 numeric clearance/size/spacing note 的抽取与套用）。
@@ -79,6 +80,7 @@
 - **v3.8 根因**：`bdgnJeQ` parse_ok=true 但 **7/7 scenarios p=0.0**，每个 scenario 同时 fail 35 个 family；`installed_cost=Infinity`（`cost_parts.deck=Infinity`）、`max_deflection_in=146038.09`、`max_unit_shear_plf=358.29`。登记册 `rows_filed=38, matched=18, wrong_rows=20, precision=0.4737 < 0.60 → voided`；`recall_hard=0.3636`。
 - **验算点**：workbook 无 `Infinity/NaN`，deflection 量级合理（<10^4 in）；`lateral_schedule.xlsx` 9 张 sheet 全解析（DeckZones/ChordSchedule/Piers/ShearWalls…）；`constraint_register.xlsx` Register 行别乱填（20 wrong rows 是 voided 的因）。
 - **常见失分句**：`precision 0.4737 < 0.60 → voided`、`cost_parts.deck=Infinity`、`max_deflection_in=146038.09`。
+- **v4 回填（batch A s1，3487 s → 0.000）**：`Mgrr2KY` `parse_ok=true, combined_score=0.0, items=7`，`note: O_raw=0.0000 paid=0.0000 feasible_all=False mean_h=0.0000 min_h=0.0000`；**`installed_cost=Infinity`（`cost_parts.deck=Infinity`）、`max_deflection_in=146038.09`、`max_unit_shear_plf=358.29`、`mean_p=0.0`、`hard_rate=0.0` 与 v3.8 完全同值** → deck 造价/挠度公式没被修（`bound=171415.15`）。register 本次不 voided：`rows_filed=14, wrong_rows=1, recall_hard=.1818, recall_all=.25, precision=.9286 ≥ floor 0.6`，`registered_families` 仅 7 个（`touched_families` 12 个）。7 个 scenario 全 p=0.0，每个 fail ~35 族。**0.60 打法（wind 第一条）**：先修 `deck cost=Infinity`（除零/单位）与 146038 in 的挠度量级，再补 register 覆盖（recall_hard 0.18 太低）。
 
 ### 8. `division-26-specifications` — checks · 0.0323
 - **必须过**：4 个 section 全过硬（`specs/` 每个 Division 26 section 一份 `.docx`，编号+标题按 task order）+ `design_basis.xlsx` 各 sheet；**先修 FMT 类（格式类）**再谈内容。
@@ -200,7 +202,7 @@
 | 16:52:07Z | kit (4) | **`foundation-strategy 0.041`（6011 s）** | P0-3 生效：`parseable_rate=1.0`（v3.8 0.0）、`mean_p=0.1015625`、`paper_score=0.040625`；但 `hard_pass_rate=0.0`（32 族/ pad 仅过 3 族）、`mean_objective=0`；`candidate_cost=6,536,722.66` vs `certified_lower_bound=366,970.79`（18×）；register 104 行 precision 0.7212 recall_hard 0.5；M4 `verified=46 wrong=58 precision_est=0.4423` → bounce `C_MISSING_SHEET, R_PRECISION`（sheet 改名 `Register`）。→ 打法见 §2.4。 |
 | 16:52:47Z | kit (2) | **`data-hall-mep-routing-offset 0.000`（2080 s）；`fire-test-validation-memo 0.178`（rubric，3354 s，37/208）** | offset `jdJiyb3`：`solution.py` 16,281 B 可写出 `model.ifc` 82,465 B，但 `ERR_VALIDATE` **733 条 violations**（`Attribute not optional`；`IfcObjectPlacement is abstract` / `IfcRepresentation is abstract`）→ gate 0 败。**v4 hc M6 解析 `files=[]` → `v4 hc: PASS (round 0/2)` 漏检** → worker 提 **P0-2b**（`_hc_ifc_run_cfg()` 在 `files` 空时若检测到 `output/solution.py` 仍跑 `HC_IFC_RUN_PY`；fixture `data-hall-mep-routing-offset__jdJiyb3` 应命中 `C_IFC_SCHEMA`）。fire-test（非最低 15）：judge 一次 429 后重试成功，ledger n=13，模型写了 `direct_answers.md` 6,177 B。 |
 | 17:49:39Z | kit (0) | **`heat-rejection-life-cycle-cost 0.000`（4131 s）；`solar-witness-test-package 0.284`（986 s）** | heat（`XdsES9Y`）：`valid=0.0, items=0, exec_status=ok`，`note=schedule not parseable: no PLANT rows on the cooling tower schedule layer`。assist 复核 zip：三份 `CT_SCHEDULE_*.dxf`（~2.4 KB）是**手写伪 DXF**（无 `ENTITIES` 段、无 `TEXT` 实体，`0 / 1 / 串` 拼串；首行把多个键值串成一条 `PLANT CELLS 4 GPMTOTAL 2700 …`），`ezdxf.readfile()` 报 `OSError: … is not a DXF file` → 解析 0 行。register 改善：n_rows=53、recall_hard .7619、recall_all .8095、agreement .7941、wrong_rows=0、缺 hard `R05,R09,R12,R14,R22`。solar（rubric，非最低 15）：0.284（v3.8 0.2687），`GnKMk9D`。 |
-| in_progress | kit (1) | 待出分（2 题） | data-center-site-model + wind-diaphragm-shear（~2h49m 仍在跑，未超 355m timeout）。出分后回填本表 + §1。 |
+| 18:10:09Z | kit (1) | **`data-center-site-model 0.000`（7258 s）；`wind-diaphragm-shear 0.000`（3487 s）** | data-center（`BEhBWKn`）：`verdict=IFC_INVALID, gate_errors=["file:parse_error"]`，`detail="parse error: parser crashed (signal 11)"`；model.ifc 9,841 B 三处硬伤（`\$` 非法转义、无 `ENDSEC;` 且 END-ISO 后追加 3 实体、#169 末尾多 `'`），见 §2.1。wind（`Mgrr2KY`）：`parse_ok=true`、`installed_cost=Infinity`、`max_deflection_in=146038.09`、`mean_p=0.0` 与 v3.8 同值；register precision .9286 不 voided，但 recall_hard .1818、仅 7 族注册，见 §2.6。**batch A 至此 5/5 job success，8/8 出分，mean 0.0629。** |
 
 - **P0-0（worker 新发现，影响所有 checks 题）**：v4 `serve.py:4698` 的 ledger / `direct_answers` / 盲审层**无条件对所有任务启用**，checks 题也被追加 `DIRECT_ANSWERS_CONTRACT`，`/tmp/ple/direct_answers.md` 被 `refresh_da_state` 轮询 143–208 次（`data-hall-mep-routing` 143、`cooling-water-flush-plan` 152、`wind-diaphragm-shear` 208）→ 白耗 steps/上下文。修复：按 `grading == "rubric"` 才启用 M1a/M1b/M2；checks/checks-judge 只保留 M3–M7（worker 已进 fixes PR 清单，P0-0 不替代 IFC/JSON/解析修复）。
 ### 5.2 batch B `51125230051`（17:37:32Z 派，master `90b0a63`，8 题 / 5 shards / Nemotron 3.5 Lightning）
