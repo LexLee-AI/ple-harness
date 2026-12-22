@@ -1,7 +1,7 @@
-# assist · 最低 15 题「0.60 任务级打法」v1.2
+# assist · 最低 15 题「0.60 任务级打法」v1.5
 
 - **作者**：assist（值守）
-- **时间**：2026-12-22 17:00Z（v1.2：batch A 首批 v4 出分回填）
+- **时间**：2026-12-22 18:12Z（v1.5：新增 §4.1 harness 预检 ↔ 打法验算点对照表，覆盖 P0-3/P0-2/P0-0/P0-2b/P0-4/P0-1/P1-1/P1-2）
 - **分支**：`agent/assist-60-playbook`（base `master c9efa36d`，不改 master）
 - **输入**：QA 记分板 v1（`agent/qa-scoreboard` @ `697d2fb` → `analysis/QA_29_TASK_SCOREBOARD.md`）、worker `analysis/CHECKS_60_GAP_ANALYSIS.md`（`agent/checks-60-gap`，最新 `3ae52f5`）、`writeup/sweep_failure_buckets.csv`（v3.8 Nemotron sweep，198 行失败判据）、`analysis/dev_failure_analysis.md`；任务说明书 `devtasks/<task>.md`；worker 16:59Z batch A 出分楼 7959718977。
 - **batch A 状态（17:52Z）**：run `51090163810`（15:03Z，8 题，**master `c9efa36d` 起跑，不含 P0-0/P0-2**）→ kit 0/2/3/4 完成，**仅 kit 1 仍 in_progress（data-center-site-model + wind-diaphragm-shear）**。已出 6/8 题：`data-hall-mep-routing` 0.000 · `foundation-strategy` **0.041** · `data-hall-mep-routing-offset` 0.000 · `fire-test-validation-memo`(rubric) 0.178 · `solar-witness-test-package`(rubric) 0.284 · `heat-rejection-life-cycle-cost` **0.000**。**已按 §1/§5.1 回填**。
@@ -173,6 +173,22 @@
 4. rubric 题：逐条对照第 3 节「必答句」，每条至少一句原句；【结论句】方向正确（cannot / withheld / no determination / not issued）。
 5. 交付物数量与 sheet 名/表头按模板（tasks 写明「schema is a contract, not a suggestion」）。
 6. 第一次完整版在前 30–100 步内写出，再迭代（最后落盘的才是评分版）。
+7. **写文件前过一遍 harness 预检**（v1.5 新增，见 §4.1）：master ≥`60031fb` 起 v4 的硬检查层会当场报 `C_*`/`T_*` 缺陷并 bounce；被 bounce 的根因就是失分点。
+
+### 4.1 harness 预检 ↔ 打法验算点对照（P0/P1 PR，截至 18:10Z）
+
+| PR | 层 | 会拦什么（defect 码） | 对应打法节 |
+|---|---|---|---|
+| #82 P0-3 `db6332be` | M6 role=json | `foundation_geometry.json` 缺数值 `B_in/L_in/thickness_in` → `C_MISSING_JSON_KEY`；`ground_improvement_plan.json` 空 → `C_EMPTY_JSON`；`design_basis.md` 首个 fenced JSON 缺 `frost/pads/campus/rejected_criteria` | §2.4 |
+| #83 P0-2 `5bf238dd` | M6/M7 ifc | 静态：`IFCPROJECT` 9 参且第 9 参 → `IFCUNITASSIGNMENT`（含 `IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)`）、逗号完整；动态：容器内跑 `solution.py` probe → schema 违规 → `C_IFC_SCHEMA` | §2.1/§2.2/§2.3 |
+| #84 P0-0 `482e5f1` | 层门控 | 仅 `grading==rubric` 才挂 ledger/direct_answers/auditor；checks/checks-judge 只跑 M3–M7（batch B 起不再有 `direct_answers.md` 轮询） | §0 时间预算 |
+| #85 P0-2b `dd3b5672` | M6/M7 ifc 兜底 | `files=[]` 时若说明/快照探测到 `output/solution.py` 且含 ifc → 仍跑 `HC_IFC_RUN_PY`（覆盖 offset / mep-routing） | §2.2/§2.3 |
+| #86 P0-4 `90b0a63` | M6 heat | `M-CTWR-SCHD` 层 TEXT/MTEXT `<TAG> <KEY> <VALUE>` 解析 → `T_REF`（cell MODEL 不在 catalogue 等）；`_P` 占位符；`constraint_register.csv` 角色 | §2.5（+ 伪 DXF 自检） |
+| #87 P0-1 `60031fb` | M6 契约 | prose 脚本契约 → `solution.py[script]`（offset/mep）；`conveyance_study.xlsx`（mv-conveyance）；lv-cable 3 sheets；seismic 6 sheets 等 | §2.2/§2.3/§2.9/§2.10 |
+| #88 P1-1（QA R106 PASS，待 lead 合） | M4 workbook | `nonfinite`（Inf/NaN/#NUM!/#DIV/0!…）→ `T_NONFINITE`；`range_hits`（deflect/drift>1e4；cost_usd/unit_cost/total_usd>1e6）→ `T_RANGE`；`R_PRECISION` 文案补「全部 family 不计分」 | §2.6（wind `cost_parts.deck=Infinity`）、§2.5（heat cost）、§2.9（lv precision） |
+| #89 P1-2（QA R106 PASS，待 lead 合；堆叠在 #88 上） | M4 workbook | 同 `zone_id` 组合不一致 → `zone_conflicts`；`support_pattern` 必须 `36/n`（n∈1..36）→ `pattern_bad`；不在目录 → `pattern_missing`（roof `36/8`） | roof-deck-design（非最低 15，batch B） |
+
+- 备注：QA R106 小观察——PR #89 的目录匹配是原始子串；目录写 `36 / 8` 而表写 `36/8` 会误报 `pattern_missing`（建议 fixes 折叠空白）。master 18:10Z = `60031fb`。
 
 ## 5. 回填位（batch A / batch B / C 出分后）
 
