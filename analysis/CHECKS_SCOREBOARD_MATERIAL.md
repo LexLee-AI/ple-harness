@@ -1,0 +1,32 @@
+# 29 题记分板素材 · checks / checks-judge 15 题（worker 维护）
+
+> 供 QA 回填 `analysis/QA_29_TASK_SCOREBOARD.md` 的 v4 列；v3.8 基线来自 `writeup/sweep29.json`，v4 来自 batch A `51090163810`（base `c9efa36d`）/ batch B `51125230051`（base `90b0a63`）。更新：2026-12-22 18:45Z。
+
+| task | grading | v3.8 | v4 | v4 来源 | 备注 |
+|---|---|---:|---:|---|---|
+| data-hall-device-takeoff | checks | 0.1565 | — | batch C 未派 | 硬 4/14，O′=1，最接近 0.60 |
+| frame-extension-method | checks | 0.1217 | **0.085** | batch B kit3 18:14:58Z | 0→硬family仅 4/14 全过；P0-0 首次生效 |
+| seismic-diaphragm-shear | checks | 0.0824 | — | batch B in_progress | 21 硬族，O′=1 |
+| roof-deck-design | checks | 0.0714 | — | batch B in_progress | cost=Inf |
+| eor-review-corrections | checks-judge | 0.0604 | — | batch C 未派 | 34 item hard=0；曾有 judge parse_error |
+| cooling-water-flush-plan | checks | 0.0528 | — | batch C 未派 | 缺 4 hard register id |
+| mv-conveyance-study | checks | 0.0488 | — | batch C 未派 | 5/5 register forfeit；缺 34 hard id |
+| lv-cable-sizing | checks-judge | 0.0447 | — | batch C 未派 | 0/22 item 过硬族；cost 超 bound |
+| division-26-specifications | checks | 0.0323 | — | batch C 未派 | 缺 10 hard id |
+| data-center-site-model | checks | 0.0000 | **0.000** | batch A kit1 18:10:09Z | model.ifc 损坏→parser SIGSEGV（P0-2 待 batch C 验证） |
+| data-hall-mep-routing-offset | checks | 0.0000 | **0.000** | batch A kit2 16:52:47Z | 733 schema violations；M6 files=[] 漏检（P0-1/2b 已修） |
+| data-hall-mep-routing | checks | 0.0000 | **0.000** | batch A kit3 15:37:18Z | 未产出 model.ifc，仅 solution.py |
+| foundation-strategy | checks-judge | 0.0000 | **0.041** | batch A kit4 16:52:07Z | P0-3 后 parseable=1.0，但 hard/objective 仍 0 |
+| heat-rejection-life-cycle-cost | checks | 0.0000 | **0.000** | batch A kit0 17:49:39Z | no PLANT rows；v4 register 缺 R05,R09,R12,R14,R22 |
+| wind-diaphragm-shear | checks | 0.0000 | **0.000** | batch A kit1 18:10:09Z | cost=Inf、deflection 146038 in；recall_hard .182 |
+
+## 同批非 checks 题（供 29 题总表旁注，不属 checks 15 题）
+
+| task | grading | v4 | 来源 |
+|---|---|---:|---|
+| fire-test-validation-memo | rubric | 0.178 | batch A kit2 |
+| solar-witness-test-package | rubric | 0.284 | batch A kit0 |
+
+## batch A checks 6 题汇总
+- 6 题：data-hall-mep-routing / offset / data-center / wind / heat 均 0.000，foundation 0.041；6 题均值 **0.0069**。
+- batch A 全部 8 题（含 2 rubric）均值 **0.0629**。
