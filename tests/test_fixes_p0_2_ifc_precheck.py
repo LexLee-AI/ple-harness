@@ -257,6 +257,71 @@ def test_ifc_run_filters_non_error_statements():
 
 
 
+def test_ifc_run_cfg_fallback_when_contract_empty():
+  """P0-2 gap: offset/mep-routing parse files=[] but still run solution.py."""
+  import types
+  inst = ("One self-contained Python script at output/solution.py that builds the"
+          " model and writes one IFC4 file to sys.argv[1] (default output/model.ifc).")
+  spec = {"files": []}
+  a = types.SimpleNamespace(hc_contract=spec, hc_snapshot=None,
+                            session=types.SimpleNamespace(instruction=inst))
+  cfg = serve.Agent._hc_ifc_run_cfg(a)
+  assert cfg is not None and cfg["script"] == "output/solution.py", cfg
+  assert 60 <= int(cfg["timeout"]) <= 600, cfg
+  # data-center-style instruction (no solution.py) -> no fallback
+  b = types.SimpleNamespace(hc_contract=spec, hc_snapshot=None,
+                            session=types.SimpleNamespace(
+                                instruction="Submit `submission/model.ifc`."))
+  assert serve.Agent._hc_ifc_run_cfg(b) is None
+  # snapshot-only evidence: instruction omits solution.py but probe saw it
+  c = types.SimpleNamespace(hc_contract=spec,
+                            hc_snapshot={"files": {"solution.py": {"size": 900}}},
+                            session=types.SimpleNamespace(instruction="IFC model please"))
+  cfg_c = serve.Agent._hc_ifc_run_cfg(c)
+  assert cfg_c is not None and cfg_c["script"] == "solution.py", cfg_c
+  # non-IFC task -> None
+  d = types.SimpleNamespace(hc_contract=spec, hc_snapshot=None,
+                            session=types.SimpleNamespace(
+                                instruction="Write a memo about output/solution.py."))
+  assert serve.Agent._hc_ifc_run_cfg(d) is None
+
+
+def test_offset_fixture_contract_empty_but_cfg_nonnull():
+  import types
+  p = ("/home/user/Doubao/chats/38461066147510018/runs/sweep_logs/x/17251745492/"
+       "ple/runs/lex-ple-harness-20261218-150502/attempt1/jobs/dev/"
+       "data-hall-mep-routing-offset__bA7N5mx/agent/trajectory.json")
+  if not os.path.exists(p):
+    print("  (offset fixture absent, skipped)")
+    return
+  inst = json.load(open(p))["steps"][0]["message"]
+  spec = serve.parse_contract_spec(inst)
+  assert spec.get("files") == [] and spec.get("archive") is None, spec
+  a = types.SimpleNamespace(hc_contract=spec, hc_snapshot=None,
+                            session=types.SimpleNamespace(instruction=inst))
+  cfg = serve.Agent._hc_ifc_run_cfg(a)
+  assert cfg is not None and cfg["script"] == "output/solution.py", cfg
+
+
+def test_hc_contract_check_does_not_early_return_for_ifc_script():
+  """files=[] + solution.py mention must enter the probe/ifc-run branch."""
+  import asyncio, types
+  from test_v4_rubric import FakeSession
+  inst = ("One self-contained Python script at output/solution.py that builds the"
+          " model and writes one IFC4 file to sys.argv[1].")
+  with tempfile.TemporaryDirectory() as td:
+    os.makedirs(os.path.join(td, "output"))
+    with open(os.path.join(td, "output", "solution.py"), "w") as f:
+      f.write("import sys\nopen(sys.argv[1],'w').write('not an ifc')\n")
+    sess = FakeSession(td, inst)
+    ag = serve.Agent(sess)
+    ag.hc_contract = {"archive": None, "files": []}
+    defects, info = asyncio.run(ag.hc_contract_check())
+    assert info.get("ifc_run") is not None, info
+    assert any(str(d).startswith("C_IFC_") for d in defects), defects
+
+
+
 def main():
   tests = [(k, v) for k, v in sorted(globals().items())
            if k.startswith("test_") and callable(v)]
