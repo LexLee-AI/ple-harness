@@ -85,6 +85,9 @@ def test_snapshot_does_not_pollute_catalogue():
     """A previous snapshot sitting next to the temp workspace must not count as input."""
     with tempfile.TemporaryDirectory() as d:
         os.makedirs(os.path.join(d, "output"))
+        os.makedirs(os.path.join(d, "vendor_data"))
+        with open(os.path.join(d, "vendor_data", "submittal.txt"), "w") as f:
+            f.write("Cooling tower submittal: model CTX-400.\n")
         with zipfile.ZipFile(os.path.join(d, "output", "submission.zip"), "w") as z:
             z.writestr("CT_SCHEDULE_CUP.dxf", _dxf([("CT-1", "MODEL", "CTX-777")]))
         out = os.path.join(d, "snap.json")  # out lives in cwd root on purpose
@@ -92,6 +95,17 @@ def test_snapshot_does_not_pollute_catalogue():
         assert snap["files"]["ct_schedule_cup.dxf"].get("schedule_missing")
         snap2 = _probe(d, os.path.join(d, "snap2.json"))
         assert snap2["files"]["ct_schedule_cup.dxf"].get("schedule_missing")
+
+
+def test_empty_corpus_skips_t_ref_fail_open():
+    """QA R104: no readable task-input text -> fail-open (no T_REF false positives)."""
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(os.path.join(d, "output"))
+        os.makedirs(os.path.join(d, "state"))
+        with zipfile.ZipFile(os.path.join(d, "output", "submission.zip"), "w") as z:
+            z.writestr("CT_SCHEDULE_CUP.dxf", _dxf([("CT-1", "MODEL", "CTX-250")]))
+        snap = _probe(d, os.path.join(d, "state", "snap.json"))
+        assert not (snap["files"]["ct_schedule_cup.dxf"].get("schedule_missing") or [])
 
 
 def test_plant_placeholder_variants():
@@ -187,6 +201,9 @@ def test_heat_fixture_replay_when_available():
     with tempfile.TemporaryDirectory() as d:
         os.makedirs(os.path.join(d, "output"))
         os.makedirs(os.path.join(d, "state"))
+        os.makedirs(os.path.join(d, "vendor_data"))
+        with open(os.path.join(d, "vendor_data", "tower_submittal.txt"), "w") as f:
+            f.write("Reviewed cooling tower cell submittals (catalogue excerpt: CTX-400).\n")
         import shutil
         shutil.copy(zp, os.path.join(d, "output", "submission.zip"))
         snap = _probe(d, os.path.join(d, "state", "snap.json"))

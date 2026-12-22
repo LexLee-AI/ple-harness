@@ -296,11 +296,18 @@ def test_offset_fixture_contract_empty_but_cfg_nonnull():
     return
   inst = json.load(open(p))["steps"][0]["message"]
   spec = serve.parse_contract_spec(inst)
-  assert spec.get("files") == [] and spec.get("archive") is None, spec
+  # P0-1: the prose script is now parsed into the contract (solution.py, script).
+  assert [f["name"] for f in spec.get("files") or []] == ["solution.py"], spec
   a = types.SimpleNamespace(hc_contract=spec, hc_snapshot=None,
                             session=types.SimpleNamespace(instruction=inst))
   cfg = serve.Agent._hc_ifc_run_cfg(a)
-  assert cfg is not None and cfg["script"] == "output/solution.py", cfg
+  assert cfg is not None and cfg["script"] in ("output/solution.py", "solution.py"), cfg
+  # P0-2b fallback still holds when the contract has no files at all.
+  empty = {"archive": None, "files": []}
+  b = types.SimpleNamespace(hc_contract=empty, hc_snapshot=None,
+                            session=types.SimpleNamespace(instruction=inst))
+  cfg2 = serve.Agent._hc_ifc_run_cfg(b)
+  assert cfg2 is not None and cfg2["script"] == "output/solution.py", cfg2
 
 
 def test_hc_contract_check_does_not_early_return_for_ifc_script():
