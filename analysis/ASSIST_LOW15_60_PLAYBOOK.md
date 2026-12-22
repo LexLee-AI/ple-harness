@@ -8,6 +8,7 @@
 
 ## 0. 口径（所有题共用）
 
+- **时间预算（batch A 首个出分后加，见 §5）**：v4 checks 题实测单题 1744 s 内模型把全部时间花在调试 `solution.py` 的 `TypeError/KeyError`，最终 `output/` 只有 `solution.py`、**没有 `model.ifc`/`reconciliation.json`** → gate 文件 0 → 0.000。**第一条打法：开跑前 1/3 时间内先落一个「最小可过 gate」的完整交付（哪怕设计保守），再迭代加固**；没有落盘的 gate 文件 = 0 分。
 - `score = 0.4·p + 0.6·[h=1]·O′`。**只要有一个硬检查族未过，[h=1]=0，整题上限 0.40，不可能到 0.60。**（worker 2026-12-22）
 - rubric 题：判据按字面检索 **显式陈述**；「隐含/可推断/算了但没写」不给分（见 fill-0.278 轮：`The scope limitation is implied but not directly stated`）。每条判据至少含 criterion 原文的**对象+数值+日期+责任方**。
 - 交付文件路径/文件名必须与任务说明逐字一致；zip 须可解、docx 须可读（landscape 上一轮 `not a valid zip file` 直接丢 4 分）。
@@ -170,6 +171,14 @@
 
 ## 5. 回填位（batch A / batch B / C 出分后）
 
+### 5.1 batch A `51090163810` 逐 shard 回填（v4 实测）
+
+| 时间 | shard | 结果 | 说明 |
+|---|---|---|---|
+| 15:37:18Z | kit (3) | **`data-hall-mep-routing 0.000 ok (1744 s)`** | 新根因（worker 15:48Z 楼 7957283953）：308 JSON steps / ~159 model turns，`final_message.md` 73B 截断在 `"I need to fix the add_crahs function…"`；`output/` 只有 `solution.py`（22,430 B），**无 `model.ifc`/`reconciliation.json`**。模型全程在修 `TypeError/KeyError`（`add_crahs` kwargs 等）→ 未跑通脚本 → 未落盘 gate 文件 → 0.000。**不是 schema 误判**，也不同于 v3.8 的 `ERR_NO_OUTPUT`。→ 打法：先落最小可过 gate 文件再迭代（见 §0 时间预算条）。 |
+| （待出分） | kit (0)(1)(2)(4) | in_progress | data-center-site-model、mep-offset、foundation-strategy、heat-rejection、wind-diaphragm-shear、solar-witness-test-package、fire-test-validation-memo 待回收。 |
+
+- **P0-0（worker 新发现，影响所有 checks 题）**：v4 `serve.py:4698` 的 ledger / `direct_answers` / 盲审层**无条件对所有任务启用**，checks 题也被追加 `DIRECT_ANSWERS_CONTRACT`，`/tmp/ple/direct_answers.md` 被 `refresh_da_state` 轮询 143–208 次（`data-hall-mep-routing` 143、`cooling-water-flush-plan` 152、`wind-diaphragm-shear` 208）→ 白耗 steps/上下文。修复：按 `grading == "rubric"` 才启用 M1a/M1b/M2；checks/checks-judge 只保留 M3–M7（worker 已进 fixes PR 清单，P0-0 不替代 IFC/JSON/解析修复）。
 - `51090163810`（batch A 8 题：data-center-site-model、data-hall-mep-routing-offset、data-hall-mep-routing、foundation-strategy、heat-rejection-life-cycle-cost、wind-diaphragm-shear、solar-witness-test-package、fire-test-validation-memo）：出分后把 v4 列、失败主因、缺口更新到本表；cheks 6 题看 v4 硬检查层是否把上述 v3.8 根因拦下。
 - 余 15 题（batch B 8 + C 7）待 lead 派。
 - 来源链接：`analysis/QA_29_TASK_SCOREBOARD.md`（QA `697d2fb`）；`analysis/CHECKS_60_GAP_ANALYSIS.md`（worker `5d58b53`）；`writeup/sweep_failure_buckets.csv`；`analysis/dev_failure_analysis.md`。
