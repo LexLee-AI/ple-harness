@@ -3709,6 +3709,24 @@ def _hc_ifc_run_defects(ir: dict[str, Any]) -> list[str]:
   return defects
 
 
+def _hc_drift_location_defects(name: str, e: dict[str, Any], snap: dict[str, Any]) -> list[str]:
+  """P1-2b: every Drifts location must be declared in design_basis.md."""
+  low = str(e.get("head") or "").lower()
+  if not low:
+    return []
+  out: list[str] = []
+  for _k, rec in sorted((snap.get("files") or {}).items()):
+    for sh in (rec or {}).get("sheets") or []:
+      if (sh.get("key") or "") != "drifts":
+        continue
+      loc = (sh.get("cols") or {}).get("location") or {}
+      for v in loc.get("distinct") or []:
+        s = str(v).strip()
+        if s and s.lower() not in low and s not in out:
+          out.append(s)
+  return [f"T_REF: `{name}` 未声明 Drifts 表出现的位置 `{s}`（design basis 需说明每个漂移位置）" for s in out[:4]]
+
+
 def _hc_plant_variants(name: str) -> list[str]:
   """P0-4: `CT_SCHEDULE_P.dxf` (P in CUP/ANNEX/LAB) -> the three concrete names."""
   m = re.match(r"^(.*?)([_\- ])P(\.[A-Za-z0-9]+)$", name or "")
@@ -3824,7 +3842,12 @@ def validate_contract(spec: dict[str, Any], snap: dict[str, Any]) -> list[str]:
         if int(e.get("chars") or 0) < 40:
           defects.append(f"C_EMPTY_MEMO: `{name}` 内容过短（{e.get('chars')} 字符）")
         elif name.lower().endswith("design_basis.md"):
-          defects.extend(_hc_design_basis_defects(name, e))
+          # P0-3's fenced-json rule applies only to tasks that ship foundation_geometry.json
+          # (foundation-strategy); prose design_basis tasks (heat/roof/...) must not be flagged.
+          if any(str(x.get("name") or "").lower() == "foundation_geometry.json"
+                 for x in (spec.get("files") or [])):
+            defects.extend(_hc_design_basis_defects(name, e))
+          defects.extend(_hc_drift_location_defects(name, e, snap))
       elif role == "script":
         if int(e.get("size") or 0) < 120:
           defects.append(f"C_TOO_SMALL: 脚本 `{name}` 过小（{e.get('size')} bytes）")

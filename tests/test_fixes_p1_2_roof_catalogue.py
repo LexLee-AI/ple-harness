@@ -120,6 +120,30 @@ def test_roof_fixture_replay_when_available():
         assert any("support pattern '36/8' not in catalogue" in x for x in d2), d2
 
 
+def test_prose_design_basis_not_flagged_and_drift_locations():
+    snap = {"files": {
+        "submission.zip": {"size": 4000, "zip_ok": True},
+        "deck_design.xlsx": {"size": 5000, "sheets": [
+            {"name": "Drifts", "key": "drifts",
+             "cols": {"location": {"distinct": ["MEP-PH-1", "SCR-N", "PARAPET", "RTU-1"]}}}]},
+        "design_basis.md": {"size": 4000, "chars": 3000,
+                            "head": "# Roof deck design basis\nMEP-PH-1, PARAPET, RTU-1 drifts described.\n"}}}
+    spec = {"archive": "submission.zip", "files": [
+        {"name": "design_basis.md", "role": "memo"}]}
+    d = serve.validate_contract(spec, snap)
+    assert not any("C_BAD_DESIGN_BASIS" in x for x in d), d
+    assert any("SCR-N" in x and x.startswith("T_REF:") for x in d), d
+    snap["files"]["design_basis.md"]["head"] += " SCR-N face S drift.\n"
+    d2 = serve.validate_contract(spec, snap)
+    assert not any(x.startswith("T_REF:") for x in d2), d2
+    # foundation-strategy spec (has foundation_geometry.json) keeps the fenced-json rule
+    spec2 = {"archive": "submission.zip", "files": [
+        {"name": "foundation_geometry.json", "role": "json"},
+        {"name": "design_basis.md", "role": "memo"}]}
+    d3 = serve.validate_contract(spec2, snap)
+    assert any("C_BAD_DESIGN_BASIS" in x for x in d3), d3
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     for fn in fns:
