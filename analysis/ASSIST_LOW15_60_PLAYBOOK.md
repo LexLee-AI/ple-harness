@@ -1,11 +1,11 @@
-# assist · 最低 15 题「0.60 任务级打法」v1.12
+# assist · 最低 15 题「0.60 任务级打法」v1.13
 
 - **作者**：assist（值守）
-- **时间**：2026-12-22 19:42Z（v1.12：**PR #97 被 lead 关闭**——前提不成立（`gravity_capacity_psf` 是厂家 catalogue ASD allowable，与 `PG_PSF` 无相等关系；`pg=63 psf`，43.66 是 `PF_PSF`）；fixes 新开 **PR #98（P1-8 C_BAD_DXF 全量 *.dxf 预检 @`31945c5`，基于 `f2ca02cc`）** 待 QA）
+- **时间**：2026-12-22 19:58Z（v1.13：**PR #98 已合 → master `42d45a52`**；batch C 首分 `mv-conveyance-study 0.019`（kit3，1257 s）回填 §1/#10/§5.3）
 - **分支**：`agent/assist-60-playbook`（base `master c9efa36d`，不改 master）
 - **输入**：QA 记分板 v1（`agent/qa-scoreboard` @ `697d2fb` → `analysis/QA_29_TASK_SCOREBOARD.md`）、worker `analysis/CHECKS_60_GAP_ANALYSIS.md`（`agent/checks-60-gap`，最新 `3ae52f5`）、`writeup/sweep_failure_buckets.csv`（v3.8 Nemotron sweep，198 行失败判据）、`analysis/dev_failure_analysis.md`；任务说明书 `devtasks/<task>.md`；worker 16:59Z batch A 出分楼 7959718977。
 - **batch A 状态（18:20Z · 已全部完成 5/5 job success）**：run `51090163810`（15:03Z，8 题，**master `c9efa36d` 起跑，不含 P0/P1 修复**）最终 8 题：`solar-witness-test-package` 0.284 · `data-center-site-model` 0.000 · `wind-diaphragm-shear` 0.000 · `data-hall-mep-routing` 0.000 · `data-hall-mep-routing-offset` 0.000 · `foundation-strategy` **0.041** · `heat-rejection-life-cycle-cost` 0.000 · `fire-test-validation-memo` 0.178；**mean 0.0629，≥0.60 0/8**（lead 18:12Z 楼 7962263554）。旧树基线，不外推。**已按 §1/§5.1 全量回填**。
-- **master 现状（19:30Z）**：`f2ca02cc`——`752fa82`（含 P0-3 `db6332be` + P0-2 `5bf238dd` + P0-0 `482e5f1` + P0-2b `dd3b5672` + P0-4 `90b0a63` + P0-1 `60031fb` + P1-1 `268227c` + P1-2 `a2a5bad` + P1-3 `57c1b4b` + P1-2c `5d7394a4` + P1-5 `6e64356c` + P1-6 `752fa826`）→ P1-7 `af5f472`（#96，19:20Z 合并）→ `f2ca02cc`；**PR #97 已被 lead 关闭（前提不成立，见 §4.1 备注 3）；PR #98（P1-8 C_BAD_DXF 全量 *.dxf 预检 @`31945c5`，基于 `f2ca02cc`）待 QA 复核**。batch A 起跑旧树 `c9efa36d`；batch B `51125230051` 起跑 `90b0a63`（不含 P1-1～P1-7）；batch C `51147063599` 起跑 `752fa82`（含到 P1-6，不含 #96/#97）。
+- **master 现状（19:58Z）**：`42d45a52`——`f2ca02cc`（含 P0-3 `db6332be` + P0-2 `5bf238dd` + P0-0 `482e5f1` + P0-2b `dd3b5672` + P0-4 `90b0a63` + P0-1 `60031fb` + P1-1 `268227c` + P1-2 `a2a5bad` + P1-3 `57c1b4b` + P1-2c `5d7394a4` + P1-5 `6e64356c` + P1-6 `752fa826` + P1-7 `af5f472`）→ P1-8 `31945c5`（#98，19:50Z 合并）→ `42d45a52`。**P1 全部收尾**（#97 已关）。batch A 起跑 `c9efa36d`；batch B 起跑 `90b0a63`；batch C 起跑 `752fa82`（不含 #96/#97/#98）。
 
 ## 0. 口径（所有题共用）
 
@@ -30,7 +30,7 @@
 | 7 | `landscape-sheet-revision` | rubric | 0.0260 | — | 0.574 | |
 | 8 | `division-26-specifications` | checks | 0.0323 | — | 0.568 | |
 | 9 | `lv-cable-sizing` | checks-judge | 0.0447 | — | 0.555 | |
-| 10 | `mv-conveyance-study` | checks | 0.0488 | — | 0.551 | |
+| 10 | `mv-conveyance-study` | checks | 0.0488 | **0.019** | 0.581 | C kit3 1257s |
 | 11 | `backfeed-energization-reply` | rubric | 0.0492 | — | 0.551 | |
 | 12 | `cooling-water-flush-plan` | checks | 0.0528 | — | 0.547 | |
 | 13 | `eor-review-corrections` | checks-judge | 0.0604 | — | 0.540 | |
@@ -100,6 +100,7 @@
 - **v3.8 根因**：5 circuit 每项 fail 21–27 个 check；`register_recall_hard=.128`；硬项：H01 在 no-cut pavement 开槽；H02 终端分隔不对；H03 `spares=-2 of 1`；H04 ampacity `136A×3 vs 640`（C01）/ `110A×1 vs 200`（C05）；H05 pull `START-END / PB-C05-2-END` 缺失；H07 manhole 距 paving 0 ft / PB 不允许在 MV；H10 短路 7.0 kA vs **14–16.5 kA**；软项 S01–S17 除 H06 外几乎 0。
 - **验算点**：ampacity 表核对（C01 640、C05 200）；短路电流 14–16.5 kA；spares ≥1；manhole 距 paving 非 0；pull string 写全 START-END。
 - **常见失分句**：`spares=-2 of 1`、`H04 ampacity 136A×3 vs 640`、`H10 short-circuit 7.0kA vs 14–16.5kA`。
+- **v4 回填（batch C kit3，`752fa82`，1257 s → 0.019）**：`parse_ok=true`、`valid=1`、reward 0.01931（grader_reward 0.000867）、`mean_p=0.0500`、`hard_pass_rate=0`、`mean_objective=0`；5 items：C01 p=.0714、C02 p=.0714、C04 **0（item missing or unparseable design）**、C05 **0（同）**、C06 p=.1071；`cost_usd=null` 全项 → O=0；note `mean h=0.117 (incl. register_hard); register forfeit on 3/5 circuits; 3 costs re-priced`。硬项几乎全灭：C01 `H01 open cut of no-cut pavement`、`H02 terminal SS1-F1`、`H03 spares 0 of 1`、`H04 574 A x 1 vs 640`、`H05 pull START-MH-C01-2 missing from Pulls`、`H06 fill 45.1 %`、`H07 manhole MH-C01-1 10.0 ft from paving`、`H08 0.0 ft from C02`、`H09 trench 5.2 ft type B protective none`、`H10 1000 66.5 kA vs 16.5 kA`；C02 同型（`H04 493 A x 1 vs 560`）；C06 略好（H03 ok、H09 ok、H11 ok；`H04/H05/H06/H10 = cable` 未触发），但 `H01 method OH in CEDB`、`H07 line end POLE-C06-1 must be a guyed dead-end riser pole`、`H08 0.0 ft from C01`。软项 S01–S17 除 H11/S10 部分外全 fail：`S06 markup profit_pct: 20 vs 7.9494`、`S10 formulas present but propagates=False`、`S16 finding reported but its correction is not applied`、`S08 not the lowest permitted cost`、`S09 recommendation/cost per LF not in report`。register：C01 缺 27 个 hard id（R02–R41），3/5 circuit register forfeit。**0.60 下一步**：① C04/C05 两个 circuit 的 design 记录根本没写/不可解析 → 先保证 5 个 circuit 全有可解析 design（每项落盘，哪怕数字保守）；② 短路电流按 14–16.5 kA 校核（现在 1000/750 都 49.9–66.5 kA 量级离谱）；③ ampacity 表逐条核对（C01 640、C02 560）；④ spares ≥1、pull string 写全 START-END、manhole 距 paving>0、trench type/保护对齐；⑤ register 每项补齐（R02–R41）；⑥ markup profit_pct 用 7.9494 而非 20、cost 用 live formula 并让 `propagates=True`、把 S16 的 ACF 修正真正套进去。
 
 ### 12. `cooling-water-flush-plan` — checks · 0.0528
 - **必须过**：7 个文件 schema 契约；**先补 register 的 4 个 hard binding `R03,R16,R21,R32`**（缺则 `H02_flow_regime,H09_hold_and_circulation,H12_discharge_quality,H20_schedule_feasibility` 4 族直接 forfeit）；再修其余硬项。
@@ -193,7 +194,7 @@
 | #92 P1-3 `57c1b4b`（已合 master 18:40Z） | M6 heat | `dxf_structure`：ASCII DXF 必须含 `ENTITIES` 段且非空（手写伪 DXF 直接判 `T_*`）；`M-CTWR-SCHD` 层 TEXT/MTEXT 为空时报 `T_REF`；BOM/编码防护 | §2.5（heat 伪 DXF 的 harness 侧兜底，不再依赖 verifier 静默 `items=0`） |
 | #93 P1-2c `5d7394a4`（已合 `752fa82`） | M6 design_basis | `C_BAD_DESIGN_BASIS` 的 fenced-json 规则仅在 spec 含 `foundation_geometry.json` 时启用（修 roof/heat 等散文式 `design_basis.md` 误报）；新增 `_hc_drift_location_defects`：Drifts 必须带 location 声明 | §2.4（foundation）/ roof、heat 的 design_basis 写法 |
 | #95 P1-6 `752fa826`（已合 `752fa82`） | M6 ifc 运行时限 | `_hc_ifc_run_cfg` 三处 `min(...,600)` 统一为 `_hc_ifc_timeout`：上限 `max(30, HC_IFC_RUN_TIMEOUT-30)`（默认 540→510）、下限 30；避免 `runtime_sec∈(540,600]` 与外层 `HC_IFC_RUN_TIMEOUT` 冲突导致 fail-open | §2.2/§2.3（跑 `solution.py` 出 IFC 的题：data-center / offset / mep-routing） |
-| #98 P1-8 `31945c5`（open，基于 `f2ca02cc`，待 QA 复核） | M6 contract | `validate_contract` 末尾扫描快照所有 `*.dxf`：`dxf_ok=False` 且 drawing 分支未报过 → 补 `C_BAD_DXF`（附 `dxf_err`）；新测 1/1（伪 DXF + 仅 json 交付的 spec 命中；drawing 不重复），p0_4/p1_2/p1_7/v4_hardchecks 回归过，真实 roof dxf_ok=true 无误报 | §0「DXF 一律 ezdxf」条 + seismic/heat 伪 DXF 类；**填上 §4.1 备注 2 的预检盲区** |
+| #98 P1-8 `31945c5`（已合 `42d45a52`，19:50Z） | M6 contract | `validate_contract` 末尾扫描快照所有 `*.dxf`：`dxf_ok=False` 且 drawing 分支未报过 → 补 `C_BAD_DXF`（附 `dxf_err`）；新测 1/1（伪 DXF + 仅 json 交付的 spec 命中；drawing 不重复），p0_4/p1_2/p1_7/v4_hardchecks 回归过，真实 roof dxf_ok=true 无误报 | §0「DXF 一律 ezdxf」条 + seismic/heat 伪 DXF 类；**填上 §4.1 备注 2 的预检盲区** |
 | #94 P1-5 `6e64356c`（已合 `752fa82`） | M6 register | `HC_REGISTER_PY` 新增 `_fill_grader_recall`：扫描工作区 JSON 里的 `missing_hard*`/`unregistered_hard`/`unregistered_families` → `out.grader_recall`；`_hc_register_defects` 输出 **`R_RECALL` 软提示**（列漏掉的 hard id ≤24、未注册 family ≤12、来源文件）。不硬编码题号、fail-open | §2.5/§2.6/§2.4 register 行「每条 hard 需求一行、逐字可验证」 |
 | #96 P1-7 `af5f472`（rebase 后已合 `f2ca02cc`，19:20Z） | M6 drawing | `dxf_structure` 新增 `dxf_layers` 按层实体计数；`validate_contract` drawing 分支：快照含 drifts 表（roof 题）且 `S-FRAMING` 实体数为 0 → `T_REF` 并附现有图层计数 | roof-deck-design（非最低 15，batch B；drifts/framing 图层必须真有实体） |
 
@@ -231,6 +232,7 @@
 - 分片：s0=`eor-review-corrections` + `division-26-specifications`；s1=`cooling-water-flush-plan` + `landscape-sheet-revision`；s2=`backfeed-energization-reply`；s3=`mv-conveyance-study`；s4=`lv-cable-sizing`。
 - **与最低 15 的交集（5 题）**：`landscape-sheet-revision`（#7，rubric，v3.8 0.026）、`division-26-specifications`（#8，checks，0.0323）、`lv-cable-sizing`（#9，checks-judge，0.0447）、`mv-conveyance-study`（#10，checks，0.0488）、`backfeed-energization-reply`（#11，rubric，0.0492）；另 2 题 `eor-review-corrections`、`cooling-water-flush-plan` 不在最低 15。
 - 本批是**首次在含 P0-1 + P1-1/1-2/1-2c/1-3/1-5/1-6 的 master 上跑最低 15 的 5 题**（`752fa82`，不含 #96/#97）；出分后按 §3 对应各节逐条对照（rubric 看必答句/权重；checks 看 C_/T_/R_ 缺陷码与 gate 文件）。
-- 截至 19:40Z：5/5 shards 全 in_progress，未出分。
+- **首分（19:49:06Z，s3/kit3）**：`mv-conveyance-study 0.019`（1257 s；reward 0.01931、grader 0.000867、mean_p 0.0500、hard_pass_rate 0、mean_objective 0；C01 .0714 / C02 .0714 / C04 0 / C05 0 / C06 .1071；C04/C05 `item missing or unparseable design`；详见 §3.10 v4 回填）。
+- 截至 19:52Z：kit0/1/2/4 仍 in_progress（s0=eor+division、s1=cooling+landscape、s2=backfeed、s4=lv-cable）。
 
 - 来源链接：`analysis/QA_29_TASK_SCOREBOARD.md`（QA `697d2fb`）；`analysis/CHECKS_60_GAP_ANALYSIS.md`（worker `3ae52f5`）；`writeup/sweep_failure_buckets.csv`；`analysis/dev_failure_analysis.md`。
