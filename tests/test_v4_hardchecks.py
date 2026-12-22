@@ -416,7 +416,7 @@ def test_parse_contract_table_deliverables():
         ("stability_check.csv", "file"),
         ("occupancy_report.csv", "file"),
         ("temporary_works.json", "json"),
-        ("constraint_register.csv", "file"),
+        ("constraint_register.csv", "register"),
         ("method_note.md", "memo"),
     ], sp["files"]
     tj = [f for f in sp["files"] if f["name"] == "temporary_works.json"][0]
@@ -431,6 +431,9 @@ def test_parse_contract_table_deliverables():
     for f in sp["files"]:
         full["files"][f["name"].lower()] = {
             "size": 100, "ext": f["ext"], "chars": 300}
+    full["files"]["constraint_register.csv"]["sheets"] = [{
+        "name": "Register", "key": "register", "n_rows": 3,
+        "headers": ["requirement", "document", "clause", "value"], "kv_keys": []}]
     assert serve.validate_contract(sp, full) == [], serve.validate_contract(sp, full)
 
     # A non-deliverable input zip must not become the archive when there is
