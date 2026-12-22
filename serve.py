@@ -220,7 +220,7 @@ _GRADING_ALIASES = {
 _CHECKS_INST_RE = re.compile(
     r"(checked\s+mechanically|scoring\s*[:=]|graded\s+mechanically|"
     r"hard[- ]gate|schema\s+gate|clash\s+gate|connectivity\s+gate|"
-    r"hard\s+famil|hard\s+check)", re.I)
+    r"hard\s+famil|hard\s+check|the\s+last\s+version\s+on\s+disk)", re.I)
 
 
 def _norm_grading(value: Any) -> str:
@@ -239,7 +239,7 @@ def _task_slug_candidates(task: Any) -> list[str]:
       out.append(v)
     elif isinstance(v, dict):
       for k in ("id", "task_id", "task_name", "name", "slug", "task",
-                "path", "task_path", "metadata"):
+                "session", "path", "task_path", "metadata"):
         if k in v:
           walk(v[k], depth + 1)
     elif isinstance(v, (list, tuple)):
@@ -250,12 +250,16 @@ def _task_slug_candidates(task: Any) -> list[str]:
   return out
 
 
-def task_grading_kind(instruction: str, task: Any = None) -> str:
-  """'rubric' | 'checks' | 'checks-judge' (never empty)."""
+def task_grading_info(instruction: str, task: Any = None) -> tuple[str, str]:
+  """(kind, matched_by) -- kind: 'rubric' | 'checks' | 'checks-judge'.
+
+  matched_by is 'env' / 'metadata:<segment>' / 'heuristic' / 'default' and is
+  logged once at startup so production runs show how the task was classified.
+  """
   env = os.environ.get("TASK_GRADING") or os.environ.get("PLE_TASK_GRADING") or ""
   got = _norm_grading(env)
   if got:
-    return got
+    return got, "env"
   for raw in _task_slug_candidates(task):
     low = str(raw).strip().lower().replace("\\", "/")
     for seg in [low] + low.split("/"):
@@ -265,10 +269,15 @@ def task_grading_kind(instruction: str, task: Any = None) -> str:
                           ("checks", CHECKS_TASKS)):
         if base in names or (
             len(base) >= 18 and any(n.startswith(base) for n in names)):
-          return kind
+          return kind, "metadata:" + base
   if _CHECKS_INST_RE.search(instruction or ""):
-    return "checks"
-  return "rubric"
+    return "checks", "heuristic"
+  return "rubric", "default"
+
+
+def task_grading_kind(instruction: str, task: Any = None) -> str:
+  """'rubric' | 'checks' | 'checks-judge' (never empty)."""
+  return task_grading_info(instruction, task)[0]
 
 
 def rubric_layer_enabled(instruction: str, task: Any = None) -> bool:
@@ -4802,10 +4811,10 @@ class Agent:
     # v4 rubric layer state: ledger, direct-answers cache, audit round budget
     # P0-0: grading kind ('rubric' | 'checks' | 'checks-judge'); only rubric
     # tasks enable the ledger / direct_answers / auditor layer.
-    self.grading_kind = task_grading_kind(
+    self.grading_kind, self.grading_matched_by = task_grading_info(
         session.instruction, getattr(session, "task", None))
-    self.rubric_layer = rubric_layer_enabled(
-        session.instruction, getattr(session, "task", None))
+    self.rubric_layer = bool(
+        LEDGER_ENABLED and AUDIT_ROUNDS > 0 and self.grading_kind == "rubric")
     self.ledger: dict[str, Any] | None = None
     self.audit_round = 0        # patch rounds used (DA or audit), max AUDIT_ROUNDS
     self.audit_last_round = -1  # the audit_round value the last audit ran at
@@ -4903,6 +4912,9 @@ class Agent:
         },
         {"role": "user", "content": self.session.instruction},
     ]
+    await self.session.log(
+        "grading: kind=%s matched_by=%s" % (
+            self.grading_kind, self.grading_matched_by))
     if self.rubric_layer:
       await self.extract_ledger()
     else:

@@ -57,6 +57,27 @@ def test_lists_cover_29_tasks():
   assert serve.CHECKS_JUDGE_TASKS == CHECKS_JUDGE
 
 
+def test_session_key_and_matched_by():
+  # evaluator metadata may only carry a `session` field
+  assert serve.task_grading_kind(
+      "", {"session": "data-hall-mep-routing__ZHHJxid__agent"}) == "checks"
+  assert serve.task_grading_kind(
+      "", {"session": "solar-witness-test-package__abc"}) == "rubric"
+  assert serve.task_grading_info("", {"session": "foundation-strategy__wotaALH"}) == (
+      "checks-judge", "metadata:foundation-strategy")
+  assert serve.task_grading_info("checked mechanically", None) == ("checks", "heuristic")
+  assert serve.task_grading_info("write a memo", None) == ("rubric", "default")
+  old = os.environ.get("TASK_GRADING")
+  try:
+    os.environ["TASK_GRADING"] = "checks"
+    assert serve.task_grading_info("write a memo", None) == ("checks", "env")
+  finally:
+    if old is None:
+      os.environ.pop("TASK_GRADING", None)
+    else:
+      os.environ["TASK_GRADING"] = old
+
+
 def test_grading_kind_by_task_metadata():
   for name in CHECKS:
     assert serve.task_grading_kind("", {"task_id": name}) == "checks", name
@@ -112,6 +133,7 @@ def test_agent_rubric_layer_flag_and_v4_gate_skip():
     sess.task = {"task_id": "data-center-site-model"}
     ag = serve.Agent(sess)
     assert ag.grading_kind == "checks" and ag.rubric_layer is False
+    assert ag.grading_matched_by == "metadata:data-center-site-model"
     assert asyncio.run(ag.v4_gate()) == "skip"
     assert ag.ledger is None
     sess2 = FakeSession(td, "Write the supplemental review memo.")
@@ -145,6 +167,13 @@ def test_fixture_instructions_29_classification():
               "checks-judge" if canon in CHECKS_JUDGE else "checks")
     assert serve.task_grading_kind(instr, {"task_id": name}) == expect, name
     assert serve.rubric_layer_enabled(instr, {"task_id": name}) is (expect == "rubric"), name
+    # task=None fallback (no slug metadata): all non-rubric tasks must still
+    # avoid the rubric layer (QA R101 had 2 checks tasks falling back to rubric)
+    kind_none = serve.task_grading_kind(instr, None)
+    if canon in RUBRIC:
+      assert kind_none == "rubric", (name, kind_none)
+    else:
+      assert kind_none != "rubric", (name, kind_none)
 
 
 def main():
