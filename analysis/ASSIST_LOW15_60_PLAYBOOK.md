@@ -4,7 +4,7 @@
 - **时间**：2026-12-22 17:00Z（v1.2：batch A 首批 v4 出分回填）
 - **分支**：`agent/assist-60-playbook`（base `master c9efa36d`，不改 master）
 - **输入**：QA 记分板 v1（`agent/qa-scoreboard` @ `697d2fb` → `analysis/QA_29_TASK_SCOREBOARD.md`）、worker `analysis/CHECKS_60_GAP_ANALYSIS.md`（`agent/checks-60-gap`，最新 `3ae52f5`）、`writeup/sweep_failure_buckets.csv`（v3.8 Nemotron sweep，198 行失败判据）、`analysis/dev_failure_analysis.md`；任务说明书 `devtasks/<task>.md`；worker 16:59Z batch A 出分楼 7959718977。
-- **batch A 状态（16:58Z）**：run `51090163810`（15:03Z，8 题，**master `c9efa36d` 起跑，不含 P0-0/P0-2**）→ kit 2/3/4 完成（16:52Z），kit 0/1 仍 in_progress（solar+heat、data-center+wind）。已出 4 题：`data-hall-mep-routing` 0.000 · `foundation-strategy` **0.041** · `data-hall-mep-routing-offset` 0.000 · `fire-test-validation-memo`(rubric) 0.178（非最低 15）。**已按 §1/§5.1 回填**。
+- **batch A 状态（17:52Z）**：run `51090163810`（15:03Z，8 题，**master `c9efa36d` 起跑，不含 P0-0/P0-2**）→ kit 0/2/3/4 完成，**仅 kit 1 仍 in_progress（data-center-site-model + wind-diaphragm-shear）**。已出 6/8 题：`data-hall-mep-routing` 0.000 · `foundation-strategy` **0.041** · `data-hall-mep-routing-offset` 0.000 · `fire-test-validation-memo`(rubric) 0.178 · `solar-witness-test-package`(rubric) 0.284 · `heat-rejection-life-cycle-cost` **0.000**。**已按 §1/§5.1 回填**。
 - **master 现状（17:40Z）**：`90b0a63`（= P0-3 `db6332be` + P0-2 `5bf238dd` + P0-0 `482e5f1` + P0-2b `dd3b5672` + P0-4 `90b0a63`；**P0-1 PR #87 复核中**）。batch A 为旧树 `c9efa36d`；batch B `51125230051` 于 17:37Z 派于 `90b0a63`（见 §5.2）。
 
 ## 0. 口径（所有题共用）
@@ -24,7 +24,7 @@
 | 2 | `data-hall-mep-routing-offset` | checks | 0.0000 | 0.000 | 0.600 | ✓ s2 2080s |
 | 3 | `data-hall-mep-routing` | checks | 0.0000 | 0.000 | 0.600 | ✓ s3 1744s |
 | 4 | `foundation-strategy` | checks-judge | 0.0000 | **0.041** | 0.559 | ✓ s4 6011s |
-| 5 | `heat-rejection-life-cycle-cost` | checks | 0.0000 | — | 0.600 | 待出分(kit0/1) |
+| 5 | `heat-rejection-life-cycle-cost` | checks | 0.0000 | 0.000 | 0.600 | ✓ s0 4131s |
 | 6 | `wind-diaphragm-shear` | checks | 0.0000 | — | 0.600 | 待出分(kit0/1) |
 | 7 | `landscape-sheet-revision` | rubric | 0.0260 | — | 0.574 | |
 | 8 | `division-26-specifications` | checks | 0.0323 | — | 0.568 | |
@@ -72,6 +72,7 @@
 - **v3.8 根因**：`xZztpZm` `ERR_NO_SUBMISSION`；`mUd4Jjr` `valid=0.0, items=0`，note：**`schedule not parseable: cell MODEL 'CTX-250' is not in the submitted catalogue`** → P=G=A=O=0、所有 family=null。登记册 28 行/匹配 26，`recall_hard=0.5714`，缺 hard **`R05,R07,R08,R09,R11,R12,R14,R20,R21`**；`package_hard_pass=false`。
 - **验算点**：DXF `M-CTWR-SCHD` 行 TEXT/MTEXT 按 `<TAG> <KEY> <VALUE>` 能解析；每 cell 的 MODEL 与 `CT_CALC_P.xlsx` catalogue 一致（`CTX-250` 必须出现在表里或改成表里的型号）；「5 sheets」都建出来。
 - **常见失分句**：`schedule not parseable: cell MODEL 'CTX-250' is not in the submitted catalogue`、`exec_status=ERR_NO_SUBMISSION`。
+- **v4 回填（batch A s0，4131 s → 0.000）**：`XdsES9Y` 8 个文件都交了（`CT_SCHEDULE_{CUP,ANNEX,LAB}.dxf` 各 ~2.4 KB、`CT_CALC_*.xlsx` ~17.8 KB、`constraint_register.csv` 6,648 B、`design_basis.md` 704 B），但 **`valid=0.0, items=0`，note = `schedule not parseable: no PLANT rows on the cooling tower schedule layer`**（ANNEX/LAB 同）。**根因（assist 复核 zip 内 DXF）**：三份 `.dxf` 是**手写的伪 DXF**——没有 `ENTITIES` 段、没有 `TEXT` 实体，文字直接写成 `0 / 1 / <串>`；`ezdxf.readfile()` 直接报 **`OSError: File … is not a DXF file`** → 解析器读不到任何行。且第一行把多个键值串成一条 `PLANT CELLS 4 GPMTOTAL 2700 WBDESIGN 75.0 …`（没有按 `<TAG> <KEY> <VALUE>` 每行一条）。**0.60 打法（heat 第一条）**：DXF 必须用 ezdxf 真正写 `TEXT`/`MTEXT` 实体（`add_text`，`dxf.layer='M-CTWR-SCHD'` 或任务指定层名，`dxf.insert` 给坐标），写完自己 `ezdxf.readfile()` 能读回、按层 grep 到 `PLANT …` / `CT-1 MODEL …` 行；**register 反而已大幅改善**：`n_rows=53, recall_hard=.7619, recall_all=.8095, agreement=.7941, wrong_rows=0, design_basis_ok=true`，只缺 5 个 hard binding **`R05,R09,R12,R14,R22`**。
 
 ### 6. `wind-diaphragm-shear` — checks · 0.0000 · batch A
 - **必须过（顺序决定）**：① 登记册 `precision ≥ 0.60`（否则 `voided=true`，全部 family 作废）→ ② 造价有限（不能 `Infinity`）→ ③ 7 个 scenario 全过硬检查 → ④ objective>0。
@@ -182,7 +183,8 @@
 | 15:37:18Z | kit (3) | **`data-hall-mep-routing 0.000 ok (1744 s)`** | 新根因（worker 15:48Z 楼 7957283953）：308 JSON steps / ~159 model turns，`final_message.md` 73B 截断在 `"I need to fix the add_crahs function…"`；`output/` 只有 `solution.py`（22,430 B），**无 `model.ifc`/`reconciliation.json`**。模型全程在修 `TypeError/KeyError`（`add_crahs` kwargs 等）→ 未跑通脚本 → 未落盘 gate 文件 → 0.000。**不是 schema 误判**，也不同于 v3.8 的 `ERR_NO_OUTPUT`。→ 打法：先落最小可过 gate 文件再迭代（见 §0 时间预算条）。 |
 | 16:52:07Z | kit (4) | **`foundation-strategy 0.041`（6011 s）** | P0-3 生效：`parseable_rate=1.0`（v3.8 0.0）、`mean_p=0.1015625`、`paper_score=0.040625`；但 `hard_pass_rate=0.0`（32 族/ pad 仅过 3 族）、`mean_objective=0`；`candidate_cost=6,536,722.66` vs `certified_lower_bound=366,970.79`（18×）；register 104 行 precision 0.7212 recall_hard 0.5；M4 `verified=46 wrong=58 precision_est=0.4423` → bounce `C_MISSING_SHEET, R_PRECISION`（sheet 改名 `Register`）。→ 打法见 §2.4。 |
 | 16:52:47Z | kit (2) | **`data-hall-mep-routing-offset 0.000`（2080 s）；`fire-test-validation-memo 0.178`（rubric，3354 s，37/208）** | offset `jdJiyb3`：`solution.py` 16,281 B 可写出 `model.ifc` 82,465 B，但 `ERR_VALIDATE` **733 条 violations**（`Attribute not optional`；`IfcObjectPlacement is abstract` / `IfcRepresentation is abstract`）→ gate 0 败。**v4 hc M6 解析 `files=[]` → `v4 hc: PASS (round 0/2)` 漏检** → worker 提 **P0-2b**（`_hc_ifc_run_cfg()` 在 `files` 空时若检测到 `output/solution.py` 仍跑 `HC_IFC_RUN_PY`；fixture `data-hall-mep-routing-offset__jdJiyb3` 应命中 `C_IFC_SCHEMA`）。fire-test（非最低 15）：judge 一次 429 后重试成功，ledger n=13，模型写了 `direct_answers.md` 6,177 B。 |
-| in_progress | kit (0)(1) | 待出分（各 2 题） | kit(0/1)：solar-witness-test-package + heat-rejection-life-cycle-cost（s0?）；data-center-site-model + wind-diaphragm-shear。出分后回填本表 + QA 记分板 v4。 |
+| 17:49:39Z | kit (0) | **`heat-rejection-life-cycle-cost 0.000`（4131 s）；`solar-witness-test-package 0.284`（986 s）** | heat（`XdsES9Y`）：`valid=0.0, items=0, exec_status=ok`，`note=schedule not parseable: no PLANT rows on the cooling tower schedule layer`。assist 复核 zip：三份 `CT_SCHEDULE_*.dxf`（~2.4 KB）是**手写伪 DXF**（无 `ENTITIES` 段、无 `TEXT` 实体，`0 / 1 / 串` 拼串；首行把多个键值串成一条 `PLANT CELLS 4 GPMTOTAL 2700 …`），`ezdxf.readfile()` 报 `OSError: … is not a DXF file` → 解析 0 行。register 改善：n_rows=53、recall_hard .7619、recall_all .8095、agreement .7941、wrong_rows=0、缺 hard `R05,R09,R12,R14,R22`。solar（rubric，非最低 15）：0.284（v3.8 0.2687），`GnKMk9D`。 |
+| in_progress | kit (1) | 待出分（2 题） | data-center-site-model + wind-diaphragm-shear（~2h49m 仍在跑，未超 355m timeout）。出分后回填本表 + §1。 |
 
 - **P0-0（worker 新发现，影响所有 checks 题）**：v4 `serve.py:4698` 的 ledger / `direct_answers` / 盲审层**无条件对所有任务启用**，checks 题也被追加 `DIRECT_ANSWERS_CONTRACT`，`/tmp/ple/direct_answers.md` 被 `refresh_da_state` 轮询 143–208 次（`data-hall-mep-routing` 143、`cooling-water-flush-plan` 152、`wind-diaphragm-shear` 208）→ 白耗 steps/上下文。修复：按 `grading == "rubric"` 才启用 M1a/M1b/M2；checks/checks-judge 只保留 M3–M7（worker 已进 fixes PR 清单，P0-0 不替代 IFC/JSON/解析修复）。
 ### 5.2 batch B `51125230051`（17:37:32Z 派，master `90b0a63`，8 题 / 5 shards / Nemotron 3.5 Lightning）
