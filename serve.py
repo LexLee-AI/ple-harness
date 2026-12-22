@@ -3727,6 +3727,43 @@ def _hc_drift_location_defects(name: str, e: dict[str, Any], snap: dict[str, Any
   return [f"T_REF: `{name}` 未声明 Drifts 表出现的位置 `{s}`（design basis 需说明每个漂移位置）" for s in out[:4]]
 
 
+def _hc_first_num(v: Any) -> float | None:
+  m = re.search(r"-?\d+(?:\.\d+)?", str(v or "").replace(",", ""))
+  try:
+    return float(m.group(0)) if m else None
+  except Exception:
+    return None
+
+
+def _hc_basis_recompute_defects(name: str, e: dict[str, Any], snap: dict[str, Any]) -> list[str]:
+  """P1-3: DesignBasis key/value sheet vs CalcSummary recompute consistency.
+  Only fires when both a `PG_PSF` basis value and a `gravity_capacity_psf`
+  column exist (roof deck); every other task fails open."""
+  out: list[str] = []
+  pg = None
+  for sh in e.get("sheets") or []:
+    for k, v in (sh.get("kv_vals") or {}).items():
+      if str(k).upper() == "PG_PSF":
+        pg = _hc_first_num(v)
+  if pg is None or abs(pg) < 1e-9:
+    return out
+  recs = [e] + [r for _k, r in ((snap or {}).get("files") or {}).items() if r is not e]
+  for rec in recs:
+    for sh in (rec or {}).get("sheets") or []:
+      gc = ((sh.get("cols") or {}).get("gravity_capacity_psf")) or {}
+      if not gc.get("numeric"):
+        continue
+      bad = []
+      for dv in gc.get("distinct") or []:
+        fv = _hc_first_num(dv)
+        if fv is not None and abs(fv - pg) > max(0.05, 0.005 * abs(pg)):
+          bad.append(str(dv))
+      if bad:
+        out.append(
+          f"T_REF: `{name}`/{sh.get('name')} gravity_capacity_psf={', '.join(bad[:6])} ≠ DesignBasis PG_PSF={pg:g}（重力承载力应直接取 PG_PSF 重算；两者不一致说明表间口径断裂）")
+  return out[:4]
+
+
 def _hc_plant_variants(name: str) -> list[str]:
   """P0-4: `CT_SCHEDULE_P.dxf` (P in CUP/ANNEX/LAB) -> the three concrete names."""
   m = re.match(r"^(.*?)([_\- ])P(\.[A-Za-z0-9]+)$", name or "")
@@ -3801,6 +3838,7 @@ def validate_contract(spec: dict[str, Any], snap: dict[str, Any]) -> list[str]:
             )
           if int(s.get("n_rows") or 0) == 0:
             defects.append(f"C_EMPTY_SHEET: `{name}`/`{sh['name']}` 没有数据行")
+        defects.extend(_hc_basis_recompute_defects(name, e, snap))
         for _s in e.get("sheets") or []:
           for z in (_s.get("zone_conflicts") or [])[:4]:
             defects.append(f"T_REF: `{name}`/`{_s['name']}` zone `{z}` 的多个矩形 gage/support_pattern/sidelap_type/sidelap_per_span 不一致（同一 zone 必须同一组合）")
@@ -4428,7 +4466,7 @@ def analyze_sheet(name, rows):
                 range_hits.append(f"{h} max={mx:g} (>1e6)")
     except Exception:
         pass
-    kv_keys = []
+    kv_keys, kv_vals = [], {}
     try:
         ne = [r for r in rows if any(c not in (None, "") for c in r)]
         width = max((sum(1 for c in r if c not in (None, "")) for r in ne[:30]), default=0)
@@ -4436,8 +4474,12 @@ def analyze_sheet(name, rows):
             labels = [r[0] for r in ne if r and isinstance(r[0], str) and r[0].strip()]
             if len(labels) >= 3 and len(labels) * 2 >= len(ne):
                 kv_keys = [norm(x) for x in labels if norm(x)]
+                for r in ne:
+                    if r and isinstance(r[0], str) and r[0].strip() and norm(r[0]):
+                        v = r[1] if len(r) > 1 else None
+                        kv_vals.setdefault(norm(r[0]), "" if v is None else str(v).strip()[:60])
     except Exception:
-        kv_keys = []
+        kv_keys, kv_vals = [], {}
     zone_conflicts, pattern_bad, patterns = [], [], []
     try:
         if "zone_id" in headers:
@@ -4468,7 +4510,7 @@ def analyze_sheet(name, rows):
         pass
     return {"name": name, "key": key, "headers": headers, "n_rows": n,
             "placeholders": ph_total, "dup_headers": sorted(set(dups)), "cols": cols,
-            "kv_keys": kv_keys[:80], "nonfinite": nonfinite, "range_hits": range_hits,
+            "kv_keys": kv_keys[:80], "kv_vals": kv_vals, "nonfinite": nonfinite, "range_hits": range_hits,
             "zone_conflicts": zone_conflicts, "pattern_bad": pattern_bad[:8],
             "patterns": patterns[:20]}
 
