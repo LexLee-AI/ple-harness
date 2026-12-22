@@ -33,12 +33,12 @@ FILE_NAME('m.ifc','2026-01-01T00:00:00',(''),(''),'','','');
 FILE_SCHEMA(('IFC4'));
 ENDSEC;
 DATA;
-#1=IFCPROJECT('p',$,'proj',$,$,$,$,$,#3);
+#1=IFCPROJECT('0000000000000000000001',$,'proj',$,$,$,$,$,#3);
 #2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
 #3=IFCUNITASSIGNMENT((#2));
-#4=IFCSITE('s',$,'site',$,$,$,$,$,$);
-#5=IFCBUILDING('b1',$,'hall1',$,$,$,$,$,$);
-#6=IFCBUILDING('b2',$,'hall2',$,$,$,$,$,$);
+#4=IFCSITE('0000000000000000000002',$,'site',$,$,$,$,$,$);
+#5=IFCBUILDING('0000000000000000000003',$,'hall1',$,$,$,$,$,$);
+#6=IFCBUILDING('0000000000000000000004',$,'hall2',$,$,$,$,$,$);
 ENDSEC;
 END-ISO-10303-21;
 """
@@ -89,14 +89,14 @@ def test_good_ifc_passes():
 
 
 def test_no_building():
-  bad = GOOD_IFC.replace("#5=IFCBUILDING('b1',$,'hall1',$,$,$,$,$,$);\n", "") \
-                 .replace("#6=IFCBUILDING('b2',$,'hall2',$,$,$,$,$,$);\n", "")
+  bad = GOOD_IFC.replace("#5=IFCBUILDING('0000000000000000000003',$,'hall1',$,$,$,$,$,$);\n", "") \
+                 .replace("#6=IFCBUILDING('0000000000000000000004',$,'hall2',$,$,$,$,$,$);\n", "")
   d = serve.validate_contract(SPEC, _snap_with(bad))
   assert len(d) == 1 and d[0].startswith("C_IFC_NO_BUILDING:"), d
 
 
 def test_unit_project_8_args_like_6bhUDHA():
-  bad = GOOD_IFC.replace("#1=IFCPROJECT('p',$,'proj',$,$,$,$,$,#3);",
+  bad = GOOD_IFC.replace("#1=IFCPROJECT('0000000000000000000001',$,'proj',$,$,$,$,$,#3);",
                          "#1=IFCPROJECT('p',$,'proj',$,$,$,$,$);")
   d = serve.validate_contract(SPEC, _snap_with(bad))
   assert any(x.startswith("C_IFC_UNIT:") and "参数个数不对" in x for x in d), d
@@ -110,7 +110,7 @@ def test_unit_missing_length_unit():
 
 
 def test_abstract_entity():
-  bad = GOOD_IFC.replace("ENDSEC;\nEND-ISO", "#9=IFCELEMENT('e',$,'x',$,$,$,$,$,$);\nENDSEC;\nEND-ISO")
+  bad = GOOD_IFC.replace("ENDSEC;\nEND-ISO", "#9=IFCELEMENT('0000000000000000000005',$,'x',$,$,$,$,$,$);\nENDSEC;\nEND-ISO")
   d = serve.validate_contract(SPEC, _snap_with(bad))
   assert any(x.startswith("C_IFC_ABSTRACT:") and "1 个" in x for x in d), d
 
@@ -140,6 +140,9 @@ def _run_ifc_probe(tmpdir, cfg):
   out = os.path.join(tmpdir, "out.json")
   cfg = dict(cfg, out=out)
   env = dict(os.environ, PLE_HC_IN=json.dumps(cfg))
+  fake = os.path.join(tmpdir, "fakeifs")
+  if os.path.isdir(fake):
+    env["PYTHONPATH"] = fake + os.pathsep + os.environ.get("PYTHONPATH", "")
   r = subprocess.run([sys.executable, "-c", serve.HC_IFC_RUN_PY], cwd=tmpdir,
                      env=env, capture_output=True, text=True, timeout=120)
   assert r.returncode == 0, r.stderr[-300:]
@@ -203,6 +206,54 @@ def test_ifc_run_cfg_gate():
   c = types.SimpleNamespace(hc_contract={"files": []},
                             session=types.SimpleNamespace(instruction="IFC"))
   assert serve.Agent._hc_ifc_run_cfg(c) is None
+
+
+
+def test_ifc_run_filters_non_error_statements():
+  """R101: only level=='error' counts toward ifs_issues / C_IFC_SCHEMA."""
+  import textwrap
+  with tempfile.TemporaryDirectory() as td:
+    os.makedirs(os.path.join(td, "output"))
+    with open(os.path.join(td, "output", "solution.py"), "w") as f:
+      f.write("import sys\nopen(sys.argv[1], 'w').write(%r)\n" % GOOD_IFC)
+    fake = os.path.join(td, "fakeifs")
+    os.makedirs(os.path.join(fake, "ifcopenshell"))
+    with open(os.path.join(fake, "ifcopenshell", "__init__.py"), "w") as f:
+      f.write("def open(path):\n    return object()\n")
+    with open(os.path.join(fake, "ifcopenshell", "validate.py"), "w") as f:
+      f.write(textwrap.dedent("""
+          class _L:
+              def __init__(self):
+                  self.statements = [
+                      {"level": "warning", "message": "minor warning"},
+                      {"level": "error", "message": "IfcElement is abstract"},
+                  ]
+          def json_logger():
+              return _L()
+          def validate(model, logger, express_rules=False):
+              return None
+      """))
+    out = os.path.join(td, "out.json")
+    cfg = {"script": "output/solution.py", "timeout": 30, "out": out}
+    env = dict(os.environ, PLE_HC_IN=json.dumps(cfg),
+               PYTHONPATH=fake + os.pathsep + os.environ.get("PYTHONPATH", ""))
+    r = subprocess.run([sys.executable, "-c", serve.HC_IFC_RUN_PY], cwd=td,
+                       env=env, capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr[-300:]
+    ir = json.load(open(out))["ifc_run"]
+    assert ir["ifs_available"] is True, ir
+    assert ir["ifs_issues"] == 1 and ir["ifs_warnings"] == 1, ir
+    assert "IfcElement is abstract" in ir["ifs_first"][0], ir
+    d = serve._hc_ifc_run_defects(ir)
+    assert any(x.startswith("C_IFC_SCHEMA:") and "1 条" in x for x in d), d
+    # warnings-only logger -> no C_IFC_SCHEMA
+    with open(os.path.join(fake, "ifcopenshell", "validate.py"), "w") as f:
+      f.write("class _L:\n    statements = [{'level': 'warning', 'message': 'w'}]\n"
+              "def json_logger():\n    return _L()\n"
+              "def validate(model, logger, express_rules=False):\n    return None\n")
+    ir2 = _run_ifc_probe(td, {"script": "output/solution.py", "timeout": 30})
+    assert ir2["ifs_issues"] == 0 and ir2["ifs_warnings"] == 1, ir2
+    assert not serve._hc_ifc_run_defects(ir2), serve._hc_ifc_run_defects(ir2)
 
 
 

@@ -4542,9 +4542,21 @@ def main():
             logger = ifcopenshell.validate.json_logger()
             ifcopenshell.validate.validate(f, logger, express_rules=False)
             issues = list(getattr(logger, "statements", []) or [])
+
+            def _lvl(x):
+                if isinstance(x, dict):
+                    return str(x.get("level") or "").lower()
+                return str(getattr(x, "level", "") or "").lower()
+
+            levels = [_lvl(x) for x in issues]
+            # QA R101: only level=='error' is a schema failure; warnings from
+            # validate() must not trigger C_IFC_SCHEMA.
+            errs = ([x for x, lv in zip(issues, levels) if lv == "error"]
+                    if any(levels) else issues)
             res["ifs_available"] = True
-            res["ifs_issues"] = len(issues)
-            res["ifs_first"] = [str(i)[:240] for i in issues[:3]]
+            res["ifs_issues"] = len(errs)
+            res["ifs_warnings"] = len(issues) - len(errs)
+            res["ifs_first"] = [str(i)[:240] for i in errs[:3]]
         except Exception as exc:
             res["ifs_available"] = False
             res["ifs_error"] = str(exc)[:160]
