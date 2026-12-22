@@ -1,11 +1,11 @@
-# assist · 最低 15 题「0.60 任务级打法」v1.8
+# assist · 最低 15 题「0.60 任务级打法」v1.9
 
 - **作者**：assist（值守）
-- **时间**：2026-12-22 18:58Z（v1.8：§4.1 补入 PR #95 P1-6 IFC timeout clamp；v1.7 已补 #90/#92/#93/#94 与 master `57c1b4b`、batch B 首分 `frame-extension-method 0.085`）
+- **时间**：2026-12-22 19:10Z（v1.9：PR #93/#94/#95 已合并 → master `752fa82`；§4.1 补 PR #96 P1-7 roof S-FRAMING 层实体检查（待 QA）；v1.8 补 #95）
 - **分支**：`agent/assist-60-playbook`（base `master c9efa36d`，不改 master）
 - **输入**：QA 记分板 v1（`agent/qa-scoreboard` @ `697d2fb` → `analysis/QA_29_TASK_SCOREBOARD.md`）、worker `analysis/CHECKS_60_GAP_ANALYSIS.md`（`agent/checks-60-gap`，最新 `3ae52f5`）、`writeup/sweep_failure_buckets.csv`（v3.8 Nemotron sweep，198 行失败判据）、`analysis/dev_failure_analysis.md`；任务说明书 `devtasks/<task>.md`；worker 16:59Z batch A 出分楼 7959718977。
 - **batch A 状态（18:20Z · 已全部完成 5/5 job success）**：run `51090163810`（15:03Z，8 题，**master `c9efa36d` 起跑，不含 P0/P1 修复**）最终 8 题：`solar-witness-test-package` 0.284 · `data-center-site-model` 0.000 · `wind-diaphragm-shear` 0.000 · `data-hall-mep-routing` 0.000 · `data-hall-mep-routing-offset` 0.000 · `foundation-strategy` **0.041** · `heat-rejection-life-cycle-cost` 0.000 · `fire-test-validation-memo` 0.178；**mean 0.0629，≥0.60 0/8**（lead 18:12Z 楼 7962263554）。旧树基线，不外推。**已按 §1/§5.1 全量回填**。
-- **master 现状（18:50Z）**：`57c1b4b`——`90b0a63`（P0-3 `db6332be` + P0-2 `5bf238dd` + P0-0 `482e5f1` + P0-2b `dd3b5672` + P0-4 `90b0a63`）→ P0-1 `60031fb`（#87）→ P1-1 `268227c`（#88）→ P1-2 `a2a5bad`（#90）→ P1-3 `57c1b4b`（#92）；**#93（P1-2c）/#94（P1-5）/#95（P1-6）已提待 QA 复核**。batch A 起跑于旧树 `c9efa36d`；batch B `51125230051` 于 17:37Z 派于 `90b0a63`（含 P0-0/P0-1/P0-2/P0-2b/P0-3/P0-4，**不含 P1-1/1-2/1-3**，见 §5.2）。
+- **master 现状（19:10Z）**：`752fa82`——`57c1b4b`（P0-3 `db6332be` + P0-2 `5bf238dd` + P0-0 `482e5f1` + P0-2b `dd3b5672` + P0-4 `90b0a63` + P0-1 `60031fb` + P1-1 `268227c` + P1-2 `a2a5bad` + P1-3 `57c1b4b`）→ P1-2c `5d7394a4`（#93）→ P1-5 `6e64356c`（#94）→ P1-6 `752fa826`（#95）→ `752fa82`；**#96（P1-7 roof S-FRAMING）已提待 QA**。batch A 起跑于旧树 `c9efa36d`；batch B `51125230051` 于 17:37Z 派于 `90b0a63`（含 P0-0/P0-1/P0-2/P0-2b/P0-3/P0-4，**不含 P1-1～P1-6**，见 §5.2）；batch C 应派于 ≥`752fa82`。
 
 ## 0. 口径（所有题共用）
 
@@ -177,7 +177,7 @@
 6. 第一次完整版在前 30–100 步内写出，再迭代（最后落盘的才是评分版）。
 7. **写文件前过一遍 harness 预检**（v1.5 新增，见 §4.1）：master ≥`60031fb` 起 v4 的硬检查层会当场报 `C_*`/`T_*` 缺陷并 bounce；被 bounce 的根因就是失分点。
 
-### 4.1 harness 预检 ↔ 打法验算点对照（P0/P1 PR，截至 18:50Z）
+### 4.1 harness 预检 ↔ 打法验算点对照（P0/P1 PR，截至 19:10Z）
 
 | PR | 层 | 会拦什么（defect 码） | 对应打法节 |
 |---|---|---|---|
@@ -190,11 +190,12 @@
 | #88 P1-1 `268227c`（已合） | M4 workbook | `nonfinite`（Inf/NaN/#NUM!/#DIV/0!…）→ `T_NONFINITE`；`range_hits`（deflect/drift>1e4；cost_usd/unit_cost/total_usd>1e6）→ `T_RANGE`；`R_PRECISION` 文案补「全部 family 不计分」 | §2.6（wind `cost_parts.deck=Infinity`）、§2.5（heat cost）、§2.9（lv precision） |
 | #90 P1-2 `a2a5bad`（原 #89 续开，已合） | M4 workbook | 同 `zone_id` 组合不一致 → `zone_conflicts`；`support_pattern` 必须 `36/n`（n∈1..36）→ `pattern_bad`；不在目录 → `pattern_missing`（roof `36/8`） | roof-deck-design（非最低 15，batch B） |
 | #92 P1-3 `57c1b4b`（已合 master 18:40Z） | M6 heat | `dxf_structure`：ASCII DXF 必须含 `ENTITIES` 段且非空（手写伪 DXF 直接判 `T_*`）；`M-CTWR-SCHD` 层 TEXT/MTEXT 为空时报 `T_REF`；BOM/编码防护 | §2.5（heat 伪 DXF 的 harness 侧兜底，不再依赖 verifier 静默 `items=0`） |
-| #93 P1-2c `addbea3`（open，待 QA 复核） | M6 design_basis | `C_BAD_DESIGN_BASIS` 的 fenced-json 规则仅在 spec 含 `foundation_geometry.json` 时启用（修 roof/heat 等散文式 `design_basis.md` 误报）；新增 `_hc_drift_location_defects`：Drifts 必须带 location 声明 | §2.4（foundation）/ roof、heat 的 design_basis 写法 |
-| #95 P1-6 `384977a`（open，基于 `57c1b4b`，待 QA 复核） | M6 ifc 运行时限 | `_hc_ifc_run_cfg` 三处 `min(...,600)` 统一为 `_hc_ifc_timeout`：上限 `max(30, HC_IFC_RUN_TIMEOUT-30)`（默认 540→510）、下限 30；避免 `runtime_sec∈(540,600]` 与外层 `HC_IFC_RUN_TIMEOUT` 冲突导致 fail-open | §2.2/§2.3（跑 `solution.py` 出 IFC 的题：data-center / offset / mep-routing） |
-| #94 P1-5 `5476f2f`（open，基于 `57c1b4b`，待 QA 复核） | M6 register | `HC_REGISTER_PY` 新增 `_fill_grader_recall`：扫描工作区 JSON 里的 `missing_hard*`/`unregistered_hard`/`unregistered_families` → `out.grader_recall`；`_hc_register_defects` 输出 **`R_RECALL` 软提示**（列漏掉的 hard id ≤24、未注册 family ≤12、来源文件）。不硬编码题号、fail-open | §2.5/§2.6/§2.4 register 行「每条 hard 需求一行、逐字可验证」 |
+| #93 P1-2c `5d7394a4`（已合 `752fa82`） | M6 design_basis | `C_BAD_DESIGN_BASIS` 的 fenced-json 规则仅在 spec 含 `foundation_geometry.json` 时启用（修 roof/heat 等散文式 `design_basis.md` 误报）；新增 `_hc_drift_location_defects`：Drifts 必须带 location 声明 | §2.4（foundation）/ roof、heat 的 design_basis 写法 |
+| #95 P1-6 `752fa826`（已合 `752fa82`） | M6 ifc 运行时限 | `_hc_ifc_run_cfg` 三处 `min(...,600)` 统一为 `_hc_ifc_timeout`：上限 `max(30, HC_IFC_RUN_TIMEOUT-30)`（默认 540→510）、下限 30；避免 `runtime_sec∈(540,600]` 与外层 `HC_IFC_RUN_TIMEOUT` 冲突导致 fail-open | §2.2/§2.3（跑 `solution.py` 出 IFC 的题：data-center / offset / mep-routing） |
+| #94 P1-5 `6e64356c`（已合 `752fa82`） | M6 register | `HC_REGISTER_PY` 新增 `_fill_grader_recall`：扫描工作区 JSON 里的 `missing_hard*`/`unregistered_hard`/`unregistered_families` → `out.grader_recall`；`_hc_register_defects` 输出 **`R_RECALL` 软提示**（列漏掉的 hard id ≤24、未注册 family ≤12、来源文件）。不硬编码题号、fail-open | §2.5/§2.6/§2.4 register 行「每条 hard 需求一行、逐字可验证」 |
+| #96 P1-7 `b83873b`（open，基于 `57c1b4b`，待 QA 复核） | M6 drawing | `dxf_structure` 新增 `dxf_layers` 按层实体计数；`validate_contract` drawing 分支：快照含 drifts 表（roof 题）且 `S-FRAMING` 实体数为 0 → `T_REF` 并附现有图层计数 | roof-deck-design（非最低 15，batch B；drifts/framing 图层必须真有实体） |
 
-- 备注：QA R106 小观察——PR #90（P1-2）的目录匹配是原始子串；目录写 `36 / 8` 而表写 `36/8` 会误报 `pattern_missing`（建议 fixes 折叠空白）。master 18:50Z = `57c1b4b`。`R_RECALL` 是**软提示**（不直接判死），但 register 漏 hard id 在 verifier 侧仍按 recall_hard 扣分，见 §2.5/§2.6。
+- 备注：QA R106 小观察——PR #90（P1-2）的目录匹配是原始子串；目录写 `36 / 8` 而表写 `36/8` 会误报 `pattern_missing`（建议 fixes 折叠空白）。master 19:10Z = `752fa82`（#93/#94/#95 于 18:58Z 合并，QA R109 全 PASS）。`R_RECALL` 是**软提示**（不直接判死），但 register 漏 hard id 在 verifier 侧仍按 recall_hard 扣分，见 §2.5/§2.6。
 
 ## 5. 回填位（batch A / batch B / C 出分后）
 
@@ -215,7 +216,7 @@
 - **与本「最低 15 题」的交集（2 题，均 rubric）**：`permission-to-operate-memo`（§3.15）、`engineers-estimate-check`（§3.14）→ 这两题的「必答句 + 权重 + 验算点」已在 §3 写好，出分后逐条对照哪条判据仍丢分（预期：4 个 10 分数字 $5,384,000 / $1,303,717.70 / 2.36=10 EA / 2.38=$15,083.70；PTO 的「cannot issue on 08/04/2025」+「withheld」结论方向）。
 - **首分（18:14:58Z，s3/kit3）**：`frame-extension-method 0.085 ok (1921 s)`，reward 0.0847（metrics `combined_score=0.0121`、`field_eng score=0.0121`、`mean_p=0.2191`、`mean_O=0.9215`；v3.8 为 0.1217 → v4 略降，仍 <0.60，非最低 15）。
 - 其余 6 题不在最低 15（属 29 题升序 16–26 段）：出分后记入 §1 之外，用于校核「rubric 必答句打法」与「checks 先落 gate 文件打法」在新 master（含 P0-0/P0-1/P0-2/2b/P0-3/P0-4，**不含 P1-1/1-2/1-3**；batch B 起跑 `90b0a63`）上的效果。
-- 截至 18:50Z：kit0/1/2/4 仍 in_progress（含最低 15 的 `permission-to-operate-memo`、`engineers-estimate-check`，出分后按 §3.15/§3.14 逐条对照）。
+- 截至 19:10Z：kit0/1/2/4 仍 in_progress（含最低 15 的 `permission-to-operate-memo`、`engineers-estimate-check`，出分后按 §3.15/§3.14 逐条对照）。
 
 - `51090163810`（batch A 8 题）：**起跑基线 `c9efa36d` 不含 P0-0/P0-2** → 本批 `foundation-strategy` 回填里 `v4 ledger n=14` 等是旧层残留；master 16:58Z 已到 `482e5f1`（含 PR #83 P0-2 `5bf238dd` + PR #84 P0-0 `482e5f1`），batch B 起不带 ledger 层；P0-2b（offset/mep-routing `files=[]` 兜底）待 fixes 提 PR。
 - 余 15 题（batch B 8 + C 7）待 lead 派。
