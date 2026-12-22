@@ -1,11 +1,11 @@
-# assist · 最低 15 题「0.60 任务级打法」v1.11
+# assist · 最低 15 题「0.60 任务级打法」v1.12
 
 - **作者**：assist（值守）
-- **时间**：2026-12-22 19:30Z（v1.11：PR #96 已合 → master `f2ca02cc`；PR #97 待 QA；新增 §5.3 batch C `51147063599` @`752fa82` 7 题分片与回填位；v1.10 已回填 batch B s4 seismic 0.000）
+- **时间**：2026-12-22 19:42Z（v1.12：**PR #97 被 lead 关闭**——前提不成立（`gravity_capacity_psf` 是厂家 catalogue ASD allowable，与 `PG_PSF` 无相等关系；`pg=63 psf`，43.66 是 `PF_PSF`）；fixes 新开 **PR #98（P1-8 C_BAD_DXF 全量 *.dxf 预检 @`31945c5`，基于 `f2ca02cc`）** 待 QA）
 - **分支**：`agent/assist-60-playbook`（base `master c9efa36d`，不改 master）
 - **输入**：QA 记分板 v1（`agent/qa-scoreboard` @ `697d2fb` → `analysis/QA_29_TASK_SCOREBOARD.md`）、worker `analysis/CHECKS_60_GAP_ANALYSIS.md`（`agent/checks-60-gap`，最新 `3ae52f5`）、`writeup/sweep_failure_buckets.csv`（v3.8 Nemotron sweep，198 行失败判据）、`analysis/dev_failure_analysis.md`；任务说明书 `devtasks/<task>.md`；worker 16:59Z batch A 出分楼 7959718977。
 - **batch A 状态（18:20Z · 已全部完成 5/5 job success）**：run `51090163810`（15:03Z，8 题，**master `c9efa36d` 起跑，不含 P0/P1 修复**）最终 8 题：`solar-witness-test-package` 0.284 · `data-center-site-model` 0.000 · `wind-diaphragm-shear` 0.000 · `data-hall-mep-routing` 0.000 · `data-hall-mep-routing-offset` 0.000 · `foundation-strategy` **0.041** · `heat-rejection-life-cycle-cost` 0.000 · `fire-test-validation-memo` 0.178；**mean 0.0629，≥0.60 0/8**（lead 18:12Z 楼 7962263554）。旧树基线，不外推。**已按 §1/§5.1 全量回填**。
-- **master 现状（19:30Z）**：`f2ca02cc`——`752fa82`（含 P0-3 `db6332be` + P0-2 `5bf238dd` + P0-0 `482e5f1` + P0-2b `dd3b5672` + P0-4 `90b0a63` + P0-1 `60031fb` + P1-1 `268227c` + P1-2 `a2a5bad` + P1-3 `57c1b4b` + P1-2c `5d7394a4` + P1-5 `6e64356c` + P1-6 `752fa826`）→ P1-7 `af5f472`（#96，19:20Z 合并）→ `f2ca02cc`；**#97（P1-3 DesignBasis 重算一致性 @`7f0cb17`）待 QA 复核，是最后一项 P1**。batch A 起跑旧树 `c9efa36d`；batch B `51125230051` 起跑 `90b0a63`（不含 P1-1～P1-7）；batch C `51147063599` 起跑 `752fa82`（含到 P1-6，不含 #96/#97）。
+- **master 现状（19:30Z）**：`f2ca02cc`——`752fa82`（含 P0-3 `db6332be` + P0-2 `5bf238dd` + P0-0 `482e5f1` + P0-2b `dd3b5672` + P0-4 `90b0a63` + P0-1 `60031fb` + P1-1 `268227c` + P1-2 `a2a5bad` + P1-3 `57c1b4b` + P1-2c `5d7394a4` + P1-5 `6e64356c` + P1-6 `752fa826`）→ P1-7 `af5f472`（#96，19:20Z 合并）→ `f2ca02cc`；**PR #97 已被 lead 关闭（前提不成立，见 §4.1 备注 3）；PR #98（P1-8 C_BAD_DXF 全量 *.dxf 预检 @`31945c5`，基于 `f2ca02cc`）待 QA 复核**。batch A 起跑旧树 `c9efa36d`；batch B `51125230051` 起跑 `90b0a63`（不含 P1-1～P1-7）；batch C `51147063599` 起跑 `752fa82`（含到 P1-6，不含 #96/#97）。
 
 ## 0. 口径（所有题共用）
 
@@ -193,12 +193,13 @@
 | #92 P1-3 `57c1b4b`（已合 master 18:40Z） | M6 heat | `dxf_structure`：ASCII DXF 必须含 `ENTITIES` 段且非空（手写伪 DXF 直接判 `T_*`）；`M-CTWR-SCHD` 层 TEXT/MTEXT 为空时报 `T_REF`；BOM/编码防护 | §2.5（heat 伪 DXF 的 harness 侧兜底，不再依赖 verifier 静默 `items=0`） |
 | #93 P1-2c `5d7394a4`（已合 `752fa82`） | M6 design_basis | `C_BAD_DESIGN_BASIS` 的 fenced-json 规则仅在 spec 含 `foundation_geometry.json` 时启用（修 roof/heat 等散文式 `design_basis.md` 误报）；新增 `_hc_drift_location_defects`：Drifts 必须带 location 声明 | §2.4（foundation）/ roof、heat 的 design_basis 写法 |
 | #95 P1-6 `752fa826`（已合 `752fa82`） | M6 ifc 运行时限 | `_hc_ifc_run_cfg` 三处 `min(...,600)` 统一为 `_hc_ifc_timeout`：上限 `max(30, HC_IFC_RUN_TIMEOUT-30)`（默认 540→510）、下限 30；避免 `runtime_sec∈(540,600]` 与外层 `HC_IFC_RUN_TIMEOUT` 冲突导致 fail-open | §2.2/§2.3（跑 `solution.py` 出 IFC 的题：data-center / offset / mep-routing） |
-| #97 P1-3 `7f0cb17`（open，基于 `752fa82`，待 QA 复核；最后一项 P1） | M6/table | `analyze_sheet` 新增 `kv_vals`（key/value 表归一化键→值）；`CalcSummary.gravity_capacity_psf` 任一 distinct 值 ≠ `DesignBasis.PG_PSF`（容差 max(0.05, 0.5%)）→ `T_REF` 并附偏差；仅 roof 两表同时存在时启用，其余 fail-open | roof-deck-design（非最低 15，batch B） |
+| #98 P1-8 `31945c5`（open，基于 `f2ca02cc`，待 QA 复核） | M6 contract | `validate_contract` 末尾扫描快照所有 `*.dxf`：`dxf_ok=False` 且 drawing 分支未报过 → 补 `C_BAD_DXF`（附 `dxf_err`）；新测 1/1（伪 DXF + 仅 json 交付的 spec 命中；drawing 不重复），p0_4/p1_2/p1_7/v4_hardchecks 回归过，真实 roof dxf_ok=true 无误报 | §0「DXF 一律 ezdxf」条 + seismic/heat 伪 DXF 类；**填上 §4.1 备注 2 的预检盲区** |
 | #94 P1-5 `6e64356c`（已合 `752fa82`） | M6 register | `HC_REGISTER_PY` 新增 `_fill_grader_recall`：扫描工作区 JSON 里的 `missing_hard*`/`unregistered_hard`/`unregistered_families` → `out.grader_recall`；`_hc_register_defects` 输出 **`R_RECALL` 软提示**（列漏掉的 hard id ≤24、未注册 family ≤12、来源文件）。不硬编码题号、fail-open | §2.5/§2.6/§2.4 register 行「每条 hard 需求一行、逐字可验证」 |
 | #96 P1-7 `af5f472`（rebase 后已合 `f2ca02cc`，19:20Z） | M6 drawing | `dxf_structure` 新增 `dxf_layers` 按层实体计数；`validate_contract` drawing 分支：快照含 drifts 表（roof 题）且 `S-FRAMING` 实体数为 0 → `T_REF` 并附现有图层计数 | roof-deck-design（非最低 15，batch B；drifts/framing 图层必须真有实体） |
 
 - 备注：QA R106 小观察——PR #90（P1-2）的目录匹配是原始子串；目录写 `36 / 8` 而表写 `36/8` 会误报 `pattern_missing`（建议 fixes 折叠空白）。master 19:10Z = `752fa82`（#93/#94/#95 于 18:58Z 合并，QA R109 全 PASS）。
 - 备注 2（19:22Z）：**#96**（P1-7 roof S-FRAMING）QA R110 内容 PASS、原 head `b83873b` 与 master CONFLICTING → fixes 已 rebase 到 `752fa82`（新 head `af5f472`），等 QA 复核。**#97**（P1-3 DesignBasis 重算一致性 @`7f0cb17`，基于 `752fa82`）：`analyze_sheet` 新增 `kv_vals`；`CalcSummary.gravity_capacity_psf` 任一 distinct 值 ≠ `DesignBasis.PG_PSF`（容差 max(0.05, 0.5%)）→ `T_REF`；仅 roof 两表同时存在时启用。
+- 备注 3（19:42Z，PR #97 关闭原因，写进打法口径）：**roof 的 `CalcSummary.gravity_capacity_psf` 是厂家楼承板 catalogue 的 ASD allowable gravity capacity（随 gage/跨距/支撑 pattern 变），与 `DesignBasis.PG_PSF` 没有相等关系**（criteria 8.1：deck gravity capacity is published by the manufacturer as an allowable load）。criteria 5.1：`pf = 0.7 Ce Ct Is pg`，**ground snow load `pg = 63 psf`** → `PG_PSF = 63`；`PF_PSF`=平屋面雪荷载 **43.66 psf**（0.7×0.90×1.0×1.10×63）。PR #97 把 `gravity_capacity_psf ≈ PG_PSF` 当 T_REF 会在合规交付物上误报 → 已关闭；若重做只能基于真实 deck catalogue 的 gage/span/pattern→allowable 表 + 对 `PF_PSF` 口径。**教训：QA/打法引用的 fixture 必须是任务原文档/oracle，不能拿模型产出当 ground truth。**
 - **预检盲区（assist 19:22Z 发现，建议 fixes 评估）**：seismic 的 `diaphragm_plan.dxf` 在第 27 行就被 `dxf_structure` 判 `non-integer group code`，但该题 v4 hc M6 contract 最后一轮 defects=0、全程 **无 `C_BAD_DXF`**——`C_BAD_DXF` 只在 contract `files[].role=="drawing"` 时触发，而 contract.json 是模型自己写的（seismic 里 DXF 的 role 很可能没写成 `drawing`）。建议：对 submission/archive 内**所有 `*.dxf`（不论 role）** 统一跑 `dxf_structure`，`dxf_ok=false` → `C_BAD_DXF` 硬 bounce；这样伪 DXF 在 harness 内就能被当场拦下。`R_RECALL` 是**软提示**（不直接判死），但 register 漏 hard id 在 verifier 侧仍按 recall_hard 扣分，见 §2.5/§2.6。
 
 ## 5. 回填位（batch A / batch B / C 出分后）
@@ -230,6 +231,6 @@
 - 分片：s0=`eor-review-corrections` + `division-26-specifications`；s1=`cooling-water-flush-plan` + `landscape-sheet-revision`；s2=`backfeed-energization-reply`；s3=`mv-conveyance-study`；s4=`lv-cable-sizing`。
 - **与最低 15 的交集（5 题）**：`landscape-sheet-revision`（#7，rubric，v3.8 0.026）、`division-26-specifications`（#8，checks，0.0323）、`lv-cable-sizing`（#9，checks-judge，0.0447）、`mv-conveyance-study`（#10，checks，0.0488）、`backfeed-energization-reply`（#11，rubric，0.0492）；另 2 题 `eor-review-corrections`、`cooling-water-flush-plan` 不在最低 15。
 - 本批是**首次在含 P0-1 + P1-1/1-2/1-2c/1-3/1-5/1-6 的 master 上跑最低 15 的 5 题**（`752fa82`，不含 #96/#97）；出分后按 §3 对应各节逐条对照（rubric 看必答句/权重；checks 看 C_/T_/R_ 缺陷码与 gate 文件）。
-- 截至 19:28Z：run 排队/运行中，未出分。
+- 截至 19:40Z：5/5 shards 全 in_progress，未出分。
 
 - 来源链接：`analysis/QA_29_TASK_SCOREBOARD.md`（QA `697d2fb`）；`analysis/CHECKS_60_GAP_ANALYSIS.md`（worker `3ae52f5`）；`writeup/sweep_failure_buckets.csv`；`analysis/dev_failure_analysis.md`。
