@@ -1,6 +1,6 @@
 # QA · 29 题 0.60 记分板（29-task ≥0.60 scoreboard） — **v2**
 
-**维护**：QA（值守） · **基线 master**：`c9efa36da57f3a8fe374dce4f3bd500cabd9420b`（LexLee-AI/ple-harness） · **更新**：2026-12-22 15:28Z
+**维护**：QA（值守） · **基线 master**：`c9efa36da57f3a8fe374dce4f3bd500cabd9420b`（LexLee-AI/ple-harness） · **更新**：2026-12-22 15:55Z
 
 **目标（用户 15:01Z 新令 / lead 15:05Z 楼 7955897159）**：29/29 任务全部 ≥ 0.60。
 
@@ -8,7 +8,7 @@
 
 - **grading**：rubric / checks / checks-judge（`writeup/sweep29.json`）。
 - **v3.8**：v3.8 29 题 sweep（Nemotron），`writeup/sweep29.json`（mean 0.1354；≥0.60 = 2/29）。
-- **v4 当前**：v4 harness 实测分。现 6 题有分：`51001724012`（83bb225e：fill/shoring/footing/fire-solve）+ `51003141038`（pre-app）+ `51064326220`（c9efa36d：solar 修复后复测）；batch A `51090163810`（15:03Z 派，8 题）**仍 in_progress**（15:21Z 5/5 kit job in_progress）→ 出分即填。
+- **v4 当前**：v4 harness 实测分。现 6 题有分：`51001724012`（83bb225e：fill/shoring/footing/fire-solve）+ `51003141038`（pre-app）+ `51064326220`（c9efa36d：solar 修复后复测）；batch A `51090163810`（15:03Z 派，8 题）**仍 in_progress**（15:21Z 5/5 kit job in_progress）→ **batch A 首分（15:37Z kit3）**：data-hall-mep-routing **0.0000**（仍 0；worker #4 7957283953）；其余 7 题仍 in_progress，出分即填。
 - **距 0.60 缺口** = `0.60 − 当前最高分`（v4 有分用 v4，否则 v3.8），>0 未达标。
 - **失败主因**：rubric 14 题引 `writeup/sweep_failure_buckets.csv`；**checks 15 题引 worker `analysis/CHECKS_60_GAP_ANALYSIS.md`（`agent/checks-60-gap` @ `5d58b53`）** — 计分代数 `score = 0.4p + 0.6[h=1]O′`：任一硬检查族失败 → 上限 0.40。
 
@@ -49,7 +49,7 @@
 | 23 | `landscape-sheet-revision` | rubric | 0.0260 | — | 0.574 | c×15 d×1；top: c2-statement-absent-generic(11), c1-procedural-statement-absent(3) | sweep29.json |
 | 24 | `data-center-site-model` | checks | 0.0000 | —（batch A 51090163810） | 0.600 | 卡 gate：no_buildings / units:no_length_unit（需 FEASIBLE=1.0） | sweep29.json; CHECKS_60_GAP_ANALYSIS.md |
 | 25 | `data-hall-mep-routing-offset` | checks | 0.0000 | —（batch A 51090163810） | 0.600 | gate 0：ERR_VALIDATE 672 条 schema violations | sweep29.json; CHECKS_60_GAP_ANALYSIS.md |
-| 26 | `data-hall-mep-routing` | checks | 0.0000 | —（batch A 51090163810） | 0.600 | 204 schema violations / ERR_NO_OUTPUT（未落盘） | sweep29.json; CHECKS_60_GAP_ANALYSIS.md |
+| 26 | `data-hall-mep-routing` | checks | 0.0000 | 0.0000（batch A kit3） | 0.600 | 204 schema violations / ERR_NO_OUTPUT（未落盘）；v4 首分仍 0（模型 1744s 未写出 model.ifc） | sweep29.json; CHECKS_60_GAP_ANALYSIS.md; #4 7957283953 |
 | 27 | `foundation-strategy` | checks-judge | 0.0000 | —（batch A 51090163810） | 0.600 | JSON 字段 B/L/th ≠ B_in/L_in/thickness_in → parseable 0；32/32 family 0 | sweep29.json; CHECKS_60_GAP_ANALYSIS.md |
 | 28 | `heat-rejection-life-cycle-cost` | checks | 0.0000 | —（batch A 51090163810） | 0.600 | MODEL 'CTX-250' 不在 catalogue → items=0；缺 9 hard register | sweep29.json; CHECKS_60_GAP_ANALYSIS.md |
 | 29 | `wind-diaphragm-shear` | checks | 0.0000 | —（batch A 51090163810） | 0.600 | 7/7 scenario p=0（35 family fail）；deck cost=Inf、deflection 146038；register precision .474→voided | sweep29.json; CHECKS_60_GAP_ANALYSIS.md |
