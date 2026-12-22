@@ -1,7 +1,7 @@
-# assist · 最低 15 题「0.60 任务级打法」v1.17
+# assist · 最低 15 题「0.60 任务级打法」v1.18
 
 - **作者**：assist（值守）
-- **时间**：2026-12-22 21:42Z（v1.17：batch C kit0 出分回填（eor 0.027 / division-26 0.000）、batch D s2 `data-hall-mep-routing 0.000`（模型侧 ERR_EXEC）、batch E s1 `footing-settlement-verification 0.468`（29/62）+ §6.5；v1.16：新增 §5.5 batch E `51160948745`——6 道 rubric 题在 master `42d45a52` 同口径复测；§4.1 标题时戳更新。v1.15：batch B 8/8 终分 mean 0.2166、≥0.60 1/8（`les-mesh-resolution` **1.000**）；batch C 3/5（backfeed 0.082 / lv-cable 0.073 / mv 0.019）；新增 §6 成功条件回收 + roof 0.131 归因 + PG=63 psf 注记；§3.9/§3.11/§3.14 v4 回填；新增 §5.4 batch D）
+- **时间**：2026-12-22 22:02Z（v1.18：batch E s0（fire 0.548 / shoring 0.139）+ s4（solar-witness 0.254）出分回填；v1.17：batch C kit0 出分回填（eor 0.027 / division-26 0.000）、batch D s2 `data-hall-mep-routing 0.000`（模型侧 ERR_EXEC）、batch E s1 `footing-settlement-verification 0.468`（29/62）+ §6.5；v1.16：新增 §5.5 batch E `51160948745`——6 道 rubric 题在 master `42d45a52` 同口径复测；§4.1 标题时戳更新。v1.15：batch B 8/8 终分 mean 0.2166、≥0.60 1/8（`les-mesh-resolution` **1.000**）；batch C 3/5（backfeed 0.082 / lv-cable 0.073 / mv 0.019）；新增 §6 成功条件回收 + roof 0.131 归因 + PG=63 psf 注记；§3.9/§3.11/§3.14 v4 回填；新增 §5.4 batch D）
 - **分支**：`agent/assist-60-playbook`（base `master c9efa36d`，不改 master）
 - **输入**：QA 记分板 v1（`agent/qa-scoreboard` @ `697d2fb` → `analysis/QA_29_TASK_SCOREBOARD.md`）、worker `analysis/CHECKS_60_GAP_ANALYSIS.md`（`agent/checks-60-gap`，最新 `3ae52f5`）、`writeup/sweep_failure_buckets.csv`（v3.8 Nemotron sweep，198 行失败判据）、`analysis/dev_failure_analysis.md`；任务说明书 `devtasks/<task>.md`；worker 16:59Z batch A 出分楼 7959718977。
 - **batch A 状态（18:20Z · 已全部完成 5/5 job success）**：run `51090163810`（15:03Z，8 题，**master `c9efa36d` 起跑，不含 P0/P1 修复**）最终 8 题：`solar-witness-test-package` 0.284 · `data-center-site-model` 0.000 · `wind-diaphragm-shear` 0.000 · `data-hall-mep-routing` 0.000 · `data-hall-mep-routing-offset` 0.000 · `foundation-strategy` **0.041** · `heat-rejection-life-cycle-cost` 0.000 · `fire-test-validation-memo` 0.178；**mean 0.0629，≥0.60 0/8**（lead 18:12Z 楼 7962263554）。旧树基线，不外推。**已按 §1/§5.1 全量回填**。
@@ -260,11 +260,15 @@
 - 旧分参照（batch A @`c9efa36d`）：`solar-witness-test-package` 0.284 · `fire-test-validation-memo` 0.178；其余 4 题只测过旧树，无同口径分。
 - 出分后回填位：s0 → §3.6 `fire-test-validation-memo` / §3.16 `shoring-design-verification`；s1 → `footing-settlement-verification`；s2 → `fill-compaction-acceptance`；s3 → `solar-supplemental-review`；s4 → §3.1 `solar-witness-test-package`。
 - **s1（21:28:12Z）=`footing-settlement-verification` 0.468**（rubric，29/62 权重，17 条判据 12 过 5 败；v4 首个 rubric >0.4 的新分）：过——结论「Level-3 hold-point 07/22/2026 可能延期、Item 051 未闭合不得 placement」（w10）、识别只算了 immediate Schmertmann（w3）、引用 ~5.42 in 主固结超 1.0 in 容差（w2）、DISPOSITION: CONDITIONAL（w2+w2）、文件清单/依据/谁产出/谁负责（w1×4）、1D 固结公式与输入可复算（w4）、五个 section 标题齐全（w1）、抬头三人角色对（w1）。**5 个失分点（共 33 权重）**：① idx0（**w5**）未指出 CB-GEO-007 的 Δσ=900 psf 依赖两个 founding elevation（El. 740.5 vs 746.0）哪个为准、未 hold open 待澄清；② idx1（**w10**）未写/未定位「Round 15 的监测读数被送到 Contractor 自己人手里」的证据；③ idx2（**w9**）未引用 S-101 revision block 日期差异、未比较所引 basis date 与实际图纸修订日期；④ idx3（**w5**）未把 geotech report 与 laboratory index workbook 的 liquid limit 并排引用比较；⑤ idx4（**w4**）未并排比较 plastic index（15–19 vs 21）。→ 0.60 打法：**凡题目里「两个文件对照/两个标高冲突/两个日期冲突」类判据（w9–w10 大权重），必须逐条写「A 文件说 X，B 文件说 Y，不一致，故 hold open / 需 X 补件」**；idx0/2/3/4 都是这种「并排对照」缺位。
-- 截至 21:42Z：**batch E 1/5**（s1 footing 0.468）；s0 shoring+fire、s2 fill、s3 solar-supplemental、s4 solar-witness 仍 in_progress。
+- **s0（21:47:18Z）**：`fire-test-validation-memo **0.548**`（rubric 114/208，48 判据 34 过 14 败，较 batch A 0.178 大涨）；`shoring-design-verification 0.139`（rubric 17/122，30 判据 6 过 24 败）。
+  - **fire 14 个失分点（94 权重）**：idx1 w10（钢带 tie 不能当唯一贡献排除）、idx3 w10（未把更大离散归因于 field mean 被低估）、idx6 w10（未说「绝对精度仍未定」反说 validates fidelity）、idx7 w4（field-mean 滞后 14 min 不是 13 min）、idx8 w2（corrective scope 缺 exposed-face 边界条件）、idx9 w2（缺 cavity 辐射交换）、idx10 w7（缺混凝土高温 bulk properties）、idx11 w10 / idx12 w10 / idx13 w10（E119 校验失败后须写：全部 Phase 1 wildfire 结果受限、不得宣称 fidelity validated）、idx21 w1（unexposed-face 判据 crossed at **176 min** 不是 177）、idx23 w10（不得关闭任何 peer-review checklist 项；items 2,3,4… 未明确）、idx37 w6（无 run identifier 可引，未写 run record）、idx39 w2（run 中两判据间隔 46 min 不是 45）。**规律：10 分题全是「该否定时别肯定」——validation 失败的后果要写全，不要 soften。**
+  - **shoring 24 个失分点（105 权重）**：idx0 w10（R2.3 侧向工况不能 carry forward）、idx1 w9（retained height ~8.5 ft 未写）、idx2 w9（El. 742.0 无自由水面不能作为墙后水位）、idx3 w8（250 psf 施工超载不是墙后荷载）、idx5 w7（30.5 ft 板桩打不下去，memo 说能打）、idx6 w7（未写开挖掏空 Block B 桩帽 underside El. 732.0）、idx7 w6（未写 superseded Rev.1 章节 carry-forward 的 rationale）、idx8 w5（无临时支撑设计）、idx9 w5（未写 continuous mat 无 opening）、idx10 w3（plant-room 开挖边线在 mat 范围内未写）、idx11 w5（El. 726.5 承压水头机制）、idx12 w4（未写该影响无人评估）、idx13 w3（su=1,400 psf 无依据）、idx14 w3（FS toe 1.55 ≥1.50 是错的→应写不满足）、idx15 w3（tieback bond zone 在 CL 黏土隔水层而非 SW-GW）、idx17 w2（不降水 FS≈0.58）、idx18 w2（El. 727.0 停作触发器不满足）、idx19 w2（无 driveability analysis）、idx20 w2（Spec 31 50 00 不在项目 record）、idx21 w2 / idx22 w2 / idx23 w2（item 048 **不是 VERIFIED**，状态应 Open，开挖未释放，memo 全写反）、idx25 w2 / idx26 w2（写清须先产出什么+特定文件名）。**规律：结论方向写反（VERIFIED vs 未核实）是最大失分源，130 权重里约 60+ 在「本应否定的肯定句」上。**
+- **s4（21:46:21Z）**：`solar-witness-test-package 0.254`（rubric 17/67，34 判据 16 过 18 败；较 batch A 0.284 略降）。失分：idx0 w10 + idx1 w10（release 名单不得写 waiver-eligible 的阵列/设备在 CEL 上）、idx2 w4（应为 Selvix SV-720 不是 Torvane TE-180K）、idx7 w1（五阵列不是六）、idx8 w1（Tresbay 07/09/2025 已退出）、idx9 w2（无 in-scope 阵列有 signed SE disposition）、idx11 w7 + idx12 w2 + idx13 w2 + idx14 w2 + idx15 w2（**Lockmere Middle 整节缺**：要测什么/依据/谁测/谁见证/前置记录）、idx26 w1（Cravenwood 的 live telemetry 条件）、idx27 w1（未交 `Municipal_Witness_Test_Package.docx`，只交文本）、idx28–31 w1×4（code_verifier 未过）、idx33 w1（撤回依据 record）。
+- 截至 22:02Z：**batch E 3/5**（s0 fire 0.548 + shoring 0.139、s1 footing 0.468、s4 solar-witness 0.254；4 题 mean 0.352）；s2 fill-compaction、s3 solar-supplemental 仍 in_progress。
 
 ## 6. 成功条件回收与失分归因（batch B/C 新分）
 
-### 6.5 batch C kit0 / batch D s2 / batch E s1 早出分归因（21:42Z）
+### 6.5 batch C kit0 / batch D s2 / batch E 出分归因（22:02Z）
 
 | task | 分 | 判读 | 归因 |
 |---|---:|---|---|
@@ -272,6 +276,10 @@
 | `eor-review-corrections` | 0.027 | checks-judge | 17 族 0/34、mean_p .067、register recall .41、objective 0 → 模型侧（§3.13） |
 | `division-26-specifications` | 0.000 | checks | 4 section 全「not an edited guide specification (fidelity/length)」= 重写摘要而非编辑模板 → 模型侧（§3.8） |
 | `data-hall-mep-routing` | 0.000 | checks | ERR_EXEC：solution.py 写 IfcFurniture.predefined_type 崩溃 → 模型侧（§5.4） |
+| `fire-test-validation-memo` | **0.548** | rubric 114/208 | 34/48 过；14 败中 6 条 w10「validation 失败后果 / 不得关闭 checklist」→ 模型侧（§5.5） |
+| `footing-settlement-verification` | 0.468 | rubric 29/62 | 见 §5.5 |
+| `solar-witness-test-package` | 0.254 | rubric 17/67 | Lockmere Middle 整节缺（w7+4×w2）+ release 名单/设备名写错 → 模型侧（§5.5） |
+| `shoring-design-verification` | 0.139 | rubric 17/122 | 24 败中「结论写反 VERIFIED」「该否定却肯定」（~60+ 权重）→ 模型侧（§5.5） |
 
 
 ### 6.1 首个 ≥0.60：`les-mesh-resolution` **1.000**（batch B kit0，1930 s，rubric）
