@@ -3159,6 +3159,8 @@ def _hc_role(name: str, ext: str, body: str) -> str:
     if "register" in low or re.search(r"\bsheet\s+`?register`?\b", body, re.I):
       return "register"
     return "workbook"
+  if ext == ".csv":
+    return "register" if "register" in low else "file"
   if ext in (".md", ".txt"):
     return "memo"
   if ext == ".pdf":
@@ -3620,6 +3622,14 @@ def _hc_ifc_run_defects(ir: dict[str, Any]) -> list[str]:
   return defects
 
 
+def _hc_plant_variants(name: str) -> list[str]:
+  """P0-4: `CT_SCHEDULE_P.dxf` (P in CUP/ANNEX/LAB) -> the three concrete names."""
+  m = re.match(r"^(.*?)([_\- ])P(\.[A-Za-z0-9]+)$", name or "")
+  if not m:
+    return [name]
+  return [f"{m.group(1)}{m.group(2)}{pl}{m.group(3)}" for pl in ("CUP", "ANNEX", "LAB")]
+
+
 def validate_contract(spec: dict[str, Any], snap: dict[str, Any]) -> list[str]:
   """M6: deliverable contract defects (missing file/sheet/column, empty...)."""
   defects: list[str] = []
@@ -3640,64 +3650,75 @@ def validate_contract(spec: dict[str, Any], snap: dict[str, Any]) -> list[str]:
       )
       return defects
   for f in spec.get("files") or []:
-    name = f["name"]
-    e = _hc_find_file(snap, name)
-    if e is None:
-      where = f"`{arch}` 中" if arch else "交付路径下"
-      defects.append(f"C_MISSING_FILE: {where}缺 `{name}`")
+    name0 = f["name"]
+    names = _hc_plant_variants(name0)
+    where = f"`{arch}` 中" if arch else "交付路径下"
+    missing = [nm for nm in names if _hc_find_file(snap, nm) is None]
+    if missing:
+      for nm in missing:
+        defects.append(f"C_MISSING_FILE: {where}缺 `{nm}`")
       continue
-    if e.get("error"):
-      defects.append(f"C_BAD_FILE: `{name}` 无法解析（{str(e.get('error'))[:100]}）")
-      continue
-    if int(e.get("size") or 0) <= 0:
-      defects.append(f"C_EMPTY_FILE: `{name}` 是空文件")
-      continue
-    role = f.get("role")
-    if role in ("workbook", "register"):
-      sheets = _hc_sheet_map(e)
-      actual = [s.get("name") for s in e.get("sheets") or []]
-      want_n = f.get("sheet_count")
-      if want_n and len(actual) < int(want_n):
-        defects.append(
-            f"C_SHEET_COUNT: `{name}` 应有 {want_n} 张工作表，实有 {len(actual)} 张（{', '.join(str(a) for a in actual[:12])}）"
-        )
-      for sh in f.get("sheets") or []:
-        sk = sh["key"]
-        s = sheets.get(sk)
-        if s is None:
+    for name in names:
+      e = _hc_find_file(snap, name)
+      if e is None:
+        continue
+      if e.get("error"):
+        defects.append(f"C_BAD_FILE: `{name}` 无法解析（{str(e.get('error'))[:100]}）")
+        continue
+      if int(e.get("size") or 0) <= 0:
+        defects.append(f"C_EMPTY_FILE: `{name}` 是空文件")
+        continue
+      role = f.get("role")
+      if role in ("workbook", "register"):
+        sheets = _hc_sheet_map(e)
+        actual = [s.get("name") for s in e.get("sheets") or []]
+        want_n = f.get("sheet_count")
+        if want_n and len(actual) < int(want_n):
           defects.append(
-              f"C_MISSING_SHEET: `{name}` 缺工作表 `{sh['name']}`（现有: {', '.join(str(a) for a in actual[:14])}）"
+              f"C_SHEET_COUNT: `{name}` 应有 {want_n} 张工作表，实有 {len(actual)} 张（{', '.join(str(a) for a in actual[:12])}）"
           )
-          continue
-        hdr = set(s.get("headers") or [])
-        missing = [c for c in sh["columns"] if _hc_key(c) not in hdr]
-        if missing:
-          defects.append(
-              f"C_MISSING_COLUMN: `{name}`/`{sh['name']}` 缺列 {', '.join(missing[:8])}（现有表头: {', '.join((s.get('headers') or [])[:14])}）"
-          )
-        if int(s.get("n_rows") or 0) == 0:
-          defects.append(f"C_EMPTY_SHEET: `{name}`/`{sh['name']}` 没有数据行")
-    elif role == "pdf":
-      magic = str(e.get("magic") or "")
-      if not magic.startswith("%PDF"):
-        defects.append(f"C_BAD_PDF: `{name}` 不是合法 PDF（magic={magic[:8]!r}）")
-    elif role == "drawing":
-      if int(e.get("size") or 0) < 200:
-        defects.append(f"C_BAD_DXF: `{name}` 过小（{e.get('size')} bytes），不像一张图")
-      elif e.get("dxf_ok") is False:
-        defects.append(f"C_BAD_DXF: `{name}` 不是可解析的 ASCII DXF（缺 SECTION/ENTITIES 段）")
-    elif role == "json":
-      defects.extend(_hc_json_schema_defects(name, e))
-    elif role == "ifc":
-      defects.extend(_hc_ifc_defects(name, e))
-    elif role == "memo":
-      if int(e.get("chars") or 0) < 40:
-        defects.append(f"C_EMPTY_MEMO: `{name}` 内容过短（{e.get('chars')} 字符）")
-      elif name.lower().endswith("design_basis.md"):
-        defects.extend(_hc_design_basis_defects(name, e))
-    elif role == "script":
-      if int(e.get("size") or 0) < 120:
-        defects.append(f"C_TOO_SMALL: 脚本 `{name}` 过小（{e.get('size')} bytes）")
+        for sh in f.get("sheets") or []:
+          sk = sh["key"]
+          s = sheets.get(sk)
+          if s is None:
+            defects.append(
+                f"C_MISSING_SHEET: `{name}` 缺工作表 `{sh['name']}`（现有: {', '.join(str(a) for a in actual[:14])}）"
+            )
+            continue
+          hdr = set(s.get("headers") or [])
+          missing = [c for c in sh["columns"] if _hc_key(c) not in hdr]
+          kv = set(s.get("kv_keys") or [])
+          if missing and kv and all(_hc_key(c) in kv for c in missing):
+            missing = []  # P0-4: two-column key/value sheet (key in col A, number in col B)
+          if missing:
+            defects.append(
+                f"C_MISSING_COLUMN: `{name}`/`{sh['name']}` 缺列 {', '.join(missing[:8])}（现有表头: {', '.join((s.get('headers') or [])[:14])}）"
+            )
+          if int(s.get("n_rows") or 0) == 0:
+            defects.append(f"C_EMPTY_SHEET: `{name}`/`{sh['name']}` 没有数据行")
+      elif role == "pdf":
+        magic = str(e.get("magic") or "")
+        if not magic.startswith("%PDF"):
+          defects.append(f"C_BAD_PDF: `{name}` 不是合法 PDF（magic={magic[:8]!r}）")
+      elif role == "drawing":
+        if int(e.get("size") or 0) < 200:
+          defects.append(f"C_BAD_DXF: `{name}` 过小（{e.get('size')} bytes），不像一张图")
+        elif e.get("dxf_ok") is False:
+          defects.append(f"C_BAD_DXF: `{name}` 不是可解析的 ASCII DXF（缺 SECTION/ENTITIES 段）")
+        for msg in (e.get("schedule_missing") or [])[:8]:
+          defects.append(f"T_REF: {name}: {msg}")
+      elif role == "json":
+        defects.extend(_hc_json_schema_defects(name, e))
+      elif role == "ifc":
+        defects.extend(_hc_ifc_defects(name, e))
+      elif role == "memo":
+        if int(e.get("chars") or 0) < 40:
+          defects.append(f"C_EMPTY_MEMO: `{name}` 内容过短（{e.get('chars')} 字符）")
+        elif name.lower().endswith("design_basis.md"):
+          defects.extend(_hc_design_basis_defects(name, e))
+      elif role == "script":
+        if int(e.get("size") or 0) < 120:
+          defects.append(f"C_TOO_SMALL: 脚本 `{name}` 过小（{e.get('size')} bytes）")
   return defects[:HC_MAX_DEFECTS]
 
 
@@ -4078,7 +4099,7 @@ M3_CONTRACT = (
 # present).  They only read: the deliverables and the project document corpus.
 # ===========================================================================
 _HC_PRELUDE = r'''
-import io, json, math, os, re, subprocess, sys, tempfile, time, zipfile
+import csv, io, json, math, os, re, subprocess, sys, tempfile, time, zipfile
 
 PLACEHOLDER = re.compile(r"^\s*(tbd|tba|to be (determined|advised)|n/?a|xx+|\?+|-+|none|todo|<fill[^>]*>|nan|inf)\s*$", re.I)
 
@@ -4237,8 +4258,19 @@ def analyze_sheet(name, rows):
         cols[h] = {"n_distinct": len(distinct), "distinct": sorted(distinct)[:30],
                    "n_null": nulls, "n_neg": neg, "min": mn, "max": mx,
                    "numeric": bool(n and nnum == n - nulls and nnum > 0)}
+    kv_keys = []
+    try:
+        ne = [r for r in rows if any(c not in (None, "") for c in r)]
+        width = max((sum(1 for c in r if c not in (None, "")) for r in ne[:30]), default=0)
+        if width <= 2 and len(ne) >= 3:
+            labels = [r[0] for r in ne if r and isinstance(r[0], str) and r[0].strip()]
+            if len(labels) >= 3 and len(labels) * 2 >= len(ne):
+                kv_keys = [norm(x) for x in labels if norm(x)]
+    except Exception:
+        kv_keys = []
     return {"name": name, "key": key, "headers": headers, "n_rows": n,
-            "placeholders": ph_total, "dup_headers": sorted(set(dups)), "cols": cols}
+            "placeholders": ph_total, "dup_headers": sorted(set(dups)), "cols": cols,
+            "kv_keys": kv_keys[:80]}
 
 
 def extract_text(path):
@@ -4433,6 +4465,103 @@ def analyze_ifc(data):
 HC_PROBE_PY = r'''#!/usr/bin/env python3
 """PLE v4 hard-check probe (M6/M5 snapshot of the deliverables)."""
 ''' + _HC_PRELUDE + r'''
+def parse_dxf_schedule(text):
+    """P0-4: read TEXT/MTEXT entities on M-CTWR-SCHD as `<TAG> <KEY> <VALUE>` rows."""
+    out = {"cells": {}, "plant": {}, "n": 0}
+    lines = text.splitlines()
+    cur = None
+    def flush(c):
+        if not c or c.get("type") not in ("TEXT", "MTEXT"):
+            return
+        if (c.get("layer") or "").strip().upper() != "M-CTWR-SCHD":
+            return
+        t = " ".join(x.strip() for x in (c.get("text") or []) if x and x.strip())
+        t = re.sub(r"\\[A-Za-z][^;]*;", "", t).strip()
+        parts = t.split(None, 2)
+        if len(parts) < 3:
+            return
+        tag = parts[0].upper().strip(":")
+        key = parts[1].upper().strip(":=")
+        val = parts[2].strip()
+        if not re.match(r"^[A-Z][A-Z0-9]*(?:[-_][A-Z0-9]+)*$", tag):
+            return
+        if tag.startswith("PLANT"):
+            out["plant"][key] = val
+        else:
+            out["cells"].setdefault(tag, {})[key] = val
+            out["n"] += 1
+    for i in range(0, len(lines) - 1, 2):
+        code = lines[i].strip()
+        val = lines[i + 1].strip()
+        if code == "0":
+            flush(cur)
+            cur = {"type": val.upper()}
+        elif cur is not None:
+            if code == "8":
+                cur["layer"] = val
+            elif code == "1":
+                cur.setdefault("text", []).append(val)
+            elif code == "3" and cur.get("type") == "MTEXT":
+                cur.setdefault("text", []).append(val)
+    flush(cur)
+    return out
+
+
+def _workspace_text(cwd, cfg, skip_paths=None, skip_dirs=None):
+    """P0-4: harvest task-input text (vendor submittals etc.) as the model catalogue."""
+    skip = {"output", "outputs", "deliverables", "delivery", ".git", "__pycache__",
+            "node_modules", ".doubao", "state"}
+    skip_paths = set(skip_paths or ())
+    skip_dirs = set(os.path.abspath(d) for d in (skip_dirs or ()))
+    parts, total = [], 0
+    for root, dd, ff in os.walk(cwd):
+        rel = os.path.relpath(root, cwd)
+        depth = 0 if rel == "." else rel.count(os.sep) + 1
+        if depth >= 4:
+            dd[:] = []
+        dd[:] = [d for d in dd if d.lower() not in skip and not d.startswith(".")]
+        if os.path.basename(root).lower() in skip or os.path.abspath(root) in skip_dirs:
+            continue
+        for fn in ff:
+            if fn.startswith("."):
+                continue
+            ext = os.path.splitext(fn)[1].lower()
+            p = os.path.join(root, fn)
+            if os.path.abspath(p) in skip_paths:
+                continue
+            try:
+                if ext in (".txt", ".csv", ".md", ".json", ".tsv", ".rst", ".xml", ".html", ".htm", ".yml", ".yaml"):
+                    b = open(p, "rb").read(400000)
+                    txt = b.decode("utf-8", "replace")
+                    if ext == ".json" and '"files"' in txt and '"dirs"' in txt and '"zip_ok"' in txt:
+                        continue  # skip earlier probe snapshots (not task input)
+                    parts.append(txt)
+                    total += len(b)
+                elif ext in (".xlsx", ".xlsm"):
+                    b = open(p, "rb").read(6000000)
+                    sheets, _ = read_sheets(b)
+                    for nm, rows in sheets:
+                        for r in rows[:500]:
+                            parts.append(" ".join(str(c) for c in r if c is not None))
+                    total += 2000
+                elif ext == ".pdf":
+                    try:
+                        import fitz  # type: ignore
+                        doc = fitz.open(p)
+                        for i in range(min(8, doc.page_count)):
+                            parts.append(doc.load_page(i).get_text("text"))
+                        total += 2000
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+            if total > 6000000:
+                break
+        if total > 6000000:
+            break
+    return "\n".join(parts).lower()
+
+
 def analyze_file(base, data, src):
     ext = os.path.splitext(base)[1].lower()
     rec = {"base": base, "from": src, "size": len(data), "ext": ext}
@@ -4449,6 +4578,12 @@ def analyze_file(base, data, src):
         rec["lines"] = t.count("\n") + 1
         if ext == ".md":
             rec["head"] = t[:20000]
+        if ext == ".csv" and "register" in base.lower():
+            try:
+                rows = list(csv.reader(io.StringIO(t)))
+                rec["sheets"] = [analyze_sheet("register", rows)]
+            except Exception as exc:
+                rec["error"] = "csv: " + str(exc)[:100]
     elif ext == ".json":
         t = data.decode("utf-8", "replace")
         rec["chars"] = len(t)
@@ -4462,8 +4597,14 @@ def analyze_file(base, data, src):
             rec["json_ok"] = False
             rec["error"] = "json: " + str(exc)[:120]
     elif ext == ".dxf":
-        t = data[:400000].decode("latin1", "replace").upper()
+        raw = data.decode("latin1", "replace")
+        t = raw[:400000].upper()
         rec["dxf_ok"] = ("SECTION" in t and "ENTITIES" in t)
+        if "M-CTWR-SCHD" in t:
+            try:
+                rec["schedule"] = parse_dxf_schedule(raw)
+            except Exception as exc:
+                rec["error"] = "dxf schedule: " + str(exc)[:100]
     elif ext == ".py":
         t = data.decode("utf-8", "replace")
         rec["chars"] = len(t)
@@ -4581,6 +4722,21 @@ def main():
                 files[b] = analyze_file(b, open(rp, "rb").read(), "loose:" + rp)
             except Exception as exc:
                 files[b] = {"base": b, "from": "loose:" + rp, "size": size, "error": str(exc)[:80]}
+    sch_models = []
+    for k, e in files.items():
+        sch = (e or {}).get("schedule") or {}
+        for tag, kv in sorted((sch.get("cells") or {}).items()):
+            m = str(kv.get("MODEL") or "").strip()
+            if m:
+                sch_models.append((k, tag, m))
+    if sch_models:
+        _od = os.path.dirname(os.path.abspath(out_path))
+        _sd = {_od} if _od != os.path.abspath(cwd) else set()
+        blob = _workspace_text(cwd, cfg, {os.path.abspath(out_path)}, _sd)
+        for k, tag, m in sch_models:
+            if m.lower() not in blob:
+                files[k].setdefault("schedule_missing", []).append(
+                    "%s MODEL '%s' not in catalogue (model designation not found in task input documents)" % (tag, m))
     with open(out_path, "w") as f:
         json.dump({"files": files, "dirs": dirs}, f)
 
@@ -4829,7 +4985,7 @@ def find_register(cfg, cwd):
             z = zipfile.ZipFile(zp)
             for m in z.infolist():
                 mb = os.path.basename(m.filename.rstrip("/")).lower()
-                if mb == fname or ("register" in mb and mb.endswith(".xlsx")):
+                if mb == fname or ("register" in mb and mb.endswith((".xlsx", ".csv"))):
                     return z.read(m), mb
         except Exception:
             return None, ""
@@ -4840,8 +4996,10 @@ def find_register(cfg, cwd):
             data, label = in_zip(rp)
             if data:
                 break
-        elif os.path.isfile(rp) and os.path.basename(rp).lower() == fname:
-            data, label = open(rp, "rb").read(), fname
+        elif os.path.isfile(rp) and (os.path.basename(rp).lower() == fname
+                or ("register" in os.path.basename(rp).lower() and os.path.basename(rp).lower().endswith((".xlsx", ".csv")))):
+            label = os.path.basename(rp).lower()
+            data = open(rp, "rb").read()
             break
     if data is None:
         return None, label
@@ -4861,7 +5019,15 @@ def main():
         with open(out_path, "w") as f:
             json.dump(out, f)
         return
-    sheets, err = read_sheets(data)
+    err = ""
+    if label.lower().endswith(".csv"):
+        try:
+            rows = list(csv.reader(io.StringIO(data.decode("utf-8-sig", "replace"))))
+            sheets = [("register", rows)]
+        except Exception as exc:
+            sheets, err = [], "csv: " + str(exc)[:100]
+    else:
+        sheets, err = read_sheets(data)
     if err:
         out["error"] = err
     want_sheet = (cfg.get("register") or {}).get("sheet") or "register"
