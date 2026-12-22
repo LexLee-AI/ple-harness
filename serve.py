@@ -408,6 +408,21 @@ verdict again."""
 
 VERIFY_WRAP_NOW = """You have used almost all of your verifier step budget. Do not start any new inspection: output the single-line JSON verdict now, based on the evidence you already have. A PASS must still include `checked` and a non-empty `recomputed` list; if you saw a defect, return FAIL."""
 
+# Verifier round that ran out of steps before emitting a JSON verdict.  This
+# is INVALID, not PASS: the old fallback (`step budget used; verdict = PASS`)
+# handed a free PASS to a worker the verifier was still inspecting (solar
+# 51001724012: verifier never finished -> PASS).  An INVALID round neither
+# sets BIT_VERIFIED nor counts as a FAIL bounce.
+VERIFY_INVALID_STEP = "VERIFIER_INVALID: step budget used before a JSON verdict; round is INVALID (neither PASS nor FAIL)."
+
+
+def verify_invalid(issues: list[str] | None) -> bool:
+  """True when a verify() result is the step-budget INVALID sentinel."""
+  return any(
+      isinstance(s, str) and s.startswith("VERIFIER_INVALID")
+      for s in (issues or [])
+  )
+
 VERIFY_NO_RECOMPUTE = """Your PASS did not include any independently recomputed number. A PASS is not \
 accepted without a `recomputed` list. Use bash with python3 to read the source inputs, redo the key arithmetic \
 (unit conversions, averages, ratios, criteria comparisons), compare each value digit by digit with what the \
@@ -4079,14 +4094,45 @@ def analyze_file(base, data, src):
     return rec
 
 
+def _resolve_deliverable(p, cwd):
+    """Same lookup order as DELIVERABLE_RESOLVE_PY (bare name -> output/ -> walk)."""
+    raw = str(p or "")
+    if not raw:
+        return None
+    if os.path.isabs(raw):
+        return raw if os.path.exists(raw) else None
+    q = os.path.join(cwd, raw)
+    if os.path.exists(q):
+        return q
+    for sub in ("output", "deliverables", "outputs"):
+        q2 = os.path.join(cwd, sub, raw)
+        if os.path.exists(q2):
+            return q2
+    base = os.path.basename(os.path.normpath(raw))
+    if not base or base in (".", ".."):
+        return None
+    hits = []
+    depth0 = cwd.rstrip(os.sep).count(os.sep)
+    for root, dd, ff in os.walk(cwd):
+        dd[:] = sorted(x for x in dd if not x.startswith(".") and x not in ("__pycache__", "node_modules"))
+        if root.rstrip(os.sep).count(os.sep) - depth0 >= 3:
+            dd[:] = []
+        if base in ff:
+            hits.append(os.path.join(root, base))
+    if not hits:
+        return None
+    hits.sort(key=lambda x: (x.count(os.sep), x))
+    return hits[0]
+
+
 def main():
     cfg = json.loads(os.environ.get("PLE_HC_IN") or "{}")
     out_path = cfg["out"]
     cwd = os.getcwd()
     files, dirs = {}, []
     for p in (cfg.get("deliverables") or [])[:8]:
-        rp = p if os.path.isabs(p) else os.path.join(cwd, p)
-        if not os.path.exists(rp):
+        rp = _resolve_deliverable(p, cwd)
+        if not rp or not os.path.exists(rp):
             continue
         if os.path.isdir(rp):
             dirs.append(rp)
@@ -4812,11 +4858,18 @@ class Agent:
         ):
           self.verify_rounds += 1
           passed, issues, detail = await self.verify()
+          invalid = (not passed) and verify_invalid(issues)
           await self.session.log(
               f"verifier round {self.verify_rounds}/{VERIFY_ROUNDS}: "
-              + ("PASS" if passed else f"FAIL {issues!r}"[:800])
+              + ("PASS" if passed else (
+                  f"INVALID {issues!r}"[:800] if invalid
+                  else f"FAIL {issues!r}"[:800]))
           )
-          if not passed:
+          if invalid:
+            # Step-budget exhaustion is neither PASS nor FAIL: no verified
+            # bit, no bounce, no verify_fails increment.
+            self.bits &= ~BIT_VERIFIED
+          elif not passed:
             self.verify_fails += 1
             self.messages.append({
                 "role": "user",
@@ -4844,7 +4897,8 @@ class Agent:
               )
             nudges, head = 0, ""
             continue
-          self.bits |= BIT_VERIFIED
+          else:
+            self.bits |= BIT_VERIFIED
         # v4 layer: the Direct answers block is inserted before the verifier,
         # but a worker that rewrites the memo after a verifier FAIL drops it
         # (2 of 4 tasks in the 2026-12-19 paired run).  Re-insert it once here,
@@ -5996,6 +6050,33 @@ class Agent:
     self.hc_snapshot = data
     return data
 
+  async def hc_probe_fallback(
+      self, candidates: list[str]
+  ) -> dict[str, Any] | None:
+    """One extra probe pass with candidate output paths for a missing file.
+
+    Used only when M6 reports C_MISSING_FILE for a deliverable the contract
+    named by basename: the worker may have written it under output/ with a
+    path shape the first probe did not try.  Results are merged into the
+    cached snapshot so later gates see the same files.
+    """
+    data = await self.hc_run_script(
+        HC_PROBE_SCRIPT, HC_PROBE_PY,
+        {"deliverables": list(candidates or [])[:8]}, HC_PROBE_TIMEOUT,
+    )
+    if data is None or not isinstance(data.get("files"), dict):
+      return None
+    base = self.hc_snapshot or {}
+    files = dict(base.get("files") or {})
+    for k, v in data["files"].items():
+      files.setdefault(k, v)
+    dirs = list(base.get("dirs") or [])
+    for d in data.get("dirs") or []:
+      if d not in dirs:
+        dirs.append(d)
+    self.hc_snapshot = {"files": files, "dirs": dirs}
+    return self.hc_snapshot
+
   async def hc_contract_check(self) -> tuple[list[str], dict[str, Any]]:
     """M6: parse the instruction's output contract and validate the files."""
     if self.hc_contract is None:
@@ -6022,6 +6103,34 @@ class Agent:
     except Exception as exc:  # pylint: disable=broad-except
       await self.session.log(f"v4 hc M6: validate failed ({str(exc)[:140]})")
       return [], info
+    # Fallback once when M6 reports a missing file: re-probe with the usual
+    # output/ candidate paths before bouncing the worker (a basename contract
+    # whose file sits in output/ must not turn into a false C_MISSING_FILE).
+    if any(str(d).startswith("C_MISSING_FILE") for d in defects):
+      miss = [
+          f["name"] for f in spec.get("files") or []
+          if _hc_find_file(snap, f["name"]) is None
+      ]
+      cand: list[str] = []
+      for n in miss[:8]:
+        for pre in ("output/", "deliverables/", "outputs/"):
+          c = pre + n
+          if c not in cand and c not in (self.deliverables or []):
+            cand.append(c)
+      if cand:
+        snap2 = await self.hc_probe_fallback(cand)
+        if snap2 is not None:
+          snap = snap2
+          try:
+            defects = validate_contract(spec, snap)
+          except Exception as exc:  # pylint: disable=broad-except
+            await self.session.log(
+                f"v4 hc M6: validate (fallback) failed ({str(exc)[:140]})"
+            )
+          await self.session.log(
+              "v4 hc M6: fallback probe for missing file(s) "
+              + ", ".join(miss[:4]) + f" -> defects={len(defects)}"
+          )
     info["codes"] = sorted({d.split(":", 1)[0] for d in defects})
     await self.hc_save_contract(spec, snap, defects)
     return defects, info
@@ -6677,8 +6786,9 @@ class Agent:
               "content": out,
           })
       else:
+        passed, issues = False, [VERIFY_INVALID_STEP]
         await self.session.log(
-            "verifier: step budget used; verdict = PASS"
+            "verifier: step budget used; verdict = INVALID (not PASS)"
         )
     finally:
       self.messages, self.tools, self.prompt_tokens = saved
@@ -6734,12 +6844,17 @@ class Agent:
       self.verify_rounds += 1
       try:
         passed, issues, _detail = await self.verify()
+        invalid = (not passed) and verify_invalid(issues)
         await self.session.log(
             f"verifier round {self.verify_rounds}/{VERIFY_ROUNDS}: "
-            + ("PASS" if passed else f"FAIL {issues!r}"[:800])
+            + ("PASS" if passed else (
+                f"INVALID {issues!r}"[:800] if invalid
+                else f"FAIL {issues!r}"[:800]))
             + " (convergence wrap-up; log only)"
         )
-        if passed:
+        if invalid:
+          pass  # step-budget INVALID: neither PASS nor FAIL
+        elif passed:
           self.bits |= BIT_VERIFIED
         else:
           self.verify_fails += 1
