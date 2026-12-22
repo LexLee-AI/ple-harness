@@ -3091,6 +3091,34 @@ def _hc_row_rule(text: str) -> str:
 def _hc_parse_sheets(paras: list[str]) -> list[dict[str, Any]]:
   """Parses `* `Sheet`: ... `col, col` ...` bullets of a workbook entry."""
   sheets: list[dict[str, Any]] = []
+  joined_text = "\n".join(paras or [])
+  # P0-1: `Sheet `front_sheet`:` followed by a fenced header row
+  # (```\nparameter, value, unit\n```) as in lv-cable-sizing's calc_book.xlsx.
+  for m in re.finditer(
+      r"Sheet\s+`([^`\n]{1,40})`\s*:?[^`]{0,80}?```[^\n`]*?\s*([^`\n]{1,400}?)\s*```",
+      joined_text,
+  ):
+    sname = m.group(1).strip()
+    cols = [c.strip() for c in m.group(2).split(",") if c.strip()]
+    if (re.fullmatch(r"[A-Za-z][\w \-]{0,39}", sname) and len(cols) >= 2
+        and all(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", c) for c in cols)
+        and all(_hc_key(sname) != sh["key"] for sh in sheets)):
+      sheets.append({"name": sname, "key": _hc_key(sname), "columns": cols,
+                     "row_rule": _hc_row_rule(joined_text)})
+  if sheets:
+    return sheets
+  # P0-1: names-only listing "Sheets `WEIGHTS`, `BASE_SHEAR`, ..." (seismic).
+  for m in re.finditer(r"\bSheets\s+((?:`[A-Za-z][\w \-]{0,39}`(?:,\s*|\s+and\s+|\s+)?){2,})", joined_text):
+    names = re.findall(r"`([A-Za-z][\w \-]{0,39})`", m.group(1))
+    if len(names) < 2:
+      continue
+    for nm in names:
+      nm = nm.strip()
+      if all(_hc_key(nm) != sh["key"] for sh in sheets):
+        sheets.append({"name": nm, "key": _hc_key(nm), "columns": [],
+                       "row_rule": "", "names_only": True})
+    if sheets:
+      return sheets
   for p in paras:
     m = re.match(
         r"^[*-]\s+(?:`([^`]{1,40})`|\*\*([^*]{1,40})\*\*)\s*[:\uff1a\u2014\-]\s*(.*)$",
@@ -3222,7 +3250,7 @@ def _hc_file_from_entry(
     if m:
       f["default_output"] = _hc_base(m.group(1))
     f["deps"] = [f"{a}=={b}" for a, b in re.findall(
-        r"`?([A-Za-z][A-Za-z0-9_]+)==([\d.]+)`?", whole)]
+        r"`?([A-Za-z][A-Za-z0-9_]+)==(\d+(?:\.\d+)*)`?", whole)]
   return f
 
 
@@ -3348,6 +3376,57 @@ def _hc_ifc_prose_file(instruction: str) -> dict[str, Any] | None:
   }
 
 
+_HC_SCRIPT_PROSE_RE = re.compile(
+    r"\b(?:script|program|module|code\s+file)\b[^.\n]{0,120}?"
+    r"`?([\w./\-]+\.py)`?", re.I)
+
+
+def _hc_script_prose_file(instruction: str) -> dict[str, Any] | None:
+  """P0-1: script deliverable named only in prose (offset: `output/solution.py`)."""
+  text = instruction or ""
+  matches = list(_HC_SCRIPT_PROSE_RE.finditer(text))
+  if not matches:
+    return None
+  m = matches[-1] if len(matches) > 1 else matches[0]
+  name = _hc_base(m.group(1))
+  if not name:
+    return None
+  f: dict[str, Any] = {
+      "name": name, "ext": ".py", "role": "script", "shorthand": True,
+      "lead": text[max(0, m.start() - 20):m.end()][:160],
+  }
+  f["runtime_sec"] = _hc_runtime_sec(text)
+  f["argv_output"] = "sys.argv[1]" in text
+  mm = re.search(r"default\s+`?([\w./\-]+\.\w+)`?", text)
+  if mm:
+    f["default_output"] = _hc_base(mm.group(1))
+  f["deps"] = [f"{a}=={b}" for a, b in re.findall(
+      r"`?([A-Za-z][A-Za-z0-9_]+)==(\d+(?:\.\d+)*)`?", text)]
+  return f
+
+
+_HC_CONTAINING_RE = re.compile(r"`?[\w./\-]+\.zip`?\s+(?:containing|contains|with)\s+([^\n]{1,320})", re.I)
+_HC_FILE_TOKEN_RE = re.compile(
+    r"`([\w./\-]+\.(?:xlsx|dxf|md|pdf|csv|py|json|docx|txt|ifc))`", re.I)
+
+
+def _hc_containing_files(instruction: str) -> list[dict[str, Any]]:
+  """P0-1: files named in the archive sentence, e.g. 'submission.zip containing `a.xlsx` and the report'."""
+  out: list[dict[str, Any]] = []
+  seen: set[str] = set()
+  for m in _HC_CONTAINING_RE.finditer(instruction or ""):
+    seg = m.group(1)
+    for fm in _HC_FILE_TOKEN_RE.finditer(seg):
+      name = _hc_base(fm.group(1))
+      if not name or name.lower() in seen or name.lower().endswith(".zip"):
+        continue
+      seen.add(name.lower())
+      ext = posixpath.splitext(name)[1].lower()
+      out.append({"name": name, "ext": ext, "role": _hc_role(name, ext, seg),
+                  "lead": seg[:160], "shorthand": True})
+  return out
+
+
 def parse_contract_spec(instruction: str) -> dict[str, Any]:
   """M6: parses the instruction's deliverable contract (files/sheets/columns).
 
@@ -3361,7 +3440,9 @@ def parse_contract_spec(instruction: str) -> dict[str, Any]:
   block = _hc_deliverable_section(instruction or "")
   spec: dict[str, Any] = {"archive": None, "files": [], "source": block[:240]}
   if not block:
-    single = _hc_single_named_file(instruction or "") or _hc_ifc_prose_file(instruction or "")
+    single = (_hc_single_named_file(instruction or "")
+              or _hc_ifc_prose_file(instruction or "")
+              or _hc_script_prose_file(instruction or ""))
     if single:
       spec["files"] = [single]
       spec["source"] = (instruction or "")[:240]
@@ -3420,7 +3501,7 @@ def parse_contract_spec(instruction: str) -> dict[str, Any]:
     # script at `output/solution.py` that ... writes ... sys.argv[1]".
     span = re.search(
         r"(?:script|program|code|file|module|tool)\b[^.]{0,120}?"
-        r"`([\w./\-]+\.(?:py|xlsx|md|pdf|dxf|csv|json|txt))`",
+        r"`?([\w./\-]+\.(?:py|xlsx|md|pdf|dxf|csv|json|txt))`?",
         block, re.I,
     )
     if span:
@@ -3436,7 +3517,7 @@ def parse_contract_spec(instruction: str) -> dict[str, Any]:
         if mm:
           f["default_output"] = _hc_base(mm.group(1))
         f["deps"] = [f"{a}=={b}" for a, b in re.findall(
-            r"`?([A-Za-z][A-Za-z0-9_]+)==([\d.]+)`?", whole)]
+            r"`?([A-Za-z][A-Za-z0-9_]+)==(\d+(?:\.\d+)*)`?", whole)]
       files.append(f)
   if not files:
     single = _hc_single_named_file(instruction or "")
@@ -3446,6 +3527,12 @@ def parse_contract_spec(instruction: str) -> dict[str, Any]:
     fi = _hc_ifc_prose_file(instruction or "")
     if fi:
       files.append(fi)
+  if not files:
+    fs = _hc_script_prose_file(instruction or "")
+    if fs:
+      files.append(fs)
+  if not files:
+    files.extend(_hc_containing_files(instruction or ""))
   spec["files"] = files
   return spec
 
@@ -4545,14 +4632,35 @@ def _workspace_text(cwd, cfg, skip_paths=None, skip_dirs=None):
                             parts.append(" ".join(str(c) for c in r if c is not None))
                     total += 2000
                 elif ext == ".pdf":
+                    got = False
                     try:
                         import fitz  # type: ignore
                         doc = fitz.open(p)
                         for i in range(min(8, doc.page_count)):
                             parts.append(doc.load_page(i).get_text("text"))
-                        total += 2000
+                        got = True
                     except Exception:
-                        pass
+                        got = False
+                    if not got:
+                        try:
+                            from pypdf import PdfReader  # type: ignore
+                            rd = PdfReader(p)
+                            for pg in rd.pages[:8]:
+                                parts.append(pg.extract_text() or "")
+                            got = True
+                        except Exception:
+                            got = False
+                    if not got:
+                        try:
+                            import pdfplumber  # type: ignore
+                            with pdfplumber.open(p) as pdf:
+                                for pg in pdf.pages[:8]:
+                                    parts.append(pg.extract_text() or "")
+                            got = True
+                        except Exception:
+                            got = False
+                    if got:
+                        total += 2000
             except Exception:
                 pass
             if total > 6000000:
@@ -4733,7 +4841,9 @@ def main():
         _od = os.path.dirname(os.path.abspath(out_path))
         _sd = {_od} if _od != os.path.abspath(cwd) else set()
         blob = _workspace_text(cwd, cfg, {os.path.abspath(out_path)}, _sd)
-        for k, tag, m in sch_models:
+        # QA R104 non-blocking: empty corpus (no readable input docs / missing PDF
+        # library) -> fail-open, skip T_REF rather than flag every model.
+        for k, tag, m in (sch_models if blob.strip() else []):
             if m.lower() not in blob:
                 files[k].setdefault("schedule_missing", []).append(
                     "%s MODEL '%s' not in catalogue (model designation not found in task input documents)" % (tag, m))
