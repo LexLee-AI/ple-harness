@@ -4629,7 +4629,9 @@ HC_PROBE_PY = r'''#!/usr/bin/env python3
 ''' + _HC_PRELUDE + r'''
 def dxf_structure(text):
     """Validate ASCII DXF group-code structure; count entities / TEXT-MTEXT."""
-    lines = text.splitlines()
+    lines = text.lstrip("\ufeff\xef\xbb\xbf").splitlines()
+    if lines:
+        lines[0] = lines[0].lstrip("\ufeff\xef\xbb\xbf\x00")
     pairs = ents = texts = 0
     has_sec = has_end = False
     for i in range(0, len(lines) - 1, 2):
