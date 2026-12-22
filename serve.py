@@ -6565,6 +6565,22 @@ class Agent:
             "script": f.get("name") or "output/solution.py",
             "timeout": min(int(f.get("runtime_sec") or 420), 600),
         }
+    # P0-2 gap (batch A offset/mep-routing): M6 parses files=[] for script
+    # tasks whose contract lives only in prose (P0-1 will fix the parser), so
+    # fall back to the conventional script path when the instruction names
+    # solution.py or the probe snapshot already contains one.
+    if "solution.py" in text.lower():
+      return {
+          "script": "output/solution.py",
+          "timeout": min(int(_hc_runtime_sec(text) or 300), 600),
+      }
+    snap = getattr(self, "hc_snapshot", None) or {}
+    for k in (snap.get("files") or {}):
+      if str(k).lower().endswith("solution.py"):
+        return {
+            "script": str(k),
+            "timeout": min(int(_hc_runtime_sec(text) or 300), 600),
+        }
     return None
 
   async def hc_contract_check(self) -> tuple[list[str], dict[str, Any]]:
@@ -6583,7 +6599,8 @@ class Agent:
         "archive": spec.get("archive"),
         "codes": [],
     }
-    if not spec.get("files") and not spec.get("archive"):
+    ifc_cfg = self._hc_ifc_run_cfg()
+    if not spec.get("files") and not spec.get("archive") and not ifc_cfg:
       return [], info
     snap = await self.hc_probe()
     if not snap:
@@ -6621,7 +6638,7 @@ class Agent:
               "v4 hc M6: fallback probe for missing file(s) "
               + ", ".join(miss[:4]) + f" -> defects={len(defects)}"
           )
-    ifc_cfg = self._hc_ifc_run_cfg()
+    ifc_cfg = ifc_cfg or self._hc_ifc_run_cfg()
     if ifc_cfg:
       idata = await self.hc_run_script(
           HC_IFC_RUN_SCRIPT, HC_IFC_RUN_PY, ifc_cfg, HC_IFC_RUN_TIMEOUT)
