@@ -169,12 +169,25 @@
   - C01 硬项：`H01 open cut of no-cut pavement`、`H02 terminal SS1-F1`、`H03 spares 0 of 1`、`H04 574 A x 1 vs 640`、`H05 pull START-MH-C01-2 missing from Pulls`、`H06 fill 45.1 %`、`H07 manhole MH-C01-1 10.0 ft from paving`、`H08 0.0 ft from C02`、`H09 trench 5.2 ft type B protective none`、`H10 1000 66.5 kA vs 16.5 kA`；C02 同型（`H04 493 A x 1 vs 560`）；C06 `H01 method OH in CEDB`、`H07 POLE-C06-1 must be a guyed dead-end riser pole`、`H08 0.0 ft from C01`（H03/H09/H11 ok）。
   - 软项：`S06 markup profit_pct 20 vs 7.9494`、`S10 formulas present but propagates=False`、`S16 finding reported but correction not applied`、`S08 not the lowest permitted cost`、`S09 recommendation/cost per LF not in report`。register：C01 缺 27 个 hard id（R02–R41），3/5 circuit forfeit。
   - 0.60 打法：① 5 个 circuit 全落可解析 design（C04/C05 先修）；② 短路电流按 14–16.5 kA（现 49.9–66.5 kA 量级错）；③ ampacity 逐条核对（C01 640 / C02 560）；④ spares ≥1、pull START-END 写全、manhole 距 paving>0、trench type/保护对齐；⑤ register 补齐；⑥ profit_pct=7.9494、live formula `propagates=True`、S16 的 ACF 修正真正套用。
-- 截至 19:59Z，batch B kit0/1/2、batch C kit0/1/2/4 仍 in_progress；继续盯出分并回填。
+- **batch B kit (1) completed/success 19:55:57Z**（`51125230051`，s1 = device + permission）：
+  - `data-hall-device-takeoff 0.087 ok (2783 s)`（v3.8 0.1565；`reward=0.086957`、`combined_score/grader=0.018904`）。`paper_score`：`p=5/23 h=4/14 G=0 A=0 O'=0.0143`。v4 hc：M6/M5/M3 defects=0；M4 三轮 `rows23 verified13 wrong10 precision .5652`→`R_PRECISION` bounce1/2，`rows18 verified11 wrong7 .6111`→`R_SUSPECT` bounce2/2，终 `rows13 verified11 wrong2 .8462` 仍 1 residual `R_SUSPECT`（rounds used up）；prompt 2.54M tokens 时曾 budget convergence deferred。相对 v3.8 仍低（p 由 9/23 降到 5/23，h=4/14）。
+  - `permission-to-operate-memo 0.068 ok (923 s)`（rubric 题，非 checks 15）：3/44 weighted；主要失分是结论写成「PTO may issue 8/04/2025」而 criterion 要求指出 8/04/2025 不能发 PTO；缺 RTU station service/SOC telemetry 不结转/§12.1 书面修订/配电操作切换/每台逆变器点位/AD-C1..C5 需闭合等。v4 hc：M6 files=['Corwyn_PTO_Memo.docx'] defects=0；M3 `A8,A10` `DP_NO_CHANGE` 1 defect，处于 convergence（5.77M tokens 后）仅 log 不 bounce；M4 rows=None。
+- 截至 20:06Z，batch B kit0/2、batch C kit0/1/2/4 仍 in_progress；继续盯出分并回填。
 
 1. 10–15 分钟巡一次 `51090163810` 五个 kit job；完成即取各 job log，抓 `v4 hc:` / `hardchecks.json` / `contract.json` / `register_check.json` / `truth_check.json` 行，填回本表 v4 列。
 2. 逐题对比：v4 是否已在提交前发出上述 defect、bounce 了几轮、最终是否仍 0；特别是 data-center/mep/offset/foundation/heat 是否被 P0 修复拦截。
 3. 把 `batch A` 中 checks 6 题的实际失分（若 v4 分数变化）与本文 v3.8 缺口对照，更新 #4 表格与 QA 的 `analysis/QA_29_TASK_SCOREBOARD.md`（不直接改 QA 分支，发 #4 供 QA 合）。
 4. 余下 15 题（29-8-6? 实际尚未派发的 15 题）待 lead 派批后按同一 schema 记录。
+
+## 5.4 batch A 仍 0 的 checks 题归因：harness 可修点 vs 模型侧
+
+| task | 模型侧根因（主因） | harness 可修点（可拦截/省循环） | 判定 |
+|---|---|---|---|
+| data-center-site-model | model.ifc 本身损坏：`\$` 非法转义、仅 1 个 ENDSEC、`END-ISO-10303-21;` 后又追 #169–171 且 #169 多 `'`，grader parser SIGSEGV | batch A 旧树 M6 `files=[]` 未做 IFC 静态预检，M3 只反复 DP_NO_DECISION/CHANGE 两轮后 PASS；P0-2 Part A/B（静态 IFC 检查 + script 运行）已合并但尚未在新批验证。建议补：`END-ISO` 后尾料、`\$`、ENDSEC 计数检查并给出可修 IFC 骨架；触发后提前 bounce | **模型产物坏为主；harness 漏检放大**（fixes 已修检测，待回放/新批验证） |
+| wind-diaphragm-shear | 工程计算整体崩：deck cost=Inf → installed_cost=Inf；max deflection=146038 in；7/7 scenario p=0、35 families×7 全 fail；register recall_hard .182（缺 18/22 硬项） | v4 M4/M5 能发缺陷但 M4 自身 rows=26/wrong15 vs grader rows=14/wrong1 口径不一致（疑似把非 register 行算入，造成假 R_PRECISION）；12M prompt 进 convergence 后只 log 不 bounce；缺 objective 预检（如 deck 缺价/Infinity、deflection 数量级）。可修：M4 与 grader 行解析对齐 + 对 Infinity/数量级给早期自检提示 + 预算前置提示 | **模型侧为主（90%）；harness 有误报与收敛太晚次因** |
+| data-hall-mep-routing | 最终只留 solution.py 22,430 B，未产出 model.ifc/reconciliation.json；final_message 截断在修 add_crahs TypeError，1744 s 结束 | batch A 旧树 P0-0 误挂 rubric 层：写 ledger 9,926 B、轮询 direct_answers.md 143 次；M6 files=[]/archive=None defects=0 未阻止「无 IFC 交付」；P0-0 已在 batch B frame 验证生效，P0-1/P0-2b 已合并但 mep 未重跑。可修：checks 题禁用 rubric 层（已修）+ M6 对「只有 solution.py、无 output model.ifc」直接 bounce/运行脚本捕获异常（P0-1/2b 已覆盖，需验证） | **模型未跑通脚本为主；harness 旧树流程误导 + 交付门缺失是放大项** |
+| data-hall-mep-routing-offset | solution.py 16,281 B 可生成 model.ifc 82,465 B，但含 733 schema violations（abstract IfcObjectPlacement/IfcRepresentation 等），gate 0 | batch A M6 `files=[] archive=None defects=0` → PASS round0/2，完全漏检；P0-1/2b/2 已合并，尚未在新批验证；建议确保 `solution.py` 纳入 M6 并跑 IFC schema 检查、把首条 violation 写进 bounce | **模型几何 schema 错为主；harness 漏检是直接放大器（已修待验）** |
+| heat-rejection-life-cycle-cost | DXF 无 PLANT 行（ANNEX/LAB 层）→ items=0；register recall_hard .762 缺 R05,R09,R12,R14,R22 | batch A M6 把 `_P` 占位符展开为 `CT_SCHEDULE_P.dxf` 误报 `C_MISSING_FILE×2`，占掉 bounce；P0-4/P0-1 已修占位符与跨格式引用；建议 P0-4 同时检查 PLANT 行并保持 T_REF 报错可修 | **模型 DXF 数据缺行 + register 覆盖不足为主；harness 误报是次因（已修待验）** |
 
 ## 6. 给 lead / fixes 的结论（一句话）
 
