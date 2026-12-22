@@ -4156,6 +4156,21 @@ def _hc_register_defects(
     defects.append(
         f"R_SUSPECT: register 有 {wrong} 行不可逐字验证（precision_est {pe:.2f}；构成 {makeup}）— 先修/删这些行再补正确的行。可疑行: {susp}"
     )
+  gr = out.get("grader_recall") or {}
+  g_ids = [str(x) for x in (gr.get("ids") or []) if str(x).strip()]
+  g_fams = [str(x) for x in (gr.get("families") or []) if str(x).strip()]
+  if g_ids or g_fams:
+    parts = []
+    if g_ids:
+      parts.append(f"{len(g_ids)} 个 hard id: " + ", ".join(g_ids[:24])
+                   + (" …" if len(g_ids) > 24 else ""))
+    if g_fams:
+      parts.append(f"{len(g_fams)} 个未注册 hard family: " + ", ".join(g_fams[:12]))
+    srcs = ", ".join(str(x) for x in (gr.get("sources") or [])[:3])
+    defects.append(
+        f"R_RECALL: grader 指出 register 漏了 hard 需求（{'；'.join(parts)}；来源 {srcs or 'grader'}）— 每条 hard 需求都要在 register 里有一行，"
+        "document/clause/requirement/value/items_bound 均须可从资料逐字验证；宁缺毋滥，不要靠堆无关行数。"
+    )
   fm = [k for k in ("too_many_clauses", "too_many_numbers") if br.get(k)]
   if fm:
     defects.append(
@@ -5239,6 +5254,85 @@ def find_register(cfg, cwd):
     return data, label
 
 
+_RECALL_KEY = re.compile(
+    r"^(missing_hard(_ids|_binding|_families)?|register_missing_hard|unregistered_hard|"
+    r"unregistered_families|missing_hard_ids|hard_missing.*)$", re.I)
+_SKIP_JSON = {"register_check.json", "hardchecks.json"}
+
+
+def _recall_ids(val, ids, fams):
+    if isinstance(val, str):
+        for t in re.split(r"[,;\s]+", val.strip()):
+            if t:
+                ids.append(t)
+    elif isinstance(val, list):
+        for x in val:
+            if isinstance(x, str) and x.strip():
+                ids.append(x.strip())
+            elif isinstance(x, dict):
+                for k in ("id", "hard_id", "requirement_id", "name"):
+                    if isinstance(x.get(k), str) and x[k].strip():
+                        ids.append(x[k].strip())
+                _recall_ids(x.get("ids"), ids, fams)
+    elif isinstance(val, dict):
+        for k, v in val.items():
+            if isinstance(k, str) and k.strip():
+                fams.append(k.strip())
+            _recall_ids(v, ids, fams)
+
+
+def _fill_grader_recall(out, cfg, cwd):
+    """Optional passthrough: any grader/verifier JSON in the workspace roots that
+    names missing / unregistered hard ids or families (worker list #4 7962724464)."""
+    ids, fams, srcs = [], [], []
+    seen = set()
+    for root in [cwd] + list(cfg.get("roots") or []):
+        base = root if os.path.isabs(root) else os.path.join(cwd, root)
+        if not os.path.isdir(base):
+            continue
+        for dp, dn, fn in os.walk(base):
+            if dp[len(base):].count(os.sep) > 4:
+                dn[:] = []
+                continue
+            dn[:] = [x for x in dn if x not in (".git", "__pycache__", "node_modules")]
+            for f in fn:
+                if not f.lower().endswith(".json") or f.lower() in _SKIP_JSON:
+                    continue
+                fp = os.path.join(dp, f)
+                if fp in seen:
+                    continue
+                seen.add(fp)
+                try:
+                    if os.path.getsize(fp) > 2_000_000:
+                        continue
+                    doc = json.load(open(fp, encoding="utf-8", errors="replace"))
+                except Exception:
+                    continue
+                hit = [False]
+
+                def walk(o, depth=0):
+                    if depth > 5:
+                        return
+                    if isinstance(o, dict):
+                        for k, v in o.items():
+                            if isinstance(k, str) and _RECALL_KEY.match(k.strip()):
+                                hit[0] = True
+                                _recall_ids(v, ids, fams)
+                            else:
+                                walk(v, depth + 1)
+                    elif isinstance(o, list):
+                        for x in o[:50]:
+                            walk(x, depth + 1)
+                walk(doc)
+                if hit[0]:
+                    srcs.append(os.path.relpath(fp, cwd))
+    if not (ids or fams):
+        return
+    ded = list(dict.fromkeys(ids))[:60]
+    fam = list(dict.fromkeys(fams))[:30]
+    out["grader_recall"] = {"ids": ded, "families": fam, "sources": srcs[:5]}
+
+
 def main():
     cfg = json.loads(os.environ.get("PLE_HC_IN") or "{}")
     out_path = cfg["out"]
@@ -5249,6 +5343,7 @@ def main():
            "docs": 0, "error": ""}
     if not data:
         out["error"] = "register workbook not found"
+        _fill_grader_recall(out, cfg, cwd)
         with open(out_path, "w") as f:
             json.dump(out, f)
         return
@@ -5410,6 +5505,7 @@ def main():
     out.update({"rows": total, "verified": verified, "wrong": wrong,
                 "precision_est": round(verified / max(1, verified + wrong), 4),
                 "by_reason": by_reason, "suspects": suspects})
+    _fill_grader_recall(out, cfg, cwd)
     with open(out_path, "w") as f:
         json.dump(out, f)
 
