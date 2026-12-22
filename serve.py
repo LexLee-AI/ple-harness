@@ -3725,6 +3725,13 @@ def _hc_drift_location_defects(name: str, e: dict[str, Any], snap: dict[str, Any
         if s and s.lower() not in low and s not in out:
           out.append(s)
   return [f"T_REF: `{name}` 未声明 Drifts 表出现的位置 `{s}`（design basis 需说明每个漂移位置）" for s in out[:4]]
+def _hc_is_roof_snap(snap: dict[str, Any]) -> bool:
+  """Roof deck tasks are recognized by a workbook carrying a `drifts` sheet."""
+  for _k, rec in ((snap or {}).get("files") or {}).items():
+    for sh in (rec or {}).get("sheets") or []:
+      if (sh.get("key") or "").lower() == "drifts":
+        return True
+  return False
 
 
 def _hc_plant_variants(name: str) -> list[str]:
@@ -3832,6 +3839,11 @@ def validate_contract(spec: dict[str, Any], snap: dict[str, Any]) -> list[str]:
           sch = e.get("schedule") or {}
           if not (sch.get("cells") or {}) and not (sch.get("plant") or {}):
             defects.append(f"T_REF: {name}: M-CTWR-SCHD 图层没有任何 <TAG> <KEY> <VALUE> 的 TEXT/MTEXT 行（需要 cell 行与 PLANT 行；grader 会报 no PLANT rows / schedule not parseable）")
+        elif (e.get("dxf_layers") is not None and _hc_is_roof_snap(snap)
+              and not int((e.get("dxf_layers") or {}).get("S-FRAMING") or 0)):
+          defects.append(
+              f"T_REF: `{name}` 图层 S-FRAMING 没有任何实体（roof framing 必须画在 S-FRAMING 层；现有图层: "
+              + ", ".join(f"{k or '?'}={v}" for k, v in sorted((e.get("dxf_layers") or {}).items())[:8]) + "）")
         for msg in (e.get("schedule_missing") or [])[:8]:
           defects.append(f"T_REF: {name}: {msg}")
       elif role == "json":
@@ -4672,27 +4684,46 @@ def dxf_structure(text):
         lines[0] = lines[0].lstrip("\ufeff\xef\xbb\xbf\x00")
     pairs = ents = texts = 0
     has_sec = has_end = False
+    layers = {}
+    cur_t = None
+    cur_l = ""
+    def flush():
+        nonlocal ents, texts
+        if cur_t is None:
+            return
+        ents += 1
+        if cur_t in ("TEXT", "MTEXT"):
+            texts += 1
+        k = cur_l.upper()[:40]
+        layers[k] = layers.get(k, 0) + 1
     for i in range(0, len(lines) - 1, 2):
         c = lines[i].strip()
         if not re.fullmatch(r"-?\d+", c):
             return {"dxf_ok": False, "dxf_err": "non-integer group code at line %d" % (i + 1),
-                    "dxf_pairs": pairs, "dxf_entities": ents, "dxf_texts": texts}
+                    "dxf_pairs": pairs, "dxf_entities": ents, "dxf_texts": texts,
+                    "dxf_layers": layers}
         v = lines[i + 1].strip()
         pairs += 1
         if c == "0":
+            flush()
             u = v.upper()
             if u == "SECTION":
                 has_sec = True
+                cur_t = None
             elif u == "ENDSEC":
                 has_end = True
+                cur_t = None
             elif u == "EOF":
-                pass
+                cur_t = None
             else:
-                ents += 1
-                if u in ("TEXT", "MTEXT"):
-                    texts += 1
+                cur_t = u
+            cur_l = ""
+        elif c == "8" and cur_t is not None:
+            cur_l = v
+    flush()
     ok = bool(has_sec and has_end and pairs >= 4)
-    out = {"dxf_ok": ok, "dxf_pairs": pairs, "dxf_entities": ents, "dxf_texts": texts}
+    out = {"dxf_ok": ok, "dxf_pairs": pairs, "dxf_entities": ents, "dxf_texts": texts,
+           "dxf_layers": layers}
     if not ok:
         out["dxf_err"] = ("no 0/SECTION..ENDSEC structure or too few group-code pairs (%d)" % pairs)
     return out
