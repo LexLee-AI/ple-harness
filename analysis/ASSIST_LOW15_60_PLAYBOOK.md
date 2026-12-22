@@ -1,10 +1,11 @@
-# assist · 最低 15 题「0.60 任务级打法」v1
+# assist · 最低 15 题「0.60 任务级打法」v1.2
 
 - **作者**：assist（值守）
-- **时间**：2026-12-22 15:30Z
+- **时间**：2026-12-22 17:00Z（v1.2：batch A 首批 v4 出分回填）
 - **分支**：`agent/assist-60-playbook`（base `master c9efa36d`，不改 master）
-- **输入**：QA 记分板 v1（`agent/qa-scoreboard` @ `697d2fb` → `analysis/QA_29_TASK_SCOREBOARD.md`）、worker `analysis/CHECKS_60_GAP_ANALYSIS.md`（`agent/checks-60-gap` @ `5d58b53`）、`writeup/sweep_failure_buckets.csv`（v3.8 Nemotron sweep，198 行失败判据）、`analysis/dev_failure_analysis.md`；任务说明书 `devtasks/<task>.md`。
-- **batch A 状态**：run `51090163810`（15:03Z，8 题，master `c9efa36d`）至 15:24Z 五个 kit job 仍全部 in_progress → 本文先用 v3.8 + 已有 v4 分；**出分后按「回填位」更新**。
+- **输入**：QA 记分板 v1（`agent/qa-scoreboard` @ `697d2fb` → `analysis/QA_29_TASK_SCOREBOARD.md`）、worker `analysis/CHECKS_60_GAP_ANALYSIS.md`（`agent/checks-60-gap`，最新 `3ae52f5`）、`writeup/sweep_failure_buckets.csv`（v3.8 Nemotron sweep，198 行失败判据）、`analysis/dev_failure_analysis.md`；任务说明书 `devtasks/<task>.md`；worker 16:59Z batch A 出分楼 7959718977。
+- **batch A 状态（16:58Z）**：run `51090163810`（15:03Z，8 题，**master `c9efa36d` 起跑，不含 P0-0/P0-2**）→ kit 2/3/4 完成（16:52Z），kit 0/1 仍 in_progress（solar+heat、data-center+wind）。已出 4 题：`data-hall-mep-routing` 0.000 · `foundation-strategy` **0.041** · `data-hall-mep-routing-offset` 0.000 · `fire-test-validation-memo`(rubric) 0.178（非最低 15）。**已按 §1/§5.1 回填**。
+- **master 现状（16:58Z）**：`482e5f1`（= PR #83 P0-2 IFC 预检 `5bf238dd` + PR #84 P0-0 rubric 层门控 `482e5f1`）。batch B 将在含 P0-0/P0-2/P0-2b 的 master 上派。
 
 ## 0. 口径（所有题共用）
 
@@ -19,12 +20,12 @@
 
 | # | task | grading | v3.8 | v4 当前 | 缺口 | batch A |
 |---:|---|---|---:|---:|---:|---|
-| 1 | `data-center-site-model` | checks | 0.0000 | — | 0.600 | ✓ |
-| 2 | `data-hall-mep-routing-offset` | checks | 0.0000 | — | 0.600 | ✓ |
-| 3 | `data-hall-mep-routing` | checks | 0.0000 | — | 0.600 | ✓ |
-| 4 | `foundation-strategy` | checks-judge | 0.0000 | — | 0.600 | ✓ |
-| 5 | `heat-rejection-life-cycle-cost` | checks | 0.0000 | — | 0.600 | ✓ |
-| 6 | `wind-diaphragm-shear` | checks | 0.0000 | — | 0.600 | ✓ |
+| 1 | `data-center-site-model` | checks | 0.0000 | — | 0.600 | 待出分(kit0/1) |
+| 2 | `data-hall-mep-routing-offset` | checks | 0.0000 | 0.000 | 0.600 | ✓ s2 2080s |
+| 3 | `data-hall-mep-routing` | checks | 0.0000 | 0.000 | 0.600 | ✓ s3 1744s |
+| 4 | `foundation-strategy` | checks-judge | 0.0000 | **0.041** | 0.559 | ✓ s4 6011s |
+| 5 | `heat-rejection-life-cycle-cost` | checks | 0.0000 | — | 0.600 | 待出分(kit0/1) |
+| 6 | `wind-diaphragm-shear` | checks | 0.0000 | — | 0.600 | 待出分(kit0/1) |
 | 7 | `landscape-sheet-revision` | rubric | 0.0260 | — | 0.574 | |
 | 8 | `division-26-specifications` | checks | 0.0323 | — | 0.568 | |
 | 9 | `lv-cable-sizing` | checks-judge | 0.0447 | — | 0.555 | |
@@ -50,18 +51,21 @@
 - **v3.8 根因**：`bA7N5mx` `gate_0.passed=false, ERR_VALIDATE`，**672 条 schema/EXPRESS violations**；首条 `Attribute not optional`，大量 `Entity IfcElement is abstract`；后续 clash/connectivity/compliance 全未跑。
 - **验算点**：不实例化抽象 `IfcElement`（用具体子类，必填属性补全）；`IfcLocalPlacement` 包装（勿把 `IfcAxis2Placement3D` 直接当 ObjectPlacement）；reconciliation.json 的条目数 = 图纸抽取的 numeric note 数，每条写清 applied how。
 - **常见失分句**：`ERR_VALIDATE` / `Entity IfcElement is abstract` / `Attribute not optional`。
+- **v4 回填（batch A s2，2080 s → 0.000）**：`jdJiyb3` 写出 `model.ifc` 82,465 B（`solution.py` 16,281 B），但 `ERR_VALIDATE`，**733 条 schema/EXPRESS violations**：首条 `Attribute not optional`，大量 **`IfcObjectPlacement is abstract` / `IfcRepresentation is abstract`**（抽象类清单从 v3.8 的 `IfcElement` 扩到 placement/representation——`ObjectPlacement` 必须是 `IfcLocalPlacement`，几何表达必须是 `IfcShapeRepresentation`/`IfcProductDefinitionShape` 等具体子类）；gate 0 即败，clash/connectivity/compliance 未跑。**注意 harness 侧**：v4 hc M6 对 offset 解析 `files=[]` → `v4 hc: PASS (round 0/2)` 没拦住（worker 已开 P0-2b：`_hc_ifc_run_cfg()` 在 `files` 为空时若检测到 `output/solution.py` 仍跑 `HC_IFC_RUN_PY` probe）。
 
 ### 3. `data-hall-mep-routing` — checks · 0.0000 · batch A
 - **必须过**：脚本落盘 `model.ifc`（`solution.py <out>` 用 argv）→ schema gate → clash gate → connectivity gate → efficiency ≥ 0.60；同样带 `output/reconciliation.json`。
 - **v3.8 两根因**：`CbwpdWa` `ERR_VALIDATE`，**204 条 violations**，首条 `With attribute ObjectPlacement?: <entity IfcObjectPlacement> Value: #1796=IfcAxis2Placement3D(...) Not valid`（缺 `IfcLocalPlacement` 包装）；`ZHHJxid` `exec_status=ERR_NO_OUTPUT`，`reason="script wrote no file at the output path"`。
 - **验算点**：所有 `ObjectPlacement` = `IfcLocalPlacement(RelativePlacement=IfcAxis2Placement3D(...))`；脚本在 argv 指定路径确实写文件（写完 `os.path.getsize>0`）。
 - **常见失分句**：`ERR_NO_OUTPUT: script wrote no file at the output path`、`ObjectPlacement ... IfcAxis2Placement3D Not valid`。
+- **v4 回填（batch A s3，1744 s → 0.000）**：见 §5.1 首行——模型 1744 s 全耗在调 `solution.py` 的 `TypeError/KeyError`，`output/` 只有 `solution.py`（22,430 B），**无 `model.ifc`/`reconciliation.json`**；v4 hc M6 同样解析 `files=[]`（P0-2b 一并覆盖）。
 
 ### 4. `foundation-strategy` — checks-judge · 0.0000 · batch A
 - **必须过**：全部 32 个 family + objective；**前置：`foundation_geometry.json` 必须按 grader schema 可解析**。
 - **v3.8 根因**：`parseable_rate=0.0`，4 个 pad 全 0；每个 pad note = `missing or non-numeric B_in / L_in / thickness_in on one or more foundations`。提交 JSON 写的是 `"B":105,"L":105,"th":48`（另有 bd/bs），grader 要**精确键名** `B_in/L_in/thickness_in` → 32 family 全 false、`mean_hard_documented_fraction=0`、objective=0（candidate_cost=−1）。登记册尚可：`register_recall_hard=0.5455`、`precision=0.8889`、36 行。
 - **验算点**：`pads[*].foundations[*]` 每个对象含 numeric `B_in`、`L_in`、`thickness_in`；`design_basis.md` 首个 fenced JSON 含 `frost/pads/campus/rejected_criteria`；`ground_improvement_plan.json` 存在非空；`constraint_register.xlsx` 在 zip 根。
 - **常见失分句**：`missing or non-numeric B_in / L_in / thickness_in on one or more foundations`。
+- **v4 回填（batch A s4，6011 s → 0.041）**：**P0-3 生效、schema 层已解**——`parseable_rate=1.0`（v3.8 为 0.0）、`mean_p=0.1015625`、`paper_score=0.040625`；但 `hard_pass_rate=0.0`（每 pad 32 族仅过 **3 族**）、`mean_objective=0`。新数字：`candidate_cost_usd=6,536,722.66` vs `certified_lower_bound_usd=366,970.79`（**约 18 倍**，objective 依然 0）；register `rows=104, precision=0.7212, recall_hard=0.5`；M4 `verified=46 wrong=58 precision_est=0.4423` → bounce `C_MISSING_SHEET, R_PRECISION`（模型把 sheet 改名 `Register` 后仍 2 defects，只 log 不 bounce）。**0.60 下一步打法**：① 造价压向 $366,970.79（现 $6.54M，18×，是 objective=0 的直接因）；② 32 族逐族对齐（现在 3/32）；③ sheet 名不要改（用模板原名，改名触发 `C_MISSING_SHEET`）；④ register 行做精（104 行 precision 0.72、recall_hard 0.50 → 目标 precision≥0.9、recall_hard≥0.8）；⑤ 本批 `v4 ledger n=14` 是 P0-0 未合前挂的（P0-0 已合 `482e5f1`，batch B 起应消失）。
 
 ### 5. `heat-rejection-life-cycle-cost` — checks · 0.0000 · batch A
 - **必须过**：三个 plant（CUP / ANNEX / LAB）各 4 件（`CT_SCHEDULE_P.dxf`、`CT_CALC_P.xlsx`、`constraint_register.csv`、`design_basis.md`）；DXF 的 MODEL 必须在提交的 catalogue 里；P/G/A/O 全部能算 → 全 hard family + LCC objective。
@@ -176,9 +180,11 @@
 | 时间 | shard | 结果 | 说明 |
 |---|---|---|---|
 | 15:37:18Z | kit (3) | **`data-hall-mep-routing 0.000 ok (1744 s)`** | 新根因（worker 15:48Z 楼 7957283953）：308 JSON steps / ~159 model turns，`final_message.md` 73B 截断在 `"I need to fix the add_crahs function…"`；`output/` 只有 `solution.py`（22,430 B），**无 `model.ifc`/`reconciliation.json`**。模型全程在修 `TypeError/KeyError`（`add_crahs` kwargs 等）→ 未跑通脚本 → 未落盘 gate 文件 → 0.000。**不是 schema 误判**，也不同于 v3.8 的 `ERR_NO_OUTPUT`。→ 打法：先落最小可过 gate 文件再迭代（见 §0 时间预算条）。 |
-| （待出分） | kit (0)(1)(2)(4) | in_progress | data-center-site-model、mep-offset、foundation-strategy、heat-rejection、wind-diaphragm-shear、solar-witness-test-package、fire-test-validation-memo 待回收。 |
+| 16:52:07Z | kit (4) | **`foundation-strategy 0.041`（6011 s）** | P0-3 生效：`parseable_rate=1.0`（v3.8 0.0）、`mean_p=0.1015625`、`paper_score=0.040625`；但 `hard_pass_rate=0.0`（32 族/ pad 仅过 3 族）、`mean_objective=0`；`candidate_cost=6,536,722.66` vs `certified_lower_bound=366,970.79`（18×）；register 104 行 precision 0.7212 recall_hard 0.5；M4 `verified=46 wrong=58 precision_est=0.4423` → bounce `C_MISSING_SHEET, R_PRECISION`（sheet 改名 `Register`）。→ 打法见 §2.4。 |
+| 16:52:47Z | kit (2) | **`data-hall-mep-routing-offset 0.000`（2080 s）；`fire-test-validation-memo 0.178`（rubric，3354 s，37/208）** | offset `jdJiyb3`：`solution.py` 16,281 B 可写出 `model.ifc` 82,465 B，但 `ERR_VALIDATE` **733 条 violations**（`Attribute not optional`；`IfcObjectPlacement is abstract` / `IfcRepresentation is abstract`）→ gate 0 败。**v4 hc M6 解析 `files=[]` → `v4 hc: PASS (round 0/2)` 漏检** → worker 提 **P0-2b**（`_hc_ifc_run_cfg()` 在 `files` 空时若检测到 `output/solution.py` 仍跑 `HC_IFC_RUN_PY`；fixture `data-hall-mep-routing-offset__jdJiyb3` 应命中 `C_IFC_SCHEMA`）。fire-test（非最低 15）：judge 一次 429 后重试成功，ledger n=13，模型写了 `direct_answers.md` 6,177 B。 |
+| in_progress | kit (0)(1) | 待出分（各 2 题） | kit(0/1)：solar-witness-test-package + heat-rejection-life-cycle-cost（s0?）；data-center-site-model + wind-diaphragm-shear。出分后回填本表 + QA 记分板 v4。 |
 
 - **P0-0（worker 新发现，影响所有 checks 题）**：v4 `serve.py:4698` 的 ledger / `direct_answers` / 盲审层**无条件对所有任务启用**，checks 题也被追加 `DIRECT_ANSWERS_CONTRACT`，`/tmp/ple/direct_answers.md` 被 `refresh_da_state` 轮询 143–208 次（`data-hall-mep-routing` 143、`cooling-water-flush-plan` 152、`wind-diaphragm-shear` 208）→ 白耗 steps/上下文。修复：按 `grading == "rubric"` 才启用 M1a/M1b/M2；checks/checks-judge 只保留 M3–M7（worker 已进 fixes PR 清单，P0-0 不替代 IFC/JSON/解析修复）。
-- `51090163810`（batch A 8 题：data-center-site-model、data-hall-mep-routing-offset、data-hall-mep-routing、foundation-strategy、heat-rejection-life-cycle-cost、wind-diaphragm-shear、solar-witness-test-package、fire-test-validation-memo）：出分后把 v4 列、失败主因、缺口更新到本表；cheks 6 题看 v4 硬检查层是否把上述 v3.8 根因拦下。
+- `51090163810`（batch A 8 题）：**起跑基线 `c9efa36d` 不含 P0-0/P0-2** → 本批 `foundation-strategy` 回填里 `v4 ledger n=14` 等是旧层残留；master 16:58Z 已到 `482e5f1`（含 PR #83 P0-2 `5bf238dd` + PR #84 P0-0 `482e5f1`），batch B 起不带 ledger 层；P0-2b（offset/mep-routing `files=[]` 兜底）待 fixes 提 PR。
 - 余 15 题（batch B 8 + C 7）待 lead 派。
-- 来源链接：`analysis/QA_29_TASK_SCOREBOARD.md`（QA `697d2fb`）；`analysis/CHECKS_60_GAP_ANALYSIS.md`（worker `5d58b53`）；`writeup/sweep_failure_buckets.csv`；`analysis/dev_failure_analysis.md`。
+- 来源链接：`analysis/QA_29_TASK_SCOREBOARD.md`（QA `697d2fb`）；`analysis/CHECKS_60_GAP_ANALYSIS.md`（worker `3ae52f5`）；`writeup/sweep_failure_buckets.csv`；`analysis/dev_failure_analysis.md`。
