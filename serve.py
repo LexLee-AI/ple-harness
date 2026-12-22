@@ -3863,6 +3863,16 @@ def validate_contract(spec: dict[str, Any], snap: dict[str, Any]) -> list[str]:
       elif role == "script":
         if int(e.get("size") or 0) < 120:
           defects.append(f"C_TOO_SMALL: 脚本 `{name}` 过小（{e.get('size')} bytes）")
+  # P1-8: sweep every *.dxf in the snapshot regardless of contract role — a
+  # malformed DXF zeroes the whole grade even when contract.json omits drawing.
+  for _k, _rec in sorted((snap.get("files") or {}).items()):
+    _base = str(_k or "").replace("\\", "/").split("/")[-1]
+    if not _base.lower().endswith(".dxf") or not isinstance(_rec, dict):
+      continue
+    if _rec.get("dxf_ok") is False and not any(
+        _base in d for d in defects if d.startswith("C_BAD_DXF")):
+      defects.append(
+          f"C_BAD_DXF: `{_base}` 不是可解析的 ASCII DXF（{str(_rec.get('dxf_err') or '缺 SECTION/ENTITIES 段')[:90]}）")
   return defects[:HC_MAX_DEFECTS]
 
 
