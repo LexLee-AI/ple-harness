@@ -7071,6 +7071,13 @@ class Agent:
     self.hc_snapshot = {"files": files, "dirs": dirs}
     return self.hc_snapshot
 
+  @staticmethod
+  def _hc_ifc_timeout(val: Any) -> int:
+    """Clamp the inner script timeout so it can never outlive the outer cap
+    (HC_IFC_RUN_TIMEOUT - 30s margin; QA R103 non-blocking note)."""
+    cap = max(30, int(HC_IFC_RUN_TIMEOUT) - 30)
+    return max(30, min(int(val), cap))
+
   def _hc_ifc_run_cfg(self) -> dict[str, Any] | None:
     """P0-2 Part B: run a script deliverable that emits an IFC model."""
     spec = self.hc_contract or {}
@@ -7081,7 +7088,7 @@ class Agent:
       if f.get("role") == "script":
         return {
             "script": f.get("name") or "output/solution.py",
-            "timeout": min(int(f.get("runtime_sec") or 420), 600),
+            "timeout": Agent._hc_ifc_timeout(f.get("runtime_sec") or 420),
         }
     # P0-2 gap (batch A offset/mep-routing): M6 parses files=[] for script
     # tasks whose contract lives only in prose (P0-1 will fix the parser), so
@@ -7090,14 +7097,14 @@ class Agent:
     if "solution.py" in text.lower():
       return {
           "script": "output/solution.py",
-          "timeout": min(int(_hc_runtime_sec(text) or 300), 600),
+          "timeout": Agent._hc_ifc_timeout(_hc_runtime_sec(text) or 300),
       }
     snap = getattr(self, "hc_snapshot", None) or {}
     for k in (snap.get("files") or {}):
       if str(k).lower().endswith("solution.py"):
         return {
             "script": str(k),
-            "timeout": min(int(_hc_runtime_sec(text) or 300), 600),
+            "timeout": Agent._hc_ifc_timeout(_hc_runtime_sec(text) or 300),
         }
     return None
 
