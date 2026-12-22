@@ -2802,6 +2802,8 @@ HC_REGISTER_FILE = "register_check.json"
 HC_TRUTH_FILE = "truth_check.json"
 HC_STATE_FILE = "hardchecks.json"
 HC_PROBE_SCRIPT = "hc_probe.py"
+HC_IFC_RUN_SCRIPT = "hc_ifc_run.py"
+HC_IFC_RUN_TIMEOUT = int(os.environ.get("HC_IFC_RUN_TIMEOUT", "540"))
 HC_CORPUS_SCRIPT = "hc_corpus.py"
 HC_REGISTER_SCRIPT = "hc_register.py"
 
@@ -3069,6 +3071,8 @@ def _hc_role(name: str, ext: str, body: str) -> str:
     return "archive"
   if ext == ".json":
     return "json"
+  if ext == ".ifc":
+    return "ifc"
   return "file"
 
 
@@ -3220,6 +3224,28 @@ def _hc_archive_from_instruction(instruction: str) -> str | None:
   return _hc_base(matches[-1].group(1))
 
 
+def _hc_ifc_prose_file(instruction: str) -> dict[str, Any] | None:
+  """P0-2: single-file IFC contract stated only in prose.
+
+  e.g. data-center-site-model: "Submit `submission/model.ifc`."
+  Skipped when the task's deliverable is a script (`solution.py`), whose
+  output IFC path is handled by the script contract instead.
+  """
+  text = instruction or ""
+  if "solution.py" in text:
+    return None
+  mi = re.search(
+      r"(?:submit|deliver|return|output|write)\b[^\n]{0,80}?"
+      r"`([\w./\-]+\.ifc)`", text, re.I)
+  if not mi:
+    return None
+  return {
+      "name": _hc_base(mi.group(1)), "ext": ".ifc", "role": "ifc",
+      "lead": text[max(0, mi.start()):mi.end()][:160],
+      "shorthand": True,
+  }
+
+
 def parse_contract_spec(instruction: str) -> dict[str, Any]:
   """M6: parses the instruction's deliverable contract (files/sheets/columns).
 
@@ -3233,7 +3259,7 @@ def parse_contract_spec(instruction: str) -> dict[str, Any]:
   block = _hc_deliverable_section(instruction or "")
   spec: dict[str, Any] = {"archive": None, "files": [], "source": block[:240]}
   if not block:
-    single = _hc_single_named_file(instruction or "")
+    single = _hc_single_named_file(instruction or "") or _hc_ifc_prose_file(instruction or "")
     if single:
       spec["files"] = [single]
       spec["source"] = (instruction or "")[:240]
@@ -3314,6 +3340,10 @@ def parse_contract_spec(instruction: str) -> dict[str, Any]:
     single = _hc_single_named_file(instruction or "")
     if single:
       files.append(single)
+  if not files:
+    fi = _hc_ifc_prose_file(instruction or "")
+    if fi:
+      files.append(fi)
   spec["files"] = files
   return spec
 
@@ -3433,6 +3463,63 @@ def _hc_design_basis_defects(name: str, e: dict[str, Any]) -> list[str]:
   return []
 
 
+_HC_IFC_ABSTRACT = ("IFCELEMENT", "IFCPRODUCT")
+
+
+def _hc_ifc_defects(name: str, e: dict[str, Any]) -> list[str]:
+  """P0-2: static IFC pre-checks (header/schema, units, buildings, abstract)."""
+  defects: list[str] = []
+  if e.get("ifc_header_ok") is False:
+    return [f"C_IFC_BAD: `{name}` 不是 STEP/IFC 文本（缺 ISO-10303-21 头）"]
+  schema = str(e.get("ifc_schema") or "")
+  if schema and schema.upper() not in ("IFC4", "IFC4X3", "IFC4X3_ADD2"):
+    defects.append(f"C_IFC_BAD: `{name}` FILE_SCHEMA={schema!r}，要求 IFC4")
+  if int(e.get("ifc_buildings") or 0) == 0:
+    defects.append(
+        f"C_IFC_NO_BUILDING: `{name}` 中没有任何 `IFCBUILDING(` 实例"
+        f"（IFCPROJECT={int(e.get('ifc_projects') or 0)}, IFCSITE={int(e.get('ifc_sites') or 0)}）"
+    )
+  if not e.get("ifc_project_units_ok") or not e.get("ifc_length_unit_ok"):
+    bits: list[str] = []
+    if int(e.get("ifc_projects") or 0) == 0:
+      bits.append("缺 IFCPROJECT")
+    else:
+      if int(e.get("ifc_project_bad_args") or 0) > 0:
+        bits.append(
+            f"IFCPROJECT 参数个数不对（{int(e.get('ifc_project_bad_args') or 0)} 个实例≠9 参）")
+      if not e.get("ifc_project_units_ok"):
+        bits.append("IFCPROJECT 第 9 参 UnitsInContext 未指向 IFCUNITASSIGNMENT")
+    if not e.get("ifc_length_unit_ok"):
+      bits.append(
+          "缺合法长度单位 IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)（4 段逗号完整）")
+    defects.append(f"C_IFC_UNIT: `{name}` 单位上下文不合法：" + "；".join(bits))
+  if int(e.get("ifc_abstract") or 0) > 0:
+    defects.append(
+        f"C_IFC_ABSTRACT: `{name}` 存在 {int(e.get('ifc_abstract') or 0)} 个抽象实体实例（IFCELEMENT/IFCPRODUCT 不可实例化）"
+    )
+  return defects
+
+
+def _hc_ifc_run_defects(ir: dict[str, Any]) -> list[str]:
+  """P0-2 Part B: defects of the IFC written by solution.py <argv[1]>."""
+  if not isinstance(ir, dict):
+    return []
+  script = str(ir.get("script") or "solution.py")
+  if ir.get("error"):
+    return [
+        f"C_IFC_NO_OUTPUT: `{script}` 执行后没有产出 IFC（{ir['error']}，"
+        f"rc={ir.get('rc')}，{ir.get('sec', '?')}s）"
+    ]
+  defects = _hc_ifc_defects(f"model.ifc（{script} 输出）", ir)
+  if ir.get("ifs_available") and int(ir.get("ifs_issues") or 0) > 0:
+    first = "; ".join(str(x) for x in (ir.get("ifs_first") or [])[:3])[:320]
+    defects.append(
+        f"C_IFC_SCHEMA: `{script}` 产出的 model.ifc 有 {int(ir.get('ifs_issues'))} 条 "
+        f"ifcopenshell schema violations，首条: {first}"
+    )
+  return defects
+
+
 def validate_contract(spec: dict[str, Any], snap: dict[str, Any]) -> list[str]:
   """M6: deliverable contract defects (missing file/sheet/column, empty...)."""
   defects: list[str] = []
@@ -3501,6 +3588,8 @@ def validate_contract(spec: dict[str, Any], snap: dict[str, Any]) -> list[str]:
         defects.append(f"C_BAD_DXF: `{name}` 不是可解析的 ASCII DXF（缺 SECTION/ENTITIES 段）")
     elif role == "json":
       defects.extend(_hc_json_schema_defects(name, e))
+    elif role == "ifc":
+      defects.extend(_hc_ifc_defects(name, e))
     elif role == "memo":
       if int(e.get("chars") or 0) < 40:
         defects.append(f"C_EMPTY_MEMO: `{name}` 内容过短（{e.get('chars')} 字符）")
@@ -3889,7 +3978,7 @@ M3_CONTRACT = (
 # present).  They only read: the deliverables and the project document corpus.
 # ===========================================================================
 _HC_PRELUDE = r'''
-import io, json, math, os, re, subprocess, zipfile
+import io, json, math, os, re, subprocess, sys, tempfile, time, zipfile
 
 PLACEHOLDER = re.compile(r"^\s*(tbd|tba|to be (determined|advised)|n/?a|xx+|\?+|-+|none|todo|<fill[^>]*>|nan|inf)\s*$", re.I)
 
@@ -4161,6 +4250,84 @@ def walk_docs(roots, state_dir, max_files=400, max_bytes=6 * 1024 * 1024):
                 if len(out) >= max_files:
                     return out
     return out
+
+
+def _ifc_split(args):
+    out, depth, cur, q = [], 0, "", None
+    for ch in args:
+        if q:
+            cur += ch
+            if ch == q:
+                q = None
+        elif ch in "'\"":
+            q = ch
+            cur += ch
+        elif ch == "(":
+            depth += 1
+            cur += ch
+        elif ch == ")":
+            depth -= 1
+            cur += ch
+        elif ch == "," and depth == 0:
+            cur = cur.strip()
+            out.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    if cur.strip() or out:
+        out.append(cur.strip())
+    return out
+
+
+def analyze_ifc(data):
+    """P0-2: static IFC structure flags (no ifcopenshell needed)."""
+    rec = {}
+    text = data[:3000000].decode("latin1", "replace")
+    rec["ifc_header_ok"] = text.lstrip().startswith("ISO-10303-21")
+    ms = re.search(r"FILE_SCHEMA\s*\(\s*\(\s*'([^']+)'", text)
+    rec["ifc_schema"] = ms.group(1) if ms else ""
+    ents = {}
+    for m in re.finditer(
+            r"#(\d+)\s*=\s*([A-Za-z0-9_]+)\s*\((.*?)\)\s*;", text, re.S):
+        ents[int(m.group(1))] = (m.group(2).upper(), m.group(3))
+    rec["ifc_entities"] = len(ents)
+    b = p = st = abstract = 0
+    unit_assign = set()
+    for eid, (typ, args) in ents.items():
+        if typ == "IFCBUILDING":
+            b += 1
+        elif typ == "IFCPROJECT":
+            p += 1
+        elif typ == "IFCSITE":
+            st += 1
+        elif typ == "IFCUNITASSIGNMENT":
+            unit_assign.add(eid)
+        elif typ in ("IFCELEMENT", "IFCPRODUCT"):
+            abstract += 1
+    proj_units_ok = False
+    len_unit_ok = False
+    proj_bad_args = 0
+    for eid, (typ, args) in ents.items():
+        parts = _ifc_split(args)
+        if typ == "IFCPROJECT":
+            if len(parts) != 9:
+                proj_bad_args += 1
+            else:
+                m = re.match(r"#(\d+)$", parts[8].strip())
+                if m and int(m.group(1)) in unit_assign:
+                    proj_units_ok = True
+        elif typ == "IFCSIUNIT":
+            if (len(parts) == 4 and parts[1].upper() == ".LENGTHUNIT."
+                    and parts[3].upper() == ".METRE."):
+                len_unit_ok = True
+    rec["ifc_buildings"] = b
+    rec["ifc_projects"] = p
+    rec["ifc_sites"] = st
+    rec["ifc_project_units_ok"] = proj_units_ok
+    rec["ifc_project_bad_args"] = proj_bad_args
+    rec["ifc_length_unit_ok"] = len_unit_ok
+    rec["ifc_abstract"] = abstract
+    return rec
 '''
 
 HC_PROBE_PY = r'''#!/usr/bin/env python3
@@ -4202,6 +4369,11 @@ def analyze_file(base, data, src):
         rec["chars"] = len(t)
         rec["has_argv1"] = ("argv[1]" in t)
         rec["has_main"] = ("def main" in t or "__main__" in t)
+    elif ext == ".ifc":
+        try:
+            rec.update(analyze_ifc(data))
+        except Exception as exc:
+            rec["error"] = "ifc: " + str(exc)[:100]
     return rec
 
 
@@ -4264,7 +4436,7 @@ def main():
                     b = fn.lower()
                     if b in files or sz > 2 * 1024 * 1024:
                         continue
-                    if os.path.splitext(b)[1].lower() in (".xlsx", ".xlsm", ".pdf", ".md", ".txt", ".csv", ".dxf", ".py", ".json"):
+                    if os.path.splitext(b)[1].lower() in (".xlsx", ".xlsm", ".pdf", ".md", ".txt", ".csv", ".dxf", ".py", ".json", ".ifc"):
                         try:
                             files[b] = analyze_file(b, open(fp, "rb").read(), "loose:" + fp)
                             n += 1
@@ -4311,6 +4483,85 @@ def main():
                 files[b] = {"base": b, "from": "loose:" + rp, "size": size, "error": str(exc)[:80]}
     with open(out_path, "w") as f:
         json.dump({"files": files, "dirs": dirs}, f)
+
+
+if __name__ == "__main__":
+    main()
+'''
+
+HC_IFC_RUN_PY = r'''#!/usr/bin/env python3
+"""PLE v4 IFC script-run probe (P0-2 Part B): run solution.py, validate output."""
+''' + _HC_PRELUDE + r'''
+def _find_script(name, cwd):
+    base = os.path.basename(name or "solution.py")
+    for c in (name, base, os.path.join("output", base), os.path.join("output", name)):
+        p = c if os.path.isabs(c) else os.path.join(cwd, c)
+        if os.path.exists(p):
+            return p
+    return None
+
+
+def main():
+    cfg = json.loads(os.environ.get("PLE_HC_IN") or "{}")
+    out_path = cfg["out"]
+    cwd = os.getcwd()
+    res = {"script": cfg.get("script") or "output/solution.py", "ok": False}
+    sp = _find_script(res["script"], cwd)
+    if not sp:
+        res["error"] = "script missing"
+        json.dump({"ifc_run": res}, open(out_path, "w"))
+        return
+    tmpd = tempfile.mkdtemp(prefix="ple_ifc_")
+    outp = os.path.join(tmpd, "model.ifc")
+    t0 = time.time()
+    try:
+        pr = subprocess.run([sys.executable, sp, outp], cwd=cwd,
+                            timeout=int(cfg.get("timeout") or 420),
+                            capture_output=True, text=True)
+        res["rc"] = pr.returncode
+        res["stderr_tail"] = (pr.stderr or "")[-300:]
+    except subprocess.TimeoutExpired:
+        res["error"] = "timeout after %ss" % int(cfg.get("timeout") or 420)
+    except Exception as exc:
+        res["error"] = str(exc)[:160]
+    res["sec"] = round(time.time() - t0, 1)
+    if not res.get("error") and (
+            not os.path.exists(outp) or os.path.getsize(outp) == 0):
+        res["error"] = "no output at argv[1]"
+    if not res.get("error"):
+        raw = open(outp, "rb").read()
+        res["size"] = len(raw)
+        try:
+            res.update(analyze_ifc(raw))
+        except Exception as exc:
+            res["analyze_error"] = str(exc)[:120]
+        try:
+            import ifcopenshell
+            import ifcopenshell.validate
+            f = ifcopenshell.open(outp)
+            logger = ifcopenshell.validate.json_logger()
+            ifcopenshell.validate.validate(f, logger, express_rules=False)
+            issues = list(getattr(logger, "statements", []) or [])
+
+            def _lvl(x):
+                if isinstance(x, dict):
+                    return str(x.get("level") or "").lower()
+                return str(getattr(x, "level", "") or "").lower()
+
+            levels = [_lvl(x) for x in issues]
+            # QA R101: only level=='error' is a schema failure; warnings from
+            # validate() must not trigger C_IFC_SCHEMA.
+            errs = ([x for x, lv in zip(issues, levels) if lv == "error"]
+                    if any(levels) else issues)
+            res["ifs_available"] = True
+            res["ifs_issues"] = len(errs)
+            res["ifs_warnings"] = len(issues) - len(errs)
+            res["ifs_first"] = [str(i)[:240] for i in errs[:3]]
+        except Exception as exc:
+            res["ifs_available"] = False
+            res["ifs_error"] = str(exc)[:160]
+        res["ok"] = True
+    json.dump({"ifc_run": res}, open(out_path, "w"))
 
 
 if __name__ == "__main__":
@@ -6188,6 +6439,20 @@ class Agent:
     self.hc_snapshot = {"files": files, "dirs": dirs}
     return self.hc_snapshot
 
+  def _hc_ifc_run_cfg(self) -> dict[str, Any] | None:
+    """P0-2 Part B: run a script deliverable that emits an IFC model."""
+    spec = self.hc_contract or {}
+    text = (self.session.instruction or "").lower()
+    if "ifc" not in text:
+      return None
+    for f in spec.get("files") or []:
+      if f.get("role") == "script":
+        return {
+            "script": f.get("name") or "output/solution.py",
+            "timeout": min(int(f.get("runtime_sec") or 420), 600),
+        }
+    return None
+
   async def hc_contract_check(self) -> tuple[list[str], dict[str, Any]]:
     """M6: parse the instruction's output contract and validate the files."""
     if self.hc_contract is None:
@@ -6242,6 +6507,22 @@ class Agent:
               "v4 hc M6: fallback probe for missing file(s) "
               + ", ".join(miss[:4]) + f" -> defects={len(defects)}"
           )
+    ifc_cfg = self._hc_ifc_run_cfg()
+    if ifc_cfg:
+      idata = await self.hc_run_script(
+          HC_IFC_RUN_SCRIPT, HC_IFC_RUN_PY, ifc_cfg, HC_IFC_RUN_TIMEOUT)
+      ir = (idata or {}).get("ifc_run")
+      if isinstance(ir, dict):
+        snap["ifc_run"] = ir
+        info["ifc_run"] = {
+            k: ir.get(k) for k in
+            ("ok", "rc", "sec", "ifs_available", "ifs_issues", "ifc_buildings")
+        }
+        defects = list(defects) + _hc_ifc_run_defects(ir)
+        await self.session.log(
+            "v4 hc M6: ifc script run -> ok=%s rc=%s issues=%s defects=%d" % (
+                ir.get("ok"), ir.get("rc"), ir.get("ifs_issues"),
+                len(_hc_ifc_run_defects(ir))))
     info["codes"] = sorted({d.split(":", 1)[0] for d in defects})
     await self.hc_save_contract(spec, snap, defects)
     return defects, info
