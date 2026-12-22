@@ -3783,6 +3783,13 @@ def validate_contract(spec: dict[str, Any], snap: dict[str, Any]) -> list[str]:
             )
           if int(s.get("n_rows") or 0) == 0:
             defects.append(f"C_EMPTY_SHEET: `{name}`/`{sh['name']}` 没有数据行")
+        for _s in e.get("sheets") or []:
+          for z in (_s.get("zone_conflicts") or [])[:4]:
+            defects.append(f"T_REF: `{name}`/`{_s['name']}` zone `{z}` 的多个矩形 gage/support_pattern/sidelap_type/sidelap_per_span 不一致（同一 zone 必须同一组合）")
+          for pb in (_s.get("pattern_bad") or [])[:4]:
+            defects.append(f"T_REF: `{name}`/`{_s['name']}` support pattern '{pb}' not in 36/n format (36 in cover width, n fasteners 1..36)")
+          for pm in (_s.get("pattern_missing") or [])[:6]:
+            defects.append(f"T_REF: `{name}`/`{_s['name']}` support pattern '{pm}' not in catalogue (not found in task input documents)")
         nf = list(e.get("nonfinite") or [])
         for _s in e.get("sheets") or []:
           nf += list(_s.get("nonfinite") or [])
@@ -4389,9 +4396,39 @@ def analyze_sheet(name, rows):
                 kv_keys = [norm(x) for x in labels if norm(x)]
     except Exception:
         kv_keys = []
+    zone_conflicts, pattern_bad, patterns = [], [], []
+    try:
+        if "zone_id" in headers:
+            zi = headers.index("zone_id")
+            attrs = [h for h in ("gage", "support_pattern", "sidelap_type", "sidelap_per_span") if h in headers]
+            if len(attrs) >= 2:
+                ai = [headers.index(h) for h in attrs]
+                zm = {}
+                for r in body:
+                    zid = str(r[zi]).strip() if zi < len(r) and r[zi] not in (None, "") else ""
+                    if not zid:
+                        continue
+                    combo = tuple(str(r[i]).strip() if i < len(r) and r[i] is not None else "" for i in ai)
+                    zm.setdefault(zid, set()).add(combo)
+                zone_conflicts = sorted(z for z, v in zm.items() if len(v) > 1)[:8]
+        if "support_pattern" in headers:
+            pi = headers.index("support_pattern")
+            for r in body:
+                v = str(r[pi]).strip() if pi < len(r) and r[pi] is not None else ""
+                if not v:
+                    continue
+                if v not in patterns:
+                    patterns.append(v)
+                mm = re.fullmatch(r"36\s*/\s*(\d+)", v)
+                if (not mm or not (1 <= int(mm.group(1)) <= 36)) and v not in pattern_bad:
+                    pattern_bad.append(v)
+    except Exception:
+        pass
     return {"name": name, "key": key, "headers": headers, "n_rows": n,
             "placeholders": ph_total, "dup_headers": sorted(set(dups)), "cols": cols,
-            "kv_keys": kv_keys[:80], "nonfinite": nonfinite, "range_hits": range_hits}
+            "kv_keys": kv_keys[:80], "nonfinite": nonfinite, "range_hits": range_hits,
+            "zone_conflicts": zone_conflicts, "pattern_bad": pattern_bad[:8],
+            "patterns": patterns[:20]}
 
 
 def extract_text(path):
@@ -4628,12 +4665,13 @@ def parse_dxf_schedule(text):
     return out
 
 
-def _workspace_text(cwd, cfg, skip_paths=None, skip_dirs=None):
+def _workspace_text(cwd, cfg, skip_paths=None, skip_dirs=None, skip_names=None):
     """P0-4: harvest task-input text (vendor submittals etc.) as the model catalogue."""
     skip = {"output", "outputs", "deliverables", "delivery", ".git", "__pycache__",
             "node_modules", ".doubao", "state"}
     skip_paths = set(skip_paths or ())
     skip_dirs = set(os.path.abspath(d) for d in (skip_dirs or ()))
+    skip_names = set(n.lower() for n in (skip_names or ()))
     parts, total = [], 0
     for root, dd, ff in os.walk(cwd):
         rel = os.path.relpath(root, cwd)
@@ -4644,7 +4682,7 @@ def _workspace_text(cwd, cfg, skip_paths=None, skip_dirs=None):
         if os.path.basename(root).lower() in skip or os.path.abspath(root) in skip_dirs:
             continue
         for fn in ff:
-            if fn.startswith("."):
+            if fn.startswith(".") or fn.lower() in skip_names:
                 continue
             ext = os.path.splitext(fn)[1].lower()
             p = os.path.join(root, fn)
@@ -4871,16 +4909,25 @@ def main():
             m = str(kv.get("MODEL") or "").strip()
             if m:
                 sch_models.append((k, tag, m))
-    if sch_models:
+    pat_items = []
+    for k, e in files.items():
+        for sh in (e or {}).get("sheets") or []:
+            for pat in sh.get("patterns") or []:
+                pat_items.append((k, sh, pat))
+    if sch_models or pat_items:
         _od = os.path.dirname(os.path.abspath(out_path))
         _sd = {_od} if _od != os.path.abspath(cwd) else set()
-        blob = _workspace_text(cwd, cfg, {os.path.abspath(out_path)}, _sd)
+        blob = _workspace_text(cwd, cfg, {os.path.abspath(out_path)}, _sd, set(files.keys()))
         # QA R104 non-blocking: empty corpus (no readable input docs / missing PDF
         # library) -> fail-open, skip T_REF rather than flag every model.
-        for k, tag, m in (sch_models if blob.strip() else []):
-            if m.lower() not in blob:
-                files[k].setdefault("schedule_missing", []).append(
-                    "%s MODEL '%s' not in catalogue (model designation not found in task input documents)" % (tag, m))
+        if blob.strip():
+            for k, tag, m in sch_models:
+                if m.lower() not in blob:
+                    files[k].setdefault("schedule_missing", []).append(
+                        "%s MODEL '%s' not in catalogue (model designation not found in task input documents)" % (tag, m))
+            for k, sh, pat in pat_items:
+                if pat.lower() not in blob:
+                    sh.setdefault("pattern_missing", []).append(pat)
     with open(out_path, "w") as f:
         json.dump({"files": files, "dirs": dirs}, f)
 
