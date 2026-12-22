@@ -1,0 +1,156 @@
+"""P0-2 regression tests: static IFC pre-checks (fixes).
+
+Covers:
+  A. _hc_role: .ifc -> "ifc"; prose-only "Submit `submission/model.ifc`." is
+     parsed as a single-file contract (skipped when solution.py is present).
+  B. HC_PROBE_PY analyze_ifc: buildings / IFCPROJECT 9-arg units link /
+     IFCSIUNIT length unit / abstract entity counts.
+  C. validate_contract role=ifc: C_IFC_NO_BUILDING, C_IFC_UNIT,
+     C_IFC_ABSTRACT, clean synthetic model passes.
+  D. Fixture replay (skipped if absent): 6bhUDHA model.ifc -> C_IFC_UNIT.
+
+Run:  ../.venv/bin/python tests/test_fixes_p0_2_ifc_precheck.py  (repo root)
+"""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+os.environ.setdefault("MODEL_NAME", "deepseek-ai/DeepSeek-V3.2")
+os.environ.setdefault("MODEL_BASE_URL", "https://example.invalid/v1")
+os.environ.setdefault("MODEL_API_KEY", "dummy")
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+import serve  # noqa: E402
+
+GOOD_IFC = """ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
+FILE_NAME('m.ifc','2026-01-01T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('p',$,'proj',$,$,$,$,$,#3);
+#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#3=IFCUNITASSIGNMENT((#2));
+#4=IFCSITE('s',$,'site',$,$,$,$,$,$);
+#5=IFCBUILDING('b1',$,'hall1',$,$,$,$,$,$);
+#6=IFCBUILDING('b2',$,'hall2',$,$,$,$,$,$);
+ENDSEC;
+END-ISO-10303-21;
+"""
+
+
+def _snap_with(ifc_text):
+  rec = {"size": len(ifc_text), "ext": ".ifc"}
+  rec.update(serve_analyze(ifc_text))
+  return {"files": {"model.ifc": rec}}
+
+
+def serve_analyze(text):
+  # run the real HC_PROBE_PY analyze_file through a tiny subprocess
+  with tempfile.TemporaryDirectory() as td:
+    os.makedirs(os.path.join(td, "submission"))
+    with open(os.path.join(td, "submission", "model.ifc"), "w") as f:
+      f.write(text)
+    out = os.path.join(td, "snap.json")
+    env = dict(os.environ, PLE_HC_IN=json.dumps(
+        {"out": out, "deliverables": ["submission/model.ifc"]}))
+    r = subprocess.run([sys.executable, "-c", serve.HC_PROBE_PY], cwd=td,
+                       env=env, capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr[-300:]
+    return json.load(open(out))["files"]["model.ifc"]
+
+
+SPEC = {"archive": None, "files": [{"name": "model.ifc", "ext": ".ifc", "role": "ifc"}]}
+
+
+def test_role_and_prose_contract():
+  assert serve._hc_role("model.ifc", ".ifc", "") == "ifc"
+  sp = serve.parse_contract_spec("Submit `submission/model.ifc`.")
+  assert [(f["name"], f["role"]) for f in sp["files"]] == [("model.ifc", "ifc")]
+  # script tasks keep their script contract; the prose .ifc fallback is off
+  sp2 = serve.parse_contract_spec(
+      "One self-contained Python script at `output/solution.py` that builds the"
+      " model and writes one IFC4 file to `sys.argv[1]` (default `output/model.ifc`).")
+  # script tasks (solution.py present) must not get the prose .ifc fallback
+  assert all(f["name"] != "model.ifc" for f in sp2["files"]), sp2["files"]
+
+
+def test_good_ifc_passes():
+  snap = _snap_with(GOOD_IFC)
+  assert snap["files"]["model.ifc"]["ifc_buildings"] == 2
+  assert snap["files"]["model.ifc"]["ifc_project_units_ok"] is True
+  assert snap["files"]["model.ifc"]["ifc_length_unit_ok"] is True
+  assert serve.validate_contract(SPEC, snap) == []
+
+
+def test_no_building():
+  bad = GOOD_IFC.replace("#5=IFCBUILDING('b1',$,'hall1',$,$,$,$,$,$);\n", "") \
+                 .replace("#6=IFCBUILDING('b2',$,'hall2',$,$,$,$,$,$);\n", "")
+  d = serve.validate_contract(SPEC, _snap_with(bad))
+  assert len(d) == 1 and d[0].startswith("C_IFC_NO_BUILDING:"), d
+
+
+def test_unit_project_8_args_like_6bhUDHA():
+  bad = GOOD_IFC.replace("#1=IFCPROJECT('p',$,'proj',$,$,$,$,$,#3);",
+                         "#1=IFCPROJECT('p',$,'proj',$,$,$,$,$);")
+  d = serve.validate_contract(SPEC, _snap_with(bad))
+  assert any(x.startswith("C_IFC_UNIT:") and "参数个数不对" in x for x in d), d
+
+
+def test_unit_missing_length_unit():
+  bad = GOOD_IFC.replace("#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+                         "#2=IFCSIUNIT(*,.AREAUNIT.,$.SQUARE_METRE.);")
+  d = serve.validate_contract(SPEC, _snap_with(bad))
+  assert any(x.startswith("C_IFC_UNIT:") and "缺合法长度单位" in x for x in d), d
+
+
+def test_abstract_entity():
+  bad = GOOD_IFC.replace("ENDSEC;\nEND-ISO", "#9=IFCELEMENT('e',$,'x',$,$,$,$,$,$);\nENDSEC;\nEND-ISO")
+  d = serve.validate_contract(SPEC, _snap_with(bad))
+  assert any(x.startswith("C_IFC_ABSTRACT:") and "1 个" in x for x in d), d
+
+
+def test_bad_header():
+  d = serve.validate_contract(SPEC, _snap_with("not an ifc file"))
+  assert len(d) == 1 and d[0].startswith("C_IFC_BAD:"), d
+
+
+def test_fixture_6bhUDHA_replay():
+  base = ("/home/user/Doubao/chats/38461066147510018/runs/sweep_logs/x/17278981950/"
+          "ple/runs/lex-ple-harness-20261218-215811/attempt1/jobs/dev/"
+          "data-center-site-model__6bhUDHA/deliverables/files/app/files/"
+          "frontier__DCBim__p6_002/submission/model.ifc")
+  if not os.path.exists(base):
+    print("  (fixture absent, skipped)")
+    return
+  rec = serve_analyze(open(base, "rb").read().decode("latin1"))
+  d = serve.validate_contract(SPEC, {"files": {"model.ifc": rec}})
+  assert any(x.startswith("C_IFC_UNIT:") for x in d), d
+  assert rec["ifc_buildings"] == 7 and rec["ifc_length_unit_ok"] is True, rec
+  assert rec["ifc_project_units_ok"] is False, rec
+
+
+def main():
+  tests = [(k, v) for k, v in sorted(globals().items())
+           if k.startswith("test_") and callable(v)]
+  failed = 0
+  for name, fn in tests:
+    try:
+      fn()
+      print("PASS", name)
+    except Exception as exc:  # pylint: disable=broad-except
+      failed += 1
+      import traceback
+      traceback.print_exc()
+      print("FAIL", name, "->", exc)
+  print(f"{len(tests) - failed}/{len(tests)} passed")
+  sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+  main()
