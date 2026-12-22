@@ -1,7 +1,7 @@
-# assist · 最低 15 题「0.60 任务级打法」v1.15
+# assist · 最低 15 题「0.60 任务级打法」v1.16
 
 - **作者**：assist（值守）
-- **时间**：2026-12-22 20:36Z（v1.15：batch B 8/8 终分 mean 0.2166、≥0.60 1/8（`les-mesh-resolution` **1.000**）；batch C 3/5（backfeed 0.082 / lv-cable 0.073 / mv 0.019）；新增 §6 成功条件回收 + roof 0.131 归因 + PG=63 psf 注记；§3.9/§3.11/§3.14 v4 回填；新增 §5.4 batch D）
+- **时间**：2026-12-22 20:46Z（v1.16：新增 §5.5 batch E `51160948745`——6 道 rubric 题在 master `42d45a52` 同口径复测；§4.1 标题时戳更新。v1.15：batch B 8/8 终分 mean 0.2166、≥0.60 1/8（`les-mesh-resolution` **1.000**）；batch C 3/5（backfeed 0.082 / lv-cable 0.073 / mv 0.019）；新增 §6 成功条件回收 + roof 0.131 归因 + PG=63 psf 注记；§3.9/§3.11/§3.14 v4 回填；新增 §5.4 batch D）
 - **分支**：`agent/assist-60-playbook`（base `master c9efa36d`，不改 master）
 - **输入**：QA 记分板 v1（`agent/qa-scoreboard` @ `697d2fb` → `analysis/QA_29_TASK_SCOREBOARD.md`）、worker `analysis/CHECKS_60_GAP_ANALYSIS.md`（`agent/checks-60-gap`，最新 `3ae52f5`）、`writeup/sweep_failure_buckets.csv`（v3.8 Nemotron sweep，198 行失败判据）、`analysis/dev_failure_analysis.md`；任务说明书 `devtasks/<task>.md`；worker 16:59Z batch A 出分楼 7959718977。
 - **batch A 状态（18:20Z · 已全部完成 5/5 job success）**：run `51090163810`（15:03Z，8 题，**master `c9efa36d` 起跑，不含 P0/P1 修复**）最终 8 题：`solar-witness-test-package` 0.284 · `data-center-site-model` 0.000 · `wind-diaphragm-shear` 0.000 · `data-hall-mep-routing` 0.000 · `data-hall-mep-routing-offset` 0.000 · `foundation-strategy` **0.041** · `heat-rejection-life-cycle-cost` 0.000 · `fire-test-validation-memo` 0.178；**mean 0.0629，≥0.60 0/8**（lead 18:12Z 楼 7962263554）。旧树基线，不外推。**已按 §1/§5.1 全量回填**。
@@ -183,7 +183,7 @@
 6. 第一次完整版在前 30–100 步内写出，再迭代（最后落盘的才是评分版）。
 7. **写文件前过一遍 harness 预检**（v1.5 新增，见 §4.1）：master ≥`60031fb` 起 v4 的硬检查层会当场报 `C_*`/`T_*` 缺陷并 bounce；被 bounce 的根因就是失分点。
 
-### 4.1 harness 预检 ↔ 打法验算点对照（P0/P1 PR，截至 19:10Z）
+### 4.1 harness 预检 ↔ 打法验算点对照（P0/P1 PR，截至 20:45Z；#98 后 P1 清零）
 
 | PR | 层 | 会拦什么（defect 码） | 对应打法节 |
 |---|---|---|---|
@@ -248,6 +248,14 @@
 - 任务：`data-center-site-model`、`wind-diaphragm-shear`、`data-hall-mep-routing`、`data-hall-mep-routing-offset`、`heat-rejection-life-cycle-cost`（= batch A 的 5 个 0 分 checks 题）。
 - 目的：用**最新 master**（P0-1、P0-2/2b/3/4、全部 P1、#96 层检查、#98 全量 DXF 预检）复测，验证 harness 修复是否转化为分数（对照见 §4.1 与 §6.4）；截至 20:35Z 5/5 in_progress。
 
+### 5.5 batch E `51160948745`（20:24Z 派，master `42d45a52`，6 题 / 5 shards，rubric）
+
+- 任务与分片：s0=`shoring-design-verification` + `fire-test-validation-memo`（2 题）；s1=`footing-settlement-verification`；s2=`fill-compaction-acceptance`；s3=`solar-supplemental-review`；s4=`solar-witness-test-package`。
+- 目的：把此前只在旧树（`c9efa36d` / batch A `51090163810` / 旧 `5100…`、`51064326220`）测过的 6 道 rubric 题在**最新 master** 复测，得同口径 29 题基线，并检验 P0/P1 对 rubric 题的影响（对照 §4.1 与 §6.4）。
+- 旧分参照（batch A @`c9efa36d`）：`solar-witness-test-package` 0.284 · `fire-test-validation-memo` 0.178；其余 4 题只测过旧树，无同口径分。
+- 出分后回填位：s0 → §3.6 `fire-test-validation-memo` / §3.16 `shoring-design-verification`；s1 → `footing-settlement-verification`；s2 → `fill-compaction-acceptance`；s3 → `solar-supplemental-review`；s4 → §3.1 `solar-witness-test-package`。
+- 截至 20:45Z：5/5 in_progress（batch C kit0/1、batch D 5/5 亦 in_progress）。
+
 ## 6. 成功条件回收与失分归因（batch B/C 新分）
 
 ### 6.1 首个 ≥0.60：`les-mesh-resolution` **1.000**（batch B kit0，1930 s，rubric）
@@ -286,7 +294,7 @@
 | engineers-estimate-check | 0.065 | rubric | 3/46 仅格式；4 个 w10 全错 | 模型侧（§3.14） |
 | seismic-diaphragm-shear | 0.000 | checks | 伪 DXF（缺 group code 1）→ parse_ok=false | 模型侧 + #98 已补预检 |
 
-- **harness 侧待验证**：batch D `51158967651`（@`42d45a52`）正在重测 batch A 5 个 0 分题，出分后对照 §4.1 的 P0/P1 修复逐项检验是否转化成分数。
+- **harness 侧待验证**：batch D `51158967651`（@`42d45a52`）正在重测 batch A 5 个 0 分 checks 题、batch E `51160948745`（@`42d45a52`）在复测 6 道 rubric 题（§5.5）；出分后对照 §4.1 的 P0/P1 修复逐项检验是否转化成分数。
 
 
 - 来源链接：`analysis/QA_29_TASK_SCOREBOARD.md`（QA `697d2fb`）；`analysis/CHECKS_60_GAP_ANALYSIS.md`（worker `3ae52f5`）；`writeup/sweep_failure_buckets.csv`；`analysis/dev_failure_analysis.md`。
