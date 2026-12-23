@@ -2839,7 +2839,7 @@ FATAL_BOUNCE_MIN_SECONDS = max(HC_MIN_SECONDS, FINISH_MARGIN_SEC + 60)
 HC_FATAL_CODES = (
     "C_IFC_BAD", "C_IFC_NO_OUTPUT", "C_IFC_SCHEMA", "C_IFC_GEOM",
     "C_IFC_NO_BODY", "C_MISSING_ARCHIVE",
-    "C_MISSING_COLUMN", "C_BAD_DXF", "T_NONFINITE",
+    "C_MISSING_COLUMN", "C_BAD_DXF", "C_BAD_DOCX", "T_NONFINITE",
 )
 # W1 (50496556187 data-hall-mep-routing): at the convergence round cap the
 # run calls wrap_up_gates() before finish() - the v4 gate (Phase A log-only
@@ -3821,6 +3821,10 @@ def validate_contract(spec: dict[str, Any], snap: dict[str, Any]) -> list[str]:
         continue
       if int(e.get("size") or 0) <= 0:
         defects.append(f"C_EMPTY_FILE: `{name}` 是空文件")
+        continue
+      if name.lower().endswith(".docx") and e.get("docx_ok") is False:
+        defects.append(
+            f"C_BAD_DOCX: `{name}` 不是可读的 docx（{str(e.get('docx_err') or '缺 OOXML 必需部件')[:100]}）")
         continue
       role = f.get("role")
       if role in ("workbook", "register"):
@@ -4939,6 +4943,26 @@ def analyze_file(base, data, src):
             rec["error"] = err
     elif ext == ".pdf":
         rec["magic"] = data[:5].decode("latin1", "replace")
+    elif ext == ".docx":
+        # P1-17: an OOXML package missing content-types/relationships (e.g.
+        # text-decoded and rewritten as a single-part zip) cannot be opened
+        # by python-docx or LibreOffice, so every rubric criterion fails.
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                names = set(z.namelist())
+                need = ("[Content_Types].xml", "_rels/.rels", "word/document.xml")
+                miss = [n for n in need if n not in names]
+                if miss:
+                    rec["docx_ok"] = False
+                    rec["docx_err"] = "缺 OOXML 必需部件: " + ", ".join(miss)
+                else:
+                    xml = z.read("word/document.xml").decode("utf-8", "replace")
+                    txt = re.sub(r"<[^>]+>", "", re.sub(r"</w:p>", "\n", xml))
+                    rec["docx_ok"] = True
+                    rec["chars"] = len(txt.strip())
+        except Exception as exc:  # pylint: disable=broad-except
+            rec["docx_ok"] = False
+            rec["docx_err"] = "不是可读的 zip/docx: " + str(exc)[:90]
     elif ext in (".md", ".txt", ".csv"):
         t = data.decode("utf-8", "replace")
         rec["chars"] = len(t)
