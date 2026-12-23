@@ -1,6 +1,6 @@
 # 29 题记分板素材 · checks / checks-judge 15 题（worker 维护）
 
-> 供 QA 回填 `analysis/QA_29_TASK_SCOREBOARD.md` 的 v4 列；v3.8 基线来自 `writeup/sweep29.json`；v4 来自 batch A `51090163810`（base `c9efa36d`）/ batch B `51125230051`（base `90b0a63`）/ batch C `51147063599`（base `752fa82`）/ batch D `51158967651`（base `42d45a52`）/ batch E `51160948745`（base `42d45a52`，rubric）。更新：2026-12-23 09:05Z（纳入 batch H 5/5、batch I/J、batch K/L 状态；QA/assist 口径 29 题 sum 5.9194 / mean .2041）。每题的 v4 取最新已出分批次；评分口径以 QA 记分板为准。
+> 供 QA 回填 `analysis/QA_29_TASK_SCOREBOARD.md` 的 v4 列；v3.8 基线来自 `writeup/sweep29.json`；v4 来自 batch A `51090163810`（base `c9efa36d`）/ batch B `51125230051`（base `90b0a63`）/ batch C `51147063599`（base `752fa82`）/ batch D `51158967651`（base `42d45a52`）/ batch E `51160948745`（base `42d45a52`，rubric）。更新：2026-12-23 09:50Z（纳入 batch K 3/3、batch L 终分；29 题新口径待 QA 确认）。每题的 v4 取最新已出分批次；评分口径以 QA 记分板为准。
 
 | task | grading | v3.8 | v4 | v4 来源 | 备注 |
 |---|---|---:|---:|---|---|
@@ -13,7 +13,7 @@
 | mv-conveyance-study | checks | 0.0488 | **0.019** | batch C kit3 19:49:06Z | 1257 s；C04/C05 缺失或不可解析 design；C01 H10 66.5 vs 16.5 kA；S06 profit 20 vs 7.9494；3/5 register forfeit |
 | lv-cable-sizing | checks-judge | 0.0447 | **0.073** | batch C kit4 20:14:37Z | 2829 s；0/22 item 过硬族；cost 101,918 vs bound 35,994；register recall_hard .56；C_BAD_DXF/T_GRID_INCOMPLETE 未清 |
 | division-26-specifications | checks | 0.0323 | **0.000** | batch C kit0 20:42:50Z | 1738 s；4 个 section 全判 not an edited guide（fidelity 0–.004，length .03–.14）；register_found=0 缺 17 hard id |
-| data-center-site-model | checks | 0.0000 | **0.000** | batch F kit4 `51254425661` 06:14Z（@d562859e；旧 D 0.000 同类） | 3292 s；`IFC_INVALID / parse_error: Unable to parse IFC SPF header`，模型首行写 `ISO-10302-21;` 应为 `ISO-10303-21;`；M6 convergence 时 `C_IFC_BAD` 仅 log，无最后 bounce；P1-15 PR #105 待复测 |
+| data-center-site-model | checks | 0.0000 | **0.000** | batch L kit0 `51290836001` 09:49Z（@1c397d1e）；旧 F 0.000 | 3209 s；P1-18 实战 `bounce 1/2 C_IFC_BAD` → convergence `fatal bounce (once) round 2/2 C_IFC_BAD`，最后 defects C_IFC_BAD+C_IFC_GEOM，verifier skipped (round cap)；模型只改 header，仍留 `END-ISO-10302-21;`、`$.,`、缺 ENDSEC/END-ISO，235k tokens 耗尽；grader IFC_INVALID parse_error signal 6 |
 | data-hall-mep-routing-offset | checks | 0.0000 | **0.000** | batch D kit3 02:01:48Z | 20495 s；`ERR_VALIDATE` 618 schema/EXPRESS violations；M6 615 issues/3 defects 但 90min 后 defer、12.12M convergence 才 log-only |
 | data-hall-mep-routing | checks | 0.0000 | **0.000** | batch D kit2 20:59:58Z | 2404 s；`ERR_EXEC`：L122 `cabinet.predefined_type='RACK'` → `IFC4.IfcFurniture` 无 `predefined_type`；M6 捕获 rc=1 但 convergence 才 log-only |
 | foundation-strategy | checks-judge | 0.0000 | **0.091** | batch I kit4 `51271193147` 07:39Z（@2bbddcdf） | 1800 s；旧 A .041 → +0.0496；reward .090625，exec ok valid 1.0，mean_p .2266；register recall_hard .4545 / precision .953 / rows64；4 pads hard_pass_rate 0；cost 6.54M vs bound 366,970.79 |
@@ -27,7 +27,9 @@
 | fire-test-validation-memo | rubric | **0.197**（batch H 新分；旧 E .548 / A .178） | batch H kit0 `51268887544` 07:45Z（41/208，48 判据 16 过 32 败；P1-12 nudge 触发但多处 w10 缺证据/写反；verifier round1 INVALID） |
 | solar-witness-test-package | rubric | **0.224**（batch H 新分；旧 E .254 / A .284） | batch H kit2 `51268887544` 08:57Z（15/67；Lockmere Middle 整节缺 w7+4×w2、release 名单 w10×2；judge 840s 超时后重试） |
 | permission-to-operate-memo | rubric | **0.318**（batch H 新分；旧 B .068） | batch H kit4 `51268887544` 08:03Z（14/44；+0.2502；无 P1-12 nudge，v4 audit round1 patch；verifier round1 PASS） |
-| les-mesh-resolution | rubric | 1.000 | batch B kit0 20:13:45Z |
+| les-mesh-resolution | rubric | **0.280**（batch K 新分；旧 B 1.000） | batch K kit0 `51286740851` 09:13Z（@8e84fe55；4/14 条 23/82；index 7.5 vs 29.9、band 满足判反、item close 判反；18 次空读 direct_answers 后写；无 fatal bounce） |
+| fire-solve-convergence | rubric | **0.853**（batch K 新分；旧 .969） | batch K kit1 `51286740851` 09:48Z（36/43 条 110/129；失 idx3 w4 0.41%、idx10 w6 0.0461 s、idx11 w3 31.10 s、idx5/w3 四角+idx6/w1 双波段+idx7/w1 LES+idx13/w1 time-control 证据缺） |
+| pre-application-capacity-response | rubric | **0.590**（batch K 新分；旧 .872） | batch K kit2 `51286740851` 09:38Z（7/14 条 23/39；失 idx0 w10 提前确认 0.8 MW 可容量、idx2 w1 交 PDF 非 docx，idx3/4/5/6/13 各 w1 缺 Closed 行/journal/DP follow-up/oc_filecache/RA-2025-07-01 §3.7） |
 | emergency-spillway-check | rubric | **0.027**（batch H 新分；旧 B .297） | batch H kit3 `51268887544` 07:32Z（1/37；docx zip 被模型字符串回写损坏，仅剩 word/document.xml；candidate_chars=328） |
 | engineers-estimate-check | rubric | 0.065 | batch B kit2 20:18:05Z |
 | backfeed-energization-reply | rubric | 0.082 | batch C kit2 20:18:35Z |
@@ -40,8 +42,8 @@
 ## 批次汇总
 
 - **checks 15 题**（v4 最新已出分；含 batch F/G 更新）：合计约 **0.5127**，均值约 **0.0342**（按本表逐项合计；旧列为 0.5368，变化来自 cooling +0.0056、wind -0.0302）。
-- **rubric 14 题**（含 F/H/J 更新）：sum **5.3568**、缺 **3.0432**（QA/assist 09:05Z 口径）；当前最高 shoring .418、solar-supp .312、fill .306、permission .318、footing .274、solar-witness .224、fire .197、emergency .216。
-- **29 题当前口径**（assist 09:05Z / QA v15）：sum **5.9194**、mean **0.2041**、≥0.60 **3/29**（les-mesh 1.000、fire-solve .969、pre-app .872）；checks 15 sum **0.5626**（缺 8.4374）、rubric 14 sum **5.3568**（缺 3.0432）、gap **11.4806**；batch K/L 未入，最终以 QA 记分板为准。
+- **rubric 14 题**（含 K 新分）：K 前 sum **5.3568**、缺 **3.0432**（assist 09:05Z）；K 三项替换后约 **4.2387**（缺约 4.1613），最高 fire-solve .853、pre-app .590、shoring .418、permission .318、solar-supp .312、fill .306、footing .274、les-mesh .280、solar-witness .224、emergency .216、fire .197。
+- **29 题口径**：assist 09:05Z / QA v15（K 前）sum **5.9194**、mean **0.2041**、≥0.60 3/29；**K/L 最新轮纳入后粗算**（待 QA scoreboard 确认）：sum **≈4.8013**、mean **≈0.1656**、≥0.60 **1/29**（仅 fire-solve .853）；checks 15 sum **0.5626**（缺 8.4374）、rubric 14 sum **≈4.2387**（缺 ≈4.1613）、gap **≈12.5987**。
 - batch A checks 6 题：data-hall-mep-routing / offset / data-center / wind / heat 均 0.000，foundation 0.041；6 题均值 **0.0069**；batch A 全部 8 题均值 **0.0629**。
 - batch B 8/8：les 1.000、emergency .297、roof .131、device .087、frame .085、permission .068、engineers .065、seismic .000；均值 **0.2166**。
 - batch C 7/7 可计分：eor .027、division 0、mv .019、lv .073、backfeed .082、cooling .044、landscape .078；原 6 题均值 **0.0409**，7 题均值 **0.0462**。
@@ -52,6 +54,6 @@
 - **batch H 5/5 完成**（run `51268887544`，@`1e51f7ba`）：fire **.197**（旧 .548）、footing **.274**（旧 .468）、emergency **.027**（旧 .297，坏 docx）、permission **.318**（旧 .068，+0.250）、solar-witness **.224**（旧 .254）；5 题均值 **0.2081**（旧 E 基线 .3269）。
 - **batch I 5/5 完成**（run `51271193147`，@`2bbddcdf`，mean **0.018125**）：foundation .091（旧 .041，+0.0496）；data-center/seismic/routing/offset 均 0.000（模型侧坏 IFC/API/代码；P1-15 fatal bounce 在 data-center 实战触发 1 次但新文件仍缺 ENDSEC/IFCBUILDING）。
 - **batch J 单题 `emergency-spillway-check`**（run `51282528634`，@`8e84fe55`）= **0.216216**（8/37；H kit3 .027 → +0.189；B .297）；docx 可读、无 `C_BAD_DOCX`/`fatal_bounce`，P1-17 未实战命中；失 2×w10（无 discharge right、41.5 cfs）+2×w3（1.29 ft freeboard、Windmill Lane half-improvements）。
-- **batch K `51286740851`** @`8e84fe55`（les-mesh 1.000 / fire-solve .969 / pre-app .872 高分池）kit0/1/2 in_progress，无新分。
-- **batch L `51290836001`** @`1c397d1e`（data-center 单题，验 P1-18）kit0 in_progress，无新分。
+- **batch K `51286740851` 3/3 完成**（@`8e84fe55`）：les-mesh **.280**（旧 1.000）、fire-solve **.853**（旧 .969）、pre-app **.590**（旧 .872）；均值 **.5743**，≥0.60 仅 1/3；均为模型侧取值/格式/缺项。
+- **batch L `51290836001` 完成**（@`1c397d1e`）：data-center **0.000**；P1-18 触发 `bounce 1/2 C_IFC_BAD` + convergence `fatal bounce once round 2/2 C_IFC_BAD`，但模型只修 header、仍缺 ENDSEC/END-ISO 与非法 `$.,`，235k tokens 耗尽，grader IFC_INVALID signal 6。
 - **模型对比**：qwen `51239649727` 终态 failure/unmeasured（judge 840s 超时，4 次尝试）；GLM-4.7-flash 单题 0.091346（19/208）低于 Nemotron 0.548077；主线继续 Nemotron。
