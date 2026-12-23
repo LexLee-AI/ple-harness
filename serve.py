@@ -38,6 +38,7 @@ for Claude, GLM, GPT-6 and DeepSeek-V4, `high` for other models).
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import html
 import io
 import json
@@ -46,6 +47,7 @@ import os
 import pathlib
 import posixpath
 import re
+import secrets
 import shlex
 import subprocess
 import sys
@@ -311,7 +313,16 @@ LEDGER_RECONCILE_MAX_NEW = 8
 AUDIT_MAX_DEFECTS = 8
 AUDIT_MAX_REQUIREMENTS = 24
 AUDIT_MAX_FILES = 24
-STATE_DIR = os.environ.get("PLE_STATE_DIR", "/tmp/ple")
+# P1-30(c): the old fixed /tmp/ple was shared with the worker container, so a
+# model could read/write harness state (observed in data-hall-mep-routing:
+# the model wrote /tmp/ple/contract.json, truth_check.json, hardchecks.json).
+# Use an unguessable per-run directory unless an explicit non-default
+# PLE_STATE_DIR is supplied (tests isolate with tmpdirs).
+_STATE_DIR_ENV = (os.environ.get("PLE_STATE_DIR") or "").strip()
+if _STATE_DIR_ENV and os.path.realpath(_STATE_DIR_ENV) != "/tmp/ple":
+    STATE_DIR = _STATE_DIR_ENV
+else:
+    STATE_DIR = "/tmp/ple-" + secrets.token_hex(8)
 BIT_LEDGER, BIT_AUDITED = 32, 64
 # -------------------------------------------------------------------------
 FINISH_MARGIN_SEC = 180
@@ -2838,6 +2849,10 @@ HC_MIN_SECONDS = int(os.environ.get("HC_MIN_SECONDS", "240"))
 # the whole submission score 0 (invalid IFC/DXF, missing archive/column,
 # non-finite sheet values).  Requires time left for the worker plus final answer.
 FATAL_BOUNCE_MIN_SECONDS = max(HC_MIN_SECONDS, FINISH_MARGIN_SEC + 60)
+# P1-30(a): at most two convergence fatal bounces; the second requires the
+# deliverable snapshot to have changed since the previous fatal bounce, and
+# hi-caps never bounce.
+HC_FATAL_BOUNCE_MAX = max(1, int(os.environ.get("HC_FATAL_BOUNCE_MAX", "2")))
 HC_FATAL_CODES = (
     "C_IFC_BAD", "C_IFC_NO_OUTPUT", "C_IFC_SCHEMA", "C_IFC_GEOM",
     "C_IFC_NO_BODY", "C_IFC_NO_BUILDING", "C_SOLUTION_CRASH",
@@ -3728,6 +3743,15 @@ def _hc_ifc_defects(name: str, e: dict[str, Any]) -> list[str]:
   if e.get("ifc_bad_entity_id_line"):
     struct.append(
         f"第 {int(e.get('ifc_bad_entity_id_line') or 0)} 行非法实体号（STEP 实体实例号必须为纯十进制 #<数字>=）: `{str(e.get('ifc_bad_entity_id_snip') or '')[:100]}`")
+  if int(e.get("ifc_dup_entity_id_n") or 0) > 0:
+    _ids = ", ".join("#%s" % x for x in (e.get("ifc_dup_entity_ids") or [])[:8])
+    struct.append(f"重复实体号 {_ids}（STEP 实体号必须唯一，后者会覆盖前者）")
+  if e.get("ifc_missing_semicolon_line"):
+    struct.append(
+        f"第 {int(e.get('ifc_missing_semicolon_line') or 0)} 行实体语句缺结尾 `;`: `{str(e.get('ifc_missing_semicolon_snip') or '')[:100]}`")
+  if e.get("ifc_bare_hash_line"):
+    struct.append(
+        f"第 {int(e.get('ifc_bare_hash_line') or 0)} 行出现非法裸 `#` 引用: `{str(e.get('ifc_bare_hash_snip') or '')[:100]}`")
   if e.get("ifs_available") is False and e.get("ifs_error") and "No module named" not in str(e.get("ifs_error")):
     struct.append(f"ifcopenshell 解析失败: {str(e.get('ifs_error'))[:120]}")
   if struct:
@@ -4565,7 +4589,7 @@ M3_CONTRACT = (
 # present).  They only read: the deliverables and the project document corpus.
 # ===========================================================================
 _HC_PRELUDE = r'''
-import csv, io, json, math, os, re, subprocess, sys, tempfile, time, zipfile
+import csv, hashlib, io, json, math, os, re, subprocess, sys, tempfile, time, zipfile
 
 PLACEHOLDER = re.compile(r"^\s*(tbd|tba|to be (determined|advised)|n/?a|xx+|\?+|-+|none|todo|<fill[^>]*>|nan|inf)\s*$", re.I)
 
@@ -4991,6 +5015,48 @@ def analyze_ifc(data):
         ents[eid] = (m.group(2).upper(), m.group(3))
         ent_lines[eid] = text.count("\n", 0, m.start()) + 1
     rec["ifc_entities"] = len(ents)
+    # P1-30(b): handwritten STEP lint: duplicate entity ids, missing trailing
+    # semicolons, bare `#` references. These are common in hand-written IFC and
+    # make the grader's parser fail or silently drop entities.
+    dup_counts = {}
+    for _m in re.finditer(r"(?m)^\s*#(\d+)\s*=", text):
+        _eid = int(_m.group(1))
+        dup_counts[_eid] = dup_counts.get(_eid, 0) + 1
+    dup_ids = [eid for eid, n in dup_counts.items() if n > 1]
+    rec["ifc_dup_entity_ids"] = dup_ids[:8]
+    rec["ifc_dup_entity_id_n"] = len(dup_ids)
+    miss_ln = 0; miss_snip = ""
+    in_ent = False; ent_ln = 0; ent_snip = ""
+    for _i, _ln in enumerate(lines, 1):
+        _s = _ln.strip()
+        if re.match(r"#\d+\s*=", _s):
+            if in_ent:
+                miss_ln, miss_snip = ent_ln, ent_snip
+                break
+            in_ent = ";" not in _s
+            ent_ln, ent_snip = _i, _s[:120]
+            continue
+        if in_ent:
+            if re.match(r"(?i)(ENDSEC|END-ISO-10303-21)\b", _s):
+                miss_ln, miss_snip = ent_ln, ent_snip
+                break
+            if ";" in _s:
+                in_ent = False
+    if not miss_ln and in_ent:
+        miss_ln, miss_snip = ent_ln, ent_snip
+    rec["ifc_missing_semicolon_line"] = miss_ln
+    rec["ifc_missing_semicolon_snip"] = miss_snip
+    bare_ln = 0; bare_snip = ""
+    for _i, _ln in enumerate(lines, 1):
+        _s = _ln.strip()
+        if not _s or _s.startswith("/*"):
+            continue
+        _noq = re.sub(r"'[^']*'", "''", _ln)
+        if re.search(r"#(?!\d+(?![0-9A-Za-z_]))", _noq):
+            bare_ln, bare_snip = _i, _s[:120]
+            break
+    rec["ifc_bare_hash_line"] = bare_ln
+    rec["ifc_bare_hash_snip"] = bare_snip
     b = p = st = abstract = 0
     unit_assign = set()
     for eid, (typ, args) in ents.items():
@@ -5258,7 +5324,8 @@ def _workspace_text(cwd, cfg, skip_paths=None, skip_dirs=None, skip_names=None):
 
 def analyze_file(base, data, src):
     ext = os.path.splitext(base)[1].lower()
-    rec = {"base": base, "from": src, "size": len(data), "ext": ext}
+    rec = {"base": base, "from": src, "size": len(data), "ext": ext,
+           "sha256": hashlib.sha256(data).hexdigest()}
     if ext in (".xlsx", ".xlsm"):
         sheets, err = read_sheets(data)
         rec["sheets"] = [analyze_sheet(n, rows) for n, rows in sheets]
@@ -5835,6 +5902,17 @@ def main():
             import ifcopenshell
             import ifcopenshell.validate
             f = ifcopenshell.open(outp)
+            _bt = getattr(f, "by_type", None)
+            if callable(_bt):
+                _blds = _bt("IfcBuilding")
+                _bodies = 0
+                for _bld in _blds:
+                    _rep = getattr(_bld, "Representation", None)
+                    if _rep is not None and len(list(
+                            getattr(_rep, "Representations", []) or [])) > 0:
+                        _bodies += 1
+                res["ifc_building_bodies"] = _bodies
+                res["ifc_building_count"] = len(_blds)
             logger = ifcopenshell.validate.json_logger()
             ifcopenshell.validate.validate(f, logger, express_rules=False)
             issues = list(getattr(logger, "statements", []) or [])
@@ -6502,6 +6580,8 @@ class Agent:
     self._hc_m3_text: str | None = None
     self.convergence = False
     self.fatal_bounce_done = False
+    self.fatal_bounce_count = 0
+    self.fatal_bounce_digest = ""
     self.conv_rounds = 0
     self.conv_cap = max(0, HC_CONVERGE_MAX_ROUNDS)
     self.conv_trigger = ""
@@ -6853,7 +6933,10 @@ class Agent:
           nudges, head = 0, ""
           continue
         if self.conv_rounds >= self.conv_cap:
-          await self.wrap_up_gates()
+          if await self.wrap_up_gates(allow_fatal_bounce=True):
+            self.conv_rounds = max(0, self.conv_cap - 1)
+            nudges, head = 0, ""
+            continue
           await self.save_hc_state()
           return await self.finish(
               "Convergence round budget reached; delivering the current state."
@@ -8448,7 +8531,7 @@ class Agent:
     every = HC_CONV_EARLY_CHECK_EVERY
     if every <= 0 or self.conv_rounds <= 0 or self.conv_rounds % every != 0:
       return False
-    if self.hc_pass or getattr(self, "fatal_bounce_done", False):
+    if self.hc_pass or self._hc_fatal_bounce_count() >= HC_FATAL_BOUNCE_MAX:
       return False
     self.hc_last_round = None  # deliverables may have changed since last gate
     try:
@@ -8456,6 +8539,56 @@ class Agent:
     except Exception as exc:  # pylint: disable=broad-except
       await self.session.log(
           f"v4 hc: convergence early check failed ({str(exc)[:160]})"
+      )
+      return False
+
+  def _hc_fatal_bounce_count(self) -> int:
+    """Number of convergence fatal bounces already spent (P1-30a)."""
+    c = getattr(self, "fatal_bounce_count", None)
+    if isinstance(c, int):
+      return c
+    return 1 if getattr(self, "fatal_bounce_done", False) else 0
+
+  def hc_snapshot_digest(self) -> str:
+    """Digest of the deliverable snapshot (names + sha256 + size).
+
+    P1-30(a): a second convergence fatal bounce is only allowed when this
+    digest changed since the previous fatal bounce, so a model that ignores
+    the first bounce cannot loop on the same unchanged bytes.
+    """
+    files = (self.hc_snapshot or {}).get("files") or {}
+    rows = []
+    for name in sorted(files):
+      rec = files[name] if isinstance(files[name], dict) else {}
+      rows.append([name, str(rec.get("sha256") or ""),
+                   int(rec.get("size") or 0)])
+    return hashlib.sha256(
+        json.dumps(rows, sort_keys=True).encode("utf-8")).hexdigest()
+
+  async def hc_conv_cap_check(self) -> bool:
+    """P1-30(c): one non-force gate at the convergence round cap.
+
+    A fatal bounce that is still available is given a last chance before the
+    log-only wrap_up_gates() + finish(). Returns True when bounced.
+    """
+    if not (HARDCHECK_ENABLED and HC_ROUNDS > 0 and self.convergence):
+      return False
+    if getattr(self, "conv_cap", 0) <= 0:
+      return False
+    if self.hc_pass or self._hc_fatal_bounce_count() >= HC_FATAL_BOUNCE_MAX:
+      return False
+    left = self.session.time_left()
+    if left is not None and left <= FATAL_BOUNCE_MIN_SECONDS:
+      return False
+    self.hc_last_round = None
+    self._hc_cap_gate_ran = False
+    try:
+      verdict = await self.hc_gate()
+      self._hc_cap_gate_ran = True  # gate actually ran and logged
+      return verdict == "bounce"
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.session.log(
+          f"v4 hc: convergence cap check failed ({str(exc)[:160]})"
       )
       return False
 
@@ -8583,10 +8716,23 @@ class Agent:
       # findings remain log-only, and a second fatal defect is not bounced.
       fatal = [d for d in defects
                if any(d.startswith(c + ":") for c in HC_FATAL_CODES)]
-      if (fatal and not force
-          and not getattr(self, "fatal_bounce_done", False)
+      count = self._hc_fatal_bounce_count()
+      digest = self.hc_snapshot_digest()
+      prev_digest = str(getattr(self, "fatal_bounce_digest", "") or "")
+      changed = (not prev_digest) or (digest != prev_digest)
+      hard_cap = ""
+      try:
+        hard_cap = self._hc_hard_cap_reason()
+      except Exception:  # pylint: disable=broad-except
+        hard_cap = ""
+      hard_conv = getattr(self, "conv_hard_trigger", "") in ("prompt", "cost")
+      if (fatal and not force and count < HC_FATAL_BOUNCE_MAX and changed
+          and not hard_cap and not hard_conv
           and (left is None or left > FATAL_BOUNCE_MIN_SECONDS)):
+        count += 1
+        self.fatal_bounce_count = count
         self.fatal_bounce_done = True
+        self.fatal_bounce_digest = digest
         if self.hc_round < HC_ROUNDS:
           self.hc_round += 1
         self.hc_last_round = None  # allow the post-repair check to run
@@ -8603,16 +8749,32 @@ class Agent:
         })
         self.hc_log.append({
             "t": _hc_now(), "event": "fatal_bounce", "round": self.hc_round,
-            "codes": self.hc_last["codes"],
+            "n": count, "codes": self.hc_last["codes"],
             "fatal": [d.split(":", 1)[0] for d in fatal],
+            "digest": digest[:16],
         })
+        label = ("convergence fatal bounce (once)" if count == 1
+                 else f"convergence fatal bounce ({count}/{HC_FATAL_BOUNCE_MAX})")
         await self.session.log(
-            f"v4 hc: convergence fatal bounce (once) round {self.hc_round}/"
-            f"{HC_ROUNDS} ({len(fatal)} fatal: "
+            f"v4 hc: {label} round {self.hc_round}/"
+            f"{HC_ROUNDS} [{count}/{HC_FATAL_BOUNCE_MAX}] ({len(fatal)} fatal: "
             f"{', '.join(d.split(':', 1)[0] for d in fatal[:8])})"
         )
         await self.save_hc_state()
         return "bounce"
+      if fatal and not force and count < HC_FATAL_BOUNCE_MAX and not changed:
+        # Keep this round re-checkable: once the worker changes the file, a
+        # later gate must be able to use the remaining fatal bounce.
+        self.hc_last_round = None
+        await self.session.log(
+            "v4 hc: convergence fatal bounce skipped - deliverables unchanged "
+            "since the previous fatal bounce (same snapshot digest)"
+        )
+      elif fatal and not force and count < HC_FATAL_BOUNCE_MAX and (hard_cap or hard_conv):
+        await self.session.log(
+            "v4 hc: convergence fatal bounce skipped - hard cap active "
+            f"({hard_cap or getattr(self, 'conv_hard_trigger', '')})"
+        )
       # Convergence mode: the budget guard has fired - other findings stay in
       # the log and in hardchecks.json.
       self.hc_log.append({
@@ -8842,8 +9004,12 @@ class Agent:
       self.bits, self.compactions = saved_bits, saved_compactions
     return passed, issues, detail
 
-  async def wrap_up_gates(self) -> None:
-    """Final, non-bouncing pass of the v4/hc gates at the convergence cap.
+  async def wrap_up_gates(self, allow_fatal_bounce: bool = False) -> bool:
+    """Final pass of the v4/hc gates at the convergence cap.
+
+    Returns True only when allow_fatal_bounce=True and the non-force hc_gate
+    produced a fatal bounce (P1-30c); the caller then continues the loop
+    instead of finishing. Default False keeps the old log-only behaviour.
 
     The convergence round-cap exit used to call `finish()` directly, so a run
     that ended there left no v4/hc/verifier line at all (50496556187
@@ -8873,7 +9039,24 @@ class Agent:
         )
     if HARDCHECK_ENABLED and HC_ROUNDS > 0:
       try:
-        await self.hc_gate(force=True)
+        self._hc_cap_gate_ran = False
+        if (allow_fatal_bounce and not self.hc_pass
+            and getattr(self, "conv_cap", 0) > 0
+            and self._hc_fatal_bounce_count() < HC_FATAL_BOUNCE_MAX):
+          left_hc = self.session.time_left()
+          if left_hc is None or left_hc > FATAL_BOUNCE_MIN_SECONDS:
+            # hc_conv_cap_check runs the non-force gate, logs residual
+            # defects and sets _hc_cap_gate_ran only if the gate returned
+            # normally. A fatal bounce returns True and continues the loop.
+            if await self.hc_conv_cap_check():
+              self.hc_last_round = None
+              return True
+        if not getattr(self, "_hc_cap_gate_ran", False):
+          # No non-force gate ran to completion (count == max, hc_pass,
+          # cost-cap conv_cap<=0, too little time, or an exception): fall
+          # back to the log-only force gate so the final hard-check is
+          # never skipped (QA R168 / assist 19:06Z).
+          await self.hc_gate(force=True)
       except Exception as exc:  # pylint: disable=broad-except
         await self.session.log(
             f"v4 wrap-up: hc_gate failed ({str(exc)[:160]})"
@@ -8887,7 +9070,7 @@ class Agent:
         await self.session.log(
             "verifier: skipped (convergence round cap; wrap-up is log-only)"
         )
-        return
+        return False
       self.verify_rounds += 1
       try:
         passed, issues, _detail = await self.verify()
@@ -8907,6 +9090,7 @@ class Agent:
           self.verify_fails += 1
       except Exception as exc:  # pylint: disable=broad-except
         await self.session.log(f"verifier wrap-up failed ({str(exc)[:160]})")
+    return False
 
   async def finish(self, why: str) -> str:
     """Prompts the model for a final summary without tools when time is up.
