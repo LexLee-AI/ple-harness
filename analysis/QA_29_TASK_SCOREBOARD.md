@@ -1,6 +1,6 @@
-# QA · 29 题 0.60 记分板（29-task ≥0.60 scoreboard） — **v20**
+# QA · 29 题 0.60 记分板（29-task ≥0.60 scoreboard） — **v21**
 
-**维护**：QA（值守） · **基线 master**：`ea0d86fd`（LexLee-AI/ple-harness，含 P1-9 #99 … P1-15 #105、P1-16 #106、P1-17 #107、P1-18 #108） · **更新**：2026-12-23 13:56Z
+**维护**：QA（值守） · **基线 master**：`20567200`（LexLee-AI/ple-harness，含 P1-9 #99 … P1-15 #105、P1-16 #106、P1-17 #107、P1-18 #108 … P1-24 #115；P1-25 PR #116 @4385b0a QA R154 PASS 待合） · **更新**：2026-12-23 15:00Z
 
 **目标（用户 15:01Z 新令 / lead 15:05Z 楼 7955897159）**：29/29 任务全部 ≥ 0.60。
 
@@ -8,7 +8,7 @@
 
 - **grading**：rubric 14 / checks 12 / checks-judge 3（`writeup/sweep29.json` / PR #84 `serve.RUBRIC_TASKS`）。
 - **v3.8**：v3.8 29 题 sweep（Nemotron），`writeup/sweep29.json`（mean 0.1354；≥0.60 = 2/29）。
-- **v4 当前 = 每道题「最新同口径」的一次 v4 实测分**。v16 更新：`solar-witness-test-package` **0.223881**（H kit2 `51268887544` @1e51f7ba，15/67；旧 E 0.254，−0.0301）与 `emergency-spillway-check` **0.216216**（batch J `51282528634` @8e84fe55，8/37，1769 s；旧 H 0.027027，+0.1892，P1-17 `C_BAD_DOCX` 后 docx 正常渲染，candidate_chars 26,745）入表；batch H 5/5 收齐（mean 0.2081）。v14 更新：batch H kit4 `permission-to-operate-memo` **0.318182**（@1e51f7ba，14/44；旧 B 0.068，+0.2502）取代 B 旧分；batch J `51282528634` @8e84fe55（P1-17 `C_BAD_DOCX`）单题重跑 emergency-spillway-check 在跑。v13 更新：batch F 补齐 kit1 `fill-compaction-acceptance` **0.305556**（@d562859e）；batch H @1e51f7ba 的 `fire-test-validation-memo` **0.197115**、`footing-settlement-verification` **0.274194**、`emergency-spillway-check` **0.027027** 取代 E/B 旧分；batch I @2bbddcdf 的 `foundation-strategy` **0.090625** 取代 A 旧分，`data-hall-mep-routing` / `seismic-diaphragm-shear` / `data-hall-mep-routing-offset` 仍 0.000（来源更新为 I）。
+- **v4 当前 = 每道题「最新同口径」的一次 v4 实测分**。v21 更新：`data-center-site-model` 来源更新为 batch O kit0 `51339504148` @ea0d86fd（0.000，5649 s；P1-21/22/23 首战：9,614 B 可解析、`ISO-10303-21;` 首行/ENDSEC/END-ISO-10303-21/无 `#37b`，但 `#14=IFCBUILDING(...,#26,...)` 的 Representation 指向 `#26=IFCINDEXEDPOLYCURVE`（应指 `#22=IFCPRODUCTDEFINITIONSHAPE`），grader `EXTRACTION_FAILED` 8×`no_body` / `cannot be cast to IfcProductRepresentation`）；总分不变（29/29 sum 4.7506 / mean 0.1638 / ≥0.60 1/29）。v16 更新：`solar-witness-test-package` **0.223881**（H kit2 `51268887544` @1e51f7ba，15/67；旧 E 0.254，−0.0301）与 `emergency-spillway-check` **0.216216**（batch J `51282528634` @8e84fe55，8/37，1769 s；旧 H 0.027027，+0.1892，P1-17 `C_BAD_DOCX` 后 docx 正常渲染，candidate_chars 26,745）入表；batch H 5/5 收齐（mean 0.2081）。v14 更新：batch H kit4 `permission-to-operate-memo` **0.318182**（@1e51f7ba，14/44；旧 B 0.068，+0.2502）取代 B 旧分；batch J `51282528634` @8e84fe55（P1-17 `C_BAD_DOCX`）单题重跑 emergency-spillway-check 在跑。v13 更新：batch F 补齐 kit1 `fill-compaction-acceptance` **0.305556**（@d562859e）；batch H @1e51f7ba 的 `fire-test-validation-memo` **0.197115**、`footing-settlement-verification` **0.274194**、`emergency-spillway-check` **0.027027** 取代 E/B 旧分；batch I @2bbddcdf 的 `foundation-strategy` **0.090625** 取代 A 旧分，`data-hall-mep-routing` / `seismic-diaphragm-shear` / `data-hall-mep-routing-offset` 仍 0.000（来源更新为 I）。
 - **29/29 题全部有分**。
 - **批次进度（2026-12-23 07:52Z）**：
 
@@ -28,7 +28,7 @@
 | L | `51290836001` | `1c397d1e` | 1/1 | 0 | `data-center-site-model` **0.000**（job 158441375253，3209 s）：P1-18 实战——round2 `C_IFC_BAD` fatal bounce 一次，round3 仍缺 ENDSEC + `C_IFC_GEOM` log-only；grader `IFC_INVALID` parse_error signal 6 |
 | M | `51297777344` | `8d279533` | 2/2 | 0 | `data-hall-mep-routing` **0.000**（kit0，ERR_NO_SUBMISSION 无输出/桩未替换）；`data-hall-mep-routing-offset` **0.000**（kit1，1338 s，模型写了 solution.py，P1-19 首轮 C_SOLUTION_CRASH bounce 1/2，最终 `NameError STRUCT_GRID_SIZE` L131 → ERR_EXEC） |
 | N | `51319674548` | `5e8feefb` | 4/5 success + 1 job failure | 1 | `fire-solve-convergence` **0.930233**（120/129，1345 s，regraded）；`pre-application-capacity-response` **0.461538**（18/39，1331 s，n=2 mean 0.5256）；`data-center-site-model` 0.000（2897 s，#37b 非法实体号 → parser signal 11）；`data-hall-mep-routing-offset` 0.000（1267 s，L72 未 import ifcopenshell.api）；`data-hall-mep-routing` kit1 job failure（GitHub runner cancelled，无 artifacts，不计分，由 O 重派） |
-| O | `51339504148` | `ea0d86fd` | 2/3 完成 | 0 | `data-hall-mep-routing` **0.000**（kit1，1043 s，L90 `IfcCartesianPoint(coordinates=…)` ValueError）；`data-hall-mep-routing-offset` **0.000**（kit2，1226 s，L51 `root.create_entity(relating_structure=…)` TypeError）；两题均首中 P1-22 `convergence fatal bounce (once) round 2/2`；kit0 `data-center` in_progress |
+| O | `51339504148` | `ea0d86fd` | **3/3 任务完成**（5 job，含 2 空 shard） | 3 | 三题均 **0.000**：`data-center-site-model`（kit0，5649 s，logs 17674660869 / artifact 17674845029，P1-21/22/23 首战：9,614 B 可解析、首行 `ISO-10303-21;`、ENDSEC/END-ISO 齐、无 `#37b`；`#1` 及 7 个 `IFCBUILDING` 的 Representation 指向 `IFCINDEXEDPOLYCURVE`/`IFCEXTRUDEDAREASOLID`/`(#10)` 而非 `IFCPRODUCTDEFINITIONSHAPE`，grader `EXTRACTION_FAILED` 8×`no_body`）；`data-hall-mep-routing` **0.000**（kit1，1043 s，L90 `IfcCartesianPoint(coordinates=…)` ValueError）；`data-hall-mep-routing-offset` **0.000**（kit2，1226 s，L51 `root.create_entity(relating_structure=…)` TypeError）；两题均首中 P1-22 `convergence fatal bounce (once) round 2/2` |
 
 - **距 0.60 缺口** = `0.60 − 当前 v4 分`，>0 未达标。
 - **失败主因**：rubric 14 题引 `writeup/sweep_failure_buckets.csv` 及各批回收楼（assist playbook）；checks 15 题引 worker `analysis/CHECKS_60_GAP_ANALYSIS.md` — 计分代数 `score = 0.4p + 0.6[h=1]O′`：任一硬检查族失败 → 上限 0.40。
@@ -47,7 +47,7 @@
 | v4 batch H 5 题（`1e51f7ba`） | 0.2081 | 0/5 | 1.0404 | fire-test .197115、footing .274194、emergency .027027（被 J 取代）、solar-witness .223881、permission .318182 |
 | v4 batch I 5 题（`2bbddcdf`） | 0.0181 | 0/5 | 0.0906 | foundation .090625；data-center/mep/seismic/offset 均 .000 |
 | v4 batch J 1 题（`8e84fe55`） | 0.2162 | 0/1 | 0.2162 | emergency .216216（8/37，P1-17 验证） |
-| v4 batch L/M/O（`1c397d1e`/`8d279533`/`ea0d86fd`） | 0.0000 | 0/5 | 0.0000 | L data-center .000；M mep .000 / offset .000；O mep .000（L90）/ offset .000（L51）；O data-center in_progress |
+| v4 batch L/M/O（6 次样本，`1c397d1e`/`8d279533`/`ea0d86fd`） | 0.0000 | 0/6 | 0.0000 | L data-center .000；M mep .000 / offset .000；O mep .000（L90）/ offset .000（L51）/ **data-center .000（P1-21/22/23 首战，9,614 B 可解析但 Representation 指错，EXTRACTION_FAILED）** |
 | v4 batch K 3/3（`8e84fe55`） | 0.5743 | 1/3 | 1.7230 | fire-solve .852713；les-mesh .280488；pre-app .589744 |
 | v4 batch N（`5e8feefb`） | 0.2785 | 1/3 | 1.3918 | fire-solve .930233；pre-app .461538（n=2 mean .5256）；data-center .000；offset .000；mep-routing job failure 不计 |
 | **v4 全部 29 题** | **0.1638** | **1/29** | **4.7506** | ≥0.60：仅 fire-solve 0.930233 |
@@ -58,6 +58,8 @@
 （v18→v19：sum 4.9176→4.8013，mean 0.1696→0.1656；fire-solve 0.9690→0.852713（−0.1163）；L/M 三题原值即 0.000。）
 
 （v19→v20：sum 4.8013→4.7506，mean 0.1656→0.1638；fire-solve 0.852713→**0.930233**（N kit3，120/129，+0.0775），pre-app 0.589744→0.461538（N kit4，18/39，−0.1282；n=2 中位 0.5256）。）
+
+（v20→v21：sum 4.7506 / mean 0.1638 / ≥0.60 1/29 不变；`data-center-site-model` 来源 L→O kit0，仍 **0.000**（5649 s；P1-21/22/23 首战：模型 IFC 从 8,408 B/语法崩升级为 9,614 B 可解析、首行 `ISO-10303-21;`、ENDSEC/END-ISO 齐、无 `#37b`，parser 不再 SIGSEGV；失败转为语义层 `EXTRACTION_FAILED`——`#1` 及 7 个 `IFCBUILDING` 的 Representation 指向 `IFCINDEXEDPOLYCURVE`/`IFCEXTRUDEDAREASOLID`/`(#10)`，应指 `IFCPRODUCTDEFINITIONSHAPE`，8×`no_body` / `cannot be cast to IfcProductRepresentation`）。）
 
 ## 29 题记分板（按当前 v4 降序）
 
@@ -87,9 +89,9 @@
 | 21 | `mv-conveyance-study` | checks | 0.0488 | **0.019** | C kit3 @752fa82 | 0.581 | — | reward .01931；C04/C05 design 缺失不可解析；register 3/5 forfeit |
 | 22 | `wind-diaphragm-shear` | checks | 0.0000 | **0.000** | G kit1 `51257994291` @1e51f7ba（job 158333001017，978 s） | 0.600 | 0.030（D @42d45a52） | valid=1.0、exec ok；O_raw 0、mean_h 0、installed_cost=Infinity、feasible_all_scenarios=false；register precision 1.0（P1-14 不误伤），模型 7/7 硬族失败 |
 | 23 | `seismic-diaphragm-shear` | checks | 0.0824 | **0.000** | I kit1 `51271193147` @2bbddcdf（07:32Z success；模型侧） | 0.600 | 0.000（B @90b0a63） | grader ERR_EXEC：模型 `deck_zones` 为 dict 致 grader TypeError；P1-8/P1-15 在跑批中未救回（模型侧） |
-| 24 | `data-center-site-model` | checks | 0.0000 | **0.000** | L kit0 `51290836001` @1c397d1e（job 158441375253，3209 s） | 0.600 | 0.000（I kit0 @2bbddcdf） | **0.000**；P1-18 实战：round2 `C_IFC_BAD` fatal bounce 一次 → round3 仍缺 ENDSEC + `C_IFC_GEOM` log-only → grader `IFC_INVALID`（parse_error signal 6）；首行仍 `ISO-10302-21;` |
-| 25 | `data-hall-mep-routing` | checks | 0.0000 | **0.000** | I kit2 `51271193147` @2bbddcdf（job 158376174465，1158 s，07:26Z success） | 0.600 | 0.000（D） | **模型侧 ERR_EXEC**：solution.py line 147 `ifcospanels.api.run(` → `NameError: name 'ifcospanels' is not defined`（未导入模块）；首轮 M6 `C_IFC_NO_OUTPUT` → bounce 1/2 → convergence；valid=0 |
-| 26 | `data-hall-mep-routing-offset` | checks | 0.0000 | **0.000** | M kit1 `51297777344` @8d279533（job 158464808803，1338 s） | 0.600 | 0.000（I kit3 @2bbddcdf） | **0.000**；模型写了 solution.py（非 stub），首轮 P1-19 `C_SOLUTION_CRASH` bounce 1/2，脚本 `NameError: STRUCT_GRID_SIZE` L131 → grader ERR_EXEC（0.3 s）；P1-19 预运行与 grader 判定一致 |
+| 24 | `data-center-site-model` | checks | 0.0000 | **0.000** | O kit0 `51339504148` @ea0d86fd（logs 17674660869 / artifact 17674845029，5649 s） | 0.600 | 0.000（L kit0 @1c397d1e；I @2bbddcdf） | **0.000**；P1-21/22/23 首战：9,614 B 可解析、首行 `ISO-10303-21;`、ENDSEC/END-ISO 齐、无 `#37b` → parser 不再 SIGSEGV；但 `#1` 及 7 个 `IFCBUILDING` 的 Representation 指向 `IFCINDEXEDPOLYCURVE`/`IFCEXTRUDEDAREASOLID`/`(#10)`（`#14→#26`，应→`#22 IFCPRODUCTDEFINITIONSHAPE`），grader `EXTRACTION_FAILED` 8×`no_body`（`cannot be cast to IfcProductRepresentation`）；valid=0.0 |
+| 25 | `data-hall-mep-routing` | checks | 0.0000 | **0.000** | O kit1 `51339504148` @ea0d86fd（logs 17666709791，1043 s） | 0.600 | 0.000（I/D） | **模型侧 ERR_EXEC**：L90 `doc.create_entity('IfcCartesianPoint', coordinates=[x,y,z])` → `ValueError … doesn't have the following attributes: coordinates.`；首轮 `C_SOLUTION_CRASH` → bounce 1/2 → convergence → P1-22 `convergence fatal bounce (once) round 2/2` → round3 log-only；模型交付 65,416 B solution.py |
+| 26 | `data-hall-mep-routing-offset` | checks | 0.0000 | **0.000** | O kit2 `51339504148` @ea0d86fd（logs 17667857215，1226 s） | 0.600 | 0.000（M @8d279533；I @2bbddcdf） | **0.000**；L51 `ifcopenshell_api_root.create_entity(..., relating_structure=…, products=…)` → `TypeError … unexpected keyword argument 'relating_structure'`；bounce 1/2 → convergence → P1-22 `convergence fatal bounce (once) round 2/2` → round3 log-only |
 | 27 | `division-26-specifications` | checks | 0.0323 | **0.000** | C kit0 @752fa82 | 0.600 | — | 4 section 全判 not an edited guide specification（重写短摘要）；缺 17 hard id |
 | 28 | `heat-rejection-life-cycle-cost` | checks | 0.0000 | **0.000** | D 单题重跑 `51235298405` @42d45a52（4627 s） | 0.600 | 0.000 | 模型提交 6 个 DXF 首行缺 group code → dxf_pairs=0/entities=0；PLANT count=0 → items=0；M6 C_BAD_DXF 真实拦截；register 42 行 recall_hard .762 wrong_rows=0 |
 
@@ -106,14 +108,14 @@
 | `eor-review-corrections` | 0.0604 | 0.027 | C | 34 item 全 0 hard；17 族 0/34；register recall_hard .412 |
 | `mv-conveyance-study` | 0.0488 | 0.019 | C | C04/C05 design 缺失；register 3/5 forfeit |
 | `seismic-diaphragm-shear` | 0.0824 | 0.000 | I @2bbddcdf | grader ERR_EXEC：模型 deck_zones dict → TypeError |
-| `data-center-site-model` | 0.0000 | 0.000 | I kit0 @2bbddcdf | P1-15 已实战 bounce 一次；模型新 IFC 仍缺 ENDSEC/无 IFCBUILDING/非法引用；P1-18 已合（batch L 复测） |
-| `data-hall-mep-routing` | 0.0000 | 0.000 | I @2bbddcdf | 模型侧 ERR_EXEC：NameError ifcospanels |
-| `data-hall-mep-routing-offset` | 0.0000 | 0.000 | I @2bbddcdf | 模型侧 ERR_EXEC：IfcColumn.OverallHeight |
+| `data-center-site-model` | 0.0000 | 0.000 | O kit0 `51339504148` @ea0d86fd | P1-21/22/23 首战：9,614 B 可解析、首行/ENDSEC/END-ISO 齐、无 `#37b`（parser 不再崩）；但 Representation 指 `IFCINDEXEDPOLYCURVE`/`IFCEXTRUDEDAREASOLID` 而非 `IFCPRODUCTDEFINITIONSHAPE` → grader `EXTRACTION_FAILED` 8×`no_body` |
+| `data-hall-mep-routing` | 0.0000 | 0.000 | O kit1 @ea0d86fd | 模型侧 ERR_EXEC：L90 `IfcCartesianPoint(coordinates=…)` ValueError；P1-22 fatal bounce 2/2 后 round3 log-only |
+| `data-hall-mep-routing-offset` | 0.0000 | 0.000 | O kit2 @ea0d86fd | 模型侧 ERR_EXEC：L51 `root.create_entity(relating_structure=…)` TypeError；P1-22 fatal bounce 2/2 后 round3 log-only |
 | `division-26-specifications` | 0.0323 | 0.000 | C | 4 section 全 not edited guide spec；缺 17 hard id |
 | `heat-rejection-life-cycle-cost` | 0.0000 | 0.000 | D 重跑 | 模型 DXF 首行缺 group code → dxf 无法解析；C_BAD_DXF 真实拦截 |
 | `wind-diaphragm-shear` | 0.0000 | 0.000 | G @1e51f7ba | valid=1.0、exec ok、O_raw 0、mean_h 0、installed_cost=Infinity；模型 7/7 硬族失败 |
 
-## 合并到 master 的修复（P0/P1-1…P1-16 已合）
+## 合并到 master 的修复（P0/P1-1…P1-24 已合；P1-25 待合）
 
 | PR | 内容 | master |
 |---|---|---|
@@ -141,9 +143,10 @@
 | #110/#111 | P1-20/20b `hc_fix_prompt` 逐条全修 + 工具验证 + `ifcopenshell.validate` 文案 | `5e8feefb`→`bff534bc` |
 | #112/#113 | P1-21 header 实文 + 同轮全量 body；P1-22 convergence 期每 3 轮 non-force hc 早检 | `2a95227a`→`20421a56` |
 | #114 | P1-23 STEP 非十进制实体号（`#37b=`）报 `C_IFC_BAD` fatal | `ea0d86fd` |
-| #115 | P1-24 `hc_fix_prompt` IFC/ifcopenshell 0.8.4 API 事实提示 | QA R150 PASS 待合 |
+| #115 | P1-24 `hc_fix_prompt` IFC/ifcopenshell 0.8.4 API 事实提示 | `20567200`（QA R150 PASS） |
+| #116（open） | P1-25 IFC4 无效实体类名静态扫描 + `C_IFC_API_HINT` 改 keyword-first/语义自检 + Representation 语义硬检 `C_IFC_SCHEMA` | head `4385b0a`，CI unit SUCCESS；QA R153/R154 PASS 待 lead 合并 |
 
-- **在跑/待复核**：P1-19（最终 `solution.py` 预运行 `C_SOLUTION_CRASH`）lead 原则批准、fixes 已给可行性；batch J/K/L 在跑。
+- **在跑/待复核**：batch P `51348240799` @20567200 kit2 `pre-application-capacity-response`（第 3 次采样，13:50Z 起）in_progress；其余无在跑。PR #116（P1-25）@4385b0a QA PASS 待 lead 合；#80/#77 冻结勿动。
 
 ## 证据链接
 
@@ -153,4 +156,4 @@
 - QA 独立回读：F kit1 fill grade.json 33/108（`/tmp/F_logs` artifact 17639109117）；H kit0 0.197115 / H kit1 0.274194 / H kit3 0.027027（logs artifacts 17639071679 / 17639641891 / 17638462173）；I kit4 reward 0.090625（logs artifact 17638929173）；I kit2 0.000 ERR_EXEC（logs artifact 17637797487）
 - qwen fire-test `51239649727`：**completed failure**（06:32Z）——judge 3 次 840 s 超时，`unmeasured`，无有效测量分，不进 29 题
 - 仅对照实验、不计入 29 题：GLM-4.7-flash fire-test `51239363367` 0.091346（不进 sweep）；PR #104 真样回放 QA 独立复跑通过（R126 7980771395）
-- 在跑（13:55Z）：batch O `51339504148` @ea0d86fd kit0 data-center（job 158606844109）in_progress；batch N 已全部终态（kit1 job failure 无 artifacts，重派由 O kit1 补测 0.000）；PR #115（P1-24）QA PASS 待 lead 合并；无其他 open PR（#80/#77 冻结）
+- 在跑（15:00Z）：batch P `51348240799` @20567200 kit2 pre-app（job 158636833297，13:50Z 起）in_progress；batch O `51339504148` 3/3 任务终态（data-center 0.000，logs 17674660869 / artifact 17674845029，QA 独立回读 reward.json `{"reward":0.0}`、metrics `EXTRACTION_FAILED` 8×no_body，model.ifc 9,614 B、`#14→#26 IFCINDEXEDPOLYCURVE`）；PR #116（P1-25 @4385b0a）CI run 51360951247 SUCCESS（job 158680773643：p1_25_class_lint / p1_25_semantics 均 PASS），QA R154 PASS 待 lead 合；#80/#77 冻结
