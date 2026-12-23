@@ -369,7 +369,7 @@
 - **kit4 `pre-application-capacity-response` 0.461538（18/39，7/14 条）**（1331 s，12:38Z completed；旧 K .589744，−0.1282；n=2 样本 .589744/.461538，mean .5256）：过 idx10 w10（pending 处置一致）、idx8 w2、idx12 w2、idx2 w1（文件名本轮正确）、idx7/9/11 w1；失 idx0 **w10**（仍写 qualified 3.0 MW、未 withhold）、idx1 **w6**（缺 Distribution Planning 条件前置句）、idx3/4/5/6/13 各 **w1**（Closed 行、journal、DP follow-up、oc_filecache、RA-2025-07-01 §3.7 仍缺）。
 - **kit3 `fire-solve-convergence` 0.930233（120/129，41/43 条）**（13:48Z completed；旧 K .852713，+0.0775；n=2 样本 .852713/.930233，mean .891473）：判定 `ok; graded again from its deliverables (1345 s)`，judge 前两轮（pass 1/2）失败后 `attempt1-regrade3` 从 deliverables 重判成功（job 11:25→13:48Z，其中 HF 下载 8m28s + 镜像构建）；失 idx10 **w6**（write interval 写 0.0460 s，判据 0.0461 s）、idx11 **w3**（end time 报 100.00 s，判据 31.10 s）；其余 41 条全过。
 - **batch N 4/5 已出分（kit1 job failure 无结果）**：data-center 0、offset 0、pre-app .461538、fire-solve .930233；kit1 mep-routing 无 artifacts 需重派。
-- **若以 batch N 最新替换 pre-app/fire-solve（粗算，待 QA v20）**：29 题 sum **4.7506**、mean **0.1638**、≥0.60 仍 **1/29**（fire-solve .930233）；rubric 14 sum **4.1880**（缺 4.2120）、checks 15 sum .5626（缺 8.4374）、gap **12.6494**。
+- **若以 batch N 最新替换 pre-app/fire-solve（QA v20 @`5e751cb` 已发布，与本口径一致）**：29 题 sum **4.7506**、mean **0.1638**、≥0.60 仍 **1/29**（fire-solve .930233）；rubric 14 sum **4.1880**（缺 4.2120）、checks 15 sum .5626（缺 8.4374）、gap **12.6494**。
 
 
 ### 5.15 batch O `51339504148` @`ea0d86fd`（P1-21/22/23；截至 13:50Z kit1/2 出分，kit0 in_progress）
@@ -378,6 +378,12 @@
 - **kit2 `data-hall-mep-routing-offset` 0.000**（1226 s，13:32Z completed）：同链 `C_SOLUTION_CRASH` → `bounce 1/2` → `convergence ON (2,520,388 tokens)` → `convergence fatal bounce (once) round 2/2`（P1-22）→ 模型改后仍 rc=1 → log-only → verifier skipped；grader `ERR_EXEC`：`TypeError: Incorrect function arguments provided for root.create_entity ... unexpected keyword argument 'relating_structure'`（IfcRelSpaceHasComponents 用错 ifcopenshell API 签名）。
 - **kit0 `data-center-site-model` 仍 in_progress**（13:06Z 起 >44 min；P1-23 非法实体号 fatal 验证中，出分后补录）。
 - 结论：P1-22 convergence 期 fatal bounce 在 kit1/kit2 均真实触发一次；分数仍 0 均为模型 ifcopenshell API 签名/属性错误（`coordinates`、`relating_structure`），非 harness 误伤；P1-23 对 data-center 的验证待出分。
+
+
+### 5.16 batch P `51348240799` @`20567200`（P1-24 API hint 首战；截至 14:15Z kit1 出分，kit0/kit2 in_progress）
+
+- **kit1 `data-hall-mep-routing-offset` 0.000（ERR_NO_SUBMISSION / 空 artifacts）**（943 s，14:10Z；results.json `score 0.0, status ok, measured true`，tokens input 4,200,281/cache 3,955,776/output 46,605，137 步；job conclusion **failure**，Run 步骤失败、Commit artifacts skipped；logs artifact 17670768168/s1 17671496313）：trajectory 显示模型全程在探索 ifcopenshell 0.8.4 API（steps 40–125）并反复写 `/tmp/ple/hc_probe.py`、`hc_ifc_run.py`、`contract.json`、`truth_check.json`、`hardchecks.json`，**从未写 `output/solution.py`**（停留 536B stub），最后一个 tool call 打包检查也看到 536B；`final_message.md` 0B；`notes: serve stop condition: done`。属 `ERR_NO_SUBMISSION`/模型未交卷；**P1-24 的 `HC_IFC_API_HINT` 未被实际检验**（无 solution 可修 / 无 deliverable），不是 hint 回归。offset 记 0.000。
+- **kit0（mep-routing）/ kit2（pre-app 第 3 次采样）仍 in_progress**（13:50Z 起）；出分后补录。P1-24 是否减少 `coordinates`/`relating_structure` 类错误待 kit0 结果。
 
 ## 6. 给 lead / fixes 的结论（一句话）
 
