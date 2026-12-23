@@ -1,6 +1,6 @@
-# QA · 29 题 0.60 记分板（29-task ≥0.60 scoreboard） — **v19**
+# QA · 29 题 0.60 记分板（29-task ≥0.60 scoreboard） — **v20**
 
-**维护**：QA（值守） · **基线 master**：`8d279533`（LexLee-AI/ple-harness，含 P1-9 #99 … P1-15 #105、P1-16 #106、P1-17 #107、P1-18 #108） · **更新**：2026-12-23 11:02Z
+**维护**：QA（值守） · **基线 master**：`ea0d86fd`（LexLee-AI/ple-harness，含 P1-9 #99 … P1-15 #105、P1-16 #106、P1-17 #107、P1-18 #108） · **更新**：2026-12-23 13:56Z
 
 **目标（用户 15:01Z 新令 / lead 15:05Z 楼 7955897159）**：29/29 任务全部 ≥ 0.60。
 
@@ -27,6 +27,8 @@
 | K | `51286740851` | `8e84fe55` | **3/3** | 1 | `fire-solve-convergence` **0.852713**（110/129，2158 s，旧 A 0.969 → −0.1163）；`les-mesh-resolution` **0.280488**（23/82，632 s，旧 1.000 → −0.720）；`pre-application-capacity-response` **0.589744**（23/39，1553 s，旧 0.872 → −0.282） |
 | L | `51290836001` | `1c397d1e` | 1/1 | 0 | `data-center-site-model` **0.000**（job 158441375253，3209 s）：P1-18 实战——round2 `C_IFC_BAD` fatal bounce 一次，round3 仍缺 ENDSEC + `C_IFC_GEOM` log-only；grader `IFC_INVALID` parse_error signal 6 |
 | M | `51297777344` | `8d279533` | 2/2 | 0 | `data-hall-mep-routing` **0.000**（kit0，ERR_NO_SUBMISSION 无输出/桩未替换）；`data-hall-mep-routing-offset` **0.000**（kit1，1338 s，模型写了 solution.py，P1-19 首轮 C_SOLUTION_CRASH bounce 1/2，最终 `NameError STRUCT_GRID_SIZE` L131 → ERR_EXEC） |
+| N | `51319674548` | `5e8feefb` | 4/5 success + 1 job failure | 1 | `fire-solve-convergence` **0.930233**（120/129，1345 s，regraded）；`pre-application-capacity-response` **0.461538**（18/39，1331 s，n=2 mean 0.5256）；`data-center-site-model` 0.000（2897 s，#37b 非法实体号 → parser signal 11）；`data-hall-mep-routing-offset` 0.000（1267 s，L72 未 import ifcopenshell.api）；`data-hall-mep-routing` kit1 job failure（GitHub runner cancelled，无 artifacts，不计分，由 O 重派） |
+| O | `51339504148` | `ea0d86fd` | 2/3 完成 | 0 | `data-hall-mep-routing` **0.000**（kit1，1043 s，L90 `IfcCartesianPoint(coordinates=…)` ValueError）；`data-hall-mep-routing-offset` **0.000**（kit2，1226 s，L51 `root.create_entity(relating_structure=…)` TypeError）；两题均首中 P1-22 `convergence fatal bounce (once) round 2/2`；kit0 `data-center` in_progress |
 
 - **距 0.60 缺口** = `0.60 − 当前 v4 分`，>0 未达标。
 - **失败主因**：rubric 14 题引 `writeup/sweep_failure_buckets.csv` 及各批回收楼（assist playbook）；checks 15 题引 worker `analysis/CHECKS_60_GAP_ANALYSIS.md` — 计分代数 `score = 0.4p + 0.6[h=1]O′`：任一硬检查族失败 → 上限 0.40。
@@ -45,14 +47,17 @@
 | v4 batch H 5 题（`1e51f7ba`） | 0.2081 | 0/5 | 1.0404 | fire-test .197115、footing .274194、emergency .027027（被 J 取代）、solar-witness .223881、permission .318182 |
 | v4 batch I 5 题（`2bbddcdf`） | 0.0181 | 0/5 | 0.0906 | foundation .090625；data-center/mep/seismic/offset 均 .000 |
 | v4 batch J 1 题（`8e84fe55`） | 0.2162 | 0/1 | 0.2162 | emergency .216216（8/37，P1-17 验证） |
-| v4 batch L/M（`1c397d1e`/`8d279533`） | 0.0000 | 0/3 | 0.0000 | data-center .000（IFC_INVALID）；mep-routing .000（无输出）；offset .000（ERR_EXEC NameError） |
+| v4 batch L/M/O（`1c397d1e`/`8d279533`/`ea0d86fd`） | 0.0000 | 0/5 | 0.0000 | L data-center .000；M mep .000 / offset .000；O mep .000（L90）/ offset .000（L51）；O data-center in_progress |
 | v4 batch K 3/3（`8e84fe55`） | 0.5743 | 1/3 | 1.7230 | fire-solve .852713；les-mesh .280488；pre-app .589744 |
-| **v4 全部 29 题** | **0.1656** | **1/29** | **4.8013** | ≥0.60：仅 fire-solve 0.852713 |
-| ├ rubric 14 题 | — | 1/14 | 4.2387 | 目标 14×0.60=8.40，缺 **4.1613** |
+| v4 batch N（`5e8feefb`） | 0.2785 | 1/3 | 1.3918 | fire-solve .930233；pre-app .461538（n=2 mean .5256）；data-center .000；offset .000；mep-routing job failure 不计 |
+| **v4 全部 29 题** | **0.1638** | **1/29** | **4.7506** | ≥0.60：仅 fire-solve 0.930233 |
+| ├ rubric 14 题 | — | 1/14 | 4.1880 | 目标 14×0.60=8.40，缺 **4.2120** |
 | └ checks 15 题（checks 12 + checks-judge 3） | — | 0/15 | 0.5626 | 目标 15×0.60=9.00，缺 **8.4374** |
-| 目标 | — | 29/29 | 17.40 | 总缺口 **12.5987** |
+| 目标 | — | 29/29 | 17.40 | 总缺口 **12.6494** |
 
 （v18→v19：sum 4.9176→4.8013，mean 0.1696→0.1656；fire-solve 0.9690→0.852713（−0.1163）；L/M 三题原值即 0.000。）
+
+（v19→v20：sum 4.8013→4.7506，mean 0.1656→0.1638；fire-solve 0.852713→**0.930233**（N kit3，120/129，+0.0775），pre-app 0.589744→0.461538（N kit4，18/39，−0.1282；n=2 中位 0.5256）。）
 
 ## 29 题记分板（按当前 v4 降序）
 
@@ -132,6 +137,11 @@
 | #106 | P1-16 `HC_FATAL_CODES` 补 C_IFC_SCHEMA/C_IFC_GEOM/C_IFC_NO_BODY（共 9 码） | `b620c967` |
 | #107 | P1-17 docx OOXML 完整性硬检 `C_BAD_DOCX`（必需部件 `[Content_Types].xml`/`_rels/.rels`/`word/document.xml`；10 码） | `8e84fe55` |
 | #108 | P1-18 STEP 结构硬检（缺 `ENDSEC;`/`END-ISO-10303-21;`/非法 `.$.(#N)` 行号）+ `C_IFC_NO_BUILDING` 进 fatal（11 码） | `1c397d1e` |
+| #109 | P1-19 `solution.py` 预运行 `C_SOLUTION_CRASH`（fatal，12 码） | `8d279533` |
+| #110/#111 | P1-20/20b `hc_fix_prompt` 逐条全修 + 工具验证 + `ifcopenshell.validate` 文案 | `5e8feefb`→`bff534bc` |
+| #112/#113 | P1-21 header 实文 + 同轮全量 body；P1-22 convergence 期每 3 轮 non-force hc 早检 | `2a95227a`→`20421a56` |
+| #114 | P1-23 STEP 非十进制实体号（`#37b=`）报 `C_IFC_BAD` fatal | `ea0d86fd` |
+| #115 | P1-24 `hc_fix_prompt` IFC/ifcopenshell 0.8.4 API 事实提示 | QA R150 PASS 待合 |
 
 - **在跑/待复核**：P1-19（最终 `solution.py` 预运行 `C_SOLUTION_CRASH`）lead 原则批准、fixes 已给可行性；batch J/K/L 在跑。
 
