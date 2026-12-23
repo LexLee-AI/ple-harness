@@ -403,7 +403,7 @@
 
 ### 5.19 batch R / T 在跑与下一轮 5 题名单（17:45Z 快照）
 
-- **batch R `51385366108` @`cfbe2445`**（P1-26 rubric 负向证据/冲突并排自查）：5 题 / 5 shards：`shoring-design-verification`、`permission-to-operate-memo`、`solar-supplemental-review`、`fill-compaction-acceptance`、`footing-settlement-verification`；17:45Z 5/5 in_progress，无 artifacts。
+- **batch R `51385366108` @`cfbe2445`**（P1-26 rubric 负向证据/冲突并排自查）：5 题 / 5 shards：`shoring-design-verification`、`permission-to-operate-memo`、`solar-supplemental-review`、`fill-compaction-acceptance`、`footing-settlement-verification`。**kit0 `shoring-design-verification` 0.532787（65/122，17:51Z，1243 s，logs 17691705313 / s0 17690327673）**：比 v22 的 .418033 提升 +.114754（n=2 .418033/.532787 mean .475410），但仍 <0.60；失分仍在规范判断/结论：上覆 10 lb/w14 项（#0 w10 误称 R2.3 可沿用、#5 w7 误称 30.5 ft 板桩可打、#7 w6 误称 checks 可沿用、#21–23 把 Not verified/Open/不放行写成 Verified/Closed/可放行）及缺项 #11 w5 承压水头抬升 El.726.5 对剪力强度、#13/14/17 strength/FS、#15 bond zone、#19 driveability、#20 31 50 00 规范等；R 其余 4 题仍 in_progress。
 - **batch T `51395850011` @`c50b6be`**（P1-28 首战）：`data-hall-mep-routing`、`data-hall-mep-routing-offset`，5 shards / 1 task per job；17:45Z kit0/kit1 活跃 in_progress、kit2/3/4 空 shard 已 success，无 artifacts。
 - **下一轮 5 题名单（batch U，rubric 近 0.60 优先）**：R 已覆盖当前最接近 0.60 的五道 rubric 题（shoring .418033、permission .318182、solar-supp .311688、fill .305556、footing .274194），故 U 取下一梯队并兼顾稳定性：
   1. `pre-application-capacity-response`（最新 .948718，但 n=3 median .589744、min .461538；需再采 1 次验证 P1-26 下能否稳定 ≥.60，并补 idx6 w1/idx13 w1）
@@ -417,7 +417,7 @@
 
 - **P1-28 是否覆盖**：覆盖 batch S kit1 根因——QA R158 在 S kit1 真实 33,364B solution.py 上重放命中 `bad_ifc_api` 8 条（L85 `unit` missing_import + `LengthUnit`/`AngleUnit` 非法 kwargs；L99/103/107/116/131 `api.run("root.createIfc…")` bad_run），且 hint 顶部给出 0.8.5 骨架（`root.create_entity` + `assign_unit(m, length/area/volume dicts)` + pset 写法，禁止旧 `root.createIfc*`）；batch T 实跑验证。**不覆盖** batch S kit2（P1-27 已命中 L94/95/96 kwargs，属模型未修，不需 P1-28）与 batch Q kit0 的裸 `#` 占位符 + 缺 `;` + `Representation=NULL`。
 - **`bad_ifc_api` cap 8 是否需扩**：**建议扩**到 24（或分层：missing_import/assign_unit_kwargs 全量、bad_run 最多 16 条并附总计数）。S kit1 脚本实际 bad API 位置至少 14 处：L85×3 + L99/103/107/116/131 + L148/161/185/191/197/204；QA 重放只列前 8 条（到 L131 截止），L148+ 的旧接口调用被截断隐藏；模型按行号修容易漏后段。扩容非阻塞 P1-28（hint 已泛化禁止），可在 P1-29 顺手做。
-- **P1-29 候选（不覆盖项）**：在 `analyze_ifc` / `HC_IFC_RUN_PY` 静态体检增加：① 实体参数中的裸 `#` 占位符（`#22=IFCBUILDING(...,#,#,#21,...);` 共 29 处）与不以 `;` 结尾的实体行（L10–14 等）直接判 fatal `C_IFC_BAD`/`C_IFC_SCHEMA`，同轮报行号+实体类型；② Representation 为 `$`（NULL）时亦提示/硬检（Q kit0 7 gates no_body 根因）；③ 与 P1-27 已有的 GlobalId 22 字符、IFC4 抽象类/非法 kwargs 合并覆盖；④ 可选：对 `assign_unit(m)` 无 dict、别名 import 的启发式提示（低优先级，非阻塞）。
+- **P1-29 候选（不覆盖项；编号说明：QA R159 另建议 P1-29 用于 convergence 期 fatal bounce 放宽到最多 2 次 + 变更护栏；若 lead 采纳 QA 方案，本节 IFC STEP 语法硬检另起编号 P1-30，以 lead 派单为准）**：在 `analyze_ifc` / `HC_IFC_RUN_PY` 静态体检增加：① 实体参数中的裸 `#` 占位符（`#22=IFCBUILDING(...,#,#,#21,...);` 共 29 处）与不以 `;` 结尾的实体行（L10–14 等）直接判 fatal `C_IFC_BAD`/`C_IFC_SCHEMA`，同轮报行号+实体类型；② Representation 为 `$`（NULL）时亦提示/硬检（Q kit0 7 gates no_body 根因）；③ 与 P1-27 已有的 GlobalId 22 字符、IFC4 抽象类/非法 kwargs 合并覆盖；④ 可选：对 `assign_unit(m)` 无 dict、别名 import 的启发式提示（低优先级，非阻塞）。
 
 ## 6. 给 lead / fixes 的结论（一句话）
 
