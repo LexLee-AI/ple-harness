@@ -261,7 +261,42 @@
 | `cooling-water-flush-plan` | M4 把 16 行 register 判 1 verified/15 wrong（precision .0625），而 verifier 是 9 matched/0 wrong/recall .267；M4 wrong-row 判定需与 grader 对齐，否则 R_PRECISION bounce 误导模型 | 18–21/24 族 fail、成本 119,214.41 vs 6 项 bound 合计 50,361.07、体积/药剂/停用/排程多处计算错 |
 | `division-26-specifications` | verifier round 也出现 step-budget INVALID；M5 的 T_GRID_INCOMPLETE 对 content 无帮助，可加「section 仍为短摘要而非 guide 编辑（长度比 <0.2 / fidelity 低）」的 rubric precheck 提示 | 4 个 section 全部重写成短摘要（length_ratio .14/.05/.03/.10），register 全缺 |
 
+
+## 5.6 batch F/G 回填与 P1-12/P1-15 验证（2026-12-23 06:55Z）
+
+> 数据来源：batch F `51254425661`（@`d562859e`）、batch G `51257994291`（@`1e51f7ba`）各 job logs artifact 解包后的 `results.json` / `grade.json` / `paper_score.json` / `metrics.json` / `agent/lex-ple-harness.txt`；batch H `51268887544`（@`1e51f7ba`，5 题 rubric）截至 06:55Z 仍 5/5 in_progress。
+
+### 5.6.1 batch F（4/5 已出分，fill 仍 in_progress）
+
+| task | 新分（旧 v4） | 耗时 | 判据 | 归因 / harness 证据 |
+|---|---:|---:|---|---|
+| `landscape-sheet-revision` | **0.103896**（旧 0.077922） | 918 s | 8/77，18 判据 5 过 | P1-12 `final answer self-check nudge (once)` **确实触发**，较 v4 +0.025974（+2 权重：新增 idx15 w2「planting plan sealed by landscape architect of record」）；仍败 14 判据：idx0 w7 Condition 14 / TM-22-500041、idx2 w8 Condition 14 范围、idx11 w10 Comprehensive Planning determination、idx12 w3 immediate next action 等全部未写。 |
+| `shoring-design-verification` | **0.418033**（旧 0.139344） | 1052 s | 51/122，30 判据 15 过 | P1-12 nudge 触发；较 E 批 +0.278689。已修正：idx1 w9 8.5 ft retained height、idx4 w8 anchor row in basement、idx6 w7 pile caps undermined、idx12 w4 未评估、idx15 w3 CL aquitard bond zone、idx20 w2 Spec 31 50 00 not in record、idx23 w2 未释放开挖等；仍败 15 判据（未写/写反）：idx0 w10 R2.3 不能 carry forward、idx2 w9 El.742.0 静水压力、idx3 w8 250 psf surcharge、idx5 w7 板桩无法打入、idx7 w6 carry-forward rationale、idx11 w5 承压水头机制、idx14 w3 toe FS 1.50、idx17 w2 FS≈0.58、idx21 w2 Item verified vs not verified、idx22 w2 Closed-w-Comment vs Open 等。 |
+| `solar-supplemental-review` | **0.311688**（旧 0.064935） | 1226 s | 24/77，22 判据 11 过 | 较 E 批 +0.246753（**未触发 P1-12 nudge**：日志无 `final answer self-check nudge`，为 v4 audit round1 FAIL unverified R1/R4 → patch round2/2）；通过 idx11 最低负荷 2,400 kW、idx12/13/14/15/16/18/19/20/21 等；仍败 11：idx0 w10 未写「advancement to study agreement」、idx1 w7 缺声明、idx3 w5 / idx5 w5 / idx7 w5 / idx9 w5 / idx10 w4 等 screen/结论缺口、idx17 w3 缺 finding。 |
+| `data-center-site-model` | **0.000**（旧 0.000） | 3292 s | `IFC_INVALID / parse_error` | 模型 `submission/model.ifc` 首行写成 `ISO-10302-21;`（应为 `ISO-10303-21;`），verifier `Unable to parse IFC SPF header`；v4 hc M6 最后报 `C_IFC_BAD`，但已 `convergence ON (prompt tokens 2,568,427 >= 2.5M)` 只 log 不 bounce；这与 D 批 `EXTRACTION_FAILED` 不同根因，属确定性 fatal 缺陷未获最后修复机会。fixes PR #105（P1-15，@`292ea2c`，QA R132 PASS、待 lead 合并）拟在 convergence 下对 fatal 缺陷保留一次 bounce，待复测验证。 |
+| `fill-compaction-acceptance` | 待出分（旧 0.018519） | — | — | kit(1) 截至 06:55Z 仍 `in_progress`；出分后补入。 |
+
+- batch F 已出 4 题均值 **0.2084**（`(0.103896+0.418033+0.311688+0)/4`）；P1-12 在 landscape/shoring 两题触发且均为正收益（+0.026 / +0.279），说明 nudge 可迁移；solar-supp 日志无 nudge（其 +0.247 来自模型采样/内容改善，不可归因 P1-12）；两题 nudge 后仍距 0.60 较远，模型自查只对了自身摘要、未回读文档补齐缺失命题。
+- P1-12 触发记录：仅 landscape 与 shoring 日志有 `harness: final answer self-check nudge (once)`（landscape 在 nudge 后补交 `verification_analysis.txt` 并跑自检脚本；shoring 补 direct answers 与 final memo）；solar-supp 无该日志（其 v4 audit round1→patch round2 另走 auditor 修补）；三题 M6/M5 defects 均为 0，无硬检查误伤。
+
+### 5.6.2 batch G（2/2 已出分）
+
+| task | 新分（旧 v4） | 耗时 | verifier / M4 | 归因 |
+|---|---:|---:|---|---|
+| `cooling-water-flush-plan` | **0.050000**（旧 0.044444） | 2718 s | `valid=1.0 exec ok`；`hard_pass_rate=0, mean_O=0`；`programme_cost_usd=27,918.37`（applied paper score 0.05；`grader_reward=0.00408`）；M4 `rows=20 verified=8 wrong=12 precision_est=0.4 by_reason={noclause:11,nodoc:1}`；M6 首轮 `C_MISSING_ARCHIVE` bounce 1/2，之后 convergence 下重建 output submission.zip，M6 defects=0、M4 defects=0、residual PASS；verifier round1 FAIL / round2 `VERIFIER_INVALID: step budget used before a JSON verdict` | 并非 P1-13/P1-14 误伤：模型最终提交 7 文件（flush_plan 56×23、chemistry 17、acceptance 16、schedule 24、resources、register 20 行、MOP）；register 文档名仍写 `Section 23 25 16` 且大量 cl 条款未命中（M4 noclause 11）；首轮提交缺 archive 后收敛期才打包；分数与旧批同量级（+0.005556）。 |
+| `wind-diaphragm-shear` | **0.000000**（旧 0.030159） | 978 s | `valid=1`；`installed_cost=Infinity`、`max_deflection_in=146038.09`、`max_unit_shear_plf=358.29`；7/7 scenarios p=0、所有 G/F 族 fail；verifier `register rows_filed=0 / matched=[] / recall=0`；M4 读 `rows=31 verified=24 wrong=7 precision=.7742`（模型重写 register 时**首行缺 header**，`C_MISSING_COLUMN`；convergence 时仅 log） | P1-14 的 resolve_doc/Rev2 修复已生效（无 SUPERSEDED 误报），但模型产物本身更差：`constraint_register.xlsx` 第一行是数据而非列名 → evaluator 无法解析（0 行）；且 deck cost=Inf、deflection 数量级 146038 in 崩坏；模型自报 cost $304,150 / deflection 0.37 in 与 verifier 完全不符。 |
+
+- batch G 2 题均值 **0.0250**；wind 的 P1-14 真样回放通过但新采样直接退化，冷却小幅上升。
+- 附带确认：P1-15（PR #105 @`292ea2c`）QA R132 PASS（#4 7983052923），等 lead 合并；master 仍 `1e51f7ba`；merge 后建议 data-center 做单题复测验证 fatal bounce 实战。
+
+### 5.6.3 batch H 基线与 qwen 对比 run
+
+- **batch H `51268887544`** @`1e51f7ba`（5 道 rubric，shards=5，max_tasks_per_job=1，trials=1，attempts=1），截至 06:55Z 5/5 in_progress；基线（v4 最新）：`fire-test-validation-memo` **0.548077**、`footing-settlement-verification` **0.467742**、`emergency-spillway-check` **0.297**、`solar-witness-test-package` **0.253731**、`permission-to-operate-memo` **0.068**；5 题基线均值 **0.3269**。出分后逐题回收并按 CHECKS 计划回填。
+- **qwen 单题对比 run `51239649727`**（`qwen/qwen4-35b-a3b`，`fire-test-validation-memo`）：终态 **failure / unmeasured**，`results.json` error `GRADER FAILED: judge failed: judge timed out after 840 s (3 gradings of its deliverables)`；trajectory 4 次尝试（初次 + regrade1/2/3）均因 rubric judge 840s 超时失败，`results.json` 的 0.0 不是模型分，不可与 Nemotron 0.548077 / GLM 0.091346 比较。
+- **模型选择现状**：Nemotron 主线保留（batch F/G/H 均 Nemotron）；GLM-4.7-flash 单题 0.091346（19/208，4785 s，低于 Nemotron 0.548077 -0.4567）；qwen 因 judge 超时未测出；在 grader judge 吞吐/超时未稳定前不做 29 题换线。
+
 ## 6. 给 lead / fixes 的结论（一句话）
 
 - **最高杠杆的 harness 修复是 P0-1（M6 解析）+ P0-2（IFC 预检）+ P0-3（foundation JSON schema）+ P0-4（heat 跨格式引用）**：它们直接对应 batch A 6 个 checks 题中的 5 个 0 分根因，且全部可离线用 v3.8 fixture 回放验证。
 - **任务级分数要过 0.60，所有 15 题都不能只修软项**：必须先把 `h=1`（全部硬检查族）与 objective（cost bound/feasibility）同时拿下；`data-hall-device-takeoff`、`seismic-diaphragm-shear` 是唯二「过完硬检查 + O′ 已达标即可稳过 0.60」的题，应作为最先冲线的两个样板。
+- **batch F/G（06:55Z）**：P1-12 nudge 在 landscape/shoring 触发且正收益（landscape .104、shoring .418；solar-supp .312 未触发 nudge，采样改善），data-center 0 因 `ISO-10302-21` header 拼错且 convergence 后 `C_IFC_BAD` 只 log；P1-15 已 QA PASS 待合并后复测；P1-14 回放闭环但 wind 新采样 0.000（header 缺列 + cost Inf）；qwen 因 judge 840s 超时 unmeasured，模型主线维持 Nemotron。
