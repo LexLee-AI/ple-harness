@@ -9036,22 +9036,22 @@ class Agent:
         )
     if HARDCHECK_ENABLED and HC_ROUNDS > 0:
       try:
-        bounced = False
+        ran_nonforce = False
         if (allow_fatal_bounce and not self.hc_pass
             and getattr(self, "conv_cap", 0) > 0
             and self._hc_fatal_bounce_count() < HC_FATAL_BOUNCE_MAX):
-          bounced = await self.hc_conv_cap_check()
-        if bounced:
-          self.hc_last_round = None
-          return True
-        if not (allow_fatal_bounce and not self.hc_pass
-                and getattr(self, "conv_cap", 0) > 0):
-          await self.hc_gate(force=True)
-        elif not self.hc_pass:
-          # hc_conv_cap_check already ran the non-force gate and logged the
-          # residual defects; do not log the same convergence line twice.
-          pass
-        else:
+          left_hc = self.session.time_left()
+          if left_hc is None or left_hc > FATAL_BOUNCE_MIN_SECONDS:
+            # hc_conv_cap_check runs the non-force gate (and logs residual
+            # defects) unless a fatal bounce is available and fires.
+            ran_nonforce = True
+            if await self.hc_conv_cap_check():
+              self.hc_last_round = None
+              return True
+        if not ran_nonforce:
+          # No fatal bounce was available/runnable (count == max, hc_pass,
+          # cost-cap conv_cap<=0, or too little time): fall back to the
+          # log-only force gate so the final hard-check is never skipped.
           await self.hc_gate(force=True)
       except Exception as exc:  # pylint: disable=broad-except
         await self.session.log(

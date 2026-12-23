@@ -131,6 +131,27 @@ def test_cap_non_force_bounce():
     # cost-cap convergence (cap 0) never bounces
     b = _agent(_snap("3" * 64), conv_cap=0)
     assert asyncio.run(b.hc_conv_cap_check()) is False and not b.messages
+    # When no fatal bounce is left (count == max), wrap_up_gates must still
+    # run the log-only force gate instead of silently skipping it (QA R168).
+    c = _agent(_snap("4" * 64), conv_cap=3)
+    c.verify_rounds = 0
+    c.verify_fails = 0
+    c.rubric_layer = False
+    c.deliverables = []
+    c.fatal_bounce_count = serve.HC_FATAL_BOUNCE_MAX
+    c.hc_pass = False
+    r = asyncio.run(c.wrap_up_gates(allow_fatal_bounce=True))
+    assert r is False, c.logs
+    assert any(s.startswith("v4 hc: convergence mode - ") for s in c.logs), c.logs
+    # Low time: non-force gate is not used; force gate logs (if time allows).
+    d = _agent(_snap("5" * 64), conv_cap=3, left=serve.FATAL_BOUNCE_MIN_SECONDS - 1)
+    d.verify_rounds = 0
+    d.verify_fails = 0
+    d.rubric_layer = False
+    d.deliverables = []
+    d.hc_pass = False
+    r = asyncio.run(d.wrap_up_gates(allow_fatal_bounce=True))
+    assert r is False and not d.messages, d.logs
     src = open(os.path.join(ROOT, "serve.py")).read()
     seg = src[src.index("if self.conv_rounds >= self.conv_cap:"):]
     assert "await self.wrap_up_gates(allow_fatal_bounce=True)" in seg[:200]
