@@ -2968,6 +2968,16 @@ FINAL_SELFCHECK_PROMPT = (
 INCOMPLETE_FINAL_NUDGES = max(
     0, int(os.environ.get("INCOMPLETE_FINAL_NUDGES", "2"))
 )
+# P1-32 (batch V offset, 2026-12-23 20:38Z): one cap repair round was spent
+# on a full rewrite of a 40KB solution.py that still crashed (IfcRelAggregates
+# RelatedElements + abstract IfcDistributionBoard).  Give the cap a small
+# bounded series of tool-enabled repair rounds, each fed the exact remaining
+# fatal defects, so the worker can apply targeted fixes and re-run hc_ifc_run
+# until rc=0 before the final summary.  Hard caps and low time still never
+# enter this path.
+CAP_FATAL_REPAIR_ROUNDS = max(
+    1, int(os.environ.get("CAP_FATAL_REPAIR_ROUNDS", "3"))
+)
 
 
 HC_PROBE_SCRIPT = "hc_probe.py"
@@ -6980,28 +6990,42 @@ class Agent:
     """P1-31: return the dangling action sentence if `text` is not final.
 
     A no-tool-call reply is normally the final answer, but models sometimes
-    stop mid-plan with an action sentence ending in a colon ("Let me
-    rewrite:", "Now I understand the API. Let me rewrite ...:").  In batch U2
-    mep/offset that happened after the convergence fatal bounces were spent,
-    so serve accepted a promise to rewrite while solution.py still crashed.
-    Only a short reply whose last non-empty line ends with ':' AND contains a
-    first-person action cue qualifies; ordinary summaries are left alone.
+    stop mid-plan with an action sentence ("Let me rewrite:", or, as in
+    batch V kit0, "Now I understand the issue. ... Let me fix this.").  In
+    batch U2 mep/offset that happened after the convergence fatal bounces
+    were spent, so serve accepted a promise to rewrite while solution.py
+    still crashed.  Only a short reply whose last non-empty line ends with
+    ':' AND contains a first-person action cue qualifies; additionally a
+    declarative first-person repair promise with a concrete edit verb
+    ("Let me fix this.", "I'll rewrite solution.py now.") qualifies even
+    with a sentence-ending period.  Ordinary summaries and "Let me know
+    if..." are left alone.
     """
     t = str(text or "").strip()
     if not t or len(t) > 2000:
       return ""
     lines = [ln.strip() for ln in t.splitlines() if ln.strip()]
     last = lines[-1] if lines else t
-    if not last.endswith((":", "：")):
-      return ""
+    if last.endswith((":", "：")):
+      cue = re.search(
+          r"(?i)\b(let me|let's|i'll|i will|i'm going to|i am going to|"
+          r"i need to|i should|i can now|now i understand|i see the issue|"
+          r"i understand now|next,? i|time to|i'm rewriting|i will rewrite|"
+          r"let me rewrite|let me fix)\b|让我|我来|我将|我需要|现在开始|接下来我",
+          last,
+      )
+      return last[-240:] if cue else ""
+    # P1-32: V kit0's final line was a period-terminated promise to fix.
+    tail = last[-240:]
     cue = re.search(
         r"(?i)\b(let me|let's|i'll|i will|i'm going to|i am going to|"
-        r"i need to|i should|i can now|now i understand|i see the issue|"
-        r"i understand now|next,? i|time to|i'm rewriting|i will rewrite|"
-        r"let me rewrite|let me fix)\b|让我|我来|我将|我需要|现在开始|接下来我",
-        last,
+        r"i'm now going to|now i(?:'ll| will))\s+(?:now\s+)?"
+        r"(fix|rewrite|repair|patch|update|edit|modify|adjust|correct|"
+        r"revise|replace|regenerate|write|create)\b"
+        r"|(?:让我|我来|我这就|现在(?:就)?(?:修复|重写|修正|修好|修改|改正))",
+        tail,
     )
-    return last[-240:] if cue else ""
+    return tail if cue else ""
 
   async def nudge_incomplete_final(self, text: str, left) -> bool:
     """P1-31: reject a dangling 'Let me rewrite:' as a final answer."""
@@ -7064,14 +7088,25 @@ class Agent:
     left = self.session.time_left()
     if left is not None and left <= FATAL_BOUNCE_MIN_SECONDS:
       return False
-    self._cap_repair_done = True
+    n = getattr(self, "_cap_repair_count", 0)
+    if n >= CAP_FATAL_REPAIR_ROUNDS:
+      self._cap_repair_done = True
+      return False
+    self._cap_repair_count = n + 1
+    if self._cap_repair_count >= CAP_FATAL_REPAIR_ROUNDS:
+      # Final round granted: block any further cap repair after it runs.
+      self._cap_repair_done = True
+    else:
+      self._cap_repair_done = False
     self.conv_rounds = max(0, self.conv_cap - 1)
     self.hc_last_round = None
     self.hc_log.append({
         "t": _hc_now(), "event": "cap_repair",
         "round": self.hc_round,
+        "attempt": self._cap_repair_count,
         "codes": [d.split(":", 1)[0] for d in fatal[:8]],
     })
+    remaining = CAP_FATAL_REPAIR_ROUNDS - n
     self.messages.append({
         "role": "user",
         "content": (
@@ -7079,15 +7114,26 @@ class Agent:
             + "\n[critical] The convergence round budget is reached, but the "
               "deliverable on disk still has fatal defect(s): "
             + ", ".join(d.split(":", 1)[0] for d in fatal[:8])
-            + ". You have ONE last tool-enabled repair round. Call write_file / "
+            + f". Repair attempt {n + 1}/{CAP_FATAL_REPAIR_ROUNDS} "
+              f"({remaining} tool-enabled round(s) left). Call write_file / "
               "edit_file / exec NOW to fix the file on disk and run the "
-              "verification named above; do not reply with a plan only — a "
-              "reply with no tool call ends the run and scores 0.\n"
+              "verification named above. If a previous full rewrite still "
+              "crashed, do NOT rewrite the whole file from scratch again: "
+              "apply minimal targeted edits to the exact lines named in the "
+              "defect message (wrong attribute names, abstract/nonexistent "
+              "IFC classes), then re-run the crash check until rc=0 and no "
+              "static-scan findings remain. If the deliverable file is "
+              "missing (C_MISSING_FILE) because you just removed it, write "
+              "the complete fixed file back FIRST before running any check; "
+              "never end a round with the deliverable absent. Do not reply "
+              "with a plan or a summary only — a reply with no tool call "
+              "ends the run and scores 0.\n"
             + self.state_line()
         ),
     })
     await self.session.log(
-        "v4 hc: convergence cap fatal repair round (1 tool round) - "
+        f"v4 hc: convergence cap fatal repair round {n + 1}/"
+        f"{CAP_FATAL_REPAIR_ROUNDS} (1 tool round) - "
         + ", ".join(d.split(":", 1)[0] for d in fatal[:8])
     )
     await self.save_hc_state()
