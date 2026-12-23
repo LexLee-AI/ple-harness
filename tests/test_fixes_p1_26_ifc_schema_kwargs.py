@@ -27,18 +27,22 @@ def main():
         "stderr_tail": "ValueError: entity instance of type 'IFC4.IfcFurniture' "
                        "doesn't have the following attributes: ObjectTypeEnum.",
         "bad_ifc_classes": [[12, "IfcElement"]],
-        "bad_ifc_kwargs": [[117, "IfcFurniture", "ObjectTypeEnum"]],
+        "bad_ifc_kwargs": [[117, "IfcFurniture", "ObjectTypeEnum",
+                            ["GlobalId", "Name", "ObjectType", "PredefinedType"]]],
         "bad_ifc_attrs": [[119, "IfcAxis2Placement3D", "Point"]],
     })
     assert len(d) == 1 and d[0].startswith("C_SOLUTION_CRASH:"), d
     assert "第 12 行 IfcElement" in d[0] and "抽象类" in d[0], d
     assert "第 117 行 IfcFurniture" in d[0] and "ObjectTypeEnum" in d[0], d
+    assert "合法属性:" in d[0] and "PredefinedType" in d[0], d
     assert "第 119 行 IfcAxis2Placement3D.Point" in d[0], d
 
     h = serve.HC_IFC_API_HINT
     assert "ObjectTypeEnum" in h and "Coordinates` must contain floats" in h
     assert "After EVERY edit" in h and "IfcElement" in h
     assert "ifcopenshell.guid.new()" in h and "not `.Point`" in h
+    assert "declaration_by_name('IfcFurniture').all_attributes()" in h
+    assert "PredefinedType='USERDEFINED'" in h and "NOT `ObjectTypeEnum`" in h
 
     try:
         import ifcopenshell  # noqa: F401
@@ -60,10 +64,13 @@ def main():
         ir = _run_probe(td)
         assert ir["rc"] != 0, ir
         assert ir.get("bad_ifc_classes") == [[3, "IfcElement"]], ir
-        assert ir.get("bad_ifc_kwargs") == [[5, "IfcFurniture", "ObjectTypeEnum"]], ir
+        bkw = ir.get("bad_ifc_kwargs") or []
+        assert len(bkw) == 1 and bkw[0][:3] == [5, "IfcFurniture", "ObjectTypeEnum"], ir
+        assert "PredefinedType" in bkw[0][3] and "ObjectType" in bkw[0][3], ir
         dd = serve._hc_ifc_run_defects(ir)
         assert dd and "第 3 行 IfcElement" in dd[0], dd
         assert "第 5 行 IfcFurniture" in dd[0] and "ObjectTypeEnum" in dd[0], dd
+        assert "合法属性:" in dd[0] and "PredefinedType" in dd[0], dd
 
     # Valid keywords and valid concrete class do not trigger either scan.
     with tempfile.TemporaryDirectory() as td:

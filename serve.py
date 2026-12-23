@@ -3812,7 +3812,10 @@ def _hc_ifc_run_defects(ir: dict[str, Any]) -> list[str]:
       bits = []
       for x in bad_kw[:8]:
         try:
-          bits.append(f"第 {int(x[0])} 行 {str(x[1])} 属性名 `{str(x[2])}`")
+          valid = ""
+          if len(x) > 3 and isinstance(x[3], (list, tuple)) and x[3]:
+            valid = "（合法属性: " + ", ".join(str(a) for a in x[3][:12]) + "）"
+          bits.append(f"第 {int(x[0])} 行 {str(x[1])} 属性名 `{str(x[2])}`{valid}")
         except Exception:  # pylint: disable=broad-except
           bits.append(str(x))
       msg += ("；create_entity 关键字属性名不存在于该实体 schema（同轮全部改掉）: "
@@ -4388,9 +4391,11 @@ HC_IFC_API_HINT = (
     "must be real attributes of that entity (check "
     "`ifcopenshell.ifcopenshell_wrapper.schema_by_name('IFC4')."
     "declaration_by_name(cls)` BEFORE create_entity; if invalid, switch to a "
-    "real IFC4 entity; also check `.all_attributes()`); do NOT invent "
-    "`ObjectTypeEnum`, `OverallHeight`, etc. (use `PredefinedType`/`ObjectType` "
-    "or the schema's own attribute). For `IfcSIUnit` pass keywords "
+    "real IFC4 entity; also check `.all_attributes()`, e.g. "
+    "`[a.name() for a in schema.declaration_by_name('IfcFurniture').all_attributes()]`); "
+    "do NOT invent `ObjectTypeEnum`, `OverallHeight`, etc. `IfcFurniture` uses "
+    "`PredefinedType='USERDEFINED'` + `ObjectType='Rack'`, NOT `ObjectTypeEnum`. "
+    "For `IfcSIUnit` pass keywords "
     "`UnitType='LENGTHUNIT', Name='METRE'` — never pass `0` as the first arg "
     "(binds derived Dimensions and raises TypeError/Attribute not set); assign "
     "units with `ifcopenshell.api.unit.assign_unit(model)` (import "
@@ -5551,13 +5556,15 @@ def _scan_bad_ifc_kwargs(sp):
             continue
         try:
             decl = schema.declaration_by_name(cls_name)
-            attrs = {a.name() for a in decl.all_attributes()}
+            attr_list = [a.name() for a in decl.all_attributes()]
+            attrs = set(attr_list)
         except Exception:
             continue
         for kw in node.keywords:
             if kw.arg is None or kw.arg in attrs:
                 continue
-            out.append([getattr(kw, "lineno", node.lineno), cls_name, kw.arg])
+            out.append([getattr(kw, "lineno", node.lineno), cls_name, kw.arg,
+                        attr_list[:16]])
     return out[:8]
 
 
