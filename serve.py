@@ -4319,13 +4319,22 @@ def hc_fix_prompt(defects: list[str], round_no: int, total: int) -> str:
   """Patch prompt sent back to the worker on a hard-check bounce."""
   head = (
       f"[harness hard-check] round {round_no}/{total} — {len(defects)} "
-      "mechanical defect(s) found in the deliverables on disk. Fix them in "
-      "place now (rewrite the affected files), then continue:\n"
+      "mechanical defect(s) found in the deliverables on disk. Fix ALL "
+      f"{len(defects)} defect(s) below in place now (rewrite the affected "
+      "files), not only the first one, then continue:\n"
   )
   tail = (
       "\nRules: only the deliverable files on disk count; keep the required "
       "file names, sheet names and column headers exactly; do not add extra "
-      "files; after fixing, end your turn with a one-line completion note."
+      "files.\nVerify with tools before finishing: re-open every modified "
+      "deliverable and run the relevant checker (IFC: python3 with "
+      "ifcopenshell.open/validate, and check the ISO-10303-21 header, "
+      "ENDSEC;, END-ISO-10303-21;, and every IfcBuilding/geometry item named "
+      "above; DXF: ezdxf.readfile; DOCX: python-docx or LibreOffice plus "
+      "OOXML parts; XLSX: openpyxl.load_workbook). Confirm the specific "
+      "line/segment/value in each numbered defect is fixed; do not finalize "
+      "on a partial fix. After fixing, end your turn with a one-line "
+      "completion note."
   )
   return head + format_hc_defects(defects) + tail
 
@@ -7927,8 +7936,10 @@ class Agent:
                                      HC_ROUNDS)
             + "\n[critical] The defect(s) above (fatal: "
             + ", ".join(d.split(":", 1)[0] for d in fatal[:8])
-            + ") would make the whole submission score 0; fix the affected "
-              "file(s) on disk now.\n" + self.state_line(),
+            + ") would make the whole submission score 0; fix EVERY listed "
+              "fatal defect on disk now, then run the verification tool named "
+              "above on the rewritten file before you finalize.\n"
+            + self.state_line(),
         })
         self.hc_log.append({
             "t": _hc_now(), "event": "fatal_bounce", "round": self.hc_round,
