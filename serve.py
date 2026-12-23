@@ -2837,7 +2837,8 @@ HC_MIN_SECONDS = int(os.environ.get("HC_MIN_SECONDS", "240"))
 # non-finite sheet values).  Requires time left for the worker plus final answer.
 FATAL_BOUNCE_MIN_SECONDS = max(HC_MIN_SECONDS, FINISH_MARGIN_SEC + 60)
 HC_FATAL_CODES = (
-    "C_IFC_BAD", "C_IFC_NO_OUTPUT", "C_MISSING_ARCHIVE",
+    "C_IFC_BAD", "C_IFC_NO_OUTPUT", "C_IFC_SCHEMA", "C_IFC_GEOM",
+    "C_IFC_NO_BODY", "C_MISSING_ARCHIVE",
     "C_MISSING_COLUMN", "C_BAD_DXF", "T_NONFINITE",
 )
 # W1 (50496556187 data-hall-mep-routing): at the convergence round cap the
