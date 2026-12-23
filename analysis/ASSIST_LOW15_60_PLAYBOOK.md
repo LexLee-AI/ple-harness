@@ -1,7 +1,7 @@
-# assist · 最低 15 题「0.60 任务级打法」v1.29
+# assist · 最低 15 题「0.60 任务级打法」v1.30
 
 - **作者**：assist（值守）
-- **时间**：2026-12-23 07:11Z（v1.29：**PR #105 已合 → master `2bbddcdf`（P1-15 convergence fatal 一次性 bounce）；batch I `51271193147` @`2bbddcdf` 派发（5 checks 题：data-center / seismic / mep-routing / offset / foundation）；PR #106 @`e50fdd3` 补 3 个 IFC fatal 码待 QA**；v1.28：新增 **§5.7 batch H `51268887544`**（06:47Z 派，@`1e51f7ba`，5 道 rubric 题验 P1-12 nudge 可迁移性）；PR #105（P1-15）QA R130 → fixes `2621628`（补 `not force`）CI pass 等 QA 收尾；记分板 QA v12 @`03b410f` 与 v1.27 数字一致；v1.27：**batch F solar-supp 0.311688（24/77，前 0.065）。batch G cooling 0.050（前 0.044444）；qwen fire `51239649727` 终态 failure（grader 3 次 840 s 超时，unmeasured）**；29/29 sum **5.9884**、mean **0.2065**、gap **11.41**（rubric 14 sum 5.4754 缺 2.92；checks 15 sum 0.5130 缺 8.49）；v1.26：**batch F shoring 0.418033（51/122，+0.2787）+ data-center 0.000 根因**回填——data-center `model.ifc` 首行写成 `ISO-10302-21;`（应为 `ISO-10303-21;`），harness M6 已报 `C_IFC_BAD` 但 convergence 模式只记不 bounce、verifier 又 time-budget PASS；29/29 sum **5.7362**、mean **0.1978**、gap **11.66**（rubric 14 sum 5.2287 缺 3.17）；v1.25：**batch G wind-diaphragm-shear @`1e51f7ba` = 0.000（前 0.030，回退）**：constraint_register.xlsx 无表头 → grader rows_filed=0；T_SCEN_COUNT×4；deck/chord/embed cost=Infinity；29/29 sum **5.4571**、mean **0.1882**、gap 11.943；v1.24：**batch F 首题 landscape 0.103896（8/77，+2 权重，P1-12 nudge 首发触发 + 有效但有限）** 回填；29/29 sum 5.4871、mean 0.1892、rubric 14 sum 4.9497；batch G `51257994291`（cooling+wind @1e51f7ba）派发；v1.23：新增 §5.6 **batch F `51254425661`**（05:16Z 派，master `d562859e`，5 题：landscape / fill / shoring / solar-supp / data-center，验证 P1-12 终稿自查 nudge + P1-9 IFC 早期拦截）；PR #104 已合 → master **`1e51f7ba`**；v1.22：补 GLM-4.7-flash fire-test 对照 0.091346（vs Nemotron 0.548077，不进 29 题 sweep；qwen 仍 in_progress）；PR #104 @1bf678e（P1-14 resolve_doc 2 位数字 token + 无 rev 优先现行版）真样回放：cooling precision_gate 1.0（旧 0.0625）、wind verified6/wrong0；v1.21：**heat 重跑 `51235298405` 回收 0.000** 并回填根因（6 个 DXF 首行缺 group code，M6 C_BAD_DXF 真实拦截；register 42 行 recall_hard .762 wrong 0），batch D 5/5 mean 0.0060；PR #99/#100/#101/#102/#103 已全部合入 master **`d562859e`**（P1-12 终稿自查 nudge、P1-13 cl 缩写归一）；29/29 汇总数值不变（sum 5.4611、mean 0.1883）；v1.20：补 `landscape-sheet-revision` 重跑 `51235238413` 出分 **0.077922**（6/77）——29/29 题全部有分，28→29 题均值 0.1923→**0.1883**；v1.19：全量回填 batch C/D/E 终分（cooling 0.044444、wind 0.030、E fill 0.019 / solar-supp 0.065、D 其余 0 分），E 三题退分归因（模型采样方差/内容错，非 harness 误伤）；新增 **§7「29 题总盘：从 28 题均值 0.1923 到 29/29 ≥0.60 的模型侧 / 答案契约路径」**；v1.18：batch E s0（fire 0.548 / shoring 0.139）+ s4（solar-witness 0.254）出分回填；v1.17：batch C kit0 出分回填（eor 0.027 / division-26 0.000）、batch D s2 `data-hall-mep-routing 0.000`（模型侧 ERR_EXEC）、batch E s1 `footing-settlement-verification 0.468`（29/62）+ §6.5；v1.16：新增 §5.5 batch E `51160948745`——6 道 rubric 题在 master `42d45a52` 同口径复测；§4.1 标题时戳更新。v1.15：batch B 8/8 终分 mean 0.2166、≥0.60 1/8（`les-mesh-resolution` **1.000**）；batch C 3/5（backfeed 0.082 / lv-cable 0.073 / mv 0.019）；新增 §6 成功条件回收 + roof 0.131 归因 + PG=63 psf 注记；§3.9/§3.11/§3.14 v4 回填；新增 §5.4 batch D）
+- **时间**：2026-12-23 07:40Z（v1.30：**batch H emergency 0.027（docx 被模型写坏：zip 只剩 word/document.xml）；batch I 首 3 题 0.000：mep-routing / offset（模型 solution.py 自己 rc=1：IfcColumn 无 OverallHeight）、seismic（design_record.deck_zones 写成 dict → grader TypeError）**；29/29 sum **5.7184**、mean **0.1972**、gap **11.68**（rubric 5.2054 缺 3.19）；v1.29：**PR #105 已合 → master `2bbddcdf`（P1-15 convergence fatal 一次性 bounce）；batch I `51271193147` @`2bbddcdf` 派发（5 checks 题：data-center / seismic / mep-routing / offset / foundation）；PR #106 @`e50fdd3` 补 3 个 IFC fatal 码待 QA**；v1.28：新增 **§5.7 batch H `51268887544`**（06:47Z 派，@`1e51f7ba`，5 道 rubric 题验 P1-12 nudge 可迁移性）；PR #105（P1-15）QA R130 → fixes `2621628`（补 `not force`）CI pass 等 QA 收尾；记分板 QA v12 @`03b410f` 与 v1.27 数字一致；v1.27：**batch F solar-supp 0.311688（24/77，前 0.065）。batch G cooling 0.050（前 0.044444）；qwen fire `51239649727` 终态 failure（grader 3 次 840 s 超时，unmeasured）**；29/29 sum **5.9884**、mean **0.2065**、gap **11.41**（rubric 14 sum 5.4754 缺 2.92；checks 15 sum 0.5130 缺 8.49）；v1.26：**batch F shoring 0.418033（51/122，+0.2787）+ data-center 0.000 根因**回填——data-center `model.ifc` 首行写成 `ISO-10302-21;`（应为 `ISO-10303-21;`），harness M6 已报 `C_IFC_BAD` 但 convergence 模式只记不 bounce、verifier 又 time-budget PASS；29/29 sum **5.7362**、mean **0.1978**、gap **11.66**（rubric 14 sum 5.2287 缺 3.17）；v1.25：**batch G wind-diaphragm-shear @`1e51f7ba` = 0.000（前 0.030，回退）**：constraint_register.xlsx 无表头 → grader rows_filed=0；T_SCEN_COUNT×4；deck/chord/embed cost=Infinity；29/29 sum **5.4571**、mean **0.1882**、gap 11.943；v1.24：**batch F 首题 landscape 0.103896（8/77，+2 权重，P1-12 nudge 首发触发 + 有效但有限）** 回填；29/29 sum 5.4871、mean 0.1892、rubric 14 sum 4.9497；batch G `51257994291`（cooling+wind @1e51f7ba）派发；v1.23：新增 §5.6 **batch F `51254425661`**（05:16Z 派，master `d562859e`，5 题：landscape / fill / shoring / solar-supp / data-center，验证 P1-12 终稿自查 nudge + P1-9 IFC 早期拦截）；PR #104 已合 → master **`1e51f7ba`**；v1.22：补 GLM-4.7-flash fire-test 对照 0.091346（vs Nemotron 0.548077，不进 29 题 sweep；qwen 仍 in_progress）；PR #104 @1bf678e（P1-14 resolve_doc 2 位数字 token + 无 rev 优先现行版）真样回放：cooling precision_gate 1.0（旧 0.0625）、wind verified6/wrong0；v1.21：**heat 重跑 `51235298405` 回收 0.000** 并回填根因（6 个 DXF 首行缺 group code，M6 C_BAD_DXF 真实拦截；register 42 行 recall_hard .762 wrong 0），batch D 5/5 mean 0.0060；PR #99/#100/#101/#102/#103 已全部合入 master **`d562859e`**（P1-12 终稿自查 nudge、P1-13 cl 缩写归一）；29/29 汇总数值不变（sum 5.4611、mean 0.1883）；v1.20：补 `landscape-sheet-revision` 重跑 `51235238413` 出分 **0.077922**（6/77）——29/29 题全部有分，28→29 题均值 0.1923→**0.1883**；v1.19：全量回填 batch C/D/E 终分（cooling 0.044444、wind 0.030、E fill 0.019 / solar-supp 0.065、D 其余 0 分），E 三题退分归因（模型采样方差/内容错，非 harness 误伤）；新增 **§7「29 题总盘：从 28 题均值 0.1923 到 29/29 ≥0.60 的模型侧 / 答案契约路径」**；v1.18：batch E s0（fire 0.548 / shoring 0.139）+ s4（solar-witness 0.254）出分回填；v1.17：batch C kit0 出分回填（eor 0.027 / division-26 0.000）、batch D s2 `data-hall-mep-routing 0.000`（模型侧 ERR_EXEC）、batch E s1 `footing-settlement-verification 0.468`（29/62）+ §6.5；v1.16：新增 §5.5 batch E `51160948745`——6 道 rubric 题在 master `42d45a52` 同口径复测；§4.1 标题时戳更新。v1.15：batch B 8/8 终分 mean 0.2166、≥0.60 1/8（`les-mesh-resolution` **1.000**）；batch C 3/5（backfeed 0.082 / lv-cable 0.073 / mv 0.019）；新增 §6 成功条件回收 + roof 0.131 归因 + PG=63 psf 注记；§3.9/§3.11/§3.14 v4 回填；新增 §5.4 batch D）
 - **分支**：`agent/assist-60-playbook`（base `master c9efa36d`，不改 master）
 - **输入**：QA 记分板 v6（`agent/qa-scoreboard` @ `b6dd436` → `analysis/QA_29_TASK_SCOREBOARD.md`，28 题有分 mean 0.1923、≥0.60 3/28）、worker `analysis/CHECKS_60_GAP_ANALYSIS.md`（@ `72bc041`，含 batch C/D/E 全量明细）、`writeup/sweep_failure_buckets.csv`（v3.8 Nemotron sweep，198 行失败判据）、`analysis/dev_failure_analysis.md`；任务说明书 `devtasks/<task>.md`；worker 16:59Z batch A 出分楼 7959718977。
 - **master 现状（05:05Z）**：**`d562859e`** —— #99 `f22a8130`（P1-9 探针前置 + IFC 深检 + eor fail-open）→ #100 `ed10cb3e`（P1-10 M4 hard/soft wrong 拆分）→ #101 `ffd060f6`（P1-11 Position='$' 跳过）→ #102 `197d80bd`（P1-12 终稿契约自查 nudge）→ #103 `d562859e`（P1-13 cl./tbl./fig. 缩写归一）。**P1-1…P1-13 除 cooling/wind 真样回放外清零**。
@@ -266,13 +266,18 @@
 - **P1-15 已合**（PR #105，QA R132 PASS，squash `2bbddcdf`）：convergence 期对 fatal 缺陷（`C_IFC_BAD` / `C_IFC_NO_OUTPUT` / `C_MISSING_ARCHIVE` / `C_MISSING_COLUMN` / `C_BAD_DXF` / `T_NONFINITE`）允许最多 1 次 bounce，`force=True` 不 bounce 不消耗 flag，时间门槛 240 s，prompt 带缺陷 detail，hc_log `event=fatal_bounce`。
 - **PR #106 @`e50fdd3`**（P1-16，QA R133 PASS → 07:17Z 已合 **master `b620c967`**）：`HC_FATAL_CODES` 补 3 个 IFC 深检码 `C_IFC_SCHEMA` / `C_IFC_GEOM` / `C_IFC_NO_BODY`（#105 漏掉），共 9 码。
 - 看点：data-center 若 P1-15 生效 → 应出现 `fatal_bounce` 且模型改回 `ISO-10303-21;` 后重判；seismic 若 `C_BAD_DXF` 被 bounce 修复 → 可能从 0 到 0.68（只需 ezdxf 合法 DXF）。
+- **首批 3 题（全 0.000，模型侧）**：
+  - kit2 `data-hall-mep-routing`（07:26Z）0.000：`solution.py` rc=1（build_model 第 384 行）`C_IFC_NO_OUTPUT` → bounce → convergence。
+  - kit3 `data-hall-mep-routing-offset`（07:31Z）0.000：**模型 solution.py 自己的 bug**——`column.OverallHeight = CEILING_HEIGHT` → `AttributeError: entity instance of type 'IFC4.IfcColumn' has no attribute 'OverallHeight'`（ifcopenshell 0.8.5）；harness：`M6 C_IFC_NO_OUTPUT rc=1` → `bounce 1/2` → 随即 `convergence ON (prompt tokens 2,530,391 ≥2.5M)` → 再次 rc=1 **只记不 bounce** → verifier skipped。
+  - kit1 `seismic-diaphragm-shear`（07:32Z）0.000：grader `TypeError: unhashable type: 'dict'`（`normalise_design`：`d["deck_zones"].get(z) not in truth["deck_patterns"]`）——模型 `design_record.json` 把 `deck_zones` 写成 **zone → dict**（`{"Z1": {"x_range_ft":…, "pattern": "P1", …}}`），schema 要 **zone → pattern 字符串**（`"Z1": "P1"`）。harness hc 过（M6 0 defect；M4 rows=41 verified35 wrong6 precision .85）。
 
 ### 5.7 batch H `51268887544`（06:47Z 派，master `1e51f7ba`，5 题 / 5 shards / Nemotron，全部 in_progress）
 
 - 任务：`fire-test-validation-memo`（0.548，距 0.60 最近）、`footing-settlement-verification`（0.468）、`emergency-spillway-check`（0.297）、`solar-witness-test-package`（0.254）、`permission-to-operate-memo`（0.068，结论写反）。**目的**：验证 P1-12 终稿自查 nudge 在 batch F 的增益（shoring +0.279、solar-supp +0.247、landscape +0.026）能否迁移到「结论方向 / 整节缺失 / 并排对照」为主的 5 道 rubric 题。
 - **看点**：① fire-test 差 +11 权重（6 条 w10）；② footing 差 +8（并排对照句型）；③ emergency +12；④ solar-witness +24（Lockmere Middle 整节补全）；⑤ permission +24（结论写反）。若 5 题全部 ≥0.60 → rubric 14 从 5.4754 到 ≥8.5，缺口 2.92 直接补齐。
 - 派发背景（lead 06:45Z #4）：PR #105（P1-15 @`292ea2c`，convergence 下 fatal 缺陷一次性 bounce）已叫 QA 复核；通过即合并，随后派 batch I（checks：seismic DXF、data-center/mep-routing/offset IFC、foundation）。
-- **PR #105 进展**：QA R130（06:48Z）复核「1 处必修（convergence fatal 分支加 `and not force` + 测试）后 PASS」→ fixes 06:52Z 推 `2621628`（fatal 条件加 `not force`、`wrap_up_gates` force=True 只 log pass 不 bounce 不消耗 fatal_bounce_done）→ 06:55Z CI unit pass（run 51270101195）→ 等 QA 看 diff 收尾。
+- **PR #105 进展**：QA R130（06:48Z）复核「1 处必修（convergence fatal 分支加 `and not force` + 测试）后 PASS」→ fixes 06:52Z 推 `2621628` → 06:55Z CI unit pass → QA R132 PASS → lead 07:00Z 合入 **master `2bbddcdf`**。
+- **batch H 首题（kit3 `emergency-spillway-check`，07:32Z）= 0.027027（1/37；旧 0.297）**：15 判据只过 idx8 w1（docx 交付）；`candidate_chars 328`、`Memo_to_Callaway_Spillway_2026-10-31.pdf.txt unreadable (its criteria fail)`。**根因：模型把 docx 当文本改**——`content.decode('utf-8', errors='replace')` 做字符串替换后 `write_file` 回写（25,400 B → 6,057 B），docx 只剩 `word/document.xml` 一个 part（无 `[Content_Types].xml`）→ grader 渲染 PDF 失败 → 全部 rubric fail。harness M6 没校验 docx 完整性（defects=0）。**教训：.docx 只能用 python-docx 改；M6 应加 docx zip 完整性检查。**
 
 ### 5.6 batch F `51254425661`（05:16Z 派，master `d562859e`，5 题 / 5 shards / Nemotron，05:22Z in_progress）
 
@@ -370,19 +375,19 @@
 
 ### 7.1 记分板快照（QA 记分板 v6 @`b6dd436` + 本 playbook C/D/E 终分）
 
-- **29/29 全部有分：sum 5.9884，mean 0.2065，≥0.60 仅 3/29**（06:36Z batch F solar-supp 0.311688 + batch G cooling 0.050 入表后；QA v10 @`3aca9bd` 时为 5.7362 / 0.1978）。**目标 29×0.60 = 17.40 分 → 总缺口 11.41 分。** heat 重跑 `51235298405` 04:35Z 已出 **0.000**（入 D 批，D 5/5 mean 0.0060）。**模型对照实验（不进 29 题 sweep）**：`fire-test-validation-memo` @`42d45a52` 同题 Nemotron 0.548077 vs GLM-4.7-flash **0.091346**（run `51239363367`，4785 s，05:07Z）；qwen `51239649727` 仍 in_progress。
-- 分型：**checks / checks-judge 15 题：sum 0.5130，mean 0.0342**；**rubric 14 题：sum 5.4754，mean 0.3911**。
+- **29/29 全部有分：sum 5.7184，mean 0.1972，≥0.60 仅 3/29**（07:32Z batch H emergency 0.297→0.027 后；此前 5.9884 / 0.2065）。**目标 29×0.60 = 17.40 分 → 总缺口 11.68 分。** heat 重跑 `51235298405` 04:35Z 已出 **0.000**（入 D 批，D 5/5 mean 0.0060）。**模型对照实验（不进 29 题 sweep）**：`fire-test-validation-memo` @`42d45a52` 同题 Nemotron 0.548077 vs GLM-4.7-flash **0.091346**（run `51239363367`，4785 s，05:07Z）；qwen `51239649727` 仍 in_progress。
+- 分型：**checks / checks-judge 15 题：sum 0.5130，mean 0.0342**；**rubric 14 题：sum 5.2054，mean 0.3718**。
   - checks 15 题目标 9.00 → 缺 **8.49**（占总缺口 74%）→ **瓶颈在 checks**；
-  - rubric 14 题目标 8.40 → 缺 **2.92**。
+  - rubric 14 题目标 8.40 → 缺 **3.19**。
 
 | 档 | 题数 | 题（分） | 到 0.60 的距离 |
 |---|---:|---|---|
 | A 已达标 ≥0.60 | 3 | les-mesh 1.000；fire-solve 0.969、pre-application 0.872（后两为旧树分） | 0（后两需在 `42d45a52` 复测确认） |
 | B 0.40–0.59 | 3 | fire-test-validation 0.548；footing 0.468；**shoring 0.418** | +11 / +8 / +23 权重 |
-| C 0.25–0.39 | 3 | **solar-supp 0.312**；emergency-spillway 0.297；solar-witness 0.254 | +0.288 / +12 / +24 权重 |
+| C 0.25–0.39 | 2 | **solar-supp 0.312**；solar-witness 0.254 | +0.288 / +24 权重 |
 | D 0.08–0.24 | 5 | roof 0.131；landscape **0.104**；device-takeoff 0.087；frame-extension 0.085；backfeed 0.082 | 见 §7.3 |
 | E 0.04–0.079 | 5 | lv-cable 0.073；permission 0.068；engineers 0.065；cooling 0.050；foundation 0.041 | 见 §7.3 |
-| F 0.01–0.039 | 3 | eor 0.027；fill 0.019；mv 0.019 | 见 §7.3 |
+| F 0.01–0.039 | 4 | emergency-spillway 0.027（batch H 回退）；eor 0.027；fill 0.019；mv 0.019 | 见 §7.3 |
 | G 0.000 | 7 | seismic、data-center、mep-routing、offset、division-26、heat、**wind（batch G 复测）** | 见 §7.3 |
 | 待出分 | 0 | 无（heat 重跑 `51235298405` 已出 0.000，29/29 全部落定） | — |
 
@@ -415,9 +420,8 @@
 - **fire-test-validation-memo 0.548（114/208，需 125 → +11）**：14 败（94 权重）中 **6 条 w10**（idx1,3,6,11,12,13），任补 2 条即过线。写法：「E119 校验失败 → **全部** Phase 1 wildfire 结果受限、**不得宣称** fidelity validated、**不得关闭任何** peer-review checklist 项（items 2,3,4… 逐一写 open）」；改 176 min（非 177）、14 min（非 13）、46 min（非 45）。
 - **footing-settlement-verification 0.468（29/62，需 38 → +8）**：5 条败（33 权重）全是**「并排对照」句型缺位**：idx1 w10（Round 15 监测读数送到 Contractor 自己人手里）、idx2 w9（S-101 revision block 日期差）——任补 1 条即过线；idx0 w5（CB-GEO-007 Δσ=900 psf 依赖两个 founding elevation 740.5 vs 746.0 → hold open）、idx3 w5、idx4 w4 同理。
 
-#### C 档（3 题）
+#### C 档（2 题）
 - **solar-supplemental-review 0.312（rubric 24/77，需 47 → +23）**：batch F `51254425661` @`d562859e`（06:36Z）5/77 → **24/77**（+0.2467）。**得**：Screen B 无 24 个月 study（idx4 w3）、2,400 kW（idx11 w3）、8,760/35,040 intervals（idx12 w2）、15-min 采样区间（idx13 w2）、v1 的 1.1 MW 之差（idx14 w2）、无排除（idx15 w2）、Supersession（idx16 w2）、App ID（idx18 w2）、文件名引用（idx19 w2）、A–E 各一判定（idx20 w3）、交付声明（idx21 w1）。**失 53 权重**：idx0 w10（写 Approve → 应写 advancement to study agreement）、idx1 w7（SRP-3 §2 inconclusive）、idx3/5/7/9 w5×4（**Screen A/B/C/E 写 PASS → 应写 inconclusive**）、idx10 w4（4.9 MW 只是 hosting-capacity map preview）、idx2/6/8/17 w3。**打法：四屏改 inconclusive = +20，加 idx0+idx1 = +17 → 61/77 ≈ 0.79 过线。**
-- **emergency-spillway-check 0.297（11/37，需 23 → +12）**：两条 w10 是命门——逐字写「**no document in the record grants a right to discharge**」「**41.5 cfs at the emergency spillway crest**」；加 idx9 w3（1.29 ft freeboard 问题）、idx2 w1（0.60 vs 0.71）、idx5 w1（overflow 绕过 outlet control）、idx12 w1（签名块 Max Braddock）。
 - **solar-witness-test-package 0.254（17/67，需 41 → +24）**：idx11 w7 + idx12–15 w2×4 **Lockmere Middle 整节补全**（测什么/依据/谁测/谁见证/前置记录，≈ +15）；idx0/1 w10×2 改为「不得把 waiver-eligible 阵列/设备列在 CEL」；idx2 w4（Selvix SV-720 不是 Torvane TE-180K）等。
 
 #### D 档（6 题）
@@ -434,7 +438,8 @@
 - **cooling-water-flush-plan 0.050（checks；batch G `51257994291` @`1e51f7ba`，前 0.044444）**：h=0、O=0（cost 27,918.37 < bound 50,361.07 已达标，但 programme 仍 forfeit 8 families：H02/H05/H08/H09/H12/H17/H18/H20）；verifier round1 FAIL `flush_plan.csv` 行宽不一致 → 模型修完 round2 step budget；6 items 各 18–21/24 族 fail → 按 §5.3 逐族改 + register 补 hard 证据。
 - **foundation-strategy 0.041（checks-judge）**：h=0、cost 6.54M vs bound 367k（17.8×）→ 先把方案压进 bound 并把硬族清零。
 
-#### F 档（3 题）
+#### F 档（4 题）
+- **emergency-spillway-check 0.027（1/37；batch H `51268887544` kit3 @`1e51f7ba`，前 0.297）**：**不是 rubric 失分，是 docx 被写坏**——模型把 docx 当文本 `decode('utf-8')` 替换再 `write_file`（25,400→6,057 B），zip 只剩 `word/document.xml` → grader 渲染 PDF 失败 → 14/15 判据全 fail（仅 idx8 交付 w1 过），`candidate_chars 328`。打法：**用 python-docx 改文字、不要 decode 二进制**；恢复 batch B 时的 0.297 写法（「no document grants a right to discharge」「41.5 cfs at emergency spillway crest」= 2×w10）+ idx9 w3 1.29 ft freeboard → 可回到 0.60 线附近。
 - **eor-review-corrections 0.027（checks-judge）**：17 族 0/34、mean_p .0667、register recall_hard .41、O=0。
 - **fill-compaction-acceptance 0.019（rubric 2/108，需 65 → +63）**：26 败几乎都是「该写 undetermined 的没写」「该写 rejected 的没写」（§5.5）→ 按 prompt 每问写 1–2 句显式命题。
 - **mv-conveyance-study 0.019（checks）**：C04/C05 design missing、C01 H10 66.5 vs 16.5 kA、S06 profit_pct 20 vs 7.9494、3/5 register forfeit（缺 34 hard id）→ 先交全 5 个 design item + 补 register。
@@ -465,11 +470,11 @@
 
 ### 7.5 路线算术（29/29 ≥0.60 要多少分、按什么顺序）
 
-- 总目标 17.40，现有 5.988（29 题），缺 **11.41**。
+- 总目标 17.40，现有 5.718（29 题），缺 **11.68**。
 - **checks 15 题（0.513 → 9.00，缺 8.49）**：`seismic`（0→0.68 只需 ezdxf）、`frame-extension`（0.085→≥0.60 只差 hard）、`roof`、`device-takeoff`、`foundation`、`eor`、`mv`、`cooling`、`lv-cable`、`wind` 属「硬族清零 + O′ 修复」型；`data-center`/`mep`/`offset`/`division-26`/`heat` 属「首次交付合格 gate 文件」型。15 题全部 h=1 且 O′≥0.5–1 → checks 可到 9.0–11.0。
-- **rubric 14 题（5.475 → 8.40，缺 2.92）**：B/C 档 6 题拉到 0.60 = +1.30（fire +0.05、footing +0.13、shoring +0.18、emergency +0.30、solar-supp +0.29、solar-witness +0.35）；余 D/E/F 6 题（landscape +0.50、backfeed +0.52、permission +0.53、engineers +0.54、fill +0.58、eor +0.57 = +3.24）→ B/C 全到线 + D/E/F 任 4–5 题到线即补齐 2.92。
+- **rubric 14 题（5.205 → 8.40，缺 3.19）**：B/C 档 5 题拉到 0.60 = +1.01（fire +0.05、footing +0.13、shoring +0.18、solar-supp +0.29、solar-witness +0.35）；D/E/F 7 题（emergency 回到 0.297 即 +0.57、landscape +0.50、backfeed +0.52、permission +0.53、engineers +0.54、fill +0.58、eor +0.57 = +3.81）→ B/C 全到线 + D/E/F 任 5 题到线即补齐 3.19。
 - **顺序（回本最快在前）**：① 速救 0 分题（seismic ezdxf、division-26 模板、data-center/mep/offset 的 IFC 自检）；② 收 O′ 已高只差 hard 的（seismic、frame-extension）；③ 补 B/C 档 rubric 的 1–2 条大权重句（fire +11 权重、footing +8、emergency +12、solar-witness +24）；④ 最后啃 D/E/F 档全面重写（shoring/fill/solar-supp 属采样方差题：先写完整版 + 全 section 覆盖再抽卡）。
-- **均值口径提醒**：0.19 是 29 题均值（含 3 个旧树达标分）；把 29 题全部抬到 0.60 需要平均每题 +0.411——**checks 15 题贡献 8.49，rubric 贡献 2.92**，任一板块不动都到不了 0.60。
+- **均值口径提醒**：0.19 是 29 题均值（含 3 个旧树达标分）；把 29 题全部抬到 0.60 需要平均每题 +0.411——**checks 15 题贡献 8.49，rubric 贡献 3.19**，任一板块不动都到不了 0.60。
 
 ### 7.6 挡在 0.60 的 harness 侧剩余项（与模型侧分工）
 
