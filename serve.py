@@ -2901,6 +2901,29 @@ HC_CONTRACT_FILE = "contract.json"
 HC_REGISTER_FILE = "register_check.json"
 HC_TRUTH_FILE = "truth_check.json"
 HC_STATE_FILE = "hardchecks.json"
+# Final-answer contract self-check nudge (P1-12): one extra answer-side turn
+# before accepting a final answer (checks & rubric tasks, never in convergence).
+FINAL_SELFCHECK_ENABLED = (
+    os.environ.get("HC_FINAL_SELFCHECK", "1").strip().lower()
+    not in ("0", "false", "no", "off")
+)
+FINAL_SELFCHECK_PROMPT = (
+    "[harness final self-check] Before this final answer is accepted, verify the "
+    "deliverable and your answer text against the instruction (this does not "
+    "change how the task is graded):\n"
+    "1. Every question / sub-question / item / section in the instruction has an "
+    "explicit answer, in the instruction's order — no omitted sub-items.\n"
+    "2. Negative or conditional conclusions are copied as stated (e.g. "
+    "NOT VERIFIED / Open / rejected / not released / does not apply) — never "
+    "reword them as passed, verified, approved or closed.\n"
+    "3. Every number carries its unit and matches the submitted table/report "
+    "exactly (same value, same unit, same rounding).\n"
+    "4. Every required deliverable file name is present and listed — nothing missing.\n"
+    "If anything is missing or wrong, fix the deliverable and/or the answer now; "
+    "otherwise confirm briefly and submit your final answer again."
+)
+
+
 HC_PROBE_SCRIPT = "hc_probe.py"
 HC_IFC_RUN_SCRIPT = "hc_ifc_run.py"
 HC_IFC_RUN_TIMEOUT = int(os.environ.get("HC_IFC_RUN_TIMEOUT", "540"))
@@ -5699,6 +5722,7 @@ class Agent:
     self.deliverable_nudges = 0
     self._deliverable_present: bool | None = None
     self.gate_attempts = 0
+    self.final_selfcheck_done = False
     # verifier self-check state and the external bit ledger
     self.verify_rounds = 0
     self.bits = 0
@@ -5965,7 +5989,7 @@ class Agent:
         # task that exhausted the deliverable gate skipped both layers
         # (2026-12-19, 50463916023 footing: ledger n=15, but no DA / audit / hc
         # line ever appeared).
-        if self.bits & BIT_DELIVERABLE:
+        if (self.bits & BIT_DELIVERABLE) and not getattr(self, "final_selfcheck_done", False):
           # v4 rubric layer: direct-answers check, then the blind auditor
           # (before the v3.8 verifier; a bounce re-enters the worker loop).
           if self.rubric_layer:
@@ -5985,6 +6009,7 @@ class Agent:
         # round budget is used up.
         if (
             VERIFY_ROUNDS > self.verify_rounds
+            and not getattr(self, "final_selfcheck_done", False)
             and (left is None or left > VERIFY_MIN_SECONDS)
         ):
           self.verify_rounds += 1
@@ -6039,6 +6064,12 @@ class Agent:
             and self._da_cache.get("ok")
         ):
           await self.insert_memo_block(tag="re-inserted")
+        if self.final_selfcheck_eligible(text):
+          self.final_selfcheck_done = True
+          self.messages.append({"role": "user", "content": FINAL_SELFCHECK_PROMPT})
+          await self.session.log("final answer self-check nudge (once)")
+          nudges, head = 0, ""
+          continue
         if visible(reply.text) or nudges >= 2:
           return text or self.session.final_message
         nudges += 1  # only consecutive empty turns end the run
@@ -6082,6 +6113,24 @@ class Agent:
           return await self.finish(
               "Convergence round budget reached; delivering the current state."
           )
+
+  def final_selfcheck_eligible(self, text: str) -> bool:
+    """P1-12: one-shot final-answer self-check (checks & rubric, not convergence)."""
+    if not FINAL_SELFCHECK_ENABLED:
+      return False
+    if getattr(self, "final_selfcheck_done", False):
+      return False
+    if getattr(self, "convergence", False):
+      return False
+    if not str(text or "").strip():
+      return False
+    # deliverable gate must have passed (or no deliverable contract exists)
+    if self.deliverables and not (self.bits & BIT_DELIVERABLE):
+      return False
+    left = self.session.time_left()
+    if left is not None and left <= 60:
+      return False
+    return True
 
   async def check_deliverables(self) -> tuple[bool, str]:
     """Checks the deliverable paths parsed from the instruction, in-container.

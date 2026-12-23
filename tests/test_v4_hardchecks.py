@@ -1119,7 +1119,8 @@ def test_convergence_and_m7():
           out = await ag.run()
         finally:
           serve.Agent.complete = orig
-        assert state["n"] == 4, state["n"]
+        # P1-12 adds one final-answer self-check turn (4 -> 5)
+        assert state["n"] == 5, state["n"]
         assert ag.hc_round == 1 and ag.hc_pass is True, (ag.hc_round, ag.hc_pass)
         assert ag.bits & serve.BIT_HC
         assert any("[harness hard-check]" in (m.get("content") or "")

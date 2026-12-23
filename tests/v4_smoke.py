@@ -185,6 +185,7 @@ def main():
       "MAX_OUTPUT_TOKENS": "65536",
       "COMPACT_AT_TOKENS": "200000",
       "PLE_STATE_DIR": state,
+      "HC_FINAL_SELFCHECK": "0",  # legacy turn-count smoke; P1-12 covered by test_fixes_p1_12
   })
   start = time.time()
   proc = subprocess.Popen(
