@@ -17,7 +17,7 @@
 | data-hall-mep-routing-offset | checks | 0.0000 | **0.000** | batch D kit3 02:01:48Z | 20495 s；`ERR_VALIDATE` 618 schema/EXPRESS violations；M6 615 issues/3 defects 但 90min 后 defer、12.12M convergence 才 log-only |
 | data-hall-mep-routing | checks | 0.0000 | **0.000** | batch D kit2 20:59:58Z | 2404 s；`ERR_EXEC`：L122 `cabinet.predefined_type='RACK'` → `IFC4.IfcFurniture` 无 `predefined_type`；M6 捕获 rc=1 但 convergence 才 log-only |
 | foundation-strategy | checks-judge | 0.0000 | **0.041** | batch A kit4 16:52:07Z | P0-3 后 parseable=1.0，但 hard/objective 仍 0 |
-| heat-rejection-life-cycle-cost | checks | 0.0000 | **0.000** | batch A kit0 17:49:39Z | no PLANT rows；v4 register 缺 R05,R09,R12,R14,R22；重跑 `51235298405`（@42d45a52）截至 03:30Z in_progress |
+| heat-rejection-life-cycle-cost | checks | 0.0000 | **0.000** | batch A kit0 17:49:39Z；重跑 `51235298405` @42d45a52 04:35Z 同为 0 | 重跑 4627 s：valid=0 items=0，ANNEX/LAB 均 `no PLANT rows`；6 个 DXF 首行非整数 group code（C_BAD_DXF×6）；register 42 行 matched31 / recall_hard .762 / wrong0，缺 R09,R12,R14,R22,R29；M4 wrong11 误报（run 早于 PR #100） |
 | wind-diaphragm-shear | checks | 0.0000 | **0.030** | batch D kit1 01:24:28Z | 18135 s；p=.0754 hard=0 O=0；cost deck=Infinity、max_deflection .456in（batch A 146038in 已改善）；register recall_hard .273；M4 误报 rows26/wrong10 vs grader rows15/wrong2；convergence 时 T_REF 仅 log |
 
 ## 同批非 checks 题（供 29 题总表旁注，不属 checks 15 题）
@@ -43,5 +43,5 @@
 - batch A checks 6 题：data-hall-mep-routing / offset / data-center / wind / heat 均 0.000，foundation 0.041；6 题均值 **0.0069**；batch A 全部 8 题均值 **0.0629**。
 - batch B 8/8：les 1.000、emergency .297、roof .131、device .087、frame .085、permission .068、engineers .065、seismic .000；均值 **0.2166**。
 - batch C 7/7 可计分：eor .027、division 0、mv .019、lv .073、backfeed .082、cooling .044、landscape .078；原 6 题均值 **0.0409**，7 题均值 **0.0462**。
-- batch D 4/5 已出分：data-center 0、wind .030、routing 0、offset 0；4 题均值 **0.0075**（heat `51235298405` 待重跑）。
+- batch D 5/5 已出分：data-center 0、wind .030、routing 0、offset 0、heat 0（`51235298405` 04:35Z，4627 s）；4 题均值 **0.0075**，5 题均值 **0.0060**。
 - batch E 6 题 rubric：footing .468、fire .548、solar-witness .254、shoring .139、solar-supp .065、fill .019；均值 **0.2487**；退分三题经日志核对为模型内容错误/漏项，不是新 harness 检查误伤（详见 `CHECKS_60_GAP_ANALYSIS.md` §5.5.4）。

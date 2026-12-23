@@ -200,7 +200,7 @@
 
 ## 5.5 batch C/D/E 终分与明细回填（2026-12-23 03:40Z）
 
-> 数据来源：C `51147063599`（@`752fa82`）、D `51158967651`（@`42d45a52`）、E `51160948745`（@`42d45a52`）各 job logs artifact 解包后的 `results.json` / `verifier/{metrics,paper_score,artifacts}.json` / `grade.json` / `agent/lex-ple-harness.txt`，以及 landscape 重跑 `51235238413`。heat 重跑 `51235298405` 仍在跑，尚未计分。
+> 数据来源：C `51147063599`（@`752fa82`）、D `51158967651`（@`42d45a52`）、E `51160948745`（@`42d45a52`）各 job logs artifact 解包后的 `results.json` / `verifier/{metrics,paper_score,artifacts}.json` / `grade.json` / `agent/lex-ple-harness.txt`，以及 landscape 重跑 `51235238413`。heat 重跑 `51235298405` 已 04:35Z completed（0.000，4627 s），D 批 5/5 收齐。
 
 ### 5.5.1 batch C（7/7 可计分；kit1 被 cancel 但 cooling 已判分，landscape 已单题重跑出分）
 
@@ -225,9 +225,9 @@
 | `wind-diaphragm-shear` | **0.030159** | 18135 s | `parse_ok=true, valid=1, p=.0754, hard=0, meanO=0`；`installed_cost=Infinity`（`cost_parts.deck=Infinity`）；`max_deflection_in=0.4558`（batch A 为 146038 in，已改善）；`max_unit_shear_plf=802.96`；register rows15 / wrong2 / precision .867 / recall_hard .273；7 个 registered families | 模型工程计算仍大面积 fail（7/7 scenarios 中 30+ 族）；v4 hc：M4 rows36 wrong16 precision .556 → bounce 1/2；后 rows26 wrong10 precision .615 仍 residual；与 grader（rows15 wrong2 precision .867）明显不一致；12.08M prompt tokens 进 convergence，T_REF 仅 log 不 bounce |
 | `data-hall-mep-routing` | **0.000** | 2404 s | `valid=0, exec_status=ERR_EXEC`；脚本 L122 `cabinet.predefined_type='RACK'` → `AttributeError: IFC4.IfcFurniture has no attribute 'predefined_type'`，main L525 崩，未产出 model.ifc | 模型 API 用法错（IFC4 属性名不是 `predefined_type`，且 `RACK` 需核对 IfcFurnitureTypeEnum / 属性类型）；v4 hc：M6 实际跑脚本 `rc=1 → ok=False`，报 `C_IFC_NO_OUTPUT`，但发生在 12.05M tokens 的 convergence 模式，只 log 不 bounce |
 | `data-hall-mep-routing-offset` | **0.000** | 20495 s | `valid=1, exec_status=ERR_VALIDATE`；**618 schema/EXPRESS violations**，首条 `Attribute not optional` | 模型 IFC schema 仍错（units/abstract/schema）。v4 hc：M6 在 convergence 时跑出 `ok=True rc=0 issues=615 defects=3 [C_IFC_ABSTRACT,C_IFC_SCHEMA,C_IFC_UNIT]`，但此前 `budget convergence deferred (112 min elapsed >= 90 min; waiting for first v4 audit call, audit_calls=0)`，随后 12.12M tokens 进 convergence 只 log 不 bounce，模型没机会修 |
-| `heat-rejection-life-cycle-cost` | 待重跑 | — | `51235298405` @`42d45a52`（03:11:55Z 派发） | 截至 03:30Z kit0 in_progress，无 artifacts |
+| `heat-rejection-life-cycle-cost` | **0.000** | 4627 s | `valid=0, exec_status=ok, items=0`；`paper_score: not gradable: exec_status=ok valid=0.0`；ANNEX/LAB 均 `P=0,G=0,A=0,O=0`，note `schedule not parseable: no PLANT rows on the cooling tower schedule layer`；register rows42 / matched31 / recall_hard .762 / wrong_rows=0 / missing_hard 5 个（R09,R12,R14,R22,R29）；`package_hard_pass=false` | `51235298405` @`42d45a52` 04:35Z completed/success；模型提交 3 个 DXF + 3 个小写重复副本共 6 个，全部首行缺 group code（`dxf_err: non-integer group code at line 1`），且文件内 `PLANT count=0` / `M-CTWR-SCHD=2`，无 PLANT rows；v4 hc：M6 `defects=6 [C_BAD_DXF]` + M4 `rows42 verified31 wrong11 precision_est .7381`（R_SUSPECT）→ bounce 2/2 共 7 residual，`rounds used up`；M5 truth=0、M3=0；verifier round 1/2 `VERIFIER_INVALID: step budget used before a JSON verdict`。M4 wrong11 与 verifier `wrong_rows=0` 仍不一致（该 run base 早于 PR #100） |
 
-- batch D 已出 4 题均值 **0.0075**（4 题中 3 题 0）；若按 5 题分母则 0.0060。
+- batch D 5/5 全出分：4 题均值 **0.0075**；5 题均值 **0.0060**（wind .030 以外 4 题 0）。
 
 ### 5.5.3 batch E（6 题 rubric，全部出分，均值 0.2487）
 
