@@ -422,7 +422,7 @@
 - **fill-compaction-acceptance 0.019（rubric 2/108，需 65 → +63）**：26 败几乎都是「该写 undetermined 的没写」「该写 rejected 的没写」（§5.5）→ 按 prompt 每问写 1–2 句显式命题。
 - **mv-conveyance-study 0.019（checks）**：C04/C05 design missing、C01 H10 66.5 vs 16.5 kA、S06 profit_pct 20 vs 7.9494、3/5 register forfeit（缺 34 hard id）→ 先交全 5 个 design item + 补 register。
 
-#### G 档（6 题，0 分）
+#### G 档（7 题，0 分）
 - **wind-diaphragm-shear 0.000（checks；batch G `51257994291` @`1e51f7ba`，978 s，前 0.030）**：7/7 scenario p=0、h=0、O=0；**首要 0 分原因是 `constraint_register.xlsx` 无表头行**（第 1 行即数据 `WT-2026-07…`，6 列 32 行）→ grader `rows_filed=0`、recall 0（harness M6 已标 `C_MISSING_COLUMN` 但 convergence 未 bounce）；另 `T_SCEN_COUNT`×4（场景数声明错，defect 只记不拦）、`installed_cost=Infinity`（deck/chord/embed）、max_deflection 146,038 in（已无 batch D 的 0.456 改善）。打法：① 写 xlsx 必须带表头行（列名对齐模板）并自检 `openpyxl` 读回首行是列名；② 场景数、scenario id 逐一对齐 W02…W11；③ deck/chord/embed 造价不得 Infinity、deflection<10^4 in；④ register 行逐条填 verified 事实。
 - **seismic-diaphragm-shear 0.000**：唯一原因是 DXF 手写缺 group code `1` → 用 ezdxf 重写后 **O′=1，硬族全过即 ≥0.60**（→0.68）。**29 题里离 0.60 最近的一个 0 分。**
 - **data-center-site-model 0.000**：`IfcExtrudedAreaSolid.Placement` 用 `IfcAxis2Placement3D`；先过 extraction 7 gates + schema/几何门，再 FEASIBLE（FEASIBLE 前置，否则 ≤0.50）。
