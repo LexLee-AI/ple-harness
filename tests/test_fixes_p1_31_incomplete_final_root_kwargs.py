@@ -114,16 +114,27 @@ def test_cap_fatal_repair():
         return a
 
     a = _cap_agent(defects=["C_SOLUTION_CRASH: `solution.py` rc=1"])
-    assert asyncio.run(a.cap_fatal_repair()) is True, a.logs
-    assert a.conv_rounds == 29 and a._cap_repair_done is True
-    assert len(a.messages) == 1
-    m = a.messages[0]["content"]
-    assert "ONE last tool-enabled repair round" in m, m
-    assert "C_SOLUTION_CRASH" in m and "write_file" in m, m
-    assert any("convergence cap fatal repair round" in s for s in a.logs), a.logs
-    # one per run
+    rounds = serve.CAP_FATAL_REPAIR_ROUNDS
+    assert rounds >= 2, rounds
+    for i in range(1, rounds + 1):
+        assert asyncio.run(a.cap_fatal_repair()) is True, a.logs
+        assert a.conv_rounds == 29, a.conv_rounds
+        assert len(a.messages) == i
+        m = a.messages[-1]["content"]
+        assert f"Repair attempt {i}/{rounds}" in m, m
+        assert "tool-enabled round(s) left" in m, m
+        assert "do NOT rewrite the whole file from scratch" in m, m
+        assert "C_SOLUTION_CRASH" in m and "write_file" in m, m
+        assert any(f"convergence cap fatal repair round {i}/{rounds}" in s
+                   for s in a.logs), a.logs
+        if i < rounds:
+            assert a._cap_repair_done is False
+        else:
+            assert a._cap_repair_done is True
+    # all bounded rounds spent -> finish path
     assert asyncio.run(a.cap_fatal_repair()) is False
-    assert len(a.messages) == 1
+    assert len(a.messages) == rounds
+    assert len([x for x in a.hc_log if x.get("event") == "cap_repair"]) == rounds
     # non-fatal only -> no repair round
     b = _cap_agent(defects=["R_FORMAT: too many rows"])
     assert asyncio.run(b.cap_fatal_repair()) is False and not b.messages
