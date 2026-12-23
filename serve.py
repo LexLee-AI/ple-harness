@@ -3692,7 +3692,18 @@ def _hc_ifc_defects(name: str, e: dict[str, Any]) -> list[str]:
   """P0-2: static IFC pre-checks (header/schema, units, buildings, abstract)."""
   defects: list[str] = []
   if e.get("ifc_header_ok") is False:
-    return [f"C_IFC_BAD: `{name}` 不是 STEP/IFC 文本（缺 ISO-10303-21 头）"]
+    hdr = f"C_IFC_BAD: `{name}` 不是 STEP/IFC 文本（缺 ISO-10303-21 头）"
+    first = str(e.get("ifc_first_line") or "").strip()
+    if first:
+      hdr += f"；第 1 行实际为 `{first[:120]}`（应为 `ISO-10303-21;`）"
+    # A plain non-STEP file has no body to inspect further. If it does look
+    # like STEP (DATA; / #id= entities), keep running the structural/geometry
+    # checks so one bounce lists every defect instead of hiding them behind
+    # the header error (batch L data-center fixed only header, then failed
+    # ENDSEC + C_IFC_GEOM on the next round).
+    if not e.get("ifc_step_body"):
+      return [hdr]
+    defects.append(hdr)
   struct: list[str] = []
   if e.get("ifc_has_endsec") is False:
     struct.append("缺 ENDSEC; 段结束标记")
@@ -4329,7 +4340,7 @@ def hc_fix_prompt(defects: list[str], round_no: int, total: int) -> str:
       "files.\nVerify with tools before finishing: re-open every modified "
       "deliverable and run the relevant checker (IFC: python3 with "
       "`import ifcopenshell, ifcopenshell.validate` then `ifcopenshell.open(path)` / "
-      "`ifcopenshell.validate.validate(model, logger)`, and check the ISO-10303-21 header, "
+      "`logger = ifcopenshell.validate.json_logger(); ifcopenshell.validate.validate(model, logger)`, and check the ISO-10303-21 header, "
       "ENDSEC;, END-ISO-10303-21;, and every IfcBuilding/geometry item named "
       "above; DXF: ezdxf.readfile; DOCX: python-docx or LibreOffice plus "
       "OOXML parts; XLSX: openpyxl.load_workbook). Confirm the specific "
@@ -4736,6 +4747,10 @@ def analyze_ifc(data):
     text = data[:3000000].decode("latin1", "replace")
     rec["ifc_header_ok"] = bool(re.match(r"\s*ISO-10303-21\s*;", text))
     lines = text.splitlines()
+    rec["ifc_first_line"] = (lines[0].strip()[:120] if lines else "")
+    rec["ifc_step_body"] = bool(
+        re.search(r"\bDATA\s*;", text)
+        or re.search(r"#\d+\s*=\s*[A-Za-z_]", text))
     _last_ent = -1
     for _i, ln in enumerate(lines):
         if re.match(r"\s*#\d+\s*=", ln):

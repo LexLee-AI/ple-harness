@@ -18,7 +18,7 @@ def main():
     assert "1. C_IFC_BAD" in p and "2. C_IFC_GEOM" in p, p
     assert "第 33 行" in p and "ENDSEC" in p and "#122 IFCDIRECTION" in p, p
     assert "Verify with tools before finishing" in p, p
-    for tool in ("import ifcopenshell, ifcopenshell.validate", "ifcopenshell.validate.validate", "ezdxf.readfile", "python-docx",
+    for tool in ("import ifcopenshell, ifcopenshell.validate", "ifcopenshell.validate.json_logger()", "ifcopenshell.validate.validate", "ezdxf.readfile", "python-docx",
                  "LibreOffice", "openpyxl.load_workbook"):
         assert tool in p, tool
     # convergence fatal bounce prompt carries the enhanced prompt + critical directive
