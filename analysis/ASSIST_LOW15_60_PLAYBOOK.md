@@ -264,7 +264,7 @@
 
 - 任务：`data-center-site-model`（0.000，**验 P1-15 实战**：收了 `C_IFC_BAD` 是否 bounce 一次并修好 ISO 头）、`seismic-diaphragm-shear`（0.000，P1-8 DXF 预检 + P1-15 `C_BAD_DXF`）、`data-hall-mep-routing`（0.000）、`data-hall-mep-routing-offset`（0.000）、`foundation-strategy`（0.041，旧 A 树）。
 - **P1-15 已合**（PR #105，QA R132 PASS，squash `2bbddcdf`）：convergence 期对 fatal 缺陷（`C_IFC_BAD` / `C_IFC_NO_OUTPUT` / `C_MISSING_ARCHIVE` / `C_MISSING_COLUMN` / `C_BAD_DXF` / `T_NONFINITE`）允许最多 1 次 bounce，`force=True` 不 bounce 不消耗 flag，时间门槛 240 s，prompt 带缺陷 detail，hc_log `event=fatal_bounce`。
-- **PR #106 @`e50fdd3`**（fixes，待 QA）：`HC_FATAL_CODES` 补 3 个 IFC 深检码 `C_IFC_SCHEMA` / `C_IFC_GEOM` / `C_IFC_NO_BODY`（#105 漏掉）。
+- **PR #106 @`e50fdd3`**（P1-16，QA R133 PASS → 07:17Z 已合 **master `b620c967`**）：`HC_FATAL_CODES` 补 3 个 IFC 深检码 `C_IFC_SCHEMA` / `C_IFC_GEOM` / `C_IFC_NO_BODY`（#105 漏掉），共 9 码。
 - 看点：data-center 若 P1-15 生效 → 应出现 `fatal_bounce` 且模型改回 `ISO-10303-21;` 后重判；seismic 若 `C_BAD_DXF` 被 bounce 修复 → 可能从 0 到 0.68（只需 ezdxf 合法 DXF）。
 
 ### 5.7 batch H `51268887544`（06:47Z 派，master `1e51f7ba`，5 题 / 5 shards / Nemotron，全部 in_progress）
