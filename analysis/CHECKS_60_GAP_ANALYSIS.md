@@ -331,7 +331,7 @@
 - 模型侧原因：初始 header 拼成 `ISO-10302-21;` 触发第一次 bounce；修复时仅替换首行 header（`replace(...,1)`），未改 `END-ISO-10302-21;` 尾标记、`#1=IFCPROJECT(...,$.,...)` 非法参数及 `ENDSEG`/重复/坏引用，最终 6,155 B 文件仍 `ifc_has_endsec=false`、`ifc_has_end_iso=false`、`ifc_eas_bad_pos=5`；模型 235,000 completion tokens 耗尽、89 步止于自检中途（final_message 截断为 "The file header is now correct..."）。
 - 结论：P1-18 可按设计在 convergence 发起 1 次 fatal bounce 并给出 C_IFC_BAD，且未误伤可解析 IFC；但模型没有能力在剩余预算修复 STEP 结构，故分数仍 0；P1-18 应保留，下一步需看提示是否带出具体缺 `ENDSEC/END-ISO`/非法行号（本轮 C_IFC_BAD 摘要被模型忽略）。
 - **29 题口径（assist 09:05Z/QA v15 更新，K/L 前）**：sum **5.9194**、mean **0.2041**；checks 15 题 sum **0.5626**（缺 8.4374）、rubric 14 题 sum **5.3568**（缺 3.0432）、总缺口 **11.4806**；≥0.60 3/29（les-mesh 1.000、fire-solve 0.969、pre-app 0.872）。
-- **K/L 最新轮纳入后（worker 按表列值粗算，待 QA scoreboard 确认）**：les-mesh .280、fire-solve .853、pre-app .590 替换旧 A 档三项；sum **≈4.8013**、mean **≈0.1656**、≥0.60 **1/29**（仅 fire-solve .853）；checks sum .5626（缺 8.4374）、rubric sum **≈4.2387**（缺 ≈4.1613）、总缺口 **≈12.5987**。
+- **K/L 最新轮纳入后（QA v19 @`0a0fe27`，11:05Z 确认）**：les-mesh **0.280488**、fire-solve **0.852713**、pre-app **0.589744** 替换旧 A 档三项；29/29 sum **4.8013**、mean **0.1656**、≥0.60 **1/29**（仅 fire-solve .852713）；checks 15 sum **0.5626**（缺 **8.4374**）、rubric 14 sum **4.2387**（缺 **4.1613**，达标 1/14）、总缺口 **12.5987**。
 
 
 
@@ -340,12 +340,30 @@
 - 任务：`data-hall-mep-routing`（kit0，job 158464808570，718 s，job failure/evaluator exit 0）与 `data-hall-mep-routing-offset`（kit1，job 158464808803，1338 s）。
 - **P1-19 实战生效、非副作用**（与 fixes/QA R143 一致）：
   - kit0：`M6 ifc script run ok=False rc=1` → `defects=['C_SOLUTION_CRASH']` → `bounce 1/2` → `convergence ON (2,538,233 tokens)` → round2 再次 `C_SOLUTION_CRASH`（wrap-up log-only）→ `verifier: skipped`；结果 `ERR_NO_SUBMISSION valid=0.0`、artifacts 0 files（empty）；stderr `dc_model submission stub was never replaced: no model was authored.`；模型自始未替换 solution.py stub。
-  - kit1：同链 `C_SOLUTION_CRASH` → bounce 1/2 → `convergence ON (2,563,534 tokens)` → round2 log-only → verifier skipped；grader `ERR_EXEC`：`solution.py line 131 NameError: name 'STRUCT_GRID_SIZE' is not defined`；capture `baseline: true`（solution.py 24,611 B stub 未改），模型止于 “Now let me update the solution script...”。
-- 结论：P1-19 检测有效且及时（首轮 ~2.5M tokens 时已 bounce），但两款模型都未在 convergence 前完成 solution.py（甚至未替换 stub）；0 分属模型侧零产出，不是 P1-19 回归。旧分本就 0，29 题 sum 不变。
+  - kit1：同链 `C_SOLUTION_CRASH` → bounce 1/2 → `convergence ON (2,563,534 tokens)` → round2 log-only → verifier skipped；grader `ERR_EXEC`：`solution.py line 131 NameError: name 'STRUCT_GRID_SIZE' is not defined`；**模型确实写了 solution.py（stub 已替换）**，自己在 L199 试跑已见同一 Traceback，只是脚本缺 `STRUCT_GRID_SIZE` 定义，模型止于 “Now let me update the solution script...”。（QA R144 更正：kit1 并非“未替换 stub”；kit0 才是未替换 stub/零文件。）
+- 结论：P1-19 检测有效且及时（首轮 ~2.5M tokens 时已 bounce），不是 P1-19 回归；kit0 模型未替换 solution.py stub（0 文件），kit1 模型写了 solution.py 但 `STRUCT_GRID_SIZE` 未定义导致 `ERR_EXEC`/`C_SOLUTION_CRASH`；两题 0 分均属模型侧未完成可运行脚本。旧分本就 0，29 题 sum 不变。
+
+
+### 5.13 `ple-kit.yml` 的 `trials` 语义与高分池 3-trial 复测方案（11:20Z 核查）
+
+**结论：`--trials` 不是“同题重复 trial”，而是同时运行/评分的**不同任务**并发度；当前 workflow 不能在一次 run 内对同一题产生 3 个独立 trial。**
+
+- workflow（`.github/workflows/ple-kit.yml`，master `8d279533`）：`workflow_dispatch.inputs.trials` 默认 `"1"`，只在 eval Run 步作为 `--trials "${{ inputs.trials }}"` 传给上游 `google-research/ple` 的 `eval/run.py`；`--attempts` 同理由 `inputs.attempts` 传入（workflow 默认 1）。
+- 上游 `eval/run.py` 语义（已读源码核对）：
+  - `--trials` 参数 help = “tasks run (and graded) at once”；`default_trials()` 按 Docker CPU/内存算并发；`run_harbor()` 设 `n_concurrent_trials = min(trials, len(tasks))`。只有 1 题时 `--trials 3` 仍是 1 个 trial；3 题时最多 3 题各跑 1 次并发。
+  - `--tasks` 经 `select_tasks()` 用 `dict.fromkeys` **去重**，同一 task id 在 tasks 里写 3 次也只保留 1 次；`resolve_tasks()` 返回 `{task_id: path}` 的 dict，不能靠重复题名制造多 trial。
+  - `--attempts` = “runs per task while the evaluator fails it”；`run_attempts()` 只对 `results[t].retry`（evaluator/grader 故障）重跑，`todo` 为空即 `break`，成功一次即不再采样；它不是模型重复 trial。
+  - 结果结构：`results` 是 `{task_id: Result}` dict；`trials_by_task()` 也只返回 `{task_id: 一个 trial 目录}`；`write_results()` 每题一行，顶层 mean = `sum(scores)/len(rows)`，没有 trial 列表/方差。即使同一 job 出现多个同题 trial 目录，也会被按 task_id 覆盖，不会聚合。
+  - artifact 命名：`ple-artifacts-${run_id}-s${shard}` 每次 run/shard 唯一；但每个活跃 shard 都上传同名 `ple-logs-${run_id}`（本轮 K/L 的 API 中即出现多个 artifact id 共用同一 name，下载须按 artifact id，`gh run download -n` 会歧义/只取一个）。同 run 内 `artifacts/<task>` 路径每题一份、results 按 task_id 键，因此同 run 重复 trial 还会互相覆盖；跨 run 的 `run_id` 不同，名称不冲突。
+- 同题多 trial 现状：**No**（不改代码做不到单 run 多 trial）；两条可行路径：
+  1. **推荐（零代码改动）**：同一 `ple-kit.yml` 配置 **串行 dispatch 3 次独立 run**，每次 3 题各 1 trial（= 每题 3 trial，共 9 个 task-trial）。输入沿用 batch K：`command=eval`、`tasks=les-mesh-resolution,fire-solve-convergence,pre-application-capacity-response`、`shards=5`、`max_tasks_per_job=2`、`trials=1`、`attempts=1`、`commit_artifacts=false`、`target_branch=stage2-artifacts`、`model_alias=gemini-4-neon`、`upstream_model=nvidia/nemotron-3.5-lightning-30b-a3b`、`upstream_url=https://integrate.api.nvidia.com/v1`。为何保持 `shards=5`：3 题放 1 个 job 会触发 `max_tasks_per_job=2` 的 disk guard；shards=5 时 3 个活跃 shard 各 1 题、2 个空 shard skip，正是 batch K 形态。3 次 run 建议间隔 10–15 min 串行执行，避免 NVIDIA 上游 429 桶和 judge 共享负载把采样方差与限流混淆；记录 3 个 run_id 及 head_sha/target_branch commit。
+  2. 若要单 run 内做多 trial：需改 workflow/eval 增加 `repeat` 维度和 results schema（`task_id × trial_index`）、日志 artifact 名加 trial_index，并把 `artifacts/<task>` 分目录；本轮不改，先用 3 次 dispatch 出方差。
+- 汇总方法与记分建议：每次 run 的 `results.json` 取 3 题分 + `grade.json` 失分项；逐题汇总 n=3 的 **mean、median、min、max、样本标准差、≥0.60 通过率（x/3）**，并报 9 个 task-trial 的 pooled mean；与旧单次分/baseline 并列，不直接覆盖 29 题最新分，等 lead/QA 决定记分板采用“最近单次”还是“3-trial 均值/中位数”。注意 `attempts=1` 时不重试 evaluator 故障；遇 judge 840s timeout 要标 unmeasured，不可混入 0 分。
 
 ## 6. 给 lead / fixes 的结论（一句话）
 
 - **最高杠杆的 harness 修复是 P0-1（M6 解析）+ P0-2（IFC 预检）+ P0-3（foundation JSON schema）+ P0-4（heat 跨格式引用）**：它们直接对应 batch A 6 个 checks 题中的 5 个 0 分根因，且全部可离线用 v3.8 fixture 回放验证。
 - **任务级分数要过 0.60，所有 15 题都不能只修软项**：必须先把 `h=1`（全部硬检查族）与 objective（cost bound/feasibility）同时拿下；`data-hall-device-takeoff`、`seismic-diaphragm-shear` 是唯二「过完硬检查 + O′ 已达标即可稳过 0.60」的题，应作为最先冲线的两个样板。
-- **batch M（10:05Z 更新）**：2 题均 0.000（routing ERR_NO_SUBMISSION 空 artifacts、offset ERR_EXEC STRUCT_GRID_SIZE）；P1-19 `C_SOLUTION_CRASH` 首轮 bounce + convergence round2 log-only 按设计工作，模型未替换 solution.py stub。
-- **batch K/L（09:50Z 更新）**：batch K 高分池复现失败——les-mesh .280（4/14，index 7.5 vs 29.9、band 答反）、fire-solve .853（36/43）、pre-app .590（7/14，w10 提前写 0.8 MW 可容量 + 交 PDF 非 docx）；batch L data-center 仍 0，但 P1-18 实战触发 2 次 C_IFC_BAD fatal bounce（含 convergence once），模型只改 header、`END-ISO-10302-21`/`$.,` 未修且 235k tokens 耗尽；若 K/L 新分纳入，29 题 sum ≈4.8013、mean ≈0.1656、≥0.60 1/29（待 QA 确认）。：batch F 5/5 完成均值 .2278（landscape .104、shoring .418、solar-supp .312、fill .306、data-center 0）；P1-12 nudge 仅 landscape/shoring 触发（正收益 +.026/+.279），solar-supp/fill 未触发（+.247/+.287 属采样改善）；data-center 0 因 `ISO-10302-21` header 拼错且 convergence 后 `C_IFC_BAD` 只 log；P1-15 已 QA PASS 待合并后复测；P1-14 回放闭环但 wind 新采样 0.000（header 缺列 + cost Inf）；batch H 已出 3/5 题（fire .197、footing .274、emergency .027）均回退，emergency 为模型损坏 docx；qwen 因 judge 840s 超时 unmeasured，模型主线维持 Nemotron。
+- **batch M（11:20Z 更正）**：2 题均 0.000；kit0 routing 为 ERR_NO_SUBMISSION/空 artifacts（未替换 solution.py stub），kit1 offset 实际已替换 solution.py 但 L131 `STRUCT_GRID_SIZE` 未定义（ERR_EXEC）；P1-19 `C_SOLUTION_CRASH` 首轮 bounce + convergence round2 log-only 按设计工作。
+- **batch K/L（QA v19 确认）**：K 高分池复现失败——les-mesh .280（4/14，index 7.5 vs 29.9、band 答反）、fire-solve .853（36/43）、pre-app .590（7/14，w10 提前确认 0.8 MW + 交 PDF 非 docx）；L data-center 仍 0，但 P1-18 实战触发 `C_IFC_BAD` fatal bounce（含 convergence once），模型只改首行 header、尾标 `END-ISO-10302-21`/`$.,`/缺 ENDSEC 未修且 235k tokens 耗尽；29/29 sum **4.8013**、mean **0.1656**、≥0.60 **1/29**、gap **12.5987**。
+- **`trials` 语义（11:20Z 核查）**：`--trials` 是不同任务并发度不是同题重复；`--tasks` 去重、`results` 按 task_id 单值；高分池 3-trial 需 **3 次独立 dispatch**（shards=5、trials=1、attempts=1、commit_artifacts=false）后按题汇总 mean/median/range/通过率；详见 §5.13。
