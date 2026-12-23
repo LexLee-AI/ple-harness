@@ -6990,28 +6990,42 @@ class Agent:
     """P1-31: return the dangling action sentence if `text` is not final.
 
     A no-tool-call reply is normally the final answer, but models sometimes
-    stop mid-plan with an action sentence ending in a colon ("Let me
-    rewrite:", "Now I understand the API. Let me rewrite ...:").  In batch U2
-    mep/offset that happened after the convergence fatal bounces were spent,
-    so serve accepted a promise to rewrite while solution.py still crashed.
-    Only a short reply whose last non-empty line ends with ':' AND contains a
-    first-person action cue qualifies; ordinary summaries are left alone.
+    stop mid-plan with an action sentence ("Let me rewrite:", or, as in
+    batch V kit0, "Now I understand the issue. ... Let me fix this.").  In
+    batch U2 mep/offset that happened after the convergence fatal bounces
+    were spent, so serve accepted a promise to rewrite while solution.py
+    still crashed.  Only a short reply whose last non-empty line ends with
+    ':' AND contains a first-person action cue qualifies; additionally a
+    declarative first-person repair promise with a concrete edit verb
+    ("Let me fix this.", "I'll rewrite solution.py now.") qualifies even
+    with a sentence-ending period.  Ordinary summaries and "Let me know
+    if..." are left alone.
     """
     t = str(text or "").strip()
     if not t or len(t) > 2000:
       return ""
     lines = [ln.strip() for ln in t.splitlines() if ln.strip()]
     last = lines[-1] if lines else t
-    if not last.endswith((":", "：")):
-      return ""
+    if last.endswith((":", "：")):
+      cue = re.search(
+          r"(?i)\b(let me|let's|i'll|i will|i'm going to|i am going to|"
+          r"i need to|i should|i can now|now i understand|i see the issue|"
+          r"i understand now|next,? i|time to|i'm rewriting|i will rewrite|"
+          r"let me rewrite|let me fix)\b|让我|我来|我将|我需要|现在开始|接下来我",
+          last,
+      )
+      return last[-240:] if cue else ""
+    # P1-32: V kit0's final line was a period-terminated promise to fix.
+    tail = last[-240:]
     cue = re.search(
         r"(?i)\b(let me|let's|i'll|i will|i'm going to|i am going to|"
-        r"i need to|i should|i can now|now i understand|i see the issue|"
-        r"i understand now|next,? i|time to|i'm rewriting|i will rewrite|"
-        r"let me rewrite|let me fix)\b|让我|我来|我将|我需要|现在开始|接下来我",
-        last,
+        r"i'm now going to|now i(?:'ll| will))\s+(?:now\s+)?"
+        r"(fix|rewrite|repair|patch|update|edit|modify|adjust|correct|"
+        r"revise|replace|regenerate|write|create)\b"
+        r"|(?:让我|我来|我这就|现在(?:就)?(?:修复|重写|修正|修好|修改|改正))",
+        tail,
     )
-    return last[-240:] if cue else ""
+    return tail if cue else ""
 
   async def nudge_incomplete_final(self, text: str, left) -> bool:
     """P1-31: reject a dangling 'Let me rewrite:' as a final answer."""
@@ -7108,9 +7122,12 @@ class Agent:
               "apply minimal targeted edits to the exact lines named in the "
               "defect message (wrong attribute names, abstract/nonexistent "
               "IFC classes), then re-run the crash check until rc=0 and no "
-              "static-scan findings remain. Do not reply with a plan or a "
-              "summary only — a reply with no tool call ends the run and "
-              "scores 0.\n"
+              "static-scan findings remain. If the deliverable file is "
+              "missing (C_MISSING_FILE) because you just removed it, write "
+              "the complete fixed file back FIRST before running any check; "
+              "never end a round with the deliverable absent. Do not reply "
+              "with a plan or a summary only — a reply with no tool call "
+              "ends the run and scores 0.\n"
             + self.state_line()
         ),
     })

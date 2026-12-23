@@ -65,6 +65,20 @@ def test_incomplete_final_detection():
         "Summary: fixed the placement and reran the probe; rc=0.") == ""
     assert a.incomplete_final_candidate("") == ""
     assert a.incomplete_final_candidate("Let me rewrite " + "x" * 2500) == ""
+    # P1-32: period-terminated repair promises (batch V kit0 final line).
+    vkit0 = ("Now I understand the issue. The `IfcObjectPlacement` must be "
+             "created as `IfcLocalPlacement` first, then `RelativePlacement` "
+             "is set separately. Let me fix this.")
+    assert a.incomplete_final_candidate(vkit0), vkit0
+    assert a.incomplete_final_candidate("I'll rewrite solution.py now."), "will rewrite"
+    assert a.incomplete_final_candidate("我来修复这个问题。"), "zh fix"
+    # False positives must stay out.
+    assert a.incomplete_final_candidate(
+        "All checks passed. Let me know if you need anything else.") == ""
+    assert a.incomplete_final_candidate(
+        "You can let me know your preferred format.") == ""
+    assert a.incomplete_final_candidate(
+        "The verifier now sees rc=0; I will note this in the memo.") == ""
 
 
 def test_nudge_incomplete_final():
@@ -124,6 +138,7 @@ def test_cap_fatal_repair():
         assert f"Repair attempt {i}/{rounds}" in m, m
         assert "tool-enabled round(s) left" in m, m
         assert "do NOT rewrite the whole file from scratch" in m, m
+        assert "If the deliverable file is missing (C_MISSING_FILE)" in m, m
         assert "C_SOLUTION_CRASH" in m and "write_file" in m, m
         assert any(f"convergence cap fatal repair round {i}/{rounds}" in s
                    for s in a.logs), a.logs
