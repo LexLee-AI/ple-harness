@@ -15,16 +15,16 @@ HEADER;
 FILE_SCHEMA(('IFC4'));
 ENDSEC;
 DATA;
-#1=IFCPROJECT('dcbim_p6_002',$,'dcbim_p6_002',$,$,$,$,$,#5);
+#1=IFCPROJECT('0CCCCCCCCCCCCCCCCCCCCC',$,'dcbim_p6_002',$,$,$,$,$,#5);
 #2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
 #3=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);
 #4=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);
 #5=IFCUNITASSIGNMENT((#3,#4,#2));
 #10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#9,$);
 #11=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#10,$,.MODEL_VIEW.,$);
-#12=IFCSITE('sitem001',$,'SITE',$,$,$,$,$,$,$,$,$,$,$,$,$);
+#12=IFCSITE('0AAAAAAAAAAAAAAAAAAAAA',$,'SITE',$,$,$,$,$,$,$,$,$,$,$,$,$);
 #13=IFCRELAGGREGATES('agg001',$,$,$,#1,(#12));
-#14=IFCBUILDING('guid00000000000000001',$,'EX_DH1',$,$,$,#26,$,$,$,$,$);
+#14=IFCBUILDING('0BBBBBBBBBBBBBBBBBBBBB',$,'EX_DH1',$,$,$,#26,$,$,$,$,$);
 #15=IFCRELAGGREGATES('agg002',$,$,$,#12,(#14));
 #16=IFCCARTESIANPOINTLIST2D(((0.,0.),(10.,0.),(10.,10.),(0.,10.),(0.,0.)));
 #17=IFCINDEXEDPOLYCURVE(#16,(IFCLINEINDEX((1,2,3,4,5,1))),$);
@@ -48,17 +48,27 @@ def main():
     e = analyze_ifc(IFC_BAD_REP.encode())
     assert e["ifc_rep_bad"] == 1, e
     assert "IFCBUILDING Representation->#26 IFCINDEXEDPOLYCURVE" in e["ifc_rep_bad_first"][0], e
+    assert "第 15 行" in e["ifc_rep_bad_first"][0], e
+    assert e["ifc_guid_bad"] == 0, e
     dd = serve._hc_ifc_defects("model.ifc", e)
-    hit = [d for d in dd if d.startswith("C_IFC_SCHEMA:") and "Representation" in d]
+    hit = [d for d in dd if d.startswith("C_IFC_GEOM:") and "Representation" in d]
     assert hit and "IfcProductDefinitionShape" in hit[0], dd
     assert "EX_DH1" not in hit[0] or "IFCBUILDING" in hit[0], dd
 
     # Good: Representation -> IfcProductDefinitionShape; no rep defect.
-    good = IFC_BAD_REP.replace("#14=IFCBUILDING('guid00000000000000001',$,'EX_DH1',$,$,$,#26,$,$,$,$,$);",
-                               "#14=IFCBUILDING('guid00000000000000001',$,'EX_DH1',$,$,$,#22,$,$,$,$,$);")
+    good = IFC_BAD_REP.replace("#14=IFCBUILDING('0BBBBBBBBBBBBBBBBBBBBB',$,'EX_DH1',$,$,$,#26,$,$,$,$,$);",
+                               "#14=IFCBUILDING('0BBBBBBBBBBBBBBBBBBBBB',$,'EX_DH1',$,$,$,#22,$,$,$,$,$);")
     e2 = analyze_ifc(good.encode())
     assert e2["ifc_rep_bad"] == 0, e2
+    assert e2["ifc_guid_bad"] == 0, e2
     assert not any("Representation" in d for d in serve._hc_ifc_defects("model.ifc", e2)), e2
+
+    # Bad GlobalId (the batch O data-center string) is flagged with line/id/type.
+    badg = IFC_BAD_REP.replace("'0BBBBBBBBBBBBBBBBBBBBB'", "'#4EX_DH1'", 1)
+    eg = analyze_ifc(badg.encode())
+    assert eg["ifc_guid_bad"] == 1 and "#14 IFCBUILDING GlobalId='#4EX_DH1'" in eg["ifc_guid_bad_first"][0], eg
+    assert any("C_IFC_SCHEMA" in d and "GlobalId" in d for d in serve._hc_ifc_defects("model.ifc", eg)), eg
+
 
     # Hint no longer tells the model to prefer positional args, and states the
     # Representation semantic check explicitly.
@@ -66,6 +76,8 @@ def main():
     assert "prefer positional" not in h
     assert "IfcProductDefinitionShape" in h
     assert "read the attributes back" in h
+    assert "IfcBuilding` has 12 attributes" in h
+    assert "is_a('IfcProductDefinitionShape')" in h
     print("ok")
 
 

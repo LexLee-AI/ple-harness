@@ -3762,7 +3762,12 @@ def _hc_ifc_defects(name: str, e: dict[str, Any]) -> list[str]:
   if int(e.get("ifc_rep_bad") or 0) > 0:
     first = "; ".join(str(x) for x in (e.get("ifc_rep_bad_first") or [])[:3])[:320]
     defects.append(
-        f"C_IFC_SCHEMA: `{name}` 有 {int(e.get('ifc_rep_bad') or 0)} 处 IfcProduct.Representation 语义关系错误（{first}；Representation 必须指向 IfcProductDefinitionShape，不得直接指向 IfcIndexedPolyCurve/IfcExtrudedAreaSolid 等几何项，否则 grader 报 cannot be cast to IfcProductRepresentation / no_body）"
+        f"C_IFC_GEOM: `{name}` 有 {int(e.get('ifc_rep_bad') or 0)} 处 IfcProduct.Representation 语义关系错误（{first}；Representation 必须指向 IfcProductDefinitionShape，不得直接指向 IfcIndexedPolyCurve/IfcExtrudedAreaSolid 等几何项，否则 grader 报 cannot be cast to IfcProductRepresentation / no_body）"
+    )
+  if e.get("ifc_header_ok") and int(e.get("ifc_guid_bad") or 0) > 0:
+    first = "; ".join(str(x) for x in (e.get("ifc_guid_bad_first") or [])[:3])[:280]
+    defects.append(
+        f"C_IFC_SCHEMA: `{name}` 有 {int(e.get('ifc_guid_bad') or 0)} 个 GlobalId 不是 22 字符 IFC GUID（{first}；应用 ifcopenshell.guid.new() 生成 22 位 base64 GUID，不得用 '#4EX_DH1' 或 36 位 UUID 字符串）"
     )
   if e.get("ifs_available") and int(e.get("ifs_issues") or 0) > 0:
     first = "; ".join(str(x) for x in (e.get("ifs_first") or [])[:3])[:320]
@@ -3800,7 +3805,30 @@ def _hc_ifc_run_defects(ir: dict[str, Any]) -> list[str]:
           bits.append(f"第 {int(x[0])} 行 {str(x[1])}")
         except Exception:  # pylint: disable=broad-except
           bits.append(str(x))
-      msg += ("；脚本引用了 IFC4 schema 中不存在的实体类（同轮全部改掉）: "
+      msg += ("；脚本引用了 IFC4 schema 中不存在或为抽象类的实体类（同轮全部改掉）: "
+              + "；".join(bits))
+    bad_kw = ir.get("bad_ifc_kwargs") or []
+    if bad_kw:
+      bits = []
+      for x in bad_kw[:8]:
+        try:
+          valid = ""
+          if len(x) > 3 and isinstance(x[3], (list, tuple)) and x[3]:
+            valid = "（合法属性: " + ", ".join(str(a) for a in x[3][:12]) + "）"
+          bits.append(f"第 {int(x[0])} 行 {str(x[1])} 属性名 `{str(x[2])}`{valid}")
+        except Exception:  # pylint: disable=broad-except
+          bits.append(str(x))
+      msg += ("；create_entity 关键字属性名不存在于该实体 schema（同轮全部改掉）: "
+              + "；".join(bits))
+    bad_at = ir.get("bad_ifc_attrs") or []
+    if bad_at:
+      bits = []
+      for x in bad_at[:8]:
+        try:
+          bits.append(f"第 {int(x[0])} 行 {str(x[1])}.{str(x[2])}")
+        except Exception:  # pylint: disable=broad-except
+          bits.append(str(x))
+      msg += ("；实体属性赋值不存在于该实体 schema（同轮全部改掉，如 IfcAxis2Placement3D 用 Location 而非 Point）: "
               + "；".join(bits))
     return [msg]
   if ir.get("error"):
@@ -4359,23 +4387,50 @@ HC_IFC_API_HINT = (
     "`ifcopenshell.api`; also `import ifcopenshell.api` (and the submodule you "
     "call) before using it. (2) Prefer keyword args on `file.create_entity`: "
     "`doc.create_entity('IfcCartesianPoint', Coordinates=(x, y, z))` — "
-    "keywords are case-sensitive IFC attribute names (not `coordinates`). "
-    "Positional args bind schema attribute slots (including derived slots), "
-    "so e.g. `create_entity('IfcSIUnit', 0)` can raise `Attribute not set` "
-    "and 12 positional `IfcBuilding` args easily put Representation in the "
-    "wrong slot; if you use positional args, read the attributes back to "
-    "verify them. (3) "
+    "keywords are case-sensitive IFC attribute names (not `coordinates`) and "
+    "must be real attributes of that entity (check "
+    "`ifcopenshell.ifcopenshell_wrapper.schema_by_name('IFC4')."
+    "declaration_by_name(cls)` BEFORE create_entity; if invalid, switch to a "
+    "real IFC4 entity; also check `.all_attributes()`, e.g. "
+    "`[a.name() for a in schema.declaration_by_name('IfcFurniture').all_attributes()]`); "
+    "do NOT invent `ObjectTypeEnum`, `OverallHeight`, etc. `IfcFurniture` uses "
+    "`PredefinedType='USERDEFINED'` + `ObjectType='Rack'`, NOT `ObjectTypeEnum`. "
+    "For `IfcSIUnit` pass keywords "
+    "`UnitType='LENGTHUNIT', Name='METRE'` — never pass `0` as the first arg "
+    "(binds derived Dimensions and raises TypeError/Attribute not set); assign "
+    "units with `ifcopenshell.api.unit.assign_unit(model)` (import "
+    "`ifcopenshell.api` and `ifcopenshell.api.unit` first). `Coordinates` must contain floats, e.g. "
+    "`(0.0, 0.0, 0.0)` — Python ints/lists like `[0, 0, 150]` raise "
+    "`AGGREGATE OF DOUBLE`; `IfcAxis2Placement3D` uses `Location`/`Axis`/"
+    "`RefDirection`, not `Point`/`Position`. Positional args bind schema "
+    "attribute slots (including derived slots), so e.g. "
+    "`create_entity('IfcSIUnit', 0)` can raise `Attribute not set`; if you use "
+    "positional args, read the attributes back to verify them. (3) "
     "`ifcopenshell.api.root.create_entity` only accepts (file, ifc_class, "
     "predefined_type, name); never pass `relating_structure`, `object_type`, "
     "`properties`, etc. to it. Create relationships with low-level "
     "`doc.create_entity('IfcRel...', ...)` or the matching API usecase. "
-    "(4) IFC semantic checks before finalizing: each IfcBuilding's "
-    "`Representation` must point to an `IfcProductDefinitionShape` (whose "
+    "(4) Abstract classes (`IfcElement`, `IfcProduct`, `IfcBuildingElement`, "
+    "etc.) cannot be instantiated — use a concrete subtype with its schema "
+    "attributes. Attribute assignments (`obj.Attr = ...`) must also use real "
+    "schema attributes (e.g. `IfcAxis2Placement3D.Location`, not `.Point`). "
+    "Generate GlobalId with `ifcopenshell.guid.new()` (22-char IFC GUID), not "
+    "an arbitrary string/UUID. IFC semantic checks before finalizing: "
+    "`IfcBuilding` has 12 attributes in schema order (GlobalId, OwnerHistory, "
+    "Name, Description, ObjectType, ObjectPlacement, Representation, LongName, "
+    "CompositionType, ElevationOfRefHeight, ElevationOfTerrain, BuildingAddress) "
+    "— its `Representation` must point to an `IfcProductDefinitionShape` (whose "
     "`Representations` contain the `IfcShapeRepresentation`), never directly "
     "to `IfcIndexedPolyCurve`/`IfcExtrudedAreaSolid`; `ObjectPlacement` must "
-    "be an `IfcLocalPlacement` or `$`. (5) After writing the script, run "
+    "be an `IfcLocalPlacement` or `$`. After writing, verify with "
+    "`ifcopenshell.open(path)` and check "
+    "`building.Representation.is_a('IfcProductDefinitionShape')` for every "
+    "`IfcBuilding`. (5) After EVERY edit to the script, run "
     "`python3 <script> <tmp>/model.ifc` and confirm rc=0 and "
-    "`ifcopenshell.open(path)` succeeds before finalizing."
+    "`ifcopenshell.open(path)` succeeds before finalizing; if rc!=0 do NOT "
+    "finalize and do not blindly switch APIs — read the last traceback line, "
+    "isolate the minimal failing call, fix that call, and rerun until rc=0. "
+    "The last tool check before final must show rc=0."
 )
 
 
@@ -4852,9 +4907,12 @@ def analyze_ifc(data):
     ms = re.search(r"FILE_SCHEMA\s*\(\s*\(\s*'([^']+)'", text)
     rec["ifc_schema"] = ms.group(1) if ms else ""
     ents = {}
+    ent_lines = {}
     for m in re.finditer(
             r"#(\d+)\s*=\s*([A-Za-z0-9_]+)\s*\((.*?)\)\s*;", text, re.S):
-        ents[int(m.group(1))] = (m.group(2).upper(), m.group(3))
+        eid = int(m.group(1))
+        ents[eid] = (m.group(2).upper(), m.group(3))
+        ent_lines[eid] = text.count("\n", 0, m.start()) + 1
     rec["ifc_entities"] = len(ents)
     b = p = st = abstract = 0
     unit_assign = set()
@@ -4912,11 +4970,25 @@ def analyze_ifc(data):
         if not ref or ref[0] != "IFCPRODUCTDEFINITIONSHAPE":
             rep_bad += 1
             if len(rep_first) < 3:
-                rep_first.append("#%d %s Representation->%s %s" % (
-                    eid, typ, "#" + m.group(1) if m else ref_raw[:24],
+                rep_first.append("第 %d 行 #%d %s Representation->%s %s" % (
+                    ent_lines.get(eid, 0), eid, typ,
+                    "#" + m.group(1) if m else ref_raw[:24],
                     ref[0] if ref else "?"))
     rec["ifc_rep_bad"] = rep_bad
     rec["ifc_rep_bad_first"] = rep_first
+    guid_bad = 0; guid_first = []
+    for eid, (typ, args) in ents.items():
+        if typ not in ("IFCBUILDING", "IFCBUILDINGSTOREY", "IFCSITE", "IFCPROJECT"):
+            continue
+        parts = _ifc_split(args)
+        g = parts[0].strip() if parts else ""
+        if not re.match(r"^'[0-3][0-9A-Za-z_$]{21}'$", g):
+            guid_bad += 1
+            if len(guid_first) < 3:
+                guid_first.append("第 %d 行 #%d %s GlobalId=%s" % (
+                    ent_lines.get(eid, 0), eid, typ, g[:40]))
+    rec["ifc_guid_bad"] = guid_bad
+    rec["ifc_guid_bad_first"] = guid_first
     rec["ifc_geom_entities"] = sum(1 for typ, _a in ents.values() if typ in (
         "IFCEXTRUDEDAREASOLID", "IFCFACETEDBREP", "IFCBOOLEANRESULT", "IFCPOLYLOOP",
         "IFCCLOSEDSHELL", "IFCFACE", "IFCAPPENDEDFACEFACE"))
@@ -5248,6 +5320,52 @@ def _resolve_deliverable(p, cwd):
     return hits[0]
 
 
+def _scan_bad_ifc_attrs(sp):
+    """P1-27: flag obj.Attr = ... where obj is a simple variable assigned from
+    create_entity('IfcX', ...) and Attr is not an attribute of IfcX."""
+    try:
+        import ast
+        import ifcopenshell
+        schema = ifcopenshell.ifcopenshell_wrapper.schema_by_name("IFC4")
+        text = open(sp, encoding="utf-8", errors="replace").read()
+        tree = ast.parse(text)
+    except Exception:
+        return []
+    cls_of = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            val = node.value
+            if (isinstance(val, ast.Call)
+                    and isinstance(val.func, ast.Attribute)
+                    and val.func.attr == "create_entity"
+                    and val.args and isinstance(val.args[0], ast.Constant)
+                    and isinstance(val.args[0].value, str)
+                    and val.args[0].value.startswith("Ifc")):
+                for tgt in node.targets:
+                    if isinstance(tgt, ast.Name):
+                        cls_of.setdefault(tgt.id, set()).add(val.args[0].value)
+    # Only infer vars whose class is unambiguous.
+    cls_one = {k: next(iter(v)) for k, v in cls_of.items() if len(v) == 1}
+    if not cls_one:
+        return []
+    out = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Attribute) or not isinstance(node.ctx, ast.Store):
+            continue
+        if not isinstance(node.value, ast.Name) or node.value.id not in cls_one:
+            continue
+        cls_name = cls_one[node.value.id]
+        try:
+            decl = schema.declaration_by_name(cls_name)
+            attrs = {a.name() for a in decl.all_attributes()}
+        except Exception:
+            continue
+        if node.attr and node.attr not in attrs:
+            out.append([node.lineno, cls_name, node.attr])
+    out.sort(key=lambda x: x[0])
+    return out[:8]
+
+
 def main():
     cfg = json.loads(os.environ.get("PLE_HC_IN") or "{}")
     out_path = cfg["out"]
@@ -5368,9 +5486,8 @@ def _find_script(name, cwd):
 
 
 def _scan_bad_ifc_classes(sp):
-    """P1-25: statically list Ifc* class names in create_entity calls that are
-    not declared in the IFC4 schema, so one fatal bounce can fix all typos
-    instead of discovering them one crash at a time."""
+    """P1-25/P1-26: statically list Ifc* class names in create_entity calls that
+    are not declared in IFC4 or are abstract (IfcElement/IfcProduct/...)."""
     try:
         import ifcopenshell
         schema = ifcopenshell.ifcopenshell_wrapper.schema_by_name("IFC4")
@@ -5391,11 +5508,109 @@ def _scan_bad_ifc_classes(sp):
             if name in seen:
                 continue
             seen.add(name)
+            bad = False
             try:
-                schema.declaration_by_name(name)
+                decl = schema.declaration_by_name(name)
+                try:
+                    bad = bool(decl.is_abstract())
+                except Exception:
+                    bad = False
             except Exception:
+                bad = True
+            if bad:
                 line = text.count("\n", 0, m.start()) + 1
                 out.append([line, name])
+    return out[:8]
+
+
+def _scan_bad_ifc_kwargs(sp):
+    """P1-26: AST-scan create_entity('IfcX', kw=...) calls and flag keyword
+    names that are not attributes of IfcX in IFC4 (e.g. ObjectTypeEnum)."""
+    try:
+        import ast
+        import ifcopenshell
+        schema = ifcopenshell.ifcopenshell_wrapper.schema_by_name("IFC4")
+        text = open(sp, encoding="utf-8", errors="replace").read()
+        tree = ast.parse(text)
+    except Exception:
+        return []
+    out = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        fn = node.func
+        is_ce = ((isinstance(fn, ast.Attribute) and fn.attr == "create_entity")
+                 or (isinstance(fn, ast.Name) and fn.id == "create_entity"))
+        if not is_ce:
+            continue
+        # root.create_entity(file, ifc_class=..., predefined_type=..., name=...)
+        # has its own fixed API kwargs, not schema attribute kwargs.
+        if any(kw.arg == "ifc_class" for kw in node.keywords):
+            continue
+        cls_name = None
+        if (node.args and isinstance(node.args[0], ast.Constant)
+                and isinstance(node.args[0].value, str)
+                and node.args[0].value.startswith("Ifc")):
+            cls_name = node.args[0].value
+        if not cls_name:
+            continue
+        try:
+            decl = schema.declaration_by_name(cls_name)
+            attr_list = [a.name() for a in decl.all_attributes()]
+            attrs = set(attr_list)
+        except Exception:
+            continue
+        for kw in node.keywords:
+            if kw.arg is None or kw.arg in attrs:
+                continue
+            out.append([getattr(kw, "lineno", node.lineno), cls_name, kw.arg,
+                        attr_list[:16]])
+    return out[:8]
+
+
+def _scan_bad_ifc_attrs(sp):
+    """P1-27: flag obj.Attr = ... where obj is a simple variable assigned from
+    create_entity('IfcX', ...) and Attr is not an attribute of IfcX."""
+    try:
+        import ast
+        import ifcopenshell
+        schema = ifcopenshell.ifcopenshell_wrapper.schema_by_name("IFC4")
+        text = open(sp, encoding="utf-8", errors="replace").read()
+        tree = ast.parse(text)
+    except Exception:
+        return []
+    cls_of = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            val = node.value
+            if (isinstance(val, ast.Call)
+                    and isinstance(val.func, ast.Attribute)
+                    and val.func.attr == "create_entity"
+                    and val.args and isinstance(val.args[0], ast.Constant)
+                    and isinstance(val.args[0].value, str)
+                    and val.args[0].value.startswith("Ifc")):
+                for tgt in node.targets:
+                    if isinstance(tgt, ast.Name):
+                        cls_of.setdefault(tgt.id, set()).add(val.args[0].value)
+    # Only infer vars whose class is unambiguous.
+    cls_one = {k: next(iter(v)) for k, v in cls_of.items() if len(v) == 1}
+    if not cls_one:
+        return []
+    out = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Attribute) or not isinstance(node.ctx, ast.Store):
+            continue
+        if not isinstance(node.value, ast.Name) or node.value.id not in cls_one:
+            continue
+        cls_name = cls_one[node.value.id]
+        try:
+            decl = schema.declaration_by_name(cls_name)
+            attrs = {a.name() for a in decl.all_attributes()}
+        except Exception:
+            continue
+        if node.attr and node.attr not in attrs:
+            out.append([node.lineno, cls_name, node.attr])
+    out.sort(key=lambda x: x[0])
     return out[:8]
 
 
@@ -5412,6 +5627,12 @@ def main():
     bad_cls = _scan_bad_ifc_classes(sp)
     if bad_cls:
         res["bad_ifc_classes"] = bad_cls
+    bad_kw = _scan_bad_ifc_kwargs(sp)
+    if bad_kw:
+        res["bad_ifc_kwargs"] = bad_kw
+    bad_at = _scan_bad_ifc_attrs(sp)
+    if bad_at:
+        res["bad_ifc_attrs"] = bad_at
     tmpd = tempfile.mkdtemp(prefix="ple_ifc_")
     outp = os.path.join(tmpd, "model.ifc")
     t0 = time.time()
@@ -5477,6 +5698,52 @@ if __name__ == "__main__":
 HC_CORPUS_PY = r'''#!/usr/bin/env python3
 """PLE v4 hard-check corpus scan (M5): governing-document flags + id hits."""
 ''' + _HC_PRELUDE + r'''
+def _scan_bad_ifc_attrs(sp):
+    """P1-27: flag obj.Attr = ... where obj is a simple variable assigned from
+    create_entity('IfcX', ...) and Attr is not an attribute of IfcX."""
+    try:
+        import ast
+        import ifcopenshell
+        schema = ifcopenshell.ifcopenshell_wrapper.schema_by_name("IFC4")
+        text = open(sp, encoding="utf-8", errors="replace").read()
+        tree = ast.parse(text)
+    except Exception:
+        return []
+    cls_of = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            val = node.value
+            if (isinstance(val, ast.Call)
+                    and isinstance(val.func, ast.Attribute)
+                    and val.func.attr == "create_entity"
+                    and val.args and isinstance(val.args[0], ast.Constant)
+                    and isinstance(val.args[0].value, str)
+                    and val.args[0].value.startswith("Ifc")):
+                for tgt in node.targets:
+                    if isinstance(tgt, ast.Name):
+                        cls_of.setdefault(tgt.id, set()).add(val.args[0].value)
+    # Only infer vars whose class is unambiguous.
+    cls_one = {k: next(iter(v)) for k, v in cls_of.items() if len(v) == 1}
+    if not cls_one:
+        return []
+    out = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Attribute) or not isinstance(node.ctx, ast.Store):
+            continue
+        if not isinstance(node.value, ast.Name) or node.value.id not in cls_one:
+            continue
+        cls_name = cls_one[node.value.id]
+        try:
+            decl = schema.declaration_by_name(cls_name)
+            attrs = {a.name() for a in decl.all_attributes()}
+        except Exception:
+            continue
+        if node.attr and node.attr not in attrs:
+            out.append([node.lineno, cls_name, node.attr])
+    out.sort(key=lambda x: x[0])
+    return out[:8]
+
+
 def main():
     cfg = json.loads(os.environ.get("PLE_HC_IN") or "{}")
     out_path = cfg["out"]
@@ -5745,6 +6012,52 @@ def _fill_grader_recall(out, cfg, cwd):
     ded = list(dict.fromkeys(ids))[:60]
     fam = list(dict.fromkeys(fams))[:30]
     out["grader_recall"] = {"ids": ded, "families": fam, "sources": srcs[:5]}
+
+
+def _scan_bad_ifc_attrs(sp):
+    """P1-27: flag obj.Attr = ... where obj is a simple variable assigned from
+    create_entity('IfcX', ...) and Attr is not an attribute of IfcX."""
+    try:
+        import ast
+        import ifcopenshell
+        schema = ifcopenshell.ifcopenshell_wrapper.schema_by_name("IFC4")
+        text = open(sp, encoding="utf-8", errors="replace").read()
+        tree = ast.parse(text)
+    except Exception:
+        return []
+    cls_of = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            val = node.value
+            if (isinstance(val, ast.Call)
+                    and isinstance(val.func, ast.Attribute)
+                    and val.func.attr == "create_entity"
+                    and val.args and isinstance(val.args[0], ast.Constant)
+                    and isinstance(val.args[0].value, str)
+                    and val.args[0].value.startswith("Ifc")):
+                for tgt in node.targets:
+                    if isinstance(tgt, ast.Name):
+                        cls_of.setdefault(tgt.id, set()).add(val.args[0].value)
+    # Only infer vars whose class is unambiguous.
+    cls_one = {k: next(iter(v)) for k, v in cls_of.items() if len(v) == 1}
+    if not cls_one:
+        return []
+    out = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Attribute) or not isinstance(node.ctx, ast.Store):
+            continue
+        if not isinstance(node.value, ast.Name) or node.value.id not in cls_one:
+            continue
+        cls_name = cls_one[node.value.id]
+        try:
+            decl = schema.declaration_by_name(cls_name)
+            attrs = {a.name() for a in decl.all_attributes()}
+        except Exception:
+            continue
+        if node.attr and node.attr not in attrs:
+            out.append([node.lineno, cls_name, node.attr])
+    out.sort(key=lambda x: x[0])
+    return out[:8]
 
 
 def main():
