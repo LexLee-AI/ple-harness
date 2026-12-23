@@ -1,6 +1,6 @@
-# QA · 29 题 0.60 记分板（29-task ≥0.60 scoreboard） — **v7**
+# QA · 29 题 0.60 记分板（29-task ≥0.60 scoreboard） — **v8**
 
-**维护**：QA（值守） · **基线 master**：`ffd060f6`（LexLee-AI/ple-harness，含 P1-9 #99 / P1-10 #100 / P1-11 #101） · **更新**：2026-12-23 04:27Z
+**维护**：QA（值守） · **基线 master**：`ffd060f6`（LexLee-AI/ple-harness，含 P1-9 #99 / P1-10 #100 / P1-11 #101） · **更新**：2026-12-23 04:52Z
 
 **目标（用户 15:01Z 新令 / lead 15:05Z 楼 7955897159）**：29/29 任务全部 ≥ 0.60。
 
@@ -9,15 +9,15 @@
 - **grading**：rubric 14 / checks 12 / checks-judge 3（`writeup/sweep29.json` / PR #84 `serve.RUBRIC_TASKS`）。
 - **v3.8**：v3.8 29 题 sweep（Nemotron），`writeup/sweep29.json`（mean 0.1354；≥0.60 = 2/29）。
 - **v4 当前 = 每道题「最新同口径」的一次 v4 实测分**；batch E 在 `42d45a52` 上复测的 6 道 rubric 题**取代**旧树分（下方"旧树 v4"列给对照）。
-- **29/29 题全部有分**（heat 仍为旧树 A 的 0.000，单题重跑 `51235298405` in_progress，出分后替换）。
-- **批次进度（2026-12-23 04:27Z）**：
+- **29/29 题全部有分**（v8：heat 已由单题重跑 `51235298405` @42d45a52 04:35Z success（4627 s）回收 **0.000** 替换旧树 A 分；数值不变，来源与根因已更新）。
+- **批次进度（2026-12-23 04:52Z）**：
 
 | 批次 | run | master | 状态 | 已出分 | 备注 |
 |---|---|---|---|---|---|
 | A | `51090163810` | `c9efa36d`（旧树） | 8/8 | 8 | 旧树基线；仅 foundation 0.041 未被后续批次取代 |
 | B | `51125230051` | `90b0a63` | 8/8 | 8 | mean 0.2166，≥0.60 **1/8**（les-mesh 1.000） |
 | C | `51147063599` + 重跑 `51235238413` | `752fa82` / `42d45a52` | 7/7 | 7 | mean **0.0462**；landscape 由单题重跑 `51235238413`（04:03Z success，2600 s）补出 **0.077922**（6/77） |
-| D | `51158967651` | `42d45a52` | 4/5 | 4 | data-center 0.000、wind **0.030**、mep 0.000、offset 0.000；**heat 单题重跑 `51235298405` in_progress** |
+| D | `51158967651` + 重跑 `51235298405` | `42d45a52` | 5/5 | 5 | mean **0.0060**（sum 0.030）：wind **0.030**；heat / data-center / mep / offset 均 0.000（heat 由重跑 `51235298405` 04:35Z success 补出 0.000） |
 | E | `51160948745` | `42d45a52` | 5/5 success | 6 | mean 0.2488（fire-memo 0.548、footing 0.468、solar-witness 0.254、shoring 0.139、solar-supp 0.065、fill 0.019） |
 
 - **距 0.60 缺口** = `0.60 − 当前 v4 分`，>0 未达标。
@@ -30,7 +30,7 @@
 | v3.8 sweep 29 题 | 0.1354 | 2/29 | 3.926 | fire 0.9147、pre-app 0.6154 |
 | v4 batch B（`90b0a63`） | 0.2166 | 1/8 | 1.733 | les-mesh **1.000** |
 | v4 batch C 7 题（`752fa82` + landscape 重跑） | 0.0462 | 0/7 | 0.323 | backfeed .082、landscape .078、lv-cable .073、cooling .044444、eor .027、mv .019、division-26 .000 |
-| v4 batch D 已出 4 题（`42d45a52`） | 0.0075 | 0/4 | 0.030 | wind .030；其余 3 题 0.000 |
+| v4 batch D 5 题（`42d45a52` + heat 重跑） | 0.0060 | 0/5 | 0.030 | wind .030；其余 4 题 0.000 |
 | v4 batch E 6 题（`42d45a52`） | 0.2488 | 0/6 | 1.493 | fire-memo .548、footing .468 最接近 |
 | **v4 全部 29 题** | **0.1883** | **3/29** | **5.4611** | ≥0.60：les-mesh 1.000、fire-solve 0.969、pre-app 0.872 |
 | ├ rubric 14 题 | — | 3/14 | 4.9237 | 目标 14×0.60=8.40，缺 **3.48** |
@@ -69,7 +69,7 @@
 | 26 | `data-hall-mep-routing` | checks | 0.0000 | **0.000** | D @42d45a52（2404 s） | 0.600 | 0.000 | **模型侧 ERR_EXEC**：solution.py `IfcFurniture.predefined_type='RACK'` → AttributeError，valid=0 |
 | 27 | `data-hall-mep-routing-offset` | checks | 0.0000 | **0.000** | D @42d45a52（20495 s） | 0.600 | 0.000 | 明细待回收（旧树：733 schema violations） |
 | 28 | `division-26-specifications` | checks | 0.0323 | **0.000** | C kit0 @752fa82 | 0.600 | — | 4 section 全判 not an edited guide specification（fidelity 0–0.004、length_ratio 0.03–0.14）：重写短摘要而非编辑 guide 模板；缺 17 hard id |
-| 29 | `heat-rejection-life-cycle-cost` | checks | 0.0000 | 0.000（旧树，待重跑） | A kit0 @c9efa36d | 0.600 | 0.000 | D 重测 355min 超时无分；**单题重跑 `51235298405` in_progress**，出分后以此替换 |
+| 29 | `heat-rejection-life-cycle-cost` | checks | 0.0000 | **0.000** | D 单题重跑 `51235298405` @42d45a52（04:35Z success，4627 s） | 0.600 | 0.000 | 模型提交 6 个 DXF 首行缺 group code（`non-integer group code at line 1` → dxf_pairs=0/entities=0）；PLANT count=0 → `schedule not parseable: no PLANT rows on the cooling tower schedule layer`，items=0、O=0；M6 6 defects C_BAD_DXF 真实拦截；register 42 行 matched 31 recall_hard .762 wrong_rows=0，missing_hard R09/R12/R14/R22/R29；M5/M3 0；旧 `42d45a52` M4 口径 wrong 11（早于 #100） |
 
 ## checks / checks-judge 15 题缺口表（v4 最新分；sum 0.5374 / 目标 9.00，缺 8.46）
 
@@ -88,7 +88,7 @@
 | `data-hall-mep-routing-offset` | 0.0000 | 0.000 | D | 明细待回收 |
 | `data-hall-mep-routing` | 0.0000 | 0.000 | D | 模型侧 ERR_EXEC（IfcFurniture.predefined_type） |
 | `foundation-strategy` | 0.0000 | 0.041 | A | parseable 1.0 但 hard 0；cost 6.54M vs bound 367k |
-| `heat-rejection-life-cycle-cost` | 0.0000 | 待重跑 | — | 旧树 no PLANT rows → items=0；singleton run `51235298405` in_progress |
+| `heat-rejection-life-cycle-cost` | 0.0000 | 0.000 | D 重跑 | 模型 DXF 首行缺 group code → dxf 无法解析、PLANT rows=0；C_BAD_DXF 真实拦截；register recall_hard .762、wrong_rows=0 |
 | `wind-diaphragm-shear` | 0.0000 | 0.030 | D | 旧树 7/7 scenario p=0、deck cost=Inf、deflection 146038；D 略升至 0.030，明细待回收 |
 
 ## 合并到 master 的修复（P0/P1-1…P1-11 全合；剩"cooling/wind 真样回放"验证项）
@@ -114,5 +114,5 @@
 - `writeup/sweep29.json`：https://github.com/LexLee-AI/ple-harness/blob/c9efa36d/writeup/sweep29.json
 - worker `analysis/CHECKS_60_GAP_ANALYSIS.md`：https://github.com/LexLee-AI/ple-harness/blob/7d2d3bf/analysis/CHECKS_60_GAP_ANALYSIS.md
 - #4：7978840348（lead 04:08Z landscape 0.077922）、7978890274（worker 回收 @7d2d3bf）、7978950370（assist playbook v1.20）、7977424512 / 7977504382（C/D/E 收尾与 cooling 0.044444）、7968555199 / 7969240810（E/D/C 明细）、7966093382 / 7966261122（B）
-- 在跑：heat `51235298405`（in_progress）；qwen fire-test `51239649727`（in_progress）；GLM fire-test `51239363367`（in_progress）
-- 未在 `ffd060f6` 复测的旧分：fire-solve-convergence 0.969、pre-application-capacity-response 0.872、foundation-strategy 0.041、heat（待重跑）
+- 在跑：qwen fire-test `51239649727`（in_progress）；GLM fire-test `51239363367`（in_progress）
+- 未在 `ffd060f6` 复测的旧分：fire-solve-convergence 0.969、pre-application-capacity-response 0.872、foundation-strategy 0.041
