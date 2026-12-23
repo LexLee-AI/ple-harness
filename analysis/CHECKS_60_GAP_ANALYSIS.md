@@ -360,10 +360,21 @@
   2. 若要单 run 内做多 trial：需改 workflow/eval 增加 `repeat` 维度和 results schema（`task_id × trial_index`）、日志 artifact 名加 trial_index，并把 `artifacts/<task>` 分目录；本轮不改，先用 3 次 dispatch 出方差。
 - 汇总方法与记分建议：每次 run 的 `results.json` 取 3 题分 + `grade.json` 失分项；逐题汇总 n=3 的 **mean、median、min、max、样本标准差、≥0.60 通过率（x/3）**，并报 9 个 task-trial 的 pooled mean；与旧单次分/baseline 并列，不直接覆盖 29 题最新分，等 lead/QA 决定记分板采用“最近单次”还是“3-trial 均值/中位数”。注意 `attempts=1` 时不重试 evaluator 故障；遇 judge 840s timeout 要标 unmeasured，不可混入 0 分。
 
+
+### 5.14 batch N `51319674548` @`5e8feefb`（P1-20 首战；截至 12:55Z 3 出分 + 1 job failure + 1 in_progress）
+
+- **kit0 `data-center-site-model` 0.000**（2897 s，12:14Z completed）：round1 `model.ifc` 1,098 B，`ifc_header_ok=true / ifc_has_endsec=true / ifc_has_end_iso=true / ifc_bad_ref_line=0 / ifc_schema=IFC4`，但 `C_IFC_NO_BUILDING` → `bounce 1/2` → 同刻 `convergence ON (2,576,372 tokens)`；模型响应 bounce 写出 25,167 B→8,408 B（15 个 `IFCBUILDING`，STEP 头/尾/引用合法），round2 hc 仅 `C_IFC_UNIT`（仍漏非数字实体号）→ convergence log-only，`verifier: skipped`；grader `IFC_INVALID / file:parse_error / parser crashed (signal 11)`。QA/assist 根因：L38–40/L58–60 出现 `#37b/#37c/#37d/#57b/#57c/#57d=IFCBUILDINGSTOREY(...)` 非十进制实体 ID；P1-20 首轮只报 `C_IFC_NO_BUILDING`，未同轮报 body 缺陷（P1-21/22 已合 master `20421a56`，待下轮实测）。
+- **kit1 `data-hall-mep-routing`：job failure，无结果**（12:29:37Z，~68 min）：`steps[12] Run` 在 in_progress 被 cancelled，Commit artifacts / Upload logs 均 pending → 无 artifacts/无 logs（blob 404），job timeout 355 min 未到，属 runner/进程侧中断；**需重派**，本轮不能记 0/unmeasured，29 题沿用旧分 0.000。
+- **kit2 `data-hall-mep-routing-offset` 0.000**（1267 s，11:52Z completed）：round1 `solution.py` 536 B stub → `C_SOLUTION_CRASH` → `bounce 1/2`；模型响应写出 74,678 B 脚本，但同时 `convergence ON (2,575,669 tokens)`；round2 `C_SOLUTION_CRASH`（log-only）→ verifier skipped；grader `ERR_EXEC`：L72 `AttributeError: module 'ifcopenshell' has no attribute 'api'`（未 `import ifcopenshell.api`）；final_message 截在 “Let me create the complete solution script:”。P1-19 命中/模型已写脚本但 convergence 过早、API 用法错误。
+- **kit4 `pre-application-capacity-response` 0.461538（18/39，7/14 条）**（1331 s，12:38Z completed；旧 K .589744，−0.1282；n=2 样本 .589744/.461538，mean .5256）：过 idx10 w10（pending 处置一致）、idx8 w2、idx12 w2、idx2 w1（文件名本轮正确）、idx7/9/11 w1；失 idx0 **w10**（仍写 qualified 3.0 MW、未 withhold）、idx1 **w6**（缺 Distribution Planning 条件前置句）、idx3/4/5/6/13 各 **w1**（Closed 行、journal、DP follow-up、oc_filecache、RA-2025-07-01 §3.7 仍缺）。
+- **kit3 `fire-solve-convergence` 仍 in_progress**（11:27Z 起 >88 min；出分后补录）。本轮 @`5e8feefb` 无 P1-21/22。
+- **若以 batch N 最新替换 pre-app（粗算，待 QA v20）**：29 题 sum **4.6731**、mean **0.1611**、≥0.60 仍 **1/29**；rubric 14 sum **4.1105**（缺 4.2895）、checks 15 sum .5626（缺 8.4374）、gap **12.7269**。fire-solve 尚待出分。
+
 ## 6. 给 lead / fixes 的结论（一句话）
 
 - **最高杠杆的 harness 修复是 P0-1（M6 解析）+ P0-2（IFC 预检）+ P0-3（foundation JSON schema）+ P0-4（heat 跨格式引用）**：它们直接对应 batch A 6 个 checks 题中的 5 个 0 分根因，且全部可离线用 v3.8 fixture 回放验证。
 - **任务级分数要过 0.60，所有 15 题都不能只修软项**：必须先把 `h=1`（全部硬检查族）与 objective（cost bound/feasibility）同时拿下；`data-hall-device-takeoff`、`seismic-diaphragm-shear` 是唯二「过完硬检查 + O′ 已达标即可稳过 0.60」的题，应作为最先冲线的两个样板。
+- **batch N（12:55Z 进行中）**：`51319674548` @`5e8feefb`：data-center 0（P1-20 首轮仅报 NO_BUILDING，模型修出 IFCBUILDING 但含 `#37b` 非数字实体号 → round2 C_IFC_UNIT → parse signal 11）；offset 0（round1 536B stub bounce→模型写 74KB 但 `ifcopenshell.api` 未 import，convergence ON 2.576M 同刻）；pre-app **.461538**（18/39；idx0 w10/idx1 w6/5×w1 失；n=2 mean .5256）；mep-routing kit1 job failure 无 artifacts 需重派；fire-solve in_progress。
 - **batch M（11:20Z 更正）**：2 题均 0.000；kit0 routing 为 ERR_NO_SUBMISSION/空 artifacts（未替换 solution.py stub），kit1 offset 实际已替换 solution.py 但 L131 `STRUCT_GRID_SIZE` 未定义（ERR_EXEC）；P1-19 `C_SOLUTION_CRASH` 首轮 bounce + convergence round2 log-only 按设计工作。
 - **batch K/L（QA v19 确认）**：K 高分池复现失败——les-mesh .280（4/14，index 7.5 vs 29.9、band 答反）、fire-solve .853（36/43）、pre-app .590（7/14，w10 提前确认 0.8 MW + 交 PDF 非 docx）；L data-center 仍 0，但 P1-18 实战触发 `C_IFC_BAD` fatal bounce（含 convergence once），模型只改首行 header、尾标 `END-ISO-10302-21`/`$.,`/缺 ENDSEC 未修且 235k tokens 耗尽；29/29 sum **4.8013**、mean **0.1656**、≥0.60 **1/29**、gap **12.5987**。
 - **`trials` 语义（11:20Z 核查）**：`--trials` 是不同任务并发度不是同题重复；`--tasks` 去重、`results` 按 task_id 单值；高分池 3-trial 需 **3 次独立 dispatch**（shards=5、trials=1、attempts=1、commit_artifacts=false）后按题汇总 mean/median/range/通过率；详见 §5.13。
