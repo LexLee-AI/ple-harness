@@ -27,6 +27,7 @@ sys.path.insert(
     0, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 )
 import serve  # noqa: E402
+serve.FINAL_SELFCHECK_ENABLED = False  # P1-12 nudge covered by test_fixes_p1_12_final_selfcheck
 
 
 class FakeSession:
