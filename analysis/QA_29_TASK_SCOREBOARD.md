@@ -1,6 +1,6 @@
-# QA · 29 题 0.60 记分板（29-task ≥0.60 scoreboard） — **v24**
+# QA · 29 题 0.60 记分板（29-task ≥0.60 scoreboard） — **v25**
 
-**维护**：QA（值守） · **基线 master**：`c50b6be`（LexLee-AI/ple-harness，含 P1-9 #99 … P1-26 #118、P1-27 #117、P1-28 #119；PR #120 P1-29 `fcf5803` CI unit SUCCESS，QA R165 PASS 待合） · **更新**：2026-12-23 18:50Z
+**维护**：QA（值守） · **基线 master**：`ea2186ba`（LexLee-AI/ple-harness，含 P1-9 #99 … P1-26 #118、P1-27 #117、P1-28 #119、P1-29 #120；PR #121 P1-30 `2a0f3f0e` CI unit SUCCESS，QA R169 PASS 待合） · **更新**：2026-12-23 19:15Z
 
 **目标（用户 15:01Z 新令 / lead 15:05Z 楼 7955897159）**：29/29 任务全部 ≥ 0.60。
 
@@ -8,9 +8,9 @@
 
 - **grading**：rubric 14 / checks 12 / checks-judge 3（`writeup/sweep29.json` / PR #84 `serve.RUBRIC_TASKS`）。
 - **v3.8**：v3.8 29 题 sweep（Nemotron），`writeup/sweep29.json`（mean 0.1354；≥0.60 = 2/29）。
-- **v4 当前 = 每道题「最新同口径」的一次 v4 实测分**。**v23 更新**：batch R 5/5 @cfbe2445（P1-26）与 S 3/3、T 2/2 入表——`fill-compaction-acceptance` **1.000000**（108/108，+0.694444）、`shoring-design-verification` **0.532787**（65/122，+0.114754）、`permission-to-operate-memo` **0.022727**（1/44，−0.295455）、`solar-supplemental-review` **0.194805**（15/77，−0.116883）、`footing-settlement-verification` 0.274194 持平（source 更新为 R kit4）；`data-center-site-model` 0.000（source S kit0 @cfbe2445；Q kit0 也 0.000）、`data-hall-mep-routing` 0.000（source T kit0 @c50b6be；S kit1 0.000）、`data-hall-mep-routing-offset` 0.000（v24 source T kit1 @c50b6be：3595 s，128 req，input 6,159,489 / cache 5,797,440 / output 106,246；convergence 2,531,468 → fatal once → `C_SOLUTION_CRASH` log-only；旧 source S kit2）；29/29 sum 5.2378→**5.6347**、mean 0.1806→**0.1943**、≥0.60 **2→3/29**（fill 1.000000、pre-app .948718、fire-solve .930233）；rubric 14 题 sum 4.6752→**5.0721**、缺 3.7248→**3.3279**；checks 15 题 0.5626 / 缺 8.4374 不变；总缺口 12.1622→**11.7653**。**v22 存档**：pre-app P kit2 `51348240799` @20567200 **0.948718**（37/39，n=3 .589744/.461538/.948718 mean .666667 median .589744）；29/29 sum 5.2378 / mean .1806 / ≥0.60 2/29。**v21 存档**：data-center O kit0 @ea0d86fd 0.000（5,649 s，Representation 指向 `IFCINDEXEDPOLYCURVE`）。 **v24 更新**：T kit1 offset 终态 0.000 入表（job `158802128637`，3595 s，128 req，solution.py 37,016 B / 34,562 chars，L807 仍 rc=1；bad classes `IfcX`/`IfcFloor`，missing imports `ifcopenshell.api.root` ×8；convergence 2,531,468 → fatal once → final `C_SOLUTION_CRASH` log-only；3/3 T 均 convergence fatal once 后未修）；29 题分数/mean/缺口与 v23 不变。
+- **v4 当前 = 每道题「最新同口径」的一次 v4 实测分**。**v23 更新**：batch R 5/5 @cfbe2445（P1-26）与 S 3/3、T 2/2 入表——`fill-compaction-acceptance` **1.000000**（108/108，+0.694444）、`shoring-design-verification` **0.532787**（65/122，+0.114754）、`permission-to-operate-memo` **0.022727**（1/44，−0.295455）、`solar-supplemental-review` **0.194805**（15/77，−0.116883）、`footing-settlement-verification` 0.274194 持平（source 更新为 R kit4）；`data-center-site-model` 0.000（source S kit0 @cfbe2445；Q kit0 也 0.000）、`data-hall-mep-routing` 0.000（source T kit0 @c50b6be；S kit1 0.000）、`data-hall-mep-routing-offset` 0.000（v24 source T kit1 @c50b6be：3595 s，128 req，input 6,159,489 / cache 5,797,440 / output 106,246；convergence 2,531,468 → fatal once → `C_SOLUTION_CRASH` log-only；旧 source S kit2）；29/29 sum 5.2378→**5.6347**、mean 0.1806→**0.1943**、≥0.60 **2→3/29**（fill 1.000000、pre-app .948718、fire-solve .930233）；rubric 14 题 sum 4.6752→**5.0721**、缺 3.7248→**3.3279**；checks 15 题 0.5626 / 缺 8.4374 不变；总缺口 12.1622→**11.7653**。**v22 存档**：pre-app P kit2 `51348240799` @20567200 **0.948718**（37/39，n=3 .589744/.461538/.948718 mean .666667 median .589744）；29/29 sum 5.2378 / mean .1806 / ≥0.60 2/29。**v21 存档**：data-center O kit0 @ea0d86fd 0.000（5,649 s，Representation 指向 `IFCINDEXEDPOLYCURVE`）。 **v24 更新**：T kit1 offset 终态 0.000 入表（job `158802128637`，3595 s，128 req，solution.py 37,016 B / 34,562 chars，L807 仍 rc=1；bad classes `IfcX`/`IfcFloor`，missing imports `ifcopenshell.api.root` ×8；convergence 2,531,468 → fatal once → final `C_SOLUTION_CRASH` log-only；3/3 T 均 convergence fatal once 后未修）；29 题分数/mean/缺口与 v23 不变。**v25 更新**：仅元信息——master 已合并 PR #120（P1-29，`ea2186ba`，18:45Z）；PR #121（P1-30）最新 head `2a0f3f0e` CI run `51415154385` unit SUCCESS、QA R169 PASS（R168 漏 force 终检已修），待 lead 合并；29 题分数/sum 5.6347/mean 0.1943/≥0.60 3/29/rubric 缺 3.3279/checks 缺 8.4374/总缺口 11.7653 均不变；截至 19:15Z 无在跑批次（R/S/T/Q 全终态）。
 - **29/29 题全部有分**。
-- **批次进度（2026-12-23 18:40Z）**：
+- **批次进度（2026-12-23 19:15Z）**：
 
 | 批次 | run | master | 状态 | 已出分 | 备注 |
 |---|---|---|---|---|---|
@@ -131,7 +131,7 @@
 | `heat-rejection-life-cycle-cost` | 0.0000 | 0.000 | D 重跑 | 模型 DXF 首行缺 group code → dxf 无法解析；C_BAD_DXF 真实拦截 |
 | `wind-diaphragm-shear` | 0.0000 | 0.000 | G @1e51f7ba | valid=1.0、exec ok、O_raw 0、mean_h 0、installed_cost=Infinity；模型 7/7 硬族失败 |
 
-## 合并到 master 的修复（P0/P1-1…P1-28 已合；PR #120 P1-29 待复核）
+## 合并到 master 的修复（P0/P1-1…P1-29 已合；PR #121 P1-30 待合并）
 
 | PR | 内容 | master |
 |---|---|---|
@@ -164,9 +164,10 @@
 | #117 | P1-27 abstract 类/非法 keyword/属性赋值扫描 + Representation `C_IFC_GEOM` + GlobalId 22 字符检查 + hint 扩充 | `c660c8f`（QA R155 PASS） |
 | #118 | P1-26 rubric 负向证据/冲突并排终稿自查（`DIRECT_ANSWERS_CONTRACT` + `FINAL_SELFCHECK_PROMPT`） | `cfbe2445`（QA R156 PASS） |
 | #119 | P1-28 ifcopenshell 0.8.5 API skeleton + 静态 API lint（未导入子模块/不存在 run 路径/assign_unit 非法 kwargs） | `c50b6be`（QA R158 PASS） |
-| #120（open） | P1-29 `_hc_ifc_scan_sections`：rc=0 时也把静态扫描 findings 报成 `C_IFC_SCHEMA`；`C_IFC_NO_BODY` 去掉 `ifc_geom_entities>0` 前提；hint 增结构事实（Axis/RefDirection→IfcDirection、ObjectPlacement→IfcLocalPlacement、RelAggregates 必填、IfcRelDecomposes 抽象）；`GOOD_IFC` fixture 补最小 body Representation | head `fcf5803`，CI run `51408833476/job 158847278445` unit SUCCESS；QA R165 PASS（本机 p0_2 17/17、p1_29/p1_24/25/26/28/p1_9/v4_hardchecks 全过；non-blocking：`HC_IFC_RUN_PY` 不再统计 `ifc_building_bodies`，solution.py 路径 NO_BODY zero-geom 待 P1-30） |
+| #120 | P1-29 `_hc_ifc_scan_sections`：rc=0 时也把静态扫描 findings 报成 `C_IFC_SCHEMA`；`C_IFC_NO_BODY` 去掉 `ifc_geom_entities>0` 前提；hint 增结构事实（Axis/RefDirection→IfcDirection、ObjectPlacement→IfcLocalPlacement、RelAggregates 必填、IfcRelDecomposes 抽象）；`GOOD_IFC` fixture 补最小 body Representation | **`ea2186ba`**（18:45Z 合并）；head `fcf5803`，CI run `51408833476/job 158847278445` unit SUCCESS；QA R165 PASS（本机 p0_2 17/17、p1_29/p1_24/25/26/28/p1_9/v4_hardchecks 全过） |
+| #121（open，QA R169 PASS） | P1-30：convergence fatal bounce 最多 2 次（第 2 次需交付物快照变更 + 时间/硬 cap 护栏）；`analyze_ifc` 增重复实体号/缺分号/裸 `#` 检测并入 `C_IFC_BAD`；`STATE_DIR` 随机 `/tmp/ple-<token>` 隔离 + `hc_conv_cap_check`；`HC_IFC_RUN_PY` 统计 `ifc_building_bodies`（solution.py 路径可触发 `C_IFC_NO_BODY`）；`wrap_up_gates` 用 `_hc_cap_gate_ran` 保证无 non-force gate 正常完成时回退 `hc_gate(force=True)` | head **`2a0f3f0e`**（base `ea2186ba`），CI run `51415154385/job 158869177893` unit SUCCESS；QA R169 PASS（R168 修复：count=max/低时间/`conv_cap<=0`/`hc_pass`/异常均回退 force；本机 p1_30、p0_2 17/17、p1_15/22/24/25×2/26/28/29、v4_hardchecks、v4_rubric 全过） |
 
-- **在跑/待复核**：截至 18:50Z 无在跑批次（R 5/5、S 3/3、T 2/2、Q 3/3 全终态）；PR #120 P1-29 @`fcf5803` CI unit SUCCESS（run `51408833476/job 158847278445`），QA R165 PASS 待 lead 合并；P1-30（fatal bounce ×2 + 哈希/时间护栏、`analyze_ifc` duplicate id/STEP lint、`/tmp/ple` 状态隔离、solution.py 路径 NO_BODY body 计数）建议以 #120 合并后 master 为 base；#80/#77 冻结勿动。
+- **在跑/待复核**：截至 19:15Z 无在跑批次（R 5/5、S 3/3、T 2/2、Q 3/3 全终态）；master `ea2186ba`（#120 P1-29 已合，master CI run `51410033399` success）；PR #121 P1-30 @`2a0f3f0e` CI unit SUCCESS（run `51415154385/job 158869177893`），QA R169 PASS 待 lead 合并（合并后建议按 worker `8005148751` 派 batch U 5 题复测）；#80/#77 冻结勿动。
 
 ## 证据链接
 
@@ -176,6 +177,6 @@
 - QA 独立回读：F kit1 fill grade.json 33/108（`/tmp/F_logs` artifact 17639109117）；H kit0 0.197115 / H kit1 0.274194 / H kit3 0.027027（logs artifacts 17639071679 / 17639641891 / 17638462173）；I kit4 reward 0.090625（logs artifact 17638929173）；I kit2 0.000 ERR_EXEC（logs artifact 17637797487）
 - qwen fire-test `51239649727`：**completed failure**（06:32Z）——judge 3 次 840 s 超时，`unmeasured`，无有效测量分，不进 29 题
 - 仅对照实验、不计入 29 题：GLM-4.7-flash fire-test `51239363367` 0.091346（不进 sweep）；PR #104 真样回放 QA 独立复跑通过（R126 7980771395）
-- 在跑/最新（18:50Z）：master `c50b6be`（#119 P1-28）；batch T `51395850011` 2/2 收齐（kit0 mep .000 1818 s / logs 17693081848；kit1 offset .000 3595 s / 128 req / logs 17695736314，solution.py 37,016 B L807 rc=1，IfcX/IfcFloor，missing root imports ×8）；batch R `51385366108` 5/5（fill 1.000000 108/108、shoring .532787 65/122、footing .274194、solar-supp .194805、permission .022727）；batch S 3/3 全 .000；batch Q 3/3 全 .000；PR #120 @fcf5803 CI SUCCESS，QA R165 PASS 待合；#80/#77 冻结
-- QA R159–R165：R159 `8002701969`（P1-29 评估）、R160 `8003396988`（S kit0 回读）、R161 `8003784797`（T kit0 回读）、R162 `8003998059`（PR120 CI 失败根因）、R163 `8004238953`（PR120 本机 P0-2 回归）、R164 `8004313279`（v23 推送+P1-30 边界）、R165（PR120 fcf5803 PASS + T kit1 回读 + v24）。
+- 在跑/最新（19:15Z）：master `ea2186ba`（#120 P1-29 已合）；PR #121 P1-30 @`2a0f3f0e` CI SUCCESS（run `51415154385`）、QA R169 PASS 待合；batch T 2/2 收齐（kit0 mep .000 1818 s / logs 17693081848；kit1 offset .000 3595 s / logs 17695736314）；batch R 5/5（fill 1.000000、shoring .532787、footing .274194、solar-supp .194805、permission .022727）；batch S 3/3、Q 3/3 全 .000；R/S/T/Q 全终态，无在跑批次；#80/#77 冻结
+- QA R159–R165：R159 `8002701969`（P1-29 评估）、R160 `8003396988`（S kit0 回读）、R161 `8003784797`（T kit0 回读）、R162 `8003998059`（PR120 CI 失败根因）、R163 `8004238953`（PR120 本机 P0-2 回归）、R164 `8004313279`（v23 推送+P1-30 边界）、R165 `8004491612`（PR120 fcf5803 PASS + T kit1 回读 + v24）、R166 `8004846892`、R167 `8005031543`（更正 R166）、R168 `8005065105`（PR121 d69b4df 漏 force 终检）、R169 `8005465676`（PR121 2a0f3f0e PASS）。
 - QA R154–R163 已发 #4：R154 `7997292365`（#116）、R155 `8000624371`（#117）、R156 `8000625107`（#118）、R157 `8000658502`（v22）、R158 `8002323376`（#119）、R159 `8002701969`（P1-29 评估）、R160 `8003396988`（S kit0 回读+P1-27 判读）、R161 `8003784797`（T kit0 回读+P1-29 合并意见）、R162 `8003998059`（PR120 CI 失败根因）、R163 `8004238953`（PR120 新 head 本机 P0-2 回归）；batch R/S/T 详细证据见 #4 楼 8003854137 / 8003375222 / 8003563000、8003646805 / 8003784797。
