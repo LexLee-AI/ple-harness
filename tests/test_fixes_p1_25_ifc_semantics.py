@@ -51,7 +51,7 @@ def main():
     assert "第 15 行" in e["ifc_rep_bad_first"][0], e
     assert e["ifc_guid_bad"] == 0, e
     dd = serve._hc_ifc_defects("model.ifc", e)
-    hit = [d for d in dd if d.startswith("C_IFC_SCHEMA:") and "Representation" in d]
+    hit = [d for d in dd if d.startswith("C_IFC_GEOM:") and "Representation" in d]
     assert hit and "IfcProductDefinitionShape" in hit[0], dd
     assert "EX_DH1" not in hit[0] or "IFCBUILDING" in hit[0], dd
 

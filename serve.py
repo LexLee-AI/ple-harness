@@ -3762,7 +3762,7 @@ def _hc_ifc_defects(name: str, e: dict[str, Any]) -> list[str]:
   if int(e.get("ifc_rep_bad") or 0) > 0:
     first = "; ".join(str(x) for x in (e.get("ifc_rep_bad_first") or [])[:3])[:320]
     defects.append(
-        f"C_IFC_SCHEMA: `{name}` 有 {int(e.get('ifc_rep_bad') or 0)} 处 IfcProduct.Representation 语义关系错误（{first}；Representation 必须指向 IfcProductDefinitionShape，不得直接指向 IfcIndexedPolyCurve/IfcExtrudedAreaSolid 等几何项，否则 grader 报 cannot be cast to IfcProductRepresentation / no_body）"
+        f"C_IFC_GEOM: `{name}` 有 {int(e.get('ifc_rep_bad') or 0)} 处 IfcProduct.Representation 语义关系错误（{first}；Representation 必须指向 IfcProductDefinitionShape，不得直接指向 IfcIndexedPolyCurve/IfcExtrudedAreaSolid 等几何项，否则 grader 报 cannot be cast to IfcProductRepresentation / no_body）"
     )
   if e.get("ifc_header_ok") and int(e.get("ifc_guid_bad") or 0) > 0:
     first = "; ".join(str(x) for x in (e.get("ifc_guid_bad_first") or [])[:3])[:280]
