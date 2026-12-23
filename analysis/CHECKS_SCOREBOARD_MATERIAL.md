@@ -1,6 +1,6 @@
 # 29 题记分板素材 · checks / checks-judge 15 题（worker 维护）
 
-> 供 QA 回填 `analysis/QA_29_TASK_SCOREBOARD.md` 的 v4 列；v3.8 基线来自 `writeup/sweep29.json`；v4 来自 batch A `51090163810`（base `c9efa36d`）/ batch B `51125230051`（base `90b0a63`）/ batch C `51147063599`（base `752fa82`）/ batch D `51158967651`（base `42d45a52`）/ batch E `51160948745`（base `42d45a52`，rubric）。更新：2026-12-23 09:50Z（纳入 batch K 3/3、batch L 终分；29 题新口径待 QA 确认）。每题的 v4 取最新已出分批次；评分口径以 QA 记分板为准。
+> 供 QA 回填 `analysis/QA_29_TASK_SCOREBOARD.md` 的 v4 列；v3.8 基线来自 `writeup/sweep29.json`；v4 来自 batch A `51090163810`（base `c9efa36d`）/ batch B `51125230051`（base `90b0a63`）/ batch C `51147063599`（base `752fa82`）/ batch D `51158967651`（base `42d45a52`）/ batch E `51160948745`（base `42d45a52`，rubric）。更新：2026-12-23 10:05Z（纳入 batch M 2/2；K/L/M 最新轮后 29 题口径待 QA 确认）。每题的 v4 取最新已出分批次；评分口径以 QA 记分板为准。
 
 | task | grading | v3.8 | v4 | v4 来源 | 备注 |
 |---|---|---:|---:|---|---|
@@ -55,5 +55,6 @@
 - **batch I 5/5 完成**（run `51271193147`，@`2bbddcdf`，mean **0.018125**）：foundation .091（旧 .041，+0.0496）；data-center/seismic/routing/offset 均 0.000（模型侧坏 IFC/API/代码；P1-15 fatal bounce 在 data-center 实战触发 1 次但新文件仍缺 ENDSEC/IFCBUILDING）。
 - **batch J 单题 `emergency-spillway-check`**（run `51282528634`，@`8e84fe55`）= **0.216216**（8/37；H kit3 .027 → +0.189；B .297）；docx 可读、无 `C_BAD_DOCX`/`fatal_bounce`，P1-17 未实战命中；失 2×w10（无 discharge right、41.5 cfs）+2×w3（1.29 ft freeboard、Windmill Lane half-improvements）。
 - **batch K `51286740851` 3/3 完成**（@`8e84fe55`）：les-mesh **.280**（旧 1.000）、fire-solve **.853**（旧 .969）、pre-app **.590**（旧 .872）；均值 **.5743**，≥0.60 仅 1/3；均为模型侧取值/格式/缺项。
+- **batch M `51297777344` 2/2 完成**（@`8d279533`，P1-19 首战）：`data-hall-mep-routing` 0.000（ERR_NO_SUBMISSION，空 artifacts；C_SOLUTION_CRASH bounce 1/2 → convergence 2.538M → round2 log-only；stub 未替换）；`data-hall-mep-routing-offset` 0.000（ERR_EXEC NameError STRUCT_GRID_SIZE；C_SOLUTION_CRASH bounce 1/2 → convergence 2.563M → round2 log-only；capture baseline true）；均旧分 0，不改 29 题 sum。
 - **batch L `51290836001` 完成**（@`1c397d1e`）：data-center **0.000**；P1-18 触发 `bounce 1/2 C_IFC_BAD` + convergence `fatal bounce once round 2/2 C_IFC_BAD`，但模型只修 header、仍缺 ENDSEC/END-ISO 与非法 `$.,`，235k tokens 耗尽，grader IFC_INVALID signal 6。
 - **模型对比**：qwen `51239649727` 终态 failure/unmeasured（judge 840s 超时，4 次尝试）；GLM-4.7-flash 单题 0.091346（19/208）低于 Nemotron 0.548077；主线继续 Nemotron。

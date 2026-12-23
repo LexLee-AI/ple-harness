@@ -334,8 +334,18 @@
 - **K/L 最新轮纳入后（worker 按表列值粗算，待 QA scoreboard 确认）**：les-mesh .280、fire-solve .853、pre-app .590 替换旧 A 档三项；sum **≈4.8013**、mean **≈0.1656**、≥0.60 **1/29**（仅 fire-solve .853）；checks sum .5626（缺 8.4374）、rubric sum **≈4.2387**（缺 ≈4.1613）、总缺口 **≈12.5987**。
 
 
+
+### 5.12 batch M `51297777344` @`8d279533`（P1-19 首战，2 题均 0.000）
+
+- 任务：`data-hall-mep-routing`（kit0，job 158464808570，718 s，job failure/evaluator exit 0）与 `data-hall-mep-routing-offset`（kit1，job 158464808803，1338 s）。
+- **P1-19 实战生效、非副作用**（与 fixes/QA R143 一致）：
+  - kit0：`M6 ifc script run ok=False rc=1` → `defects=['C_SOLUTION_CRASH']` → `bounce 1/2` → `convergence ON (2,538,233 tokens)` → round2 再次 `C_SOLUTION_CRASH`（wrap-up log-only）→ `verifier: skipped`；结果 `ERR_NO_SUBMISSION valid=0.0`、artifacts 0 files（empty）；stderr `dc_model submission stub was never replaced: no model was authored.`；模型自始未替换 solution.py stub。
+  - kit1：同链 `C_SOLUTION_CRASH` → bounce 1/2 → `convergence ON (2,563,534 tokens)` → round2 log-only → verifier skipped；grader `ERR_EXEC`：`solution.py line 131 NameError: name 'STRUCT_GRID_SIZE' is not defined`；capture `baseline: true`（solution.py 24,611 B stub 未改），模型止于 “Now let me update the solution script...”。
+- 结论：P1-19 检测有效且及时（首轮 ~2.5M tokens 时已 bounce），但两款模型都未在 convergence 前完成 solution.py（甚至未替换 stub）；0 分属模型侧零产出，不是 P1-19 回归。旧分本就 0，29 题 sum 不变。
+
 ## 6. 给 lead / fixes 的结论（一句话）
 
 - **最高杠杆的 harness 修复是 P0-1（M6 解析）+ P0-2（IFC 预检）+ P0-3（foundation JSON schema）+ P0-4（heat 跨格式引用）**：它们直接对应 batch A 6 个 checks 题中的 5 个 0 分根因，且全部可离线用 v3.8 fixture 回放验证。
 - **任务级分数要过 0.60，所有 15 题都不能只修软项**：必须先把 `h=1`（全部硬检查族）与 objective（cost bound/feasibility）同时拿下；`data-hall-device-takeoff`、`seismic-diaphragm-shear` 是唯二「过完硬检查 + O′ 已达标即可稳过 0.60」的题，应作为最先冲线的两个样板。
+- **batch M（10:05Z 更新）**：2 题均 0.000（routing ERR_NO_SUBMISSION 空 artifacts、offset ERR_EXEC STRUCT_GRID_SIZE）；P1-19 `C_SOLUTION_CRASH` 首轮 bounce + convergence round2 log-only 按设计工作，模型未替换 solution.py stub。
 - **batch K/L（09:50Z 更新）**：batch K 高分池复现失败——les-mesh .280（4/14，index 7.5 vs 29.9、band 答反）、fire-solve .853（36/43）、pre-app .590（7/14，w10 提前写 0.8 MW 可容量 + 交 PDF 非 docx）；batch L data-center 仍 0，但 P1-18 实战触发 2 次 C_IFC_BAD fatal bounce（含 convergence once），模型只改 header、`END-ISO-10302-21`/`$.,` 未修且 235k tokens 耗尽；若 K/L 新分纳入，29 题 sum ≈4.8013、mean ≈0.1656、≥0.60 1/29（待 QA 确认）。：batch F 5/5 完成均值 .2278（landscape .104、shoring .418、solar-supp .312、fill .306、data-center 0）；P1-12 nudge 仅 landscape/shoring 触发（正收益 +.026/+.279），solar-supp/fill 未触发（+.247/+.287 属采样改善）；data-center 0 因 `ISO-10302-21` header 拼错且 convergence 后 `C_IFC_BAD` 只 log；P1-15 已 QA PASS 待合并后复测；P1-14 回放闭环但 wind 新采样 0.000（header 缺列 + cost Inf）；batch H 已出 3/5 题（fire .197、footing .274、emergency .027）均回退，emergency 为模型损坏 docx；qwen 因 judge 840s 超时 unmeasured，模型主线维持 Nemotron。
