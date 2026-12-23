@@ -3834,6 +3834,24 @@ def _hc_ifc_run_defects(ir: dict[str, Any]) -> list[str]:
           bits.append(str(x))
       msg += ("；实体属性赋值不存在于该实体 schema（同轮全部改掉，如 IfcAxis2Placement3D 用 Location 而非 Point）: "
               + "；".join(bits))
+    bad_api = ir.get("bad_ifc_api") or []
+    if bad_api:
+      bits = []
+      for x in bad_api[:8]:
+        try:
+          ln, kind, name = int(x[0]), str(x[1]), str(x[2])
+          if kind == "missing_import":
+            bits.append(f"第 {ln} 行访问 ifcopenshell.api.{name} 但未导入该子模块（加 `import ifcopenshell.api.{name}` 或 `from ifcopenshell.api import {name}`）")
+          elif kind == "bad_run":
+            bits.append(f"第 {ln} 行 ifcopenshell.api.run('{name}') 在 0.8.5 不存在（改用 ifcopenshell.api.root.create_entity(model, ifc_class=...) / ifcopenshell.api.pset.add_pset 等模块函数）")
+          elif kind == "assign_unit_kwarg":
+            bits.append(f"第 {ln} 行 assign_unit 不接受 `{name}` 关键字（0.8.5 用 length/area/volume 三个 {{'is_metric': True, 'raw': ...}} 字典；见下方 API facts）")
+          else:
+            bits.append(f"第 {ln} 行 {kind} {name}")
+        except Exception:  # pylint: disable=broad-except
+          bits.append(str(x))
+      msg += ("；ifcopenshell 0.8.5 API 用法错误（同轮全部改掉）: "
+              + "；".join(bits))
     return [msg]
   if ir.get("error"):
     err = str(ir["error"])
@@ -4387,9 +4405,32 @@ def _hc_now() -> str:
 
 HC_IFC_API_HINT = (
     "\nIFC/ifcopenshell quick facts for this environment (verified against "
-    "the installed 0.8.4 runtime): (1) `import ifcopenshell` does NOT expose "
-    "`ifcopenshell.api`; also `import ifcopenshell.api` (and the submodule you "
-    "call) before using it. (2) Prefer keyword args on `file.create_entity`: "
+    "the installed 0.8.5 runtime): (0) 0.8.5 minimal working skeleton — "
+    "`import ifcopenshell, ifcopenshell.api.root, ifcopenshell.api.unit; "
+    "m=ifcopenshell.file(schema='IFC4'); "
+    "proj=ifcopenshell.api.root.create_entity(m, ifc_class='IfcProject', name='P'); "
+    "ifcopenshell.api.unit.assign_unit(m, "
+    "length={'is_metric': True, 'raw': 'MILLIMETRE'}, "
+    "area={'is_metric': True, 'raw': 'SQUARE_METRE'}, "
+    "volume={'is_metric': True, 'raw': 'CUBIC_METRE'})`. "
+    "`ifcopenshell.api.unit` is NOT auto-loaded: you MUST run "
+    "`import ifcopenshell.api.unit` (or `from ifcopenshell.api import unit`) "
+    "before `ifcopenshell.api.unit.assign_unit(...)`; otherwise it raises "
+    "`AttributeError: module 'ifcopenshell.api' has no attribute 'unit'`. "
+    "Calling `assign_unit(m)` with no length/area/volume dicts raises "
+    "`IndexError: list index out of range` in 0.8.5; `LengthUnit`/`AngleUnit` "
+    "kwargs are invalid. Do NOT call `ifcopenshell.api.run('root.createIfcProject')`, "
+    "`ifcopenshell.api.run('root.createIfcFurniture')`, or "
+    "`ifcopenshell.api.run('root.createIfcPropertySet')` — those modules do not "
+    "exist in 0.8.5 (use "
+    "`ifcopenshell.api.root.create_entity(m, ifc_class='IfcFurniture', "
+    "predefined_type='USERDEFINED', name='...')`; for psets `import "
+    "ifcopenshell.api.pset; ps=ifcopenshell.api.pset.add_pset(m, product=obj, "
+    "name='Pset_X'); ifcopenshell.api.pset.edit_pset(m, pset=ps, "
+    "properties={'K':'V'})`). (1) `import ifcopenshell` does NOT expose "
+    "`ifcopenshell.api`; also `import ifcopenshell.api` AND the exact submodule "
+    "you call (e.g. `ifcopenshell.api.root`, `ifcopenshell.api.unit`, "
+    "`ifcopenshell.api.pset`) before using it. (2) Prefer keyword args on `file.create_entity`: "
     "`doc.create_entity('IfcCartesianPoint', Coordinates=(x, y, z))` — "
     "keywords are case-sensitive IFC attribute names (not `coordinates`) and "
     "must be real attributes of that entity (check "
@@ -5618,6 +5659,95 @@ def _scan_bad_ifc_attrs(sp):
     return out[:8]
 
 
+def _scan_bad_ifc_api(sp):
+    """P1-28: statically flag ifcopenshell 0.8.5 API misuse:
+    (a) ifcopenshell.api.<submodule> attribute access without importing that
+        submodule (the common `unit` AttributeError);
+    (b) legacy ifcopenshell.api.run('root.createIfc...') paths that do not
+        exist in 0.8.5;
+    (c) assign_unit() called with invalid LengthUnit/AngleUnit kwargs."""
+    try:
+        import ast
+        import importlib.util
+        import ifcopenshell.api as _ifc_api
+        text = open(sp, encoding="utf-8", errors="replace").read()
+        tree = ast.parse(text)
+    except Exception:
+        return []
+    api_dir = os.path.dirname(getattr(_ifc_api, "__file__", "") or "")
+    submods = set()
+    try:
+        for nm in os.listdir(api_dir):
+            if nm.startswith("_") or nm == "__pycache__":
+                continue
+            if os.path.isdir(os.path.join(api_dir, nm)) and os.path.exists(
+                    os.path.join(api_dir, nm, "__init__.py")):
+                submods.add(nm)
+    except Exception:
+        submods = set()
+    imported = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for al in node.names:
+                imported.add(al.name)
+        elif isinstance(node, ast.ImportFrom):
+            mod = node.module or ""
+            if mod.startswith("ifcopenshell.api"):
+                imported.add(mod)
+                for al in node.names:
+                    imported.add(mod + "." + al.name)
+
+    def _chain(n):
+        parts = []
+        while isinstance(n, ast.Attribute):
+            parts.append(n.attr)
+            n = n.value
+        if isinstance(n, ast.Name):
+            parts.append(n.id)
+            return parts[::-1]
+        return []
+
+    out, seen = [], set()
+
+    def _add(key, row):
+        if key not in seen:
+            seen.add(key)
+            out.append(row)
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute):
+            ch = _chain(node)
+            if (len(ch) == 3 and ch[0] == "ifcopenshell" and ch[1] == "api"
+                    and ch[2] in submods
+                    and ("ifcopenshell.api." + ch[2]) not in imported):
+                ln = getattr(node, "lineno", 0)
+                _add(("imp", ln, ch[2]), [ln, "missing_import", ch[2], ""])
+        if isinstance(node, ast.Call):
+            ch = _chain(node.func)
+            if ch == ["ifcopenshell", "api", "run"] and node.args:
+                a0 = node.args[0]
+                if isinstance(a0, ast.Constant) and isinstance(a0.value, str):
+                    usecase = a0.value
+                    ok = False
+                    try:
+                        ok = bool(importlib.util.find_spec(
+                            "ifcopenshell.api." + usecase))
+                    except Exception:
+                        ok = False
+                    if not ok:
+                        ln = getattr(node, "lineno", 0)
+                        _add(("run", ln, usecase),
+                             [ln, "bad_run", usecase, ""])
+            if ch and ch[-1] == "assign_unit":
+                for kw in node.keywords:
+                    if kw.arg in ("LengthUnit", "AngleUnit", "Length", "Angle"):
+                        ln = getattr(node, "lineno", 0)
+                        _add(("kw", ln, kw.arg),
+                             [ln, "assign_unit_kwarg", kw.arg, ""])
+    out.sort(key=lambda x: x[0])
+    return out[:8]
+
+
 def main():
     cfg = json.loads(os.environ.get("PLE_HC_IN") or "{}")
     out_path = cfg["out"]
@@ -5637,6 +5767,9 @@ def main():
     bad_at = _scan_bad_ifc_attrs(sp)
     if bad_at:
         res["bad_ifc_attrs"] = bad_at
+    bad_api = _scan_bad_ifc_api(sp)
+    if bad_api:
+        res["bad_ifc_api"] = bad_api
     tmpd = tempfile.mkdtemp(prefix="ple_ifc_")
     outp = os.path.join(tmpd, "model.ifc")
     t0 = time.time()
