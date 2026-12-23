@@ -3786,6 +3786,16 @@ def _hc_ifc_run_defects(ir: dict[str, Any]) -> list[str]:
     msg = (f"C_SOLUTION_CRASH: `{script}` 运行失败 rc={rc}"
            f"（{ir.get('sec', '?')}s）")
     msg += ("；stderr 末尾:\n" + tail[-800:]) if tail else "；无 stderr 输出"
+    bad_cls = ir.get("bad_ifc_classes") or []
+    if bad_cls:
+      bits = []
+      for x in bad_cls[:8]:
+        try:
+          bits.append(f"第 {int(x[0])} 行 {str(x[1])}")
+        except Exception:  # pylint: disable=broad-except
+          bits.append(str(x))
+      msg += ("；脚本引用了 IFC4 schema 中不存在的实体类（同轮全部改掉）: "
+              + "；".join(bits))
     return [msg]
   if ir.get("error"):
     err = str(ir["error"])
@@ -5305,6 +5315,38 @@ def _find_script(name, cwd):
     return None
 
 
+def _scan_bad_ifc_classes(sp):
+    """P1-25: statically list Ifc* class names in create_entity calls that are
+    not declared in the IFC4 schema, so one fatal bounce can fix all typos
+    instead of discovering them one crash at a time."""
+    try:
+        import ifcopenshell
+        schema = ifcopenshell.ifcopenshell_wrapper.schema_by_name("IFC4")
+    except Exception:
+        return []
+    try:
+        text = open(sp, encoding="utf-8", errors="replace").read()
+    except Exception:
+        return []
+    out, seen = [], set()
+    pats = (
+        r"create_entity\s*\(\s*['\"](Ifc[A-Za-z0-9_]+)['\"]",
+        r"ifc_class\s*=\s*['\"](Ifc[A-Za-z0-9_]+)['\"]",
+    )
+    for pat in pats:
+        for m in re.finditer(pat, text):
+            name = m.group(1)
+            if name in seen:
+                continue
+            seen.add(name)
+            try:
+                schema.declaration_by_name(name)
+            except Exception:
+                line = text.count("\n", 0, m.start()) + 1
+                out.append([line, name])
+    return out[:8]
+
+
 def main():
     cfg = json.loads(os.environ.get("PLE_HC_IN") or "{}")
     out_path = cfg["out"]
@@ -5315,6 +5357,9 @@ def main():
         res["error"] = "script missing"
         json.dump({"ifc_run": res}, open(out_path, "w"))
         return
+    bad_cls = _scan_bad_ifc_classes(sp)
+    if bad_cls:
+        res["bad_ifc_classes"] = bad_cls
     tmpd = tempfile.mkdtemp(prefix="ple_ifc_")
     outp = os.path.join(tmpd, "model.ifc")
     t0 = time.time()
