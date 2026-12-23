@@ -42,9 +42,17 @@ MEMO = "Bramwick_Commons_Screen_Memo.docx"
 
 
 def _write_docx(path: str, n: int = 4000) -> None:
+    import io, zipfile
     os.makedirs(os.path.dirname(path), exist_ok=True)
+    body = "memo text " * (n // 10 + 1)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("[Content_Types].xml", "<Types/>")
+        z.writestr("_rels/.rels", "<Relationships/>")
+        z.writestr("word/document.xml",
+                   "<w:document><w:body><w:p><w:r><w:t>" + body + "</w:t></w:r></w:p></w:body></w:document>")
     with open(path, "wb") as f:
-        f.write(b"PK\x03\x04" + b"w" * n)
+        f.write(buf.getvalue())
 
 
 def _run_probe(cfg: dict, cwd: str) -> dict:
