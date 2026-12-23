@@ -8581,8 +8581,11 @@ class Agent:
     if left is not None and left <= FATAL_BOUNCE_MIN_SECONDS:
       return False
     self.hc_last_round = None
+    self._hc_cap_gate_ran = False
     try:
-      return await self.hc_gate() == "bounce"
+      verdict = await self.hc_gate()
+      self._hc_cap_gate_ran = True  # gate actually ran and logged
+      return verdict == "bounce"
     except Exception as exc:  # pylint: disable=broad-except
       await self.session.log(
           f"v4 hc: convergence cap check failed ({str(exc)[:160]})"
@@ -9036,22 +9039,23 @@ class Agent:
         )
     if HARDCHECK_ENABLED and HC_ROUNDS > 0:
       try:
-        ran_nonforce = False
+        self._hc_cap_gate_ran = False
         if (allow_fatal_bounce and not self.hc_pass
             and getattr(self, "conv_cap", 0) > 0
             and self._hc_fatal_bounce_count() < HC_FATAL_BOUNCE_MAX):
           left_hc = self.session.time_left()
           if left_hc is None or left_hc > FATAL_BOUNCE_MIN_SECONDS:
-            # hc_conv_cap_check runs the non-force gate (and logs residual
-            # defects) unless a fatal bounce is available and fires.
-            ran_nonforce = True
+            # hc_conv_cap_check runs the non-force gate, logs residual
+            # defects and sets _hc_cap_gate_ran only if the gate returned
+            # normally. A fatal bounce returns True and continues the loop.
             if await self.hc_conv_cap_check():
               self.hc_last_round = None
               return True
-        if not ran_nonforce:
-          # No fatal bounce was available/runnable (count == max, hc_pass,
-          # cost-cap conv_cap<=0, or too little time): fall back to the
-          # log-only force gate so the final hard-check is never skipped.
+        if not getattr(self, "_hc_cap_gate_ran", False):
+          # No non-force gate ran to completion (count == max, hc_pass,
+          # cost-cap conv_cap<=0, too little time, or an exception): fall
+          # back to the log-only force gate so the final hard-check is
+          # never skipped (QA R168 / assist 19:06Z).
           await self.hc_gate(force=True)
       except Exception as exc:  # pylint: disable=broad-except
         await self.session.log(
