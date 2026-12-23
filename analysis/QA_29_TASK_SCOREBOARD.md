@@ -1,6 +1,6 @@
-# QA · 29 题 0.60 记分板（29-task ≥0.60 scoreboard） — **v10**
+# QA · 29 题 0.60 记分板（29-task ≥0.60 scoreboard） — **v11**
 
-**维护**：QA（值守） · **基线 master**：`1e51f7ba`（LexLee-AI/ple-harness，含 P1-9 #99 … P1-12 #102、P1-13 #103、P1-14 #104；landscape 新分实测于 `d562859e`） · **更新**：2026-12-23 06:16Z
+**维护**：QA（值守） · **基线 master**：`1e51f7ba`（LexLee-AI/ple-harness，含 P1-9 #99 … P1-12 #102、P1-13 #103、P1-14 #104；landscape 新分实测于 `d562859e`） · **更新**：2026-12-23 06:45Z
 
 **目标（用户 15:01Z 新令 / lead 15:05Z 楼 7955897159）**：29/29 任务全部 ≥ 0.60。
 
@@ -10,17 +10,17 @@
 - **v3.8**：v3.8 29 题 sweep（Nemotron），`writeup/sweep29.json`（mean 0.1354；≥0.60 = 2/29）。
 - **v4 当前 = 每道题「最新同口径」的一次 v4 实测分**；batch E 在 `42d45a52` 上复测的 6 道 rubric 题**取代**旧树分（下方"旧树 v4"列给对照）；v10 起 batch F（@d562859e）landscape 0.103896、shoring 0.418033 取代前值，batch G（@1e51f7ba）wind 0.000 取代 D 0.030。
 - **29/29 题全部有分**（v10：heat 由重跑 `51235298405` @42d45a52 回收 0.000；wind 由 G `51257994291` @1e51f7ba 回收 0.000）。
-- **批次进度（2026-12-23 06:16Z）**：
+- **批次进度（2026-12-23 06:45Z）**：
 
 | 批次 | run | master | 状态 | 已出分 | 备注 |
 |---|---|---|---|---|---|
 | A | `51090163810` | `c9efa36d`（旧树） | 8/8 | 8 | 旧树基线；仅 foundation 0.041 未被后续批次取代 |
 | B | `51125230051` | `90b0a63` | 8/8 | 8 | mean 0.2166，≥0.60 **1/8**（les-mesh 1.000） |
 | C | `51147063599` + 重跑 `51235238413` | `752fa82` / `42d45a52` | 7/7 | 7 | mean **0.0462**；landscape 由单题重跑 `51235238413`（04:03Z success，2600 s）补出 **0.077922**（6/77） |
-| D | `51158967651` + 重跑 `51235298405` | `42d45a52` | 5/5 | 5 | mean **0.0060**（sum 0.030）：wind **0.030**；heat / data-center / mep / offset 均 0.000（heat 由重跑 `51235298405` 04:35Z success 补出 0.000） |
+| D | `51158967651` + 重跑 `51235298405` | `42d45a52` | 5/5 | 5 | mean **0.0060**（sum 0.030）：wind 0.030（已被 G 0.000 取代）；heat / data-center / mep / offset 均 0.000（heat 由重跑 `51235298405` 04:35Z success 补出 0.000） |
 | E | `51160948745` | `42d45a52` | 5/5 success | 6 | mean 0.2488（fire-memo 0.548、footing 0.468、solar-witness 0.254、shoring 0.139、solar-supp 0.065、fill 0.019） |
 | F | `51254425661` | `d562859e` | 2/5 | 2 | landscape **0.103896**（8/77，前 0.077922）、shoring **0.418033**（51/122，前 0.139344，+0.2787）；fill/solar-supp/data-center 3 题 in_progress |
-| G | `51257994291` | `1e51f7ba` | 1/2 | 1 | wind **0.000**（valid=1.0、exec ok；模型 7/7 硬族失败，P1-14 回放已复现，非 harness 误伤）；cooling in_progress |
+| G | `51257994291` | `1e51f7ba` | 2/2 | 2 | mean **0.0250**：wind **0.000**（valid=1.0、exec ok；模型 7/7 硬族失败，P1-14 回放已复现，非 harness 误伤）、cooling **0.050000**（reward.txt 0.05 / delivered 0.00408；旧 0.044444，+0.005556） |
 
 - **距 0.60 缺口** = `0.60 − 当前 v4 分`，>0 未达标。
 - **失败主因**：rubric 14 题引 `writeup/sweep_failure_buckets.csv` 及各批回收楼（assist playbook）；checks 15 题引 worker `analysis/CHECKS_60_GAP_ANALYSIS.md` — 计分代数 `score = 0.4p + 0.6[h=1]O′`：任一硬检查族失败 → 上限 0.40。
@@ -35,10 +35,10 @@
 | v4 batch D 5 题（`42d45a52` + heat 重跑） | 0.0060 | 0/5 | 0.030 | wind .030；其余 4 题 0.000 |
 | v4 batch E 6 题（`42d45a52`） | 0.2488 | 0/6 | 1.493 | fire-memo .548、footing .468 最接近 |
 | v4 batch F 已出 2 题（`d562859e`） | 0.2610 | 0/2 | 0.5219 | landscape .103896、shoring .418033 |
-| v4 batch G 已出 1 题（`1e51f7ba`） | 0.0000 | 0/1 | 0.000 | wind .000（由 D .030 回退，模型侧） |
-| **v4 全部 29 题** | **0.1978** | **3/29** | **5.7362** | ≥0.60：les-mesh 1.000、fire-solve 0.969、pre-app 0.872 |
+| v4 batch G 2 题（`1e51f7ba`） | 0.0250 | 0/2 | 0.050 | wind .000（由 D .030 回退，模型侧）、cooling .050（旧 .044444） |
+| **v4 全部 29 题** | **0.1980** | **3/29** | **5.7417** | ≥0.60：les-mesh 1.000、fire-solve 0.969、pre-app 0.872 |
 | ├ rubric 14 题 | — | 3/14 | 5.2287 | 目标 14×0.60=8.40，缺 **3.17** |
-| └ checks 15 题 | — | 0/15 | 0.5074 | 目标 15×0.60=9.00，缺 **8.49** |
+| └ checks 15 题 | — | 0/15 | 0.5130 | 目标 15×0.60=9.00，缺 **8.49** |
 | 目标 | — | 29/29 | 17.40 | 总缺口 **11.66** |
 
 ## 29 题记分板（按当前 v4 降序）
@@ -89,7 +89,8 @@
 - `writeup/sweep29.json`：https://github.com/LexLee-AI/ple-harness/blob/c9efa36d/writeup/sweep29.json
 - worker `analysis/CHECKS_60_GAP_ANALYSIS.md`：https://github.com/LexLee-AI/ple-harness/blob/7d2d3bf/analysis/CHECKS_60_GAP_ANALYSIS.md
 - #4：7981670217（lead 06:07Z wind 0.000 @1e51f7ba）、7981811847（lead 06:11Z shoring 0.418033 @d562859e）、7981242014（lead 05:49Z landscape 0.103896 @d562859e）、7980771395（QA R126 P1-14 独立回放）、7978840348（lead 04:08Z landscape 0.077922）、7978890274（worker 回收 @7d2d3bf）、7978950370（assist playbook v1.20）、7977424512 / 7977504382（C/D/E 收尾与 cooling 0.044444）、7968555199 / 7969240810（E/D/C 明细）、7966093382 / 7966261122（B）
-- 在跑（06:16Z）：batch F `51254425661`（landscape 0.103896、shoring 0.418033 已出；fill/solar-supp/data-center in_progress）；batch G `51257994291` @1e51f7ba（wind 0.000 已出；cooling in_progress）；qwen fire-test `51239649727`（in_progress ~2h35m）
+- 在跑（06:45Z）：batch F `51254425661`（landscape 0.103896、shoring 0.418033、data-center 0.000 已出；kit3 06:36Z completed success 待回收分数，kit1 仍 in_progress）；batch G 2/2 完成（wind 0.000、cooling 0.050000）
+- qwen fire-test `51239649727`：**completed failure**（06:32Z）——kit0 `fire-test-validation-memo` 三次判分均 judge timed out after 840 s，`grader failed`，`unmeasured`，无有效测量分（results.json 记 `google-cloud/gemini-4-neon: 0.000` 但注明 no measurement）→ 该对比实验无效，不进 29 题
 - 仅对照实验、不计入 29 题：GLM-4.7-flash fire-test `51239363367` 0.091346（vs Nemotron 0.548077，不进 sweep）；PR #104 真样回放 QA 独立复跑通过（R126 7980771395）：cooling verified 1→9 / hard_wrong 9→0 / precision_gate 1.0，wind 前 6 行 verified 0→6 / superseded 6→0
 - 未在 `ffd060f6` 复测的旧分：fire-solve-convergence 0.969、pre-application-capacity-response 0.872、foundation-strategy 0.041
 | 1 | `les-mesh-resolution` | rubric | 0.2683 | **1.000** | B kit0 `51125230051` @90b0a63 | **达标 ✓** | — | 首个 ≥0.60 实测满分；成功条件见 assist playbook §6.1 |
@@ -109,14 +110,14 @@
 | 15 | `permission-to-operate-memo` | rubric | 0.0682 | **0.068** | B kit1 @90b0a63 | 0.532 | — | 3/44 weighted；结论写反（应指出 8/04/2025 不能发）；缺 RTU station service、per-inverter 等 |
 | 16 | `engineers-estimate-check` | rubric | 0.0652 | **0.065** | B kit2 @90b0a63 | 0.535 | — | 明细待回收；v3.8 c×7 |
 | 17 | `solar-supplemental-review` | rubric | 0.0519 | **0.065** | E s3 @42d45a52 | 0.535 | 0.273 | 旧树 0.273→0.065，明细待回收（rubric 方差待判） |
-| 18 | `cooling-water-flush-plan` | checks | 0.0528 | **0.044444** | C kit1 @752fa82（01:13:41Z 判分后 job 超时 cancel） | 0.556 | — | reward .044444、hard_pass_rate 0、programme_cost 19,214.41；checks 细项待回收；PR #100 后 M4 precision 门控改 hard_wrong，真样回放待 worker 共享 |
+| 18 | `cooling-water-flush-plan` | checks | 0.0528 | **0.050000** | G kit0 `51257994291` @1e51f7ba（job 158333000715，2718 s；reward.txt 0.05 / delivered 0.00408） | 0.550 | 0.044444（C kit1 @752fa82 日志回收） | valid=1.0、hard_pass_rate=0、mean_O=0；programme_cost_usd **27,918.37**（< bound 50,361.07，旧 119,214.41）；register forfeit 8 families（R03/R06/R12/R16/R21/R28/R29/R32 → H02/H05/H08/H09/H12/H17/H18/H20 不计分）；M4 rows20 verified8 wrong12 全 soft（noclause11/nodoc1）、hard_wrong 0、precision_gate 1.0（P1-13 生效） |
 | 19 | `foundation-strategy` | checks-judge | 0.0000 | **0.041** | A s4 @c9efa36d | 0.559 | 0.041 | parseable 1.0、hard 0；cost 6.54M vs bound 367k（尚未在 `ffd060f6` 复测） |
 | 20 | `eor-review-corrections` | checks-judge | 0.0604 | **0.027** | C kit0 @752fa82 | 0.573 | — | 34 items、mean_p .0667、hard_pass_rate 0、objective 0；register recall_hard .4118、precision 1.0；17 族 0/34 |
 | 21 | `fill-compaction-acceptance` | rubric | 0.0741 | **0.019** | E s2 @42d45a52 | 0.581 | 0.278 | 旧树 0.278→0.019，明细待回收（rubric 方差待判） |
 | 22 | `mv-conveyance-study` | checks | 0.0488 | **0.019** | C kit3 @752fa82 | 0.581 | — | reward .01931；C04/C05 design 缺失不可解析；register 3/5 forfeit；M6 不加 design 校验（已定） |
 | 23 | `wind-diaphragm-shear` | checks | 0.0000 | **0.000** | G kit1 `51257994291` @1e51f7ba（job 158333001017，978 s） | 0.600 | 0.030（D @42d45a52） | 0.030→0.000：valid=1.0、exec ok；O_raw 0、mean_h 0、installed_cost=Infinity、feasible_all_scenarios=false；register precision 1.0（P1-14 不误伤），模型交付物本身 7/7 硬族失败 → 模型侧采样差，非 harness 误伤 |
 | 24 | `seismic-diaphragm-shear` | checks | 0.0824 | **0.000** | B kit4 @90b0a63 | 0.600 | — | 5225 s；21 硬族；O′=1，只差硬检查全过（→0.68）；P1-8 已合，待新批验证 |
-| 25 | `data-center-site-model` | checks | 0.0000 | **0.000** | D @42d45a52（20725 s） | 0.600 | 0.000 | 明细待回收（旧树：model.ifc 解析 SIGSEGV）；P1-9 IFC 深检已在合并链里，待新批验证 |
+| 25 | `data-center-site-model` | checks | 0.0000 | **0.000** | F kit4 `51254425661` @d562859e（job 158321320784，~27 min） | 0.600 | 0.000 | IFC_INVALID / `parse_error: Unable to parse IFC SPF header`：模型 SPF 头拼成 `ISO-10302-21;`，M6 `C_IFC_BAD` 被 convergence 吞（未 bounce）；P1-15（PR #105）待合 → 下一批验证 |
 | 26 | `data-hall-mep-routing` | checks | 0.0000 | **0.000** | D @42d45a52（2404 s） | 0.600 | 0.000 | **模型侧 ERR_EXEC**：solution.py `IfcFurniture.predefined_type='RACK'` → AttributeError，valid=0 |
 | 27 | `data-hall-mep-routing-offset` | checks | 0.0000 | **0.000** | D @42d45a52（20495 s） | 0.600 | 0.000 | 明细待回收（旧树：733 schema violations） |
 | 28 | `division-26-specifications` | checks | 0.0323 | **0.000** | C kit0 @752fa82 | 0.600 | — | 4 section 全判 not an edited guide specification（fidelity 0–0.004、length_ratio 0.03–0.14）：重写短摘要而非编辑 guide 模板；缺 17 hard id |
