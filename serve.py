@@ -3720,6 +3720,9 @@ def _hc_ifc_defects(name: str, e: dict[str, Any]) -> list[str]:
   if e.get("ifc_bad_ref_line"):
     struct.append(
         f"第 {int(e.get('ifc_bad_ref_line') or 0)} 行非法实体引用: `{str(e.get('ifc_bad_ref') or '')[:100]}`")
+  if e.get("ifc_bad_entity_id_line"):
+    struct.append(
+        f"第 {int(e.get('ifc_bad_entity_id_line') or 0)} 行非法实体号（STEP 实体实例号必须为纯十进制 #<数字>=）: `{str(e.get('ifc_bad_entity_id_snip') or '')[:100]}`")
   if e.get("ifs_available") is False and e.get("ifs_error") and "No module named" not in str(e.get("ifs_error")):
     struct.append(f"ifcopenshell 解析失败: {str(e.get('ifs_error'))[:120]}")
   if struct:
@@ -4774,6 +4777,14 @@ def analyze_ifc(data):
             break
     rec["ifc_bad_ref_line"] = bad_ln
     rec["ifc_bad_ref"] = bad_snip
+    bad_id_ln = 0; bad_id_snip = ""
+    for _i, ln in enumerate(lines, 1):
+        m = re.match(r"\s*#([0-9A-Za-z_]+)\s*=", ln)
+        if m and not m.group(1).isdigit():
+            bad_id_ln = _i; bad_id_snip = ln.strip()[:120]
+            break
+    rec["ifc_bad_entity_id_line"] = bad_id_ln
+    rec["ifc_bad_entity_id_snip"] = bad_id_snip
     ms = re.search(r"FILE_SCHEMA\s*\(\s*\(\s*'([^']+)'", text)
     rec["ifc_schema"] = ms.group(1) if ms else ""
     ents = {}
