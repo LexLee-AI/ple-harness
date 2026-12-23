@@ -380,10 +380,12 @@
 - 结论：P1-22 convergence 期 fatal bounce 在 kit1/kit2 均真实触发一次；分数仍 0 均为模型 ifcopenshell API 签名/属性错误（`coordinates`、`relating_structure`），非 harness 误伤；P1-23 对 data-center 的验证待出分。
 
 
-### 5.16 batch P `51348240799` @`20567200`（P1-24 API hint 首战；截至 14:15Z kit1 出分，kit0/kit2 in_progress）
+### 5.16 batch P `51348240799` @`20567200`（P1-24 API hint 首战；截至 14:25Z kit0/kit1 出分，kit2 in_progress）
 
 - **kit1 `data-hall-mep-routing-offset` 0.000（ERR_NO_SUBMISSION / 空 artifacts）**（943 s，14:10Z；results.json `score 0.0, status ok, measured true`，tokens input 4,200,281/cache 3,955,776/output 46,605，137 步；job conclusion **failure**，Run 步骤失败、Commit artifacts skipped；logs artifact 17670768168/s1 17671496313）：trajectory 显示模型全程在探索 ifcopenshell 0.8.4 API（steps 40–125）并反复写 `/tmp/ple/hc_probe.py`、`hc_ifc_run.py`、`contract.json`、`truth_check.json`、`hardchecks.json`，**从未写 `output/solution.py`**（停留 536B stub），最后一个 tool call 打包检查也看到 536B；`final_message.md` 0B；`notes: serve stop condition: done`。属 `ERR_NO_SUBMISSION`/模型未交卷；**P1-24 的 `HC_IFC_API_HINT` 未被实际检验**（无 solution 可修 / 无 deliverable），不是 hint 回归。offset 记 0.000。
-- **kit0（mep-routing）/ kit2（pre-app 第 3 次采样）仍 in_progress**（13:50Z 起）；出分后补录。P1-24 是否减少 `coordinates`/`relating_structure` 类错误待 kit0 结果。
+- **kit0 `data-hall-mep-routing` 0.000（ERR_EXEC；job 158636833461；1143 s，14:15Z；如 assist 14:28Z 详述，worker 复核 s0 solution.py）**：交付 `solution.py` **65,416 B**（final_message 170B）。P1-24 hint **首次实战触达**：round1 stub → `C_SOLUTION_CRASH` bounce 1/2 → convergence ON 2,521,567 → 模型写出 26,137 B → round2 hc rc=1 `L26 create_entity("IfcSIUnit", 0)` → `TypeError: attribute 'Dimensions' for entity 'IFC4.IfcSIUnit' is expecting value of type 'DERIVED', got 'int'` → **P1-22 convergence fatal bounce once round 2/2**；模型扩写并自跑修 `HasAggregates`/`ContextType`/`IfcFurniture` 后 round3 hc 仍 rc=1：**solution.py L191 `create_entity("IfcProfileShapeAspect", profile, "RACK_PROFILE")` → `RuntimeError: Entity with name 'IfcProfileShapeAspect' not found in schema 'IFC4'`** → log-only → verifier skipped；grader `exec_status ERR_EXEC`, valid 0.0, script_seconds 0.4 同一 RuntimeError（s0 实测 L191 确为 `file_obj.create_entity("IfcProfileShapeAspect", profile, "RACK_PROFILE")`；最终文件已无 IfcSIUnit）。
+- **判读**：P1-24 4 条 hint 生效但未覆盖两条 schema 级事实：(a) `create_entity` 位置参数按 schema 属性声明顺序绑定，IfcSIUnit 首属性是 DERIVED `Dimensions`，传 0 即 TypeError（建议用 `ifcopenshell.api.unit.assign_unit`）；(b) IFC4 schema 无 `IfcProfileShapeAspect`，须先 schema 校验实体名或用 `IfcShapeAspect`。P1-25 候选。
+- **kit2 `pre-application-capacity-response`（第 3 次采样，n=3 待中位）仍 in_progress**（13:50Z 起）；出分后补录。mep-routing 仍 0.000，29 题总计不变（sum 4.7506 / mean .1638 / gap 12.6494，QA v20）。
 
 ## 6. 给 lead / fixes 的结论（一句话）
 
