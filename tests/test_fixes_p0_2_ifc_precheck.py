@@ -37,8 +37,13 @@ DATA;
 #2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
 #3=IFCUNITASSIGNMENT((#2));
 #4=IFCSITE('0000000000000000000002',$,'site',$,$,$,$,$,$);
-#5=IFCBUILDING('0000000000000000000003',$,'hall1',$,$,$,$,$,$);
-#6=IFCBUILDING('0000000000000000000004',$,'hall2',$,$,$,$,$,$);
+#5=IFCBUILDING('0000000000000000000003',$,'hall1',$,$,$,#10,$,$);
+#6=IFCBUILDING('0000000000000000000004',$,'hall2',$,$,$,#10,$,$);
+#7=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#8,$);
+#8=IFCAXIS2PLACEMENT3D(#9,$,$);
+#9=IFCCARTESIANPOINT((0.,0.,0.));
+#10=IFCPRODUCTDEFINITIONSHAPE($,$,(#11));
+#11=IFCSHAPEREPRESENTATION(#7,'Body','BoundingBox',(#9));
 ENDSEC;
 END-ISO-10303-21;
 """
@@ -89,8 +94,10 @@ def test_good_ifc_passes():
 
 
 def test_no_building():
-  bad = GOOD_IFC.replace("#5=IFCBUILDING('0000000000000000000003',$,'hall1',$,$,$,$,$,$);\n", "") \
-                 .replace("#6=IFCBUILDING('0000000000000000000004',$,'hall2',$,$,$,$,$,$);\n", "")
+  bad = GOOD_IFC.replace("#5=IFCBUILDING('0000000000000000000003',$,'hall1',$,$,$,#10,$,$);\n", "") \
+                 .replace("#6=IFCBUILDING('0000000000000000000004',$,'hall2',$,$,$,#10,$,$);\n", "") \
+                 .replace("#10=IFCPRODUCTDEFINITIONSHAPE($,$,(#11));\n", "") \
+                 .replace("#11=IFCSHAPEREPRESENTATION(#7,'Body','BoundingBox',(#9));\n", "")
   d = serve.validate_contract(SPEC, _snap_with(bad))
   assert len(d) == 1 and d[0].startswith("C_IFC_NO_BUILDING:"), d
 

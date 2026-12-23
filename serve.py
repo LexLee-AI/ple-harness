@@ -3779,12 +3779,80 @@ def _hc_ifc_defects(name: str, e: dict[str, Any]) -> list[str]:
         f"C_IFC_SCHEMA: `{name}` 有 {int(e.get('ifs_issues'))} 条 ifcopenshell schema violations，首条: {first}"
     )
   if (int(e.get("ifc_buildings") or 0) > 0 and e.get("ifc_building_bodies") is not None
-          and int(e.get("ifc_building_bodies") or 0) == 0
-          and int(e.get("ifc_geom_entities") or 0) > 0):
+          and int(e.get("ifc_building_bodies") or 0) == 0):
+    # P1-29: also catch 0 geometry entities.  The old `ifc_geom_entities > 0`
+    # guard let a model with buildings and no Representation at all pass
+    # silently (data-hall-mep-routing: ifc_geom_entities=0, building body 0).
     defects.append(
         f"C_IFC_NO_BODY: `{name}` 有 {int(e.get('ifc_buildings'))} 个 IfcBuilding 但没有任何 body Representation（几何不可提取，grader 会报 no_body）"
     )
   return defects
+
+
+def _hc_ifc_scan_sections(ir: dict[str, Any]) -> list[tuple[str, list[str]]]:
+  """Static scan findings from the ifc_run probe (P1-25/26/27/28).
+
+  Returns [(section label, formatted findings)] so both the rc!=0 crash path
+  and the rc==0 success path surface the same findings.  Before P1-29 these
+  were only appended to C_SOLUTION_CRASH, so a script that exited 0 while
+  instantiating an abstract class or passing invalid kwargs emitted no defect.
+  """
+  sections: list[tuple[str, list[str]]] = []
+  bad_cls = ir.get("bad_ifc_classes") or []
+  if bad_cls:
+    bits = []
+    for x in bad_cls[:8]:
+      try:
+        bits.append(f"第 {int(x[0])} 行 {str(x[1])}")
+      except Exception:  # pylint: disable=broad-except
+        bits.append(str(x))
+    sections.append(
+        ("脚本引用了 IFC4 schema 中不存在或为抽象类的实体类（同轮全部改掉）",
+         bits))
+  bad_kw = ir.get("bad_ifc_kwargs") or []
+  if bad_kw:
+    bits = []
+    for x in bad_kw[:8]:
+      try:
+        valid = ""
+        if len(x) > 3 and isinstance(x[3], (list, tuple)) and x[3]:
+          valid = "（合法属性: " + ", ".join(str(a) for a in x[3][:12]) + "）"
+        bits.append(f"第 {int(x[0])} 行 {str(x[1])} 属性名 `{str(x[2])}`{valid}")
+      except Exception:  # pylint: disable=broad-except
+        bits.append(str(x))
+    sections.append(
+        ("create_entity 关键字属性名不存在于该实体 schema（同轮全部改掉）",
+         bits))
+  bad_at = ir.get("bad_ifc_attrs") or []
+  if bad_at:
+    bits = []
+    for x in bad_at[:8]:
+      try:
+        bits.append(f"第 {int(x[0])} 行 {str(x[1])}.{str(x[2])}")
+      except Exception:  # pylint: disable=broad-except
+        bits.append(str(x))
+    sections.append(
+        ("实体属性赋值不存在于该实体 schema（同轮全部改掉，如 IfcAxis2Placement3D 用 Location 而非 Point）",
+         bits))
+  bad_api = ir.get("bad_ifc_api") or []
+  if bad_api:
+    bits = []
+    for x in bad_api[:8]:
+      try:
+        ln, kind, name = int(x[0]), str(x[1]), str(x[2])
+        if kind == "missing_import":
+          bits.append(f"第 {ln} 行访问 ifcopenshell.api.{name} 但未导入该子模块（加 `import ifcopenshell.api.{name}` 或 `from ifcopenshell.api import {name}`）")
+        elif kind == "bad_run":
+          bits.append(f"第 {ln} 行 ifcopenshell.api.run('{name}') 在 0.8.5 不存在（改用 ifcopenshell.api.root.create_entity(model, ifc_class=...) / ifcopenshell.api.pset.add_pset 等模块函数）")
+        elif kind == "assign_unit_kwarg":
+          bits.append(f"第 {ln} 行 assign_unit 不接受 `{name}` 关键字（0.8.5 用 length/area/volume 三个 {{'is_metric': True, 'raw': ...}} 字典；见下方 API facts）")
+        else:
+          bits.append(f"第 {ln} 行 {kind} {name}")
+      except Exception:  # pylint: disable=broad-except
+        bits.append(str(x))
+    sections.append(
+        ("ifcopenshell 0.8.5 API 用法错误（同轮全部改掉）", bits))
+  return sections
 
 
 def _hc_ifc_run_defects(ir: dict[str, Any]) -> list[str]:
@@ -3796,62 +3864,14 @@ def _hc_ifc_run_defects(ir: dict[str, Any]) -> list[str]:
     rc = int(ir.get("rc")) if ir.get("rc") is not None else 0
   except Exception:  # pylint: disable=broad-except
     rc = 0
+  sections = _hc_ifc_scan_sections(ir)
   if rc != 0:
     tail = str(ir.get("stderr_tail") or "").strip()
     msg = (f"C_SOLUTION_CRASH: `{script}` 运行失败 rc={rc}"
            f"（{ir.get('sec', '?')}s）")
     msg += ("；stderr 末尾:\n" + tail[-800:]) if tail else "；无 stderr 输出"
-    bad_cls = ir.get("bad_ifc_classes") or []
-    if bad_cls:
-      bits = []
-      for x in bad_cls[:8]:
-        try:
-          bits.append(f"第 {int(x[0])} 行 {str(x[1])}")
-        except Exception:  # pylint: disable=broad-except
-          bits.append(str(x))
-      msg += ("；脚本引用了 IFC4 schema 中不存在或为抽象类的实体类（同轮全部改掉）: "
-              + "；".join(bits))
-    bad_kw = ir.get("bad_ifc_kwargs") or []
-    if bad_kw:
-      bits = []
-      for x in bad_kw[:8]:
-        try:
-          valid = ""
-          if len(x) > 3 and isinstance(x[3], (list, tuple)) and x[3]:
-            valid = "（合法属性: " + ", ".join(str(a) for a in x[3][:12]) + "）"
-          bits.append(f"第 {int(x[0])} 行 {str(x[1])} 属性名 `{str(x[2])}`{valid}")
-        except Exception:  # pylint: disable=broad-except
-          bits.append(str(x))
-      msg += ("；create_entity 关键字属性名不存在于该实体 schema（同轮全部改掉）: "
-              + "；".join(bits))
-    bad_at = ir.get("bad_ifc_attrs") or []
-    if bad_at:
-      bits = []
-      for x in bad_at[:8]:
-        try:
-          bits.append(f"第 {int(x[0])} 行 {str(x[1])}.{str(x[2])}")
-        except Exception:  # pylint: disable=broad-except
-          bits.append(str(x))
-      msg += ("；实体属性赋值不存在于该实体 schema（同轮全部改掉，如 IfcAxis2Placement3D 用 Location 而非 Point）: "
-              + "；".join(bits))
-    bad_api = ir.get("bad_ifc_api") or []
-    if bad_api:
-      bits = []
-      for x in bad_api[:8]:
-        try:
-          ln, kind, name = int(x[0]), str(x[1]), str(x[2])
-          if kind == "missing_import":
-            bits.append(f"第 {ln} 行访问 ifcopenshell.api.{name} 但未导入该子模块（加 `import ifcopenshell.api.{name}` 或 `from ifcopenshell.api import {name}`）")
-          elif kind == "bad_run":
-            bits.append(f"第 {ln} 行 ifcopenshell.api.run('{name}') 在 0.8.5 不存在（改用 ifcopenshell.api.root.create_entity(model, ifc_class=...) / ifcopenshell.api.pset.add_pset 等模块函数）")
-          elif kind == "assign_unit_kwarg":
-            bits.append(f"第 {ln} 行 assign_unit 不接受 `{name}` 关键字（0.8.5 用 length/area/volume 三个 {{'is_metric': True, 'raw': ...}} 字典；见下方 API facts）")
-          else:
-            bits.append(f"第 {ln} 行 {kind} {name}")
-        except Exception:  # pylint: disable=broad-except
-          bits.append(str(x))
-      msg += ("；ifcopenshell 0.8.5 API 用法错误（同轮全部改掉）: "
-              + "；".join(bits))
+    for label, bits in sections:
+      msg += ("；" + label + ": " + "；".join(bits))
     return [msg]
   if ir.get("error"):
     err = str(ir["error"])
@@ -3867,6 +3887,13 @@ def _hc_ifc_run_defects(ir: dict[str, Any]) -> list[str]:
   if ir.get("expect_ifc") is False:
     return []
   defects = _hc_ifc_defects(f"model.ifc（{script} 输出）", ir)
+  # P1-29: static scan findings still count when the script exits 0.  The
+  # T kit0 solution ran rc=0 but created abstract IfcRelDecomposes and
+  # mistyped ObjectPlacement, so the old rc!=0-only gate never reported them.
+  for label, bits in sections:
+    defects.append(
+        f"C_IFC_SCHEMA: `model.ifc`（{script} 输出，静态扫描）{label}: "
+        + "；".join(bits))
   return defects
 
 
@@ -4467,7 +4494,12 @@ HC_IFC_API_HINT = (
     "— its `Representation` must point to an `IfcProductDefinitionShape` (whose "
     "`Representations` contain the `IfcShapeRepresentation`), never directly "
     "to `IfcIndexedPolyCurve`/`IfcExtrudedAreaSolid`; `ObjectPlacement` must "
-    "be an `IfcLocalPlacement` or `$`. After writing, verify with "
+    "be an `IfcLocalPlacement` or `$`. P1-29: `IfcAxis2Placement3D.Axis` and "
+    "`.RefDirection` must be `IfcDirection` (NOT `IfcCartesianPoint`); "
+    "`ObjectPlacement` must be `IfcLocalPlacement(RelativePlacement=...)`, "
+    "not a bare `IfcAxis2Placement3D`; `IfcRelAggregates` needs both "
+    "`RelatingObject` and `RelatedObjects`; `IfcRelDecomposes` is abstract "
+    "and cannot be instantiated. After writing, verify with "
     "`ifcopenshell.open(path)` and check "
     "`building.Representation.is_a('IfcProductDefinitionShape')` for every "
     "`IfcBuilding`. (5) After EVERY edit to the script, run "
