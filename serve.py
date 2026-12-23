@@ -3686,6 +3686,22 @@ def _hc_ifc_defects(name: str, e: dict[str, Any]) -> list[str]:
     defects.append(
         f"C_IFC_ABSTRACT: `{name}` 存在 {int(e.get('ifc_abstract') or 0)} 个抽象实体实例（IFCELEMENT/IFCPRODUCT 不可实例化）"
     )
+  if int(e.get("ifc_eas_bad_pos") or 0) > 0:
+    first = "; ".join(str(x) for x in (e.get("ifc_eas_bad_first") or [])[:3])
+    defects.append(
+        f"C_IFC_GEOM: `{name}` 有 {int(e.get('ifc_eas_bad_pos'))} 个 IfcExtrudedAreaSolid 的 Position 不是 IfcAxis2Placement3D（{first}；应为 #IfcAxis2Placement3D，不得填 IfcDirection，否则模型几何不可提取、grader 报 no_body）"
+    )
+  if e.get("ifs_available") and int(e.get("ifs_issues") or 0) > 0:
+    first = "; ".join(str(x) for x in (e.get("ifs_first") or [])[:3])[:320]
+    defects.append(
+        f"C_IFC_SCHEMA: `{name}` 有 {int(e.get('ifs_issues'))} 条 ifcopenshell schema violations，首条: {first}"
+    )
+  if (int(e.get("ifc_buildings") or 0) > 0 and e.get("ifc_building_bodies") is not None
+          and int(e.get("ifc_building_bodies") or 0) == 0
+          and int(e.get("ifc_geom_entities") or 0) > 0):
+    defects.append(
+        f"C_IFC_NO_BODY: `{name}` 有 {int(e.get('ifc_buildings'))} 个 IfcBuilding 但没有任何 body Representation（几何不可提取，grader 会报 no_body）"
+    )
   return defects
 
 
@@ -3700,12 +3716,6 @@ def _hc_ifc_run_defects(ir: dict[str, Any]) -> list[str]:
         f"rc={ir.get('rc')}，{ir.get('sec', '?')}s）"
     ]
   defects = _hc_ifc_defects(f"model.ifc（{script} 输出）", ir)
-  if ir.get("ifs_available") and int(ir.get("ifs_issues") or 0) > 0:
-    first = "; ".join(str(x) for x in (ir.get("ifs_first") or [])[:3])[:320]
-    defects.append(
-        f"C_IFC_SCHEMA: `{script}` 产出的 model.ifc 有 {int(ir.get('ifs_issues'))} 条 "
-        f"ifcopenshell schema violations，首条: {first}"
-    )
   return defects
 
 
@@ -4179,6 +4189,11 @@ def _hc_register_defects(
     return defects
   rows = int(out.get("rows") or 0)
   if rows == 0:
+    if int(out.get("table_rows") or 0) > 0:
+      # Data rows exist but none mapped to document/clause (unrecognised header
+      # such as eor's PACKAGE,COMMENT_ID,...,CLOSURE): fail open instead of a
+      # false R_EMPTY bounce (batch C eor 2/2 bounce, worker 03:45Z).
+      return defects
     defects.append(
         "R_EMPTY: constraint_register 没有任何数据行（空表 => precision 0 => 整表作废，p=0）"
     )
@@ -4674,6 +4689,24 @@ def analyze_ifc(data):
             if (len(parts) == 4 and parts[1].upper() == ".LENGTHUNIT."
                     and parts[3].upper() == ".METRE."):
                 len_unit_ok = True
+    eas_bad = 0; eas_first = []; eas_n = 0
+    for eid, (typ, args) in ents.items():
+        if typ == "IFCEXTRUDEDAREASOLID":
+            eas_n += 1
+            parts = _ifc_split(args)
+            if len(parts) >= 2:
+                m = re.match(r"#(\d+)$", parts[1].strip())
+                ref = ents.get(int(m.group(1))) if m else None
+                if not ref or ref[0] != "IFCAXIS2PLACEMENT3D":
+                    eas_bad += 1
+                    if len(eas_first) < 3:
+                        eas_first.append("#%s %s" % (m.group(1) if m else parts[1].strip(), ref[0] if ref else "?"))
+    rec["ifc_geom_entities"] = sum(1 for typ, _a in ents.values() if typ in (
+        "IFCEXTRUDEDAREASOLID", "IFCFACETEDBREP", "IFCBOOLEANRESULT", "IFCPOLYLOOP",
+        "IFCCLOSEDSHELL", "IFCFACE", "IFCAPPENDEDFACEFACE"))
+    rec["ifc_eas"] = eas_n
+    rec["ifc_eas_bad_pos"] = eas_bad
+    rec["ifc_eas_bad_first"] = eas_first
     rec["ifc_buildings"] = b
     rec["ifc_projects"] = p
     rec["ifc_sites"] = st
@@ -4916,6 +4949,35 @@ def analyze_file(base, data, src):
             rec.update(analyze_ifc(data))
         except Exception as exc:
             rec["error"] = "ifc: " + str(exc)[:100]
+        try:
+            import ifcopenshell
+            import ifcopenshell.validate
+            f = ifcopenshell.file.from_string(data.decode("utf-8", "replace"))
+            logger = ifcopenshell.validate.json_logger()
+            ifcopenshell.validate.validate(f, logger, express_rules=False)
+            issues = list(getattr(logger, "statements", []) or [])
+
+            def _lv(x):
+                if isinstance(x, dict):
+                    return str(x.get("level") or "").lower()
+                return str(getattr(x, "level", "") or "").lower()
+            lvs = [_lv(x) for x in issues]
+            errs = ([x for x, lv in zip(issues, lvs) if lv == "error"]
+                    if any(lvs) else issues)
+            rec["ifs_available"] = True
+            rec["ifs_issues"] = len(errs)
+            rec["ifs_first"] = [str(i)[:240] for i in errs[:3]]
+            bodies = 0
+            blds = f.by_type("IfcBuilding")
+            for bld in blds:
+                rep = getattr(bld, "Representation", None)
+                if rep is not None and len(list(getattr(rep, "Representations", []) or [])) > 0:
+                    bodies += 1
+            rec["ifc_building_bodies"] = bodies
+            rec["ifc_building_count"] = len(blds)
+        except Exception as exc:
+            rec["ifs_available"] = False
+            rec["ifs_error"] = str(exc)[:160]
     return rec
 
 
@@ -5568,7 +5630,8 @@ def main():
             add(reason, i, row, detail)
     out.update({"rows": total, "verified": verified, "wrong": wrong,
                 "precision_est": round(verified / max(1, verified + wrong), 4),
-                "by_reason": by_reason, "suspects": suspects})
+                "by_reason": by_reason, "suspects": suspects,
+                "table_rows": len(body)})
     _fill_grader_recall(out, cfg, cwd)
     with open(out_path, "w") as f:
         json.dump(out, f)
@@ -5738,6 +5801,17 @@ class Agent:
       if HARDCHECK_ENABLED and HC_ROUNDS > 0 and not self.convergence:
         reason = self.hc_budget_reason()
         if reason:
+          # Pre-convergence hard check: never enter convergence with zero hc
+          # rounds — run one M6/M4/M5/M3 gate first so an IFC script-run /
+          # schema defect can still bounce once (worker 03:45Z, batch D).
+          if (not self.hc_pass and self.hc_round < 1 and HC_ROUNDS >= 1
+              and (left is None or left > HC_MIN_SECONDS)):
+            try:
+              if await self.hc_gate() == "bounce":
+                nudges, head = 0, ""
+                continue
+            except Exception as exc:  # pylint: disable=broad-except
+              await self.session.log(f"v4 hc pre-convergence gate failed ({str(exc)[:160]})")
           await self.enter_convergence(reason)
           if self.conv_cap <= 0:
             await self.wrap_up_gates()
@@ -7460,6 +7534,8 @@ class Agent:
     """
     if self._hc_hard_cap_reason():
       return ""
+    if not getattr(self, "rubric_layer", False):
+      return ""  # checks tasks have no v4 audit layer: never wait for it
     reason = self._hc_budget_raw_reason()
     audit_started = self.audit_calls >= 1 or self.audit_pass
     if HC_BUDGET_LIFT_ON_AUDIT_ATTEMPT:

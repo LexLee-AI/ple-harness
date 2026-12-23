@@ -1042,6 +1042,7 @@ def test_convergence_and_m7():
 
       async def part_a():
         ag = serve.Agent(sess)
+        ag.rubric_layer = True  # rubric task: audit layer exists, soft cap defers for it
         assert ag.hc_budget_reason() == ""
         sess.limits = {"exec_timeout_sec": 600, "agent_timeout_sec": 6000}
         sess.seconds = 600            # (6000 - 600) / 60 = 90 min
@@ -1195,6 +1196,7 @@ def test_hard_cap_convergence():
 
       # ---- unit: prompt hard cap fires with no audit call (not deferred)
       ag = serve.Agent(sess)
+      ag.rubric_layer = True  # rubric task: soft prompt trigger defers for first audit
       assert ag.audit_calls == 0 and ag.audit_pass is False
       ag.cum_prompt_tokens = serve.HC_HARD_PROMPT_TOKENS - 1
       ag.cum_completion_tokens = 0
