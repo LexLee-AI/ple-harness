@@ -461,3 +461,9 @@
   - kit4 `solar-witness-test-package`（.223881）
   - 备选 `emergency-spillway-check`（.216216）
   - 预期：最多多 1 次 fatal bounce，T 样本 convergence 触发 ~2.53M prompt tokens、单题 30–60 min → 预计 +0.2–0.6M tokens / +10–20 min，仍远低于 12M/$45；产物 `ple-logs-<run>` + `ple-artifacts-<run>-s0..4`。
+
+### 5.22 PR #121 合并、batch U 派发（19:15Z）
+
+- **PR #121（P1-30）**：QA R169 PASS（`2a0f3f0e`，CI run `51415154385` unit SUCCESS，19:13:40Z），19:14:28Z 合并，merge commit **`ca12a6f3`**（master 由 `ea2186ba` 前进；含 P1-29 + P1-30）。
+- **batch U**：run **`51416281946`**（19:14:41Z 创建，head `ca12a6f3`，ref master / target_branch=master，shards=5 / max_tasks_per_job=1 / trials=1 / attempts=1 / commit_artifacts=false）。映射：kit0/shard0 `data-hall-mep-routing`；kit1/shard1 `data-hall-mep-routing-offset`；kit2/shard2 `shoring-design-verification`；kit3/shard3 `les-mesh-resolution`；kit4/shard4 `solar-witness-test-package`。
+- 重点观察：mep/offset 是否出现第 2 次 fatal bounce、STEP lint `C_IFC_BAD`、`ifs_issues=0`/rc=0；shoring 是否越过 .60；产物 `ple-logs-51416281946` / `ple-artifacts-51416281946-s*`。QA v25 @`9bd6bd2` 元信息基线更新为 `ea2186ba`（分数不变）。
