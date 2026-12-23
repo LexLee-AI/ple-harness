@@ -2838,8 +2838,9 @@ HC_MIN_SECONDS = int(os.environ.get("HC_MIN_SECONDS", "240"))
 FATAL_BOUNCE_MIN_SECONDS = max(HC_MIN_SECONDS, FINISH_MARGIN_SEC + 60)
 HC_FATAL_CODES = (
     "C_IFC_BAD", "C_IFC_NO_OUTPUT", "C_IFC_SCHEMA", "C_IFC_GEOM",
-    "C_IFC_NO_BODY", "C_IFC_NO_BUILDING", "C_MISSING_ARCHIVE",
-    "C_MISSING_COLUMN", "C_BAD_DXF", "C_BAD_DOCX", "T_NONFINITE",
+    "C_IFC_NO_BODY", "C_IFC_NO_BUILDING", "C_SOLUTION_CRASH",
+    "C_MISSING_ARCHIVE", "C_MISSING_COLUMN", "C_BAD_DXF", "C_BAD_DOCX",
+    "T_NONFINITE",
 )
 # W1 (50496556187 data-hall-mep-routing): at the convergence round cap the
 # run calls wrap_up_gates() before finish() - the v4 gate (Phase A log-only
@@ -3754,11 +3755,29 @@ def _hc_ifc_run_defects(ir: dict[str, Any]) -> list[str]:
   if not isinstance(ir, dict):
     return []
   script = str(ir.get("script") or "solution.py")
+  try:
+    rc = int(ir.get("rc")) if ir.get("rc") is not None else 0
+  except Exception:  # pylint: disable=broad-except
+    rc = 0
+  if rc != 0:
+    tail = str(ir.get("stderr_tail") or "").strip()
+    msg = (f"C_SOLUTION_CRASH: `{script}` 运行失败 rc={rc}"
+           f"（{ir.get('sec', '?')}s）")
+    msg += ("；stderr 末尾:\n" + tail[-800:]) if tail else "；无 stderr 输出"
+    return [msg]
   if ir.get("error"):
+    err = str(ir["error"])
+    if err.lower().startswith("timeout"):
+      return [
+          f"C_SOLUTION_CRASH: `{script}` 运行超时（{err}，"
+          f"{ir.get('sec', '?')}s）"
+      ]
     return [
-        f"C_IFC_NO_OUTPUT: `{script}` 执行后没有产出 IFC（{ir['error']}，"
+        f"C_IFC_NO_OUTPUT: `{script}` 执行后没有产出 IFC（{err}，"
         f"rc={ir.get('rc')}，{ir.get('sec', '?')}s）"
     ]
+  if ir.get("expect_ifc") is False:
+    return []
   defects = _hc_ifc_defects(f"model.ifc（{script} 输出）", ir)
   return defects
 
@@ -5239,12 +5258,17 @@ def main():
                             timeout=int(cfg.get("timeout") or 420),
                             capture_output=True, text=True)
         res["rc"] = pr.returncode
-        res["stderr_tail"] = (pr.stderr or "")[-300:]
+        res["stderr_tail"] = (pr.stderr or "")[-800:]
     except subprocess.TimeoutExpired:
         res["error"] = "timeout after %ss" % int(cfg.get("timeout") or 420)
     except Exception as exc:
         res["error"] = str(exc)[:160]
     res["sec"] = round(time.time() - t0, 1)
+    if not cfg.get("expect_ifc", True):
+        res["ok"] = bool(res.get("rc") == 0 and not res.get("error"))
+        res["expect_ifc"] = False
+        json.dump({"ifc_run": res}, open(out_path, "w"))
+        return
     if not res.get("error") and (
             not os.path.exists(outp) or os.path.getsize(outp) == 0):
         res["error"] = "no output at argv[1]"
@@ -7341,31 +7365,37 @@ class Agent:
   def _hc_ifc_run_cfg(self) -> dict[str, Any] | None:
     """P0-2 Part B: run a script deliverable that emits an IFC model."""
     spec = self.hc_contract or {}
-    text = (self.session.instruction or "").lower()
-    if "ifc" not in text:
+    raw_inst = self.session.instruction or ""
+    text = raw_inst.lower()
+    has_ifc = "ifc" in text
+    # P1-19: generic checks tasks may ship a solution.py entrypoint.  Only
+    # enable when the instruction names solution.py AND gives an explicit
+    # sys.argv[1] contract (avoid false positives for arbitrary scripts).
+    has_argv1 = bool(re.search(r"sys\.argv\s*\[\s*1\s*\]", raw_inst, re.I))
+    if not has_ifc and not ("solution.py" in text and has_argv1):
       return None
+
+    def _cfg(script, runtime_sec, default_timeout=300):
+      cfg = {"script": script,
+             "timeout": Agent._hc_ifc_timeout(runtime_sec or default_timeout)}
+      if not has_ifc:
+        cfg["expect_ifc"] = False
+      return cfg
+
     for f in spec.get("files") or []:
       if f.get("role") == "script":
-        return {
-            "script": f.get("name") or "output/solution.py",
-            "timeout": Agent._hc_ifc_timeout(f.get("runtime_sec") or 420),
-        }
+        return _cfg(f.get("name") or "output/solution.py",
+                    f.get("runtime_sec") or 420)
     # P0-2 gap (batch A offset/mep-routing): M6 parses files=[] for script
     # tasks whose contract lives only in prose (P0-1 will fix the parser), so
     # fall back to the conventional script path when the instruction names
     # solution.py or the probe snapshot already contains one.
-    if "solution.py" in text.lower():
-      return {
-          "script": "output/solution.py",
-          "timeout": Agent._hc_ifc_timeout(_hc_runtime_sec(text) or 300),
-      }
+    if "solution.py" in text:
+      return _cfg("output/solution.py", _hc_runtime_sec(text) or 300)
     snap = getattr(self, "hc_snapshot", None) or {}
     for k in (snap.get("files") or {}):
       if str(k).lower().endswith("solution.py"):
-        return {
-            "script": str(k),
-            "timeout": Agent._hc_ifc_timeout(_hc_runtime_sec(text) or 300),
-        }
+        return _cfg(str(k), _hc_runtime_sec(text) or 300)
     return None
 
   async def hc_contract_check(self) -> tuple[list[str], dict[str, Any]]:
