@@ -77,6 +77,12 @@ def main():
     assert asyncio.run(d.hc_gate()) in ("pass", "skip")
     assert d.fatal_bounce_done is False and not d.messages
 
+    # force=True (wrap_up_gates) logs only: never bounces, consumes no flag
+    f = _agent(bad)
+    assert asyncio.run(f.hc_gate(force=True)) == "pass"
+    assert f.fatal_bounce_done is False and not f.messages
+    assert any("convergence mode -" in s and "no bounce" in s for s in f.logs)
+
     # every fatal code is recognized
     for code in serve.HC_FATAL_CODES:
         e = _agent([code + ": detail"])

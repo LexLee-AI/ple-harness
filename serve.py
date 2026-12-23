@@ -7721,8 +7721,10 @@ class Agent:
         convergence round cap, where the deliverables changed after the last
         pass).  Never causes a bounce.
 
-    In convergence mode a defect list is logged only, never bounced: the
-    finishing task is not sent back to the worker (lead 13:50Z).
+    In convergence mode a defect list is logged only, never bounced, except
+    one fatal bounce (once, non-force) for zero-score defects (P1-15); the
+    finishing task is not sent back to the worker otherwise (lead 13:50Z).
+    force=True (wrap_up_gates) never bounces and appends nothing.
     """
     if not HARDCHECK_ENABLED or HC_ROUNDS <= 0:
       return "skip"
@@ -7829,7 +7831,8 @@ class Agent:
       # findings remain log-only, and a second fatal defect is not bounced.
       fatal = [d for d in defects
                if any(d.startswith(c + ":") for c in HC_FATAL_CODES)]
-      if (fatal and not getattr(self, "fatal_bounce_done", False)
+      if (fatal and not force
+          and not getattr(self, "fatal_bounce_done", False)
           and (left is None or left > FATAL_BOUNCE_MIN_SECONDS)):
         self.fatal_bounce_done = True
         if self.hc_round < HC_ROUNDS:
