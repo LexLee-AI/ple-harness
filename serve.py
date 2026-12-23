@@ -3800,7 +3800,17 @@ def _hc_ifc_run_defects(ir: dict[str, Any]) -> list[str]:
           bits.append(f"第 {int(x[0])} 行 {str(x[1])}")
         except Exception:  # pylint: disable=broad-except
           bits.append(str(x))
-      msg += ("；脚本引用了 IFC4 schema 中不存在的实体类（同轮全部改掉）: "
+      msg += ("；脚本引用了 IFC4 schema 中不存在或为抽象类的实体类（同轮全部改掉）: "
+              + "；".join(bits))
+    bad_kw = ir.get("bad_ifc_kwargs") or []
+    if bad_kw:
+      bits = []
+      for x in bad_kw[:8]:
+        try:
+          bits.append(f"第 {int(x[0])} 行 {str(x[1])} 属性名 `{str(x[2])}`")
+        except Exception:  # pylint: disable=broad-except
+          bits.append(str(x))
+      msg += ("；create_entity 关键字属性名不存在于该实体 schema（同轮全部改掉）: "
               + "；".join(bits))
     return [msg]
   if ir.get("error"):
@@ -4359,23 +4369,31 @@ HC_IFC_API_HINT = (
     "`ifcopenshell.api`; also `import ifcopenshell.api` (and the submodule you "
     "call) before using it. (2) Prefer keyword args on `file.create_entity`: "
     "`doc.create_entity('IfcCartesianPoint', Coordinates=(x, y, z))` — "
-    "keywords are case-sensitive IFC attribute names (not `coordinates`). "
-    "Positional args bind schema attribute slots (including derived slots), "
-    "so e.g. `create_entity('IfcSIUnit', 0)` can raise `Attribute not set` "
-    "and 12 positional `IfcBuilding` args easily put Representation in the "
-    "wrong slot; if you use positional args, read the attributes back to "
-    "verify them. (3) "
+    "keywords are case-sensitive IFC attribute names (not `coordinates`) and "
+    "must be real attributes of that entity (check "
+    "`schema.declaration_by_name(cls).all_attributes()`); do NOT invent "
+    "`ObjectTypeEnum`, `OverallHeight`, etc. (use `PredefinedType`/`ObjectType` "
+    "or the schema's own attribute). `Coordinates` must contain floats, e.g. "
+    "`(0.0, 0.0, 0.0)` — Python ints/lists like `[0, 0, 150]` raise "
+    "`AGGREGATE OF DOUBLE`; `IfcAxis2Placement3D` uses `Location`/`Axis`/"
+    "`RefDirection`, not `Point`/`Position`. Positional args bind schema "
+    "attribute slots (including derived slots), so e.g. "
+    "`create_entity('IfcSIUnit', 0)` can raise `Attribute not set`; if you use "
+    "positional args, read the attributes back to verify them. (3) "
     "`ifcopenshell.api.root.create_entity` only accepts (file, ifc_class, "
     "predefined_type, name); never pass `relating_structure`, `object_type`, "
     "`properties`, etc. to it. Create relationships with low-level "
     "`doc.create_entity('IfcRel...', ...)` or the matching API usecase. "
-    "(4) IFC semantic checks before finalizing: each IfcBuilding's "
+    "(4) Abstract classes (`IfcElement`, `IfcProduct`, `IfcBuildingElement`, "
+    "etc.) cannot be instantiated — use a concrete subtype with its schema "
+    "attributes. IFC semantic checks before finalizing: each IfcBuilding's "
     "`Representation` must point to an `IfcProductDefinitionShape` (whose "
     "`Representations` contain the `IfcShapeRepresentation`), never directly "
     "to `IfcIndexedPolyCurve`/`IfcExtrudedAreaSolid`; `ObjectPlacement` must "
-    "be an `IfcLocalPlacement` or `$`. (5) After writing the script, run "
+    "be an `IfcLocalPlacement` or `$`. (5) After EVERY edit to the script, run "
     "`python3 <script> <tmp>/model.ifc` and confirm rc=0 and "
-    "`ifcopenshell.open(path)` succeeds before finalizing."
+    "`ifcopenshell.open(path)` succeeds before finalizing; the last tool "
+    "check before final must show rc=0."
 )
 
 
@@ -5368,9 +5386,8 @@ def _find_script(name, cwd):
 
 
 def _scan_bad_ifc_classes(sp):
-    """P1-25: statically list Ifc* class names in create_entity calls that are
-    not declared in the IFC4 schema, so one fatal bounce can fix all typos
-    instead of discovering them one crash at a time."""
+    """P1-25/P1-26: statically list Ifc* class names in create_entity calls that
+    are not declared in IFC4 or are abstract (IfcElement/IfcProduct/...)."""
     try:
         import ifcopenshell
         schema = ifcopenshell.ifcopenshell_wrapper.schema_by_name("IFC4")
@@ -5391,11 +5408,61 @@ def _scan_bad_ifc_classes(sp):
             if name in seen:
                 continue
             seen.add(name)
+            bad = False
             try:
-                schema.declaration_by_name(name)
+                decl = schema.declaration_by_name(name)
+                try:
+                    bad = bool(decl.is_abstract())
+                except Exception:
+                    bad = False
             except Exception:
+                bad = True
+            if bad:
                 line = text.count("\n", 0, m.start()) + 1
                 out.append([line, name])
+    return out[:8]
+
+
+def _scan_bad_ifc_kwargs(sp):
+    """P1-26: AST-scan create_entity('IfcX', kw=...) calls and flag keyword
+    names that are not attributes of IfcX in IFC4 (e.g. ObjectTypeEnum)."""
+    try:
+        import ast
+        import ifcopenshell
+        schema = ifcopenshell.ifcopenshell_wrapper.schema_by_name("IFC4")
+        text = open(sp, encoding="utf-8", errors="replace").read()
+        tree = ast.parse(text)
+    except Exception:
+        return []
+    out = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        fn = node.func
+        is_ce = ((isinstance(fn, ast.Attribute) and fn.attr == "create_entity")
+                 or (isinstance(fn, ast.Name) and fn.id == "create_entity"))
+        if not is_ce:
+            continue
+        # root.create_entity(file, ifc_class=..., predefined_type=..., name=...)
+        # has its own fixed API kwargs, not schema attribute kwargs.
+        if any(kw.arg == "ifc_class" for kw in node.keywords):
+            continue
+        cls_name = None
+        if (node.args and isinstance(node.args[0], ast.Constant)
+                and isinstance(node.args[0].value, str)
+                and node.args[0].value.startswith("Ifc")):
+            cls_name = node.args[0].value
+        if not cls_name:
+            continue
+        try:
+            decl = schema.declaration_by_name(cls_name)
+            attrs = {a.name() for a in decl.all_attributes()}
+        except Exception:
+            continue
+        for kw in node.keywords:
+            if kw.arg is None or kw.arg in attrs:
+                continue
+            out.append([getattr(kw, "lineno", node.lineno), cls_name, kw.arg])
     return out[:8]
 
 
@@ -5412,6 +5479,9 @@ def main():
     bad_cls = _scan_bad_ifc_classes(sp)
     if bad_cls:
         res["bad_ifc_classes"] = bad_cls
+    bad_kw = _scan_bad_ifc_kwargs(sp)
+    if bad_kw:
+        res["bad_ifc_kwargs"] = bad_kw
     tmpd = tempfile.mkdtemp(prefix="ple_ifc_")
     outp = os.path.join(tmpd, "model.ifc")
     t0 = time.time()
