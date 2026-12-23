@@ -32,6 +32,27 @@ def test_eas_position_must_be_axis2placement3d_and_unit_defects():
     assert any(x.startswith("C_IFC_SCHEMA:") and "618" in x for x in serve._hc_ifc_defects("model.ifc", e3))
 
 
+def test_eas_position_dollar_is_optional_and_skipped():
+    import re as _re
+    # build the same IFC but with Position = $ (IFC4 OPTIONAL)
+    ifc = IFC.replace("#11=IFCEXTRUDEDAREASOLID(#18,#10,#12,9.);",
+                      "#11=IFCEXTRUDEDAREASOLID(#18,$,#12,9.);")
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(os.path.join(d, "output"))
+        with zipfile.ZipFile(os.path.join(d, "output", "submission.zip"), "w") as z:
+            z.writestr("model.ifc", ifc)
+        out = os.path.join(d, "snap.json")
+        env = dict(os.environ, PLE_HC_IN=json.dumps({"out": out, "deliverables": ["submission.zip"]}))
+        r = subprocess.run([sys.executable, "-c", serve.HC_PROBE_PY], cwd=d, env=env,
+                           capture_output=True, text=True, timeout=180)
+        assert r.returncode == 0, r.stderr[-300:]
+        snap = json.load(open(out))
+        rec = [v for k, v in snap["files"].items() if k.endswith("model.ifc")][0]
+        assert rec.get("ifc_eas_bad_pos", 0) == 0, rec
+        d2 = serve._hc_ifc_defects("model.ifc", dict(rec, ifs_available=False))
+        assert not any(x.startswith("C_IFC_GEOM:") for x in d2), d2
+
+
 def test_probe_flags_bad_eas_position():
     with tempfile.TemporaryDirectory() as d:
         os.makedirs(os.path.join(d, "output"))
@@ -51,4 +72,4 @@ def test_probe_flags_bad_eas_position():
 
 
 if __name__ == "__main__":
-    test_eas_position_must_be_axis2placement3d_and_unit_defects(); test_probe_flags_bad_eas_position(); print("ok")
+    test_eas_position_must_be_axis2placement3d_and_unit_defects(); test_probe_flags_bad_eas_position(); test_eas_position_dollar_is_optional_and_skipped(); print("ok")
