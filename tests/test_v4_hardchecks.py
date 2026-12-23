@@ -658,8 +658,11 @@ def test_register_analysis():
     reasons = {s["reason"] for s in res["suspects"]}
     assert reasons == {"noclause", "badnum", "nodoc", "superseded", "too_many_numbers"}
 
-    d = serve._hc_register_defects(res, 0.60)
+    # P1-10: gate precision uses hard_wrong=3 (nodoc+superseded+too_many_numbers) -> 3/6 = 0.50
+    d = serve._hc_register_defects(res, 0.70)
     assert d[0].startswith("R_PRECISION"), d
+    assert abs(res["precision_gate"] - 0.5) < 1e-3, res
+    assert res["soft_wrong"] == 2 and res["hard_wrong"] == 3, res
     assert any(x.startswith("R_FORMAT") for x in d), d
     d2 = serve._hc_register_defects(res, 0.20)
     assert any(x.startswith("R_SUSPECT") for x in d2), d2

@@ -4199,9 +4199,14 @@ def _hc_register_defects(
     )
     return defects
   fl = float(floor if floor is not None else (out.get("floor") or HC_REGISTER_PRECISION_FLOOR))
-  wrong = int(out.get("wrong") or 0)
+  # P1-10: gate on hard wrong rows only (nodoc / superseded / format caps);
+  # noclause & badnum are heuristic-only and reported separately as soft_wrong.
+  wrong = int(out.get("hard_wrong") if out.get("hard_wrong") is not None
+              else (out.get("wrong") or 0))
   verified = int(out.get("verified") or 0)
-  pe = float(out.get("precision_est") if out.get("precision_est") is not None else 1.0)
+  pe = float(out.get("precision_gate") if out.get("precision_gate") is not None
+             else (out.get("precision_est") if out.get("precision_est") is not None else 1.0))
+  soft = int(out.get("soft_wrong") or 0)
   br = out.get("by_reason") or {}
   makeup = ", ".join(f"{k}={v}" for k, v in sorted(br.items()))
   susp = "; ".join(
@@ -4210,11 +4215,11 @@ def _hc_register_defects(
   )
   if pe < fl:
     defects.append(
-        f"R_PRECISION: register 估计精度 {pe:.2f} 低于地板 {fl:.2f}（verified {verified} / wrong {wrong}；构成 {makeup}）— 按规则 precision 低于 {fl:.2f} 整表作废、p 归零，全部 family 不计分。必须立即删改不可逐字验证的行（document 不在资料里 / 出自 superseded 文档 / clause 在文档里找不到 / 数字不在该文档 printed numbers ±2% 内），宁缺毋滥。可疑行: {susp}"
+        f"R_PRECISION: register 估计精度 {pe:.2f} 低于地板 {fl:.2f}（verified {verified} / hard_wrong {wrong}；soft_unverified {soft}；构成 {makeup}）— 按规则 precision 低于 {fl:.2f} 整表作废、p 归零，全部 family 不计分。必须立即删改 document 不在资料里 / 出自 superseded 文档 / 超行上限的行，宁缺毋滥。可疑行: {susp}"
     )
   elif wrong >= max(2, int(0.10 * (verified + wrong))):
     defects.append(
-        f"R_SUSPECT: register 有 {wrong} 行不可逐字验证（precision_est {pe:.2f}；构成 {makeup}）— 先修/删这些行再补正确的行。可疑行: {susp}"
+        f"R_SUSPECT: register 有 {wrong} 行不可逐字验证（precision_gate {pe:.2f}；构成 {makeup}）— 先修/删这些行再补正确的行。可疑行: {susp}"
     )
   gr = out.get("grader_recall") or {}
   g_ids = [str(x) for x in (gr.get("ids") or []) if str(x).strip()]
@@ -5556,8 +5561,10 @@ def main():
     max_numbers = int(cfg.get("max_numbers") or 8)
     max_prose = int(cfg.get("max_prose") or 300)
     by_reason, suspects = {}, []
+    soft_by_reason, soft_suspects = {}, []
     verified = 0
     wrong = 0
+    hard_wrong = 0
     total = 0
     def add(reason, i, row, detail=""):
         by_reason[reason] = by_reason.get(reason, 0) + 1
@@ -5628,8 +5635,22 @@ def main():
         else:
             wrong += 1
             add(reason, i, row, detail)
+            if reason in ("noclause", "badnum"):
+                # heuristic-only misses (PDF text layout / clause or number
+                # formatting): counted in legacy `wrong`/`by_reason`, but kept
+                # out of the precision gate (cooling 1 verified/15 wrong vs
+                # grader 9 matched/0 wrong; wind rows26/wrong10 vs grader 15/2).
+                soft_by_reason[reason] = soft_by_reason.get(reason, 0) + 1
+                if len(soft_suspects) < 15:
+                    soft_suspects.append({"row": i + 1, "reason": reason, "detail": detail[:90]})
+            else:
+                hard_wrong += 1
     out.update({"rows": total, "verified": verified, "wrong": wrong,
+                "hard_wrong": hard_wrong,
+                "soft_wrong": sum(soft_by_reason.values()),
+                "soft_by_reason": soft_by_reason, "soft_suspects": soft_suspects,
                 "precision_est": round(verified / max(1, verified + wrong), 4),
+                "precision_gate": round(verified / max(1, verified + hard_wrong), 4),
                 "by_reason": by_reason, "suspects": suspects,
                 "table_rows": len(body)})
     _fill_grader_recall(out, cfg, cwd)
