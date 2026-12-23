@@ -6933,11 +6933,10 @@ class Agent:
           nudges, head = 0, ""
           continue
         if self.conv_rounds >= self.conv_cap:
-          if await self.hc_conv_cap_check():
+          if await self.wrap_up_gates(allow_fatal_bounce=True):
             self.conv_rounds = max(0, self.conv_cap - 1)
             nudges, head = 0, ""
             continue
-          await self.wrap_up_gates()
           await self.save_hc_state()
           return await self.finish(
               "Convergence round budget reached; delivering the current state."
@@ -9002,8 +9001,12 @@ class Agent:
       self.bits, self.compactions = saved_bits, saved_compactions
     return passed, issues, detail
 
-  async def wrap_up_gates(self) -> None:
-    """Final, non-bouncing pass of the v4/hc gates at the convergence cap.
+  async def wrap_up_gates(self, allow_fatal_bounce: bool = False) -> bool:
+    """Final pass of the v4/hc gates at the convergence cap.
+
+    Returns True only when allow_fatal_bounce=True and the non-force hc_gate
+    produced a fatal bounce (P1-30c); the caller then continues the loop
+    instead of finishing. Default False keeps the old log-only behaviour.
 
     The convergence round-cap exit used to call `finish()` directly, so a run
     that ended there left no v4/hc/verifier line at all (50496556187
@@ -9033,7 +9036,23 @@ class Agent:
         )
     if HARDCHECK_ENABLED and HC_ROUNDS > 0:
       try:
-        await self.hc_gate(force=True)
+        bounced = False
+        if (allow_fatal_bounce and not self.hc_pass
+            and getattr(self, "conv_cap", 0) > 0
+            and self._hc_fatal_bounce_count() < HC_FATAL_BOUNCE_MAX):
+          bounced = await self.hc_conv_cap_check()
+        if bounced:
+          self.hc_last_round = None
+          return True
+        if not (allow_fatal_bounce and not self.hc_pass
+                and getattr(self, "conv_cap", 0) > 0):
+          await self.hc_gate(force=True)
+        elif not self.hc_pass:
+          # hc_conv_cap_check already ran the non-force gate and logged the
+          # residual defects; do not log the same convergence line twice.
+          pass
+        else:
+          await self.hc_gate(force=True)
       except Exception as exc:  # pylint: disable=broad-except
         await self.session.log(
             f"v4 wrap-up: hc_gate failed ({str(exc)[:160]})"
@@ -9047,7 +9066,7 @@ class Agent:
         await self.session.log(
             "verifier: skipped (convergence round cap; wrap-up is log-only)"
         )
-        return
+        return False
       self.verify_rounds += 1
       try:
         passed, issues, _detail = await self.verify()
@@ -9067,6 +9086,7 @@ class Agent:
           self.verify_fails += 1
       except Exception as exc:  # pylint: disable=broad-except
         await self.session.log(f"verifier wrap-up failed ({str(exc)[:160]})")
+    return False
 
   async def finish(self, why: str) -> str:
     """Prompts the model for a final summary without tools when time is up.

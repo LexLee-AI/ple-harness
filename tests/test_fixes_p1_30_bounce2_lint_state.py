@@ -133,8 +133,8 @@ def test_cap_non_force_bounce():
     assert asyncio.run(b.hc_conv_cap_check()) is False and not b.messages
     src = open(os.path.join(ROOT, "serve.py")).read()
     seg = src[src.index("if self.conv_rounds >= self.conv_cap:"):]
-    assert "await self.hc_conv_cap_check()" in seg[:200]
-    assert seg.index("hc_conv_cap_check") < seg.index("wrap_up_gates")
+    assert "await self.wrap_up_gates(allow_fatal_bounce=True)" in seg[:200]
+    assert seg.index("wrap_up_gates(allow_fatal_bounce=True)") < seg.index("self.finish")
 
 
 def test_step_lint():
