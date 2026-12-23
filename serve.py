@@ -5344,11 +5344,15 @@ def resolve_doc(cit, docs):
     if not n:
         return None
     nc = n.replace(" ", "")
-    toks = [t for t in n.split() if len(t) >= 3 and t not in STOPW]
+    # Keep two-digit section numbers: "Spec 23 25 16" cites file
+    # "23_25_16_...docx", where "spec" alone never matches.
+    toks = [t for t in n.split()
+            if (len(t) >= 3 or (t.isdigit() and len(t) >= 2)) and t not in STOPW]
     mrev = re.search(r"(?<![a-z0-9])rev(?:ision)?[ ._-]*([0-9]{1,2}|[a-z])(?![a-z0-9])",
                      " ".join(re.findall(r"[a-z0-9]+", str(cit or "").lower())))
     cited_rev = mrev.group(1) if mrev else ""
     best, best_score = None, -1
+    best_sup, best_sup_score = None, -1
     for d in docs:
         k = d["key"]
         score = 0
@@ -5374,11 +5378,16 @@ def resolve_doc(cit, docs):
                 score = 0
         if score <= 0:
             continue
-        if score > best_score or (
-                score == best_score and best is not None
-                and best.get("superseded") and not d.get("superseded")):
+        # Without a revision in the citation, prefer the live/current file.
+        # A longer "...Rev0_SUPERSEDED" name otherwise outranks "...Rev2"
+        # under the 1000+len(key) exact-containment tier (batch D wind:
+        # 6 rows falsely charged superseded).
+        if not cited_rev and d.get("superseded"):
+            if score > best_sup_score:
+                best_sup, best_sup_score = d, score
+        elif score > best_score:
             best, best_score = d, score
-    return best
+    return best if best is not None else best_sup
 
 
 def find_register(cfg, cwd):
