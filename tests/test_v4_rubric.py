@@ -1008,8 +1008,9 @@ def test_gate_exhausted_runs_v4_and_hc_gates():
     return agent, out
 
   agent, out = asyncio.run(main())
-  # two gate rejects, then the third final answer takes the exhausted path
-  assert state["worker"] == 3, state
+  # two gate rejects, then the third final answer takes the exhausted path,
+  # plus one P1-12 final-answer self-check turn (worker 3 -> 4)
+  assert state["worker"] == 4, state
   assert agent.gate_attempts == 2, agent.gate_attempts
   rejects = [s for s in sess.logs if "deliverable gate rejected final answer" in s]
   assert len(rejects) == 2, [s[:120] for s in rejects]
@@ -1021,7 +1022,7 @@ def test_gate_exhausted_runs_v4_and_hc_gates():
   assert state["gates"] == [("v4", 2, True), ("hc", 2, True)], state["gates"]
   assert agent.bits & serve.BIT_DELIVERABLE
   assert agent.bits & serve.BIT_VERIFIED
-  # the v3.8 verifier still ran (2 scripted steps) and the run returned text
+  # the v3.8 verifier still ran (2 scripted steps)
   assert state["verifier"] == 2, state["verifier"]
   assert out and out.startswith("Done"), out
   print("  group 7b gate-exhausted v4/hc ok")
@@ -1392,7 +1393,8 @@ def test_gate_resolves_output_dir_and_safe_fallback():
        serve.VERIFY_ROUNDS, serve.STATE_DIR) = old
 
   agent2, out = asyncio.run(main())
-  assert state["worker"] == 2, state
+  # P1-12 final-answer self-check adds one turn (2 -> 3)
+  assert state["worker"] == 3, state
   assert agent2.gate_attempts == 0, agent2.gate_attempts
   rejects = [s for s in sess2.logs if "deliverable gate rejected" in s]
   assert rejects == [], rejects
