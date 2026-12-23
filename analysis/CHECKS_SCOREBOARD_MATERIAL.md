@@ -35,7 +35,7 @@
 | backfeed-energization-reply | rubric | 0.082 | batch C kit2 20:18:35Z |
 | footing-settlement-verification | rubric | **0.274**（batch R kit4 持平；H .274194 / E .468 / .323） | batch R kit4 `51385366108` 18:00Z（@cfbe2445 P1-26；17/62，持平；失 #0 w5 高程冲突、#1 w10 声明、#2 w9 修订日期、#3 w5 LL、#4 w4 PI、#5 w10 placement-delay、#8 w2 Art 3.6.B 书面 disposition；1500 s） |
 | shoring-design-verification | rubric | **0.533**（batch R kit0 新分；F .418033 / E .139；n=2 mean .4754） | batch R kit0 `51385366108` 17:51Z（@cfbe2445 P1-26；65/122，+0.1148；仍失 #0 w10 R2.3 沿用、#5 w7 30.5ft 板桩可打、#7 w6 checks 沿用、#21–23 Not verified 写成 Verified/可放行；缺 #11/#13/14/17/#15/#19/#20；1243 s） |
-| fill-compaction-acceptance | rubric | **0.306**（旧 E .019 / v4 .278） | batch F kit1 `51254425661` 07:42Z（33/108，28 判据 9 过；+0.2870；无 P1-12 nudge，v4 audit patch round1/2；初判与 regrade1 judge 840s 超时，regrade2 终分） |
+| fill-compaction-acceptance | rubric | **1.000**（batch R kit3 新分；OLD 行：F .305556 / E .019 / v4 .278；n=3） | batch R kit3 `51385366108` 18:21Z（@cfbe2445 P1-26；**108/108 全 rubric 通过**，+0.6944；1364 s；logs 17692643040） |
 | solar-supplemental-review | rubric | **0.195**（batch R kit2 新分；F .311688 / E .065；n=3） | batch R kit2 `51385366108` 18:00Z（@cfbe2445 P1-26；15/77，−0.1169；五 Screen inconclusive/无记录声明 + SRP-3 §2/§3 结论 #0 w10/#1 w7/#3/5/7/9 w5、4.9MW #10 w4、文件名 #21；982 s） |
 | landscape-sheet-revision | rubric | **0.104**（旧 C .078 / v4 .026） | batch F kit0 `51254425661` 05:47Z（8/77，18 判据 5 过；P1-12 nudge 触发 +0.026；仍败 Condition 14、HOA frontage、CP determination 等 14 条） |
 
@@ -44,6 +44,7 @@
 - **checks 15 题**（v4 最新已出分；QA v22）：sum **0.5626**（缺 8.4374），均值 **0.0375**；无题 ≥0.60。
 - **rubric 14 题**（QA v22 官方 sum **4.6752**；R 5/5 暂算 **5.0721**（4.6752+.39686））：≥0.60 3/14（pre-app .948718、fire-solve .930233、fill **1.000**）；其后 shoring **.532787**、solar-supp **.194805**、footing **.274194**、les-mesh .280488、solar-witness .223881、emergency .216216、fire .197115、landscape .103896、backfeed .082、engineers .065、mv .019、permission **.022727**。R 五题净 +.39686（fill +.6944 / shoring +.1148 / solar −.1169 / permission −.2955 / footing 0），P1-26 总体正收益但 2 题结论方向写反。
 - **29 题口径（QA v22 @`366c0ab`，16:40Z）**：29/29 sum **5.2378**、mean **0.1806**、≥0.60 **2/29**（fire-solve .930233、pre-app .948718）；rubric 14 sum **4.6752**（缺 **3.7248**）、checks 15 sum **0.5626**（缺 **8.4374**）、总 gap **12.1622**。
+- **29 题 worker 暂算（18:24Z，R 5/5 替换 v22 口径，待 QA v23 确认）**：29/29 sum **5.6347**、mean **0.1943**、≥0.60 **3/29**（fire-solve .930233、pre-app .948718、fill 1.000000）；rubric 14 sum **5.0721**（缺 **2.3279**）、checks 15 sum **0.5626**（缺 **8.4374**）、总 gap **12.3653**。
 - batch A checks 6 题：data-hall-mep-routing / offset / data-center / wind / heat 均 0.000，foundation 0.041；6 题均值 **0.0069**；batch A 全部 8 题均值 **0.0629**。
 - batch B 8/8：les 1.000、emergency .297、roof .131、device .087、frame .085、permission .068、engineers .065、seismic .000；均值 **0.2166**。
 - batch C 7/7 可计分：eor .027、division 0、mv .019、lv .073、backfeed .082、cooling .044、landscape .078；原 6 题均值 **0.0409**，7 题均值 **0.0462**。
