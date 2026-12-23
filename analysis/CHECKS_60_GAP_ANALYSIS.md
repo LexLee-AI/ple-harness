@@ -444,3 +444,20 @@
 - **batch M（11:20Z 更正）**：2 题均 0.000；kit0 routing 为 ERR_NO_SUBMISSION/空 artifacts（未替换 solution.py stub），kit1 offset 实际已替换 solution.py 但 L131 `STRUCT_GRID_SIZE` 未定义（ERR_EXEC）；P1-19 `C_SOLUTION_CRASH` 首轮 bounce + convergence round2 log-only 按设计工作。
 - **batch K/L（QA v19 确认）**：K 高分池复现失败——les-mesh .280（4/14，index 7.5 vs 29.9、band 答反）、fire-solve .853（36/43）、pre-app .590（7/14，w10 提前确认 0.8 MW + 交 PDF 非 docx）；L data-center 仍 0，但 P1-18 实战触发 `C_IFC_BAD` fatal bounce（含 convergence once），模型只改首行 header、尾标 `END-ISO-10302-21`/`$.,`/缺 ENDSEC 未修且 235k tokens 耗尽；29/29 sum **4.8013**、mean **0.1656**、≥0.60 **1/29**、gap **12.5987**。
 - **`trials` 语义（11:20Z 核查）**：`--trials` 是不同任务并发度不是同题重复；`--tasks` 去重、`results` 按 task_id 单值；高分池 3-trial 需 **3 次独立 dispatch**（shards=5、trials=1、attempts=1、commit_artifacts=false）后按题汇总 mean/median/range/通过率；详见 §5.13。
+
+### 5.21 P1-30 PR #121 复核与 batch U 方案（19:11Z）
+
+- **PR #121（P1-30）head `0e0616d2`（CI `51413953074` unit SUCCESS，base `ea2186ba`）**：
+  - (a) fatal bounce ×2 + snapshot digest：通过（`HC_FATAL_BOUNCE_MAX=2`；`analyze_file` 新增 `sha256`；digest 对 `(name,sha256,size)` 排序哈希；第 2 次要求 digest 变化且非 hard cap/hard_conv 且 left > FATAL_BOUNCE_MIN_SECONDS；首次日志 `(once)`、第二次 `(2/2)`、第 3 次 log-only；`hc_conv_cap_check()` cap non-force；主循环 bounce 后 `conv_rounds=cap-1` 并 continue）。
+  - (b) `analyze_ifc` STEP lint：通过（重复实体号 / 缺 `;` / 裸 `#` → `C_IFC_BAD`）。
+  - (d) `HC_IFC_RUN_PY` `ifc_building_bodies`：通过（`callable(getattr(f,"by_type",None))` 守卫兼容 R162 fake；真 ifcopenshell 下统计 building Representation 非空数，solution.py 路径可报 `C_IFC_NO_BODY`）。
+  - (c) `STATE_DIR`：随机 `/tmp/ple-<16hex>` 已实现，但**非真隔离**——`serve.py:6615` `state_line()` 把 `direct_answers.md at <STATE_DIR>/...` 写进模型可见消息，DA_FIX/audit prompt 也注入路径，且 `/tmp` 可列目录、目录无 0700；当前只回读 DA 与 hc_run_script `.out.json`，暂无直接绕过，建议 P1-31/后续把敏感 state 与暴露 DA 文件分离。
+  - **wrap_up_gates R168 修复复核**：`ran_nonforce` 守卫生效；`count=2` 时 `hc_gate(force=True)` 调用并记录 `v4 hc: convergence mode - 1 defect(s) logged (no bounce)`；`left=10s` 也走 force gate；`count=0` 时 non-force bounce `(once) round 2/2 [1/2]`。本地 `test_fixes_p1_30_bounce2_lint_state.py` ok。
+- **batch U 方案（待 QA PASS + 合并后 lead 派发；批次号 U）**：5 tasks / 5 shards / max_tasks_per_job=1 / trials=1 / attempts=1 / commit_artifacts=false / command=eval；**必须 `--ref master -f target_branch=master`**（`stage2-artifacts` 仍停在 12-19 的 `164c3be`，默认 target_branch 会跑旧 harness）：
+  - kit0 `data-hall-mep-routing`（P1-29+P1-30 IFC 验证；目标不再 `CANDIDATE_BROKE_GRADER`、第 2 次 bounce 命中 `C_IFC_SCHEMA`/`NO_BODY` 后可修，目标 ≥0.60）
+  - kit1 `data-hall-mep-routing-offset`（同上；`IfcRelAggregates` kwargs / missing root import）
+  - kit2 `shoring-design-verification`（.532787，距 .60 仅 .0672）
+  - kit3 `les-mesh-resolution`（.280488，历史 B 1.000 方差大）
+  - kit4 `solar-witness-test-package`（.223881）
+  - 备选 `emergency-spillway-check`（.216216）
+  - 预期：最多多 1 次 fatal bounce，T 样本 convergence 触发 ~2.53M prompt tokens、单题 30–60 min → 预计 +0.2–0.6M tokens / +10–20 min，仍远低于 12M/$45；产物 `ple-logs-<run>` + `ple-artifacts-<run>-s0..4`。
