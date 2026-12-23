@@ -4337,6 +4337,23 @@ def _hc_now() -> str:
   return time.strftime("%H:%M:%SZ", time.gmtime())
 
 
+HC_IFC_API_HINT = (
+    "\nIFC/ifcopenshell quick facts for this environment (verified against "
+    "the installed 0.8.4 runtime): (1) `import ifcopenshell` does NOT expose "
+    "`ifcopenshell.api`; also `import ifcopenshell.api` (and the submodule you "
+    "call) before using it. (2) `file.create_entity(type, ...)` takes positional "
+    "attribute values, e.g. `doc.create_entity('IfcCartesianPoint', (x, y, z))`; "
+    "if you pass keywords they are case-sensitive IFC attribute names "
+    "(`Coordinates`, not `coordinates`) — prefer positional args. (3) "
+    "`ifcopenshell.api.root.create_entity` only accepts (file, ifc_class, "
+    "predefined_type, name); never pass `relating_structure`, `object_type`, "
+    "`properties`, etc. to it. Create relationships with low-level "
+    "`doc.create_entity('IfcRel...', ...)` or the matching API usecase. "
+    "(4) After writing the script, run `python3 <script> <tmp>/model.ifc` "
+    "and confirm rc=0 and `ifcopenshell.open(path)` succeeds before finalizing."
+)
+
+
 def hc_fix_prompt(defects: list[str], round_no: int, total: int) -> str:
   """Patch prompt sent back to the worker on a hard-check bounce."""
   head = (
@@ -4359,7 +4376,11 @@ def hc_fix_prompt(defects: list[str], round_no: int, total: int) -> str:
       "on a partial fix. After fixing, end your turn with a one-line "
       "completion note."
   )
-  return head + format_hc_defects(defects) + tail
+  hint = ""
+  if any(d.startswith("C_SOLUTION_CRASH:") or d.startswith("C_IFC_")
+         for d in defects):
+    hint = HC_IFC_API_HINT
+  return head + format_hc_defects(defects) + hint + tail
 
 
 HC_CONVERGE_NOTICE = (
