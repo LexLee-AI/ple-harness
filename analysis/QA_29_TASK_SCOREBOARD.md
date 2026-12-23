@@ -1,6 +1,6 @@
-# QA · 29 题 0.60 记分板（29-task ≥0.60 scoreboard） — **v16**
+# QA · 29 题 0.60 记分板（29-task ≥0.60 scoreboard） — **v17**
 
-**维护**：QA（值守） · **基线 master**：`1c397d1e`（LexLee-AI/ple-harness，含 P1-9 #99 … P1-15 #105、P1-16 #106、P1-17 #107、P1-18 #108） · **更新**：2026-12-23 09:10Z
+**维护**：QA（值守） · **基线 master**：`1c397d1e`（LexLee-AI/ple-harness，含 P1-9 #99 … P1-15 #105、P1-16 #106、P1-17 #107、P1-18 #108） · **更新**：2026-12-23 09:26Z
 
 **目标（用户 15:01Z 新令 / lead 15:05Z 楼 7955897159）**：29/29 任务全部 ≥ 0.60。
 
@@ -24,7 +24,7 @@
 | H | `51268887544` | `1e51f7ba` | **5/5 完成** | 5 | mean **0.2081**：fire-test 0.197115、footing 0.274194、emergency 0.027027（坏 docx，已被 J 取代）、permission-to-operate 0.318182、solar-witness **0.223881**（15/67，旧 0.254） |
 | I | `51271193147` | `2bbddcdf` | **5/5 完成** | 5 | mean **0.018125**：data-center 0.000（kit0，P1-15 fatal bounce 实战触发一次但模型新 IFC 仍缺 ENDSEC/无 IFCBUILDING/非法引用）、foundation **0.090625**（kit4）、mep-routing 0.000（kit2 ERR_EXEC）、seismic 0.000（kit1 TypeError）、offset 0.000（kit3 ERR_EXEC） |
 | J | `51282528634` | `8e84fe55` | **1/1 完成** | 1 | `emergency-spillway-check` **0.216216**（8/37，1769 s，08:59Z success）：P1-17 后 docx 正常渲染，candidate_chars 26,745；旧 H 0.027 → +0.189 |
-| K | `51286740851` | `8e84fe55` | 0/3 | 0 | 高分池复测 `les-mesh-resolution`/`fire-solve-convergence`/`pre-application-capacity-response`；3/3 in_progress |
+| K | `51286740851` | `8e84fe55` | 1/3 完成 | 1 | `les-mesh-resolution` **0.280488**（23/82，632 s，旧 1.000 → −0.720）；`fire-solve`（kit1）、`pre-app`（kit2）in_progress |
 | L | `51290836001` | `1c397d1e` | 0/1 | 0 | 单题 `data-center-site-model`（验 P1-18 `C_IFC_NO_BUILDING`/STEP 结构硬检）；kit0 queued/in_progress |
 
 - **距 0.60 缺口** = `0.60 − 当前 v4 分`，>0 未达标。
@@ -44,24 +44,25 @@
 | v4 batch H 5 题（`1e51f7ba`） | 0.2081 | 0/5 | 1.0404 | fire-test .197115、footing .274194、emergency .027027（被 J 取代）、solar-witness .223881、permission .318182 |
 | v4 batch I 5 题（`2bbddcdf`） | 0.0181 | 0/5 | 0.0906 | foundation .090625；data-center/mep/seismic/offset 均 .000 |
 | v4 batch J 1 题（`8e84fe55`） | 0.2162 | 0/1 | 0.2162 | emergency .216216（8/37，P1-17 验证） |
-| **v4 全部 29 题** | **0.2041** | **3/29** | **5.9192** | ≥0.60：les-mesh 1.000、fire-solve 0.969、pre-app 0.872 |
-| ├ rubric 14 题 | — | 3/14 | 5.3566 | 目标 14×0.60=8.40，缺 **3.0434** |
+| v4 batch K 已出 1 题（`8e84fe55`） | 0.2805 | 0/1 | 0.2805 | les-mesh .280488（旧 1.000 回退）；fire-solve / pre-app in_progress |
+| **v4 全部 29 题** | **0.1793** | **2/29** | **5.1997** | ≥0.60：fire-solve 0.969、pre-app 0.872（les-mesh 1.000→0.280488） |
+| ├ rubric 14 题 | — | 2/14 | 4.6370 | 目标 14×0.60=8.40，缺 **3.7630** |
 | └ checks 15 题（checks 12 + checks-judge 3） | — | 0/15 | 0.5626 | 目标 15×0.60=9.00，缺 **8.4374** |
-| 目标 | — | 29/29 | 17.40 | 总缺口 **11.4808** |
+| 目标 | — | 29/29 | 17.40 | 总缺口 **12.2003** |
 
-（v15→v16：sum 5.7601→5.9192，mean 0.1986→0.2041；solar-witness 0.254→0.223881（−0.0301），emergency 0.027027→0.216216（+0.1892）。）
+（v16→v17：sum 5.9192→5.1997，mean 0.2041→0.1793；les-mesh 1.000→0.280488（−0.7195）。）
 
 ## 29 题记分板（按当前 v4 降序）
 
 | # | task | grading | v3.8 | **v4 当前** | 来源（run @master） | 距 0.60 | 旧树 v4（对照） | 失败主因 / 备注 |
 |---:|---|---|---:|---:|---|---:|---:|---|
-| 1 | `les-mesh-resolution` | rubric | 0.2683 | **1.000** | B kit0 `51125230051` @90b0a63 | **达标 ✓** | — | 首个 ≥0.60 实测满分；成功条件见 assist playbook §6.1 |
-| 2 | `fire-solve-convergence` | rubric | 0.9147 | **0.9690** | `51001724012` @旧树 | **达标 ✓** | 0.969 | 尚未在 `ffd060f6` 后复测 |
-| 3 | `pre-application-capacity-response` | rubric | 0.6154 | **0.8718** | `51003141038` @旧树 | **达标 ✓** | 0.872 | 尚未在 `ffd060f6` 后复测 |
-| 4 | `shoring-design-verification` | rubric | 0.1311 | **0.418033** | F kit2 `51254425661` @d562859e（job 158321320744，1052 s） | 0.182 | 0.139344（E @42d45a52） | **51/122**（旧 17/122，+0.2787）；P1-12 nudge 后 13/13 direct answers；距 0.60 需 74/122，差 23 权重 |
-| 5 | `permission-to-operate-memo` | rubric | 0.0682 | **0.318182** | H kit4 `51268887544` @1e51f7ba（08:05Z lead 回收，14/44，+0.2502） | 0.282 | 0.068（B kit1 @90b0a63） | **14/44**（旧 3/44，+0.2502）；旧 B 失分点：结论写反（应指出 8/04/2025 不能发）、缺 RTU station service、per-inverter 等；新分明细待回收 |
-| 6 | `solar-supplemental-review` | rubric | 0.0519 | **0.311688** | F kit3 `51254425661` @d562859e（job 158321320601，06:36Z success） | 0.288 | 0.065（E @42d45a52） | **24/77**（旧 5/77）；22 判据 11 过 11 败；失 53 权重主打「结论方向写反」：idx0 w10（写 Approve，应写 advancement to study agreement）、idx1 w7、idx3/5/7/9 w5×4（Screen A/B/C/E 写 PASS，应写 inconclusive）、idx10 w4 |
-| 7 | `fill-compaction-acceptance` | rubric | 0.0741 | **0.305556** | F kit1 `51254425661` @d562859e（1745 s，07:42Z results.json；grade.json attempt1-regrade2，33/108 权重） | 0.294 | 0.278（旧树）；0.019（E @42d45a52） | **33/108**（30.56%）；较 E +0.2866，恢复至旧树水平；attempt1/regrade1 曾 GRADER FAILED，regrade2 出分；明细：idx0 w10 未写 "ASTM D1557 Method C determination ... yet to be performed" 等 |
+| 1 | `fire-solve-convergence` | rubric | 0.9147 | **0.9690** | `51001724012` @旧树 | **达标 ✓** | 0.969 | 尚未在 `ffd060f6` 后复测 |
+| 2 | `pre-application-capacity-response` | rubric | 0.6154 | **0.8718** | `51003141038` @旧树 | **达标 ✓** | 0.872 | 尚未在 `ffd060f6` 后复测 |
+| 3 | `shoring-design-verification` | rubric | 0.1311 | **0.418033** | F kit2 `51254425661` @d562859e（job 158321320744，1052 s） | 0.182 | 0.139344（E @42d45a52） | **51/122**（旧 17/122，+0.2787）；P1-12 nudge 后 13/13 direct answers；距 0.60 需 74/122，差 23 权重 |
+| 4 | `permission-to-operate-memo` | rubric | 0.0682 | **0.318182** | H kit4 `51268887544` @1e51f7ba（08:05Z lead 回收，14/44，+0.2502） | 0.282 | 0.068（B kit1 @90b0a63） | **14/44**（旧 3/44，+0.2502）；旧 B 失分点：结论写反（应指出 8/04/2025 不能发）、缺 RTU station service、per-inverter 等；新分明细待回收 |
+| 5 | `solar-supplemental-review` | rubric | 0.0519 | **0.311688** | F kit3 `51254425661` @d562859e（job 158321320601，06:36Z success） | 0.288 | 0.065（E @42d45a52） | **24/77**（旧 5/77）；22 判据 11 过 11 败；失 53 权重主打「结论方向写反」：idx0 w10（写 Approve，应写 advancement to study agreement）、idx1 w7、idx3/5/7/9 w5×4（Screen A/B/C/E 写 PASS，应写 inconclusive）、idx10 w4 |
+| 6 | `fill-compaction-acceptance` | rubric | 0.0741 | **0.305556** | F kit1 `51254425661` @d562859e（1745 s，07:42Z results.json；grade.json attempt1-regrade2，33/108 权重） | 0.294 | 0.278（旧树）；0.019（E @42d45a52） | **33/108**（30.56%）；较 E +0.2866，恢复至旧树水平；attempt1/regrade1 曾 GRADER FAILED，regrade2 出分；明细：idx0 w10 未写 "ASTM D1557 Method C determination ... yet to be performed" 等 |
+| 7 | `les-mesh-resolution` | rubric | 0.2683 | **0.280488** | K kit0 `51286740851` @8e84fe55（job 158427558040，632 s，09:13Z success） | 0.320 | 1.000（B kit0 @90b0a63） | **23/82**（旧 1.000 → −0.7195）；candidate_chars 12,027，docx 可读；旧 B 成功条件见 assist playbook §6.1，本次回退归因见 lead 09:20Z 楼 7986997240 |
 | 8 | `footing-settlement-verification` | rubric | 0.3871 | **0.274194** | H kit1 `51268887544` @1e51f7ba（job 158368636451，1170 s，07:40Z success） | 0.326 | 0.468（E @42d45a52） | 17/62（旧 29/62，−0.194）；无 P1-12 nudge 日志（走 v4 audit unverified R2/R3/R4/R13/R15 → patch）；convergence 2.53M tokens；verifier round1 INVALID step budget；M6 defects=0；失分在 auditor gap：El. 740.5/746.0 冲突未说 computation held open、未引 CB-GEO-007 修订块日期矛盾、未对比 LL 40–41 vs 34–39 / PI 21 vs 15–19 |
 | 9 | `solar-witness-test-package` | rubric | 0.2687 | **0.223881** | H kit2 `51268887544` @1e51f7ba（job 158368636137，1397 s，08:57Z success） | 0.376 | 0.254（E s4 @42d45a52） | **15/67**（旧 0.254，−0.0301）；candidate_chars 23,588；judge 途中 840 s 超时后重试出分（非 unmeasured）；明细待回收 |
 | 10 | `emergency-spillway-check` | rubric | 0.1351 | **0.216216** | J kit0 `51282528634` @8e84fe55（job 158413456115，1769 s，08:59Z success） | 0.384 | 0.027027（H kit3 @1e51f7ba）；0.297（B kit2 @90b0a63） | **8/37**（旧 H 0.027，+0.1892）；P1-17 `C_BAD_DOCX` 后 docx 正常渲染（candidate="2 vendor rendering text(s) + final message"、candidate_chars 26,745）；仍低于 B 旧分 0.297；冲 0.60 需补 w10 判据（no discharge right / 41.5 cfs at emergency spillway crest 等） |
@@ -140,4 +141,4 @@
 - QA 独立回读：F kit1 fill grade.json 33/108（`/tmp/F_logs` artifact 17639109117）；H kit0 0.197115 / H kit1 0.274194 / H kit3 0.027027（logs artifacts 17639071679 / 17639641891 / 17638462173）；I kit4 reward 0.090625（logs artifact 17638929173）；I kit2 0.000 ERR_EXEC（logs artifact 17637797487）
 - qwen fire-test `51239649727`：**completed failure**（06:32Z）——judge 3 次 840 s 超时，`unmeasured`，无有效测量分，不进 29 题
 - 仅对照实验、不计入 29 题：GLM-4.7-flash fire-test `51239363367` 0.091346（不进 sweep）；PR #104 真样回放 QA 独立复跑通过（R126 7980771395）
-- 在跑（09:10Z）：batch K `51286740851` @8e84fe55（les-mesh / fire-solve / pre-app 3/3 in_progress）；batch L `51290836001` @1c397d1e（data-center，验 P1-18，kit0 in_progress）；batch F/H/I/J 已完成；最新 master `1c397d1e`（#108 已合）
+- 在跑（09:26Z）：batch K `51286740851` @8e84fe55 剩 kit1 fire-solve / kit2 pre-app；batch L `51290836001` @1c397d1e data-center（验 P1-18，kit0 in_progress）；PR #109（P1-19）@f93c8548 QA PASS（R140）待 lead 合并；最新 master `1c397d1e`
