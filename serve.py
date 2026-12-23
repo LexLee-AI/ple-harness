@@ -2832,6 +2832,14 @@ def docx_block_replace(data: bytes, lines: list[str]) -> bytes | None:
 HARDCHECK_ENABLED = os.environ.get("HARDCHECK_ENABLED", "1") != "0"
 HC_ROUNDS = int(os.environ.get("HC_ROUNDS", "2"))          # 0 = layer off
 HC_MIN_SECONDS = int(os.environ.get("HC_MIN_SECONDS", "240"))
+# P1-15: in convergence mode allow one last repair turn for defects that make
+# the whole submission score 0 (invalid IFC/DXF, missing archive/column,
+# non-finite sheet values).  Requires time left for the worker plus final answer.
+FATAL_BOUNCE_MIN_SECONDS = max(HC_MIN_SECONDS, FINISH_MARGIN_SEC + 60)
+HC_FATAL_CODES = (
+    "C_IFC_BAD", "C_IFC_NO_OUTPUT", "C_MISSING_ARCHIVE",
+    "C_MISSING_COLUMN", "C_BAD_DXF", "T_NONFINITE",
+)
 # W1 (50496556187 data-hall-mep-routing): at the convergence round cap the
 # run calls wrap_up_gates() before finish() - the v4 gate (Phase A log-only
 # DA check + "audit skipped (convergence mode)") and a forced, non-bouncing
@@ -5772,6 +5780,7 @@ class Agent:
     # deliverable text (no state direct_answers.md) seen by the last M3 check
     self._hc_m3_text: str | None = None
     self.convergence = False
+    self.fatal_bounce_done = False
     self.conv_rounds = 0
     self.conv_cap = max(0, HC_CONVERGE_MAX_ROUNDS)
     self.conv_trigger = ""
@@ -7712,8 +7721,10 @@ class Agent:
         convergence round cap, where the deliverables changed after the last
         pass).  Never causes a bounce.
 
-    In convergence mode a defect list is logged only, never bounced: the
-    finishing task is not sent back to the worker (lead 13:50Z).
+    In convergence mode a defect list is logged only, never bounced, except
+    one fatal bounce (once, non-force) for zero-score defects (P1-15); the
+    finishing task is not sent back to the worker otherwise (lead 13:50Z).
+    force=True (wrap_up_gates) never bounces and appends nothing.
     """
     if not HARDCHECK_ENABLED or HC_ROUNDS <= 0:
       return "skip"
@@ -7813,9 +7824,43 @@ class Agent:
       await self.save_hc_state()
       return "pass"
     if conv:
-      # Convergence mode: the budget guard has fired - the finishing task is
-      # never bounced back to the worker; the findings stay in the log and in
-      # hardchecks.json.
+      # P1-15: a fatal defect that makes the grader return 0 (model.ifc not
+      # SPF / register missing columns / missing archive / bad DXF /
+      # non-finite sheet numbers) gets ONE repair bounce even in convergence.
+      # Independent flag: hc_round is often already at HC_ROUNDS.  Other
+      # findings remain log-only, and a second fatal defect is not bounced.
+      fatal = [d for d in defects
+               if any(d.startswith(c + ":") for c in HC_FATAL_CODES)]
+      if (fatal and not force
+          and not getattr(self, "fatal_bounce_done", False)
+          and (left is None or left > FATAL_BOUNCE_MIN_SECONDS)):
+        self.fatal_bounce_done = True
+        if self.hc_round < HC_ROUNDS:
+          self.hc_round += 1
+        self.hc_last_round = None  # allow the post-repair check to run
+        self.messages.append({
+            "role": "user",
+            "content": hc_fix_prompt(defects, max(1, min(self.hc_round, HC_ROUNDS)),
+                                     HC_ROUNDS)
+            + "\n[critical] The defect(s) above (fatal: "
+            + ", ".join(d.split(":", 1)[0] for d in fatal[:8])
+            + ") would make the whole submission score 0; fix the affected "
+              "file(s) on disk now.\n" + self.state_line(),
+        })
+        self.hc_log.append({
+            "t": _hc_now(), "event": "fatal_bounce", "round": self.hc_round,
+            "codes": self.hc_last["codes"],
+            "fatal": [d.split(":", 1)[0] for d in fatal],
+        })
+        await self.session.log(
+            f"v4 hc: convergence fatal bounce (once) round {self.hc_round}/"
+            f"{HC_ROUNDS} ({len(fatal)} fatal: "
+            f"{', '.join(d.split(':', 1)[0] for d in fatal[:8])})"
+        )
+        await self.save_hc_state()
+        return "bounce"
+      # Convergence mode: the budget guard has fired - other findings stay in
+      # the log and in hardchecks.json.
       self.hc_log.append({
           "t": _hc_now(), "event": "convergence_logged", "round": self.hc_round,
           "codes": self.hc_last["codes"],
