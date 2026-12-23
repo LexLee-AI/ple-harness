@@ -5274,12 +5274,15 @@ HC_REGISTER_PY = r'''#!/usr/bin/env python3
 ''' + _HC_PRELUDE + r'''
 STOPW = {"document", "documents", "doc", "the", "and", "for", "of", "rev", "revision", "pdf",
          "xlsx", "dxf", "docx", "csv", "table", "section", "clause", "report", "study", "plan", "file"}
-CLAUSE_WORDS = re.compile(r"\b(par|para|paragraph|clause|section|sec|art|article|item|table|tab|note|no|part|general|div|division|appendix|app|figure|fig|chapter|ch|subsection|rev)\b")
+CLAUSE_WORDS = re.compile(r"\b(par|para|paragraph|clause|cl|section|sec|art|article|item|table|tbl|tab|note|no|part|general|div|division|appendix|app|figure|fig|chapter|ch|subsection|rev|sheet|detail)\b")
 
 
 def norm_clause(s):
     s = (s or "").lower()
     s = CLAUSE_WORDS.sub(" ", s)
+    # Drop a separator dot left by abbreviations such as "cl.3.3" / "fig. 3"
+    # so the remaining "3.3" matches the document's clause text.
+    s = re.sub(r"(?<![a-z0-9])\.+", " ", s)
     s = re.sub(r"[^a-z0-9.()/ \-]+", " ", s)
     return " ".join(s.split())
 
