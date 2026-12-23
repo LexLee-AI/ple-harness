@@ -2959,6 +2959,15 @@ FINAL_SELFCHECK_PROMPT = (
     "Fix deliverable/answer now if missing/wrong; else confirm briefly and "
     "resubmit final answer."
 )
+# P1-31 (batch U2 mep/offset, 2026-12-23 19:53Z): after two convergence fatal
+# bounces were spent, the worker emitted a mid-plan sentence with no tool
+# call ("Let me rewrite:" / "Now I understand the API. Let me rewrite ...:")
+# and serve accepted it as the final answer.  The broken solution.py was
+# never rewritten and the task scored 0.  Such an unfinished action statement
+# is not a final summary: nudge the worker to call the tool it just described.
+INCOMPLETE_FINAL_NUDGES = max(
+    0, int(os.environ.get("INCOMPLETE_FINAL_NUDGES", "2"))
+)
 
 
 HC_PROBE_SCRIPT = "hc_probe.py"
@@ -3870,6 +3879,8 @@ def _hc_ifc_scan_sections(ir: dict[str, Any]) -> list[tuple[str, list[str]]]:
           bits.append(f"第 {ln} 行 ifcopenshell.api.run('{name}') 在 0.8.5 不存在（改用 ifcopenshell.api.root.create_entity(model, ifc_class=...) / ifcopenshell.api.pset.add_pset 等模块函数）")
         elif kind == "assign_unit_kwarg":
           bits.append(f"第 {ln} 行 assign_unit 不接受 `{name}` 关键字（0.8.5 用 length/area/volume 三个 {{'is_metric': True, 'raw': ...}} 字典；见下方 API facts）")
+        elif kind == "root_create_entity_kwarg":
+          bits.append(f"第 {ln} 行 ifcopenshell.api.root.create_entity 不接受 `{name}` 关键字（只接受 ifc_class / predefined_type / name；构造几何实体改用 `model.create_entity('Ifc...', Attr=...)` 且 Attr 必须是 schema 属性名）")
         else:
           bits.append(f"第 {ln} 行 {kind} {name}")
       except Exception:  # pylint: disable=broad-except
@@ -4503,8 +4514,12 @@ HC_IFC_API_HINT = (
     "`create_entity('IfcSIUnit', 0)` can raise `Attribute not set`; if you use "
     "positional args, read the attributes back to verify them. (3) "
     "`ifcopenshell.api.root.create_entity` only accepts (file, ifc_class, "
-    "predefined_type, name); never pass `relating_structure`, `object_type`, "
-    "`properties`, etc. to it. Create relationships with low-level "
+    "predefined_type, name); never pass `location`, `axis`, `ref_direction`, "
+    "`relating_structure`, `object_type`, `properties`, etc. to it (e.g. "
+    "`root.create_entity(m, ifc_class='IfcAxis2Placement3D', location=...)` "
+    "raises TypeError; build it with `m.create_entity('IfcAxis2Placement3D', "
+    "Location=m.create_entity('IfcCartesianPoint', Coordinates=(x, y, z)))`). "
+    "Create relationships with low-level "
     "`doc.create_entity('IfcRel...', ...)` or the matching API usecase. "
     "(4) Abstract classes (`IfcElement`, `IfcProduct`, `IfcBuildingElement`, "
     "etc.) cannot be instantiated — use a concrete subtype with its schema "
@@ -5823,6 +5838,19 @@ def _scan_bad_ifc_api(sp):
                 _add(("imp", ln, ch[2]), [ln, "missing_import", ch[2], ""])
         if isinstance(node, ast.Call):
             ch = _chain(node.func)
+            # P1-31 (batch U2 mep-offset): ifcopenshell.api.root.create_entity
+            # takes only (file, ifc_class, predefined_type, name).  Extra
+            # kwargs such as location/axis/ref_direction raise TypeError at
+            # runtime; flag them statically.
+            if ch and ch[-1] == "create_entity" and any(
+                    kw.arg == "ifc_class" for kw in node.keywords):
+                _allow = {"ifc_class", "predefined_type", "name"}
+                for kw in node.keywords:
+                    if kw.arg is None or kw.arg in _allow:
+                        continue
+                    ln = getattr(kw, "lineno", getattr(node, "lineno", 0))
+                    _add(("rootkw", ln, kw.arg),
+                         [ln, "root_create_entity_kwarg", kw.arg, ""])
             if ch == ["ifcopenshell", "api", "run"] and node.args:
                 a0 = node.args[0]
                 if isinstance(a0, ast.Constant) and isinstance(a0.value, str):
@@ -6886,6 +6914,9 @@ class Agent:
             and self._da_cache.get("ok")
         ):
           await self.insert_memo_block(tag="re-inserted")
+        if await self.nudge_incomplete_final(text, left):
+          nudges, head = 0, ""
+          continue
         if self.final_selfcheck_eligible(text):
           self.final_selfcheck_done = True
           self.messages.append({"role": "user", "content": FINAL_SELFCHECK_PROMPT})
@@ -6938,9 +6969,129 @@ class Agent:
             nudges, head = 0, ""
             continue
           await self.save_hc_state()
+          if await self.cap_fatal_repair():
+            nudges, head = 0, ""
+            continue
           return await self.finish(
               "Convergence round budget reached; delivering the current state."
           )
+
+  def incomplete_final_candidate(self, text: str) -> str:
+    """P1-31: return the dangling action sentence if `text` is not final.
+
+    A no-tool-call reply is normally the final answer, but models sometimes
+    stop mid-plan with an action sentence ending in a colon ("Let me
+    rewrite:", "Now I understand the API. Let me rewrite ...:").  In batch U2
+    mep/offset that happened after the convergence fatal bounces were spent,
+    so serve accepted a promise to rewrite while solution.py still crashed.
+    Only a short reply whose last non-empty line ends with ':' AND contains a
+    first-person action cue qualifies; ordinary summaries are left alone.
+    """
+    t = str(text or "").strip()
+    if not t or len(t) > 2000:
+      return ""
+    lines = [ln.strip() for ln in t.splitlines() if ln.strip()]
+    last = lines[-1] if lines else t
+    if not last.endswith((":", "：")):
+      return ""
+    cue = re.search(
+        r"(?i)\b(let me|let's|i'll|i will|i'm going to|i am going to|"
+        r"i need to|i should|i can now|now i understand|i see the issue|"
+        r"i understand now|next,? i|time to|i'm rewriting|i will rewrite|"
+        r"let me rewrite|let me fix)\b|让我|我来|我将|我需要|现在开始|接下来我",
+        last,
+    )
+    return last[-240:] if cue else ""
+
+  async def nudge_incomplete_final(self, text: str, left) -> bool:
+    """P1-31: reject a dangling 'Let me rewrite:' as a final answer."""
+    if INCOMPLETE_FINAL_NUDGES <= 0:
+      return False
+    n = getattr(self, "_incomplete_final_nudges", 0)
+    if n >= INCOMPLETE_FINAL_NUDGES:
+      return False
+    if left is not None and left <= self.finish_margin:
+      return False
+    frag = self.incomplete_final_candidate(text)
+    if not frag:
+      return False
+    self._incomplete_final_nudges = n + 1
+    self.messages.append({
+        "role": "user",
+        "content": (
+            "[harness gate] Your last reply stopped mid-plan and did not "
+            "call any tool: " + frag[:200] + "\n"
+            "A plan sentence is NOT a final answer. Continue the work NOW: "
+            "call the needed tool (write_file/edit_file/exec) in this turn, "
+            "run the verification on the rewritten file, and only after that "
+            "give a short final summary of the deliverables and results.\n"
+            + self.state_line()
+        ),
+    })
+    await self.session.log(
+        f"incomplete final answer nudge #{n + 1}: {frag[:160]!r}"
+    )
+    return True
+
+  async def cap_fatal_repair(self) -> bool:
+    """P1-31: one bounded tool-enabled repair round at the soft conv cap.
+
+    In batch U2 mep/offset the convergence round cap (30) was reached while
+    C_SOLUTION_CRASH / C_IFC_BAD defects remained; wrap_up_gates logged them
+    and the caller went straight to finish() with tool_choice=none.  The
+    worker answered with "Let me rewrite:" (a plan, no tool call), which was
+    returned as the final answer and the still-crashing solution.py scored 0.
+    When a fatal defect is still on disk and this is soft-budget convergence
+    (not a hard token/cost cap), give the worker ONE last tool-enabled round
+    to fix the file instead of asking for a summary it cannot act on.
+
+    Bounded by _cap_repair_done (one per run); hard caps and low time never
+    enter this path.  Returns True when the caller should continue the loop.
+    """
+    if getattr(self, "_cap_repair_done", False):
+      return False
+    if not getattr(self, "convergence", False):
+      return False
+    if getattr(self, "conv_hard_trigger", ""):
+      return False
+    if getattr(self, "conv_cap", 0) <= 0:
+      return False
+    defects = list((getattr(self, "hc_last", None) or {}).get("defects") or [])
+    fatal = [d for d in defects
+             if any(str(d).startswith(c + ":") for c in HC_FATAL_CODES)]
+    if not fatal:
+      return False
+    left = self.session.time_left()
+    if left is not None and left <= FATAL_BOUNCE_MIN_SECONDS:
+      return False
+    self._cap_repair_done = True
+    self.conv_rounds = max(0, self.conv_cap - 1)
+    self.hc_last_round = None
+    self.hc_log.append({
+        "t": _hc_now(), "event": "cap_repair",
+        "round": self.hc_round,
+        "codes": [d.split(":", 1)[0] for d in fatal[:8]],
+    })
+    self.messages.append({
+        "role": "user",
+        "content": (
+            hc_fix_prompt(defects[:HC_MAX_DEFECTS], HC_ROUNDS, HC_ROUNDS)
+            + "\n[critical] The convergence round budget is reached, but the "
+              "deliverable on disk still has fatal defect(s): "
+            + ", ".join(d.split(":", 1)[0] for d in fatal[:8])
+            + ". You have ONE last tool-enabled repair round. Call write_file / "
+              "edit_file / exec NOW to fix the file on disk and run the "
+              "verification named above; do not reply with a plan only — a "
+              "reply with no tool call ends the run and scores 0.\n"
+            + self.state_line()
+        ),
+    })
+    await self.session.log(
+        "v4 hc: convergence cap fatal repair round (1 tool round) - "
+        + ", ".join(d.split(":", 1)[0] for d in fatal[:8])
+    )
+    await self.save_hc_state()
+    return True
 
   def final_selfcheck_eligible(self, text: str) -> bool:
     """P1-12: one-shot final-answer self-check (checks & rubric, not convergence)."""
