@@ -2899,6 +2899,14 @@ HC_BUDGET_LIFT_ON_AUDIT_ATTEMPT = (
     not in ("0", "false", "no", "off")
 )
 HC_CONVERGE_MAX_ROUNDS = int(os.environ.get("HC_CONVERGE_MAX_ROUNDS", "30"))
+# P1-22: convergence-mode fatal defects were only seen at a model final answer
+# or force=True wrap-up at the round cap. A model that kept calling tools after
+# convergence never gave hc_gate() a non-force chance, so the one fatal bounce
+# was spent as log-only in wrap_up_gates. Re-run a non-force hc_gate every N
+# convergence tool rounds so a fatal defect can still bounce before the cap.
+HC_CONV_EARLY_CHECK_EVERY = max(
+    0, int(os.environ.get("HC_CONV_EARLY_CHECK_EVERY", "3"))
+)
 # Hard-cap-triggered convergence is tighter than the soft budget's 30 rounds:
 # prompt hard cap -> at most 10 more tool rounds (worst-case ~14.7M prompt);
 # cost hard cap -> 0 extra rounds (wrap up immediately).  Set to 0 to wrap up
@@ -6230,6 +6238,9 @@ class Agent:
       await self.nudge_deliverable()
       if HARDCHECK_ENABLED and HC_ROUNDS > 0 and self.convergence:
         self.conv_rounds += 1
+        if await self.hc_conv_early_check():
+          nudges, head = 0, ""
+          continue
         if self.conv_rounds >= self.conv_cap:
           await self.wrap_up_gates()
           await self.save_hc_state()
@@ -7814,6 +7825,28 @@ class Agent:
       await self.write_state(HC_STATE_FILE, json.dumps(data, ensure_ascii=False))
     except Exception:  # pylint: disable=broad-except
       pass
+
+  async def hc_conv_early_check(self) -> bool:
+    """P1-22: periodic non-force hc_gate inside convergence tool rounds.
+
+    Returns True when a fatal bounce was appended (caller should continue the
+    worker loop). Non-fatal convergence findings stay log-only via hc_gate.
+    """
+    if not (HARDCHECK_ENABLED and HC_ROUNDS > 0 and self.convergence):
+      return False
+    every = HC_CONV_EARLY_CHECK_EVERY
+    if every <= 0 or self.conv_rounds <= 0 or self.conv_rounds % every != 0:
+      return False
+    if self.hc_pass or getattr(self, "fatal_bounce_done", False):
+      return False
+    self.hc_last_round = None  # deliverables may have changed since last gate
+    try:
+      return await self.hc_gate() == "bounce"
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.session.log(
+          f"v4 hc: convergence early check failed ({str(exc)[:160]})"
+      )
+      return False
 
   async def hc_gate(self, force: bool = False) -> str:
     """Runs M6 -> M4 -> M5 -> M3 after the rubric gate, before the verifier.
