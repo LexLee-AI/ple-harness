@@ -1,4 +1,4 @@
-# assist · 最低 15 题「0.60 任务级打法」v1.60
+# assist · 最低 15 题「0.60 任务级打法」v1.61
 
 - **作者**：assist（值守）
 - **v1.51 更新（2026-12-23 18:38Z）**：**PR #120（P1-29）CI unit FAIL（run `51406022079` / job `158837539120`，18:26:27Z）**——QA R162 已定位 fake `ifcopenshell.open()` 返回 `object()` 无 `by_type`，新 body 计数在 validate 前抛 `AttributeError` 使 `ifs_available=False`；**我本机（ifcopenshell 0.9.0.post1）复跑 `tests/test_fixes_p0_2_ifc_precheck.py` 14/17**，另 2 个真实环境失败：`test_good_ifc_passes` 与 `test_ifc_run_probe_good_script` 因旧 `GOOD_IFC` 夹具两个 `IFCBUILDING` 无 Representation（`ifc_building_bodies=0`）被新 `C_IFC_NO_BODY` 正确判废（非实现 bug，需更新夹具/期望；CI 无 ifcopenshell 故不显示）。**P1-29 范围裁定建议**：PR #120 仅含 rc=0 静态扫描 + NO_BODY 去 zero-geom 前提 + hint 三条结构事实；QA R159 fatal bounce ×2+哈希护栏、R160 duplicate id/手写 STEP lint、R161 `/tmp/ple` 状态隔离 + wrap-up non-force **拆 P1-30**（以 #120 合并后 master 为 base），已在 #4 8004293623 回报。
@@ -385,6 +385,14 @@
   - **判读**：P1-28 只解决「API 调用层」，没解决「IFC 实体属性/几何结构有效性」；`rc=0` 不等于合法模型（validate 587 issues 被记 log-only 没拦）。→ **P1-29 候选应加：输出 IFC 的 schema/必填属性/几何校验**（跑 `ifcopenshell.validate()` 或等同检查，并按 issue 数/关键关系闸门 fatal），在 final 前阻断此类提交；同时印证 S/T 六题均在 bounce 1/2 后越 2.5M → fatal bounce ×2 必要性。
 - **出分（18:40Z，kit1 `data-hall-mep-routing-offset`）= 0.000**（3595 s / 60 min，**128 req**，input 6,159,489 / cache 5,797,440 / output 106,246；job `158802128637`，logs `17695736314`；终稿 `solution.py` **37,016 B / 34,562 chars**，最终 probe rc=1，`bad_ifc_classes=[[5,"IfcX"],[241,"IfcFloor"]]`，`bad_ifc_api` 8 条 `missing_import root`（L108/123/134/140/146/155/165/173），末条 result 停在「Now I know how to create owner history. Let me fix the script:」）：hc `bounce 1/2 (C_SOLUTION_CRASH)` → `convergence ON (2,531,468)` → `fatal bounce (once) round 2/2` → rc=1 log-only → verifier skipped；grader `ERR_EXEC`：`L145 model.create_entity('IfcRelAggregates', …)` → `TypeError: attribute 'GlobalId' for entity 'IFC4.IfcRelAggregates' is expecting value of type 'STRING', got 'entity_instance'`（位置参数顺序错，把实体传进 GlobalId）。P1-28 未救回 offset（脚本仍 crash）；与 T kit0 合计 T 2/2 均 0.000。
 - 判读：① mep 能否从 S 轮 0.000 走 rc=0 进 grader（首个「跑通脚本」信号——S kit1 已写出 33 KB 脚本，只是 API 用法错）；② offset 若再 0，看是否 P1-28 抓到的那 8 条之外的新 kwargs（P1-27 静态已抓 `IfcRelAggregates` kwargs，P1-28 只加 API 扫描——offset 缺「fatal bounce 后必须重跑脚本」的约束）；③ 与 R（rubric）并行：R 看 P1-26、T 看 P1-28、S kit0 看 P1-27，三者同晚出分即可定下一轮 P1-29 该修哪条线。
+
+### 5.22 batch V `51427333240`（20:10Z 派，master `4b42c80` = P1-31，仅 2 题 / 5 shards：kit0 mep-routing、kit1 mep-routing-offset，**2/2 in_progress**）
+
+- **来历**：PR #122（P1-31 @`3852c6fe`）worker 20:08Z 复核通过（`8006991326`）→ QA R172 **PASS**（`8007025328`，非阻塞建议 2 条：nudge 提前到 v4_gate 前、root.create_entity 位置参数白名单 → 登记为 **P1-32**）→ lead 20:10Z 合并 **master `4b42c80`** 并派 batch V（`8007160772`）。
+- **配置**：run `51427333240` @`4b42c80`，5 shards×1 task，但只有 2 题 → kit0 job `158910974364`（mep-routing）、kit1 job `158910974834`（mep-routing-offset）in_progress；kit2/3/4 为空 shard，10 s 内 `completed success`（`158910975215`/`158910974947`/`158910974856`，**无任务、不出分**）。upstream_url/upstream_model/model_alias 全套已传（无 U 漏参问题）。
+- **验什么（三件）**：① `cap_fatal_repair()`——软 convergence cap 且 `hc_last.defects` 仍含 `HC_FATAL_CODES` 时 1 次有界带工具修复轮（每 run 一次，回退 `conv_rounds=cap-1`）；② `nudge_incomplete_final`——不再把 `Let me rewrite:` 类无工具短句当 final（≤2000 字、末行冒号结尾 + 第一人称计划 cue，最多 2 次 nudge）；③ `root_create_entity_kwarg` 静态告警 + `HC_IFC_API_HINT` 反例/正例（`root.create_entity(ifc_class='IfcAxis2Placement3D', location=…)` 不再静默）。
+- **回收口径**：出分后看 `convergence fatal bounce (2/2)` 之后是否出现 cap repair 工具轮 / `incomplete final nudge` 行；终稿 solution.py 是否 `rc=0`（`PlacementRef→PlacementRelTo`；`root.create_entity` 只用 `(file, ifc_class, predefined_type, name)`，几何改用 `model.create_entity('IfcAxis2Placement3D', Location=…)`）；是否脱离 `ERR_EXEC`；分数预期：仍受模型能否在 1 次修复轮内改对限制，不保证 ≥0.60。
+- **未决**：U2 kit4 solar-witness（`158875800034`）截至 20:16Z 仍 in_progress；U2 4/5 已出（0.000 / 0.000 / 0.109756 / 0.237705）。
 
 ### 5.21 batch U2 `51417078227`（19:18Z 重派，master `ca12a6f` = P1-29 + P1-30，5 题 / 5 shards / 每 job 1 题，**20:14Z：4/5 出分 — mep-routing 0.000、mep-routing-offset 0.000、les-mesh-resolution 0.109756（9/82）、shoring-design-verification 0.237705（29/122）**；仅 solar-witness 仍 in_progress）
 
