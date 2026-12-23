@@ -2838,7 +2838,7 @@ HC_MIN_SECONDS = int(os.environ.get("HC_MIN_SECONDS", "240"))
 FATAL_BOUNCE_MIN_SECONDS = max(HC_MIN_SECONDS, FINISH_MARGIN_SEC + 60)
 HC_FATAL_CODES = (
     "C_IFC_BAD", "C_IFC_NO_OUTPUT", "C_IFC_SCHEMA", "C_IFC_GEOM",
-    "C_IFC_NO_BODY", "C_MISSING_ARCHIVE",
+    "C_IFC_NO_BODY", "C_IFC_NO_BUILDING", "C_MISSING_ARCHIVE",
     "C_MISSING_COLUMN", "C_BAD_DXF", "C_BAD_DOCX", "T_NONFINITE",
 )
 # W1 (50496556187 data-hall-mep-routing): at the convergence round cap the
@@ -3692,6 +3692,18 @@ def _hc_ifc_defects(name: str, e: dict[str, Any]) -> list[str]:
   defects: list[str] = []
   if e.get("ifc_header_ok") is False:
     return [f"C_IFC_BAD: `{name}` 不是 STEP/IFC 文本（缺 ISO-10303-21 头）"]
+  struct: list[str] = []
+  if e.get("ifc_has_endsec") is False:
+    struct.append("缺 ENDSEC; 段结束标记")
+  if e.get("ifc_has_end_iso") is False:
+    struct.append("缺 END-ISO-10303-21; 文件结束标记")
+  if e.get("ifc_bad_ref_line"):
+    struct.append(
+        f"第 {int(e.get('ifc_bad_ref_line') or 0)} 行非法实体引用: `{str(e.get('ifc_bad_ref') or '')[:100]}`")
+  if e.get("ifs_available") is False and e.get("ifs_error") and "No module named" not in str(e.get("ifs_error")):
+    struct.append(f"ifcopenshell 解析失败: {str(e.get('ifs_error'))[:120]}")
+  if struct:
+    defects.append(f"C_IFC_BAD: `{name}` STEP 结构错误: " + "；".join(struct))
   schema = str(e.get("ifc_schema") or "")
   if schema and schema.upper() not in ("IFC4", "IFC4X3", "IFC4X3_ADD2"):
     defects.append(f"C_IFC_BAD: `{name}` FILE_SCHEMA={schema!r}，要求 IFC4")
@@ -4693,7 +4705,23 @@ def analyze_ifc(data):
     """P0-2: static IFC structure flags (no ifcopenshell needed)."""
     rec = {}
     text = data[:3000000].decode("latin1", "replace")
-    rec["ifc_header_ok"] = text.lstrip().startswith("ISO-10303-21")
+    rec["ifc_header_ok"] = bool(re.match(r"\s*ISO-10303-21\s*;", text))
+    lines = text.splitlines()
+    _last_ent = -1
+    for _i, ln in enumerate(lines):
+        if re.match(r"\s*#\d+\s*=", ln):
+            _last_ent = _i
+    rec["ifc_has_endsec"] = any(
+        re.match(r"\s*ENDSEC\s*;\s*$", lines[_j])
+        for _j in range(_last_ent + 1, len(lines)))
+    rec["ifc_has_end_iso"] = any(re.match(r"\s*END-ISO-10303-21\s*;\s*$", ln) for ln in lines)
+    bad_ln = 0; bad_snip = ""
+    for _i, ln in enumerate(lines, 1):
+        if re.search(r"\.\$\.\(\s*#\d+\s*\)", ln) or re.search(r"\$\.\(\s*#\d+\s*\)", ln):
+            bad_ln = _i; bad_snip = ln.strip()[:120]
+            break
+    rec["ifc_bad_ref_line"] = bad_ln
+    rec["ifc_bad_ref"] = bad_snip
     ms = re.search(r"FILE_SCHEMA\s*\(\s*\(\s*'([^']+)'", text)
     rec["ifc_schema"] = ms.group(1) if ms else ""
     ents = {}
