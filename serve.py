@@ -4694,7 +4694,8 @@ def analyze_ifc(data):
         if typ == "IFCEXTRUDEDAREASOLID":
             eas_n += 1
             parts = _ifc_split(args)
-            if len(parts) >= 2:
+            if len(parts) >= 2 and parts[1].strip() not in ("$", "*", ""):
+                # IFC4 Position is OPTIONAL: '$' means no placement (origin), not an error
                 m = re.match(r"#(\d+)$", parts[1].strip())
                 ref = ents.get(int(m.group(1))) if m else None
                 if not ref or ref[0] != "IFCAXIS2PLACEMENT3D":
