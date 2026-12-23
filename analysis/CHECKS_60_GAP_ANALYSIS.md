@@ -200,9 +200,9 @@
 
 ## 5.5 batch C/D/E 终分与明细回填（2026-12-23 03:40Z）
 
-> 数据来源：C `51147063599`（@`752fa82`）、D `51158967651`（@`42d45a52`）、E `51160948745`（@`42d45a52`）各 job logs artifact 解包后的 `results.json` / `verifier/{metrics,paper_score,artifacts}.json` / `grade.json` / `agent/lex-ple-harness.txt`。重跑 `51235238413`（landscape）与 `51235298405`（heat）仍在跑，尚未计分。
+> 数据来源：C `51147063599`（@`752fa82`）、D `51158967651`（@`42d45a52`）、E `51160948745`（@`42d45a52`）各 job logs artifact 解包后的 `results.json` / `verifier/{metrics,paper_score,artifacts}.json` / `grade.json` / `agent/lex-ple-harness.txt`，以及 landscape 重跑 `51235238413`。heat 重跑 `51235298405` 仍在跑，尚未计分。
 
-### 5.5.1 batch C（6/6 可计分；kit1 被 cancel 但 cooling 已判分，landscape 无分）
+### 5.5.1 batch C（7/7 可计分；kit1 被 cancel 但 cooling 已判分，landscape 已单题重跑出分）
 
 | task | score | 耗时 | verifier 核心 | 主要失分 / 根因 |
 |---|---:|---:|---|---|
@@ -212,9 +212,9 @@
 | `lv-cable-sizing` | **0.073** | 2829 s | mean_p=.1818、hard=0；0/22 item 过硬族；package cost $101,917.86 vs bound $35,994.41；register recall_hard=.56、precision .930（43 行 / 3 坏行） | F17/F19–F23/J1–J3 硬族几乎全 0；v4 hc `C_BAD_DXF`+`T_GRID_INCOMPLETE` 两轮未清，12.1M tokens 进 convergence 仍 2 defect |
 | `backfeed-energization-reply`（rubric） | **0.082** | 1108 s | 5/61 权重，3/17 条过 | 结论写反（信里确认 07/29 可 backfeed，criterion 要求因电码违规不能 energize，w10×2）；未提 NFPA 70-2023 / Type TC/USE cable / 腐蚀保护（w9×3） |
 | `cooling-water-flush-plan` | **0.044444** | 15011 s | verifier 在 01:13:41Z 判分完成；`valid=1, exec=ok`；paper reward .044444 / grader_reward .003935；`hard_pass_rate=0, mean_O=0, programme_cost_usd=119214.41`；6 个计分 item 的 `cost_bound_usd` 合计 **50,361.07**（成本为 6 项 bound 合计的 2.37 倍；模型终稿另自报 $159,194.32，与 verifier 119,214.41 不一致） | 6 items P=1 但每项 18–21/24 族 fail（mean_p≈.111）：H01 720 gpm→3.998<4.00 ft/s 且 governing segment 2013≠2023；H04 体积 1445.6 vs 6203（system 8553）；H06 无 polymer dispersant；H07 cleaner basis 1445.6 vs 8553、2.17 vs 12.8 gal；H08 maintenance residual 10 vs 100–125 ppm、pH 7.5–8.5 vs 8.5–9.5；H09 hold 168h < 336h；H15 skid NONE/排程与 flush 不一致；H16 75 vs 45 kW；H20 168 vs 336h。register 16 行 matched 9、recall_hard=.267、missing_hard 11 个（R03,R06,R09,R12,R15,R16,R17,R19,R21,R29,R32）、wrong=0。v4 hc：M4 rows46 verified3 wrong43 precision .065 → bounce 2/2（R_PRECISION/R_FORMAT）；终 rows16 verified1 wrong15 precision .0625，与 verifier「9 matched / 0 wrong」严重不一致 |
-| `landscape-sheet-revision` | 待重跑 | — | `51235238413` @`42d45a52`（03:11:33Z 派发） | 截至 03:30Z kit0 in_progress，其余 job 步骤被 skipped，无 artifacts |
+| `landscape-sheet-revision`（rubric） | **0.077922** | 2600 s | 6/77，18 判据 4 过（13/14 街树数量、16 可读 memo、17 收件人/日期） | `51235238413` @`42d45a52` 04:03Z 出分；14 判据 fail：idx0 w7 未提 approval letter / Condition 14；idx1 w5、idx2 w8、idx3 w3 未写 Phase 3 frontages 为 HOA 共有；idx4 w6 TAB flag 写「未解决」而非「未作决定」；idx5 w6 未写 Comprehensive Planning 作决定；idx6 w4、idx7 w7 缺日期；idx8 w3 写 11/10/2026 而非 12/16/2026；idx9 w2、idx10 w5 缺 design review；idx11 w10 只把日期挂在 prerequisites 上、未具体挂 CP significant-change determination；idx12 w3 未把「取得 determination」写为唯一 immediate next action；idx15 w2 缺该声明。v4 hc：M6 defects=0、M4 defects=0，audit round0 后 patch；M3 `CF_NO_GOVERNING` bounce1/2 后 PASS(1/2)；2.545M tokens convergence 后 audit skipped；日志有多次 Gemini judge 429 重试但最终完成判分 |
 
-- batch C 6 题实测均值 **0.0409**（`.026667+0+.019+.073+.082+.044444` / 6）。
+- batch C 原 6 题均值 **0.0409**（`.026667+0+.019+.073+.082+.044444` / 6）；补 landscape 0.077922 后 7 题均值 **0.0462**。
 - `eor` 的 M4 口径 bug：`disposition_register.csv` 表头是 `PACKAGE,COMMENT_ID,AUTHOR,SIGNIFICANCE,VALIDITY,VOID_REASON,RESPONSE,RESOLUTION,PRIMARY_SHEET,PRIMARY_VIEW,CHANGE_KIND,SHEETS_CHANGED,SHEETS_IMPACTED,CLOSURE`，34 行；M4 未识别该 schema 把非空表报成 `rows=0`；cooling 的 M4 又把 15/16 行判错而 verifier `wrong_rows=0`。两题都应修 M4 表头归一化/行判定后再谈 register 覆盖。
 
 ### 5.5.2 batch D（4/5 有分；heat 跑满 355 min 被 cancel，重跑中）

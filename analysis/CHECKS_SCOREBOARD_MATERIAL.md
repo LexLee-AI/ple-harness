@@ -35,12 +35,13 @@
 | shoring-design-verification | rubric | **0.139**（旧 .484） | batch E kit0 21:47:07Z（17/122，24 败 105 权重；结论写反+漏项；M3 DP_NO_DECISION 在 convergence 仅 log） |
 | fill-compaction-acceptance | rubric | **0.019**（旧 .278） | batch E kit2 01:25:48Z（2/108，26 败；首次 judge 840s 超时，attempt1-regrade1 终分） |
 | solar-supplemental-review | rubric | **0.065**（旧 .273） | batch E kit3 00:14:59Z（5/77，19 败；Screen A/B/C/E 整节缺失、2,400 kW 写错） |
+| landscape-sheet-revision | rubric | **0.078**（旧 .026） | batch C 重跑 `51235238413` 04:03Z（6/77，18 判据 4 过；Condition 14、HOA frontage、CP determination、12/16 日期等 14 条未写） |
 
 ## 批次汇总
 
 - **checks 15 题**（v4 最新已出分；heat 暂按 0 计、重跑中）：合计 0.5368，均值 **0.0358**。
 - batch A checks 6 题：data-hall-mep-routing / offset / data-center / wind / heat 均 0.000，foundation 0.041；6 题均值 **0.0069**；batch A 全部 8 题均值 **0.0629**。
 - batch B 8/8：les 1.000、emergency .297、roof .131、device .087、frame .085、permission .068、engineers .065、seismic .000；均值 **0.2166**。
-- batch C 6/6 可计分：eor .027、division 0、mv .019、lv .073、backfeed .082、cooling .044；均值 **0.0409**（landscape `51235238413` 待重跑）。
+- batch C 7/7 可计分：eor .027、division 0、mv .019、lv .073、backfeed .082、cooling .044、landscape .078；原 6 题均值 **0.0409**，7 题均值 **0.0462**。
 - batch D 4/5 已出分：data-center 0、wind .030、routing 0、offset 0；4 题均值 **0.0075**（heat `51235298405` 待重跑）。
 - batch E 6 题 rubric：footing .468、fire .548、solar-witness .254、shoring .139、solar-supp .065、fill .019；均值 **0.2487**；退分三题经日志核对为模型内容错误/漏项，不是新 harness 检查误伤（详见 `CHECKS_60_GAP_ANALYSIS.md` §5.5.4）。
