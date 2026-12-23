@@ -3696,6 +3696,7 @@ def _hc_design_basis_defects(name: str, e: dict[str, Any]) -> list[str]:
 _HC_IFC_ABSTRACT = ("IFCELEMENT", "IFCPRODUCT")
 
 
+
 def _hc_ifc_defects(name: str, e: dict[str, Any]) -> list[str]:
   """P0-2: static IFC pre-checks (header/schema, units, buildings, abstract)."""
   defects: list[str] = []
@@ -3758,6 +3759,11 @@ def _hc_ifc_defects(name: str, e: dict[str, Any]) -> list[str]:
     defects.append(
         f"C_IFC_GEOM: `{name}` 有 {int(e.get('ifc_eas_bad_pos'))} 个 IfcExtrudedAreaSolid 的 Position 不是 IfcAxis2Placement3D（{first}；应为 #IfcAxis2Placement3D，不得填 IfcDirection，否则模型几何不可提取、grader 报 no_body）"
     )
+  if int(e.get("ifc_rep_bad") or 0) > 0:
+    first = "; ".join(str(x) for x in (e.get("ifc_rep_bad_first") or [])[:3])[:320]
+    defects.append(
+        f"C_IFC_SCHEMA: `{name}` 有 {int(e.get('ifc_rep_bad') or 0)} 处 IfcProduct.Representation 语义关系错误（{first}；Representation 必须指向 IfcProductDefinitionShape，不得直接指向 IfcIndexedPolyCurve/IfcExtrudedAreaSolid 等几何项，否则 grader 报 cannot be cast to IfcProductRepresentation / no_body）"
+    )
   if e.get("ifs_available") and int(e.get("ifs_issues") or 0) > 0:
     first = "; ".join(str(x) for x in (e.get("ifs_first") or [])[:3])[:320]
     defects.append(
@@ -3786,6 +3792,16 @@ def _hc_ifc_run_defects(ir: dict[str, Any]) -> list[str]:
     msg = (f"C_SOLUTION_CRASH: `{script}` 运行失败 rc={rc}"
            f"（{ir.get('sec', '?')}s）")
     msg += ("；stderr 末尾:\n" + tail[-800:]) if tail else "；无 stderr 输出"
+    bad_cls = ir.get("bad_ifc_classes") or []
+    if bad_cls:
+      bits = []
+      for x in bad_cls[:8]:
+        try:
+          bits.append(f"第 {int(x[0])} 行 {str(x[1])}")
+        except Exception:  # pylint: disable=broad-except
+          bits.append(str(x))
+      msg += ("；脚本引用了 IFC4 schema 中不存在的实体类（同轮全部改掉）: "
+              + "；".join(bits))
     return [msg]
   if ir.get("error"):
     err = str(ir["error"])
@@ -4341,16 +4357,25 @@ HC_IFC_API_HINT = (
     "\nIFC/ifcopenshell quick facts for this environment (verified against "
     "the installed 0.8.4 runtime): (1) `import ifcopenshell` does NOT expose "
     "`ifcopenshell.api`; also `import ifcopenshell.api` (and the submodule you "
-    "call) before using it. (2) `file.create_entity(type, ...)` takes positional "
-    "attribute values, e.g. `doc.create_entity('IfcCartesianPoint', (x, y, z))`; "
-    "if you pass keywords they are case-sensitive IFC attribute names "
-    "(`Coordinates`, not `coordinates`) — prefer positional args. (3) "
+    "call) before using it. (2) Prefer keyword args on `file.create_entity`: "
+    "`doc.create_entity('IfcCartesianPoint', Coordinates=(x, y, z))` — "
+    "keywords are case-sensitive IFC attribute names (not `coordinates`). "
+    "Positional args bind schema attribute slots (including derived slots), "
+    "so e.g. `create_entity('IfcSIUnit', 0)` can raise `Attribute not set` "
+    "and 12 positional `IfcBuilding` args easily put Representation in the "
+    "wrong slot; if you use positional args, read the attributes back to "
+    "verify them. (3) "
     "`ifcopenshell.api.root.create_entity` only accepts (file, ifc_class, "
     "predefined_type, name); never pass `relating_structure`, `object_type`, "
     "`properties`, etc. to it. Create relationships with low-level "
     "`doc.create_entity('IfcRel...', ...)` or the matching API usecase. "
-    "(4) After writing the script, run `python3 <script> <tmp>/model.ifc` "
-    "and confirm rc=0 and `ifcopenshell.open(path)` succeeds before finalizing."
+    "(4) IFC semantic checks before finalizing: each IfcBuilding's "
+    "`Representation` must point to an `IfcProductDefinitionShape` (whose "
+    "`Representations` contain the `IfcShapeRepresentation`), never directly "
+    "to `IfcIndexedPolyCurve`/`IfcExtrudedAreaSolid`; `ObjectPlacement` must "
+    "be an `IfcLocalPlacement` or `$`. (5) After writing the script, run "
+    "`python3 <script> <tmp>/model.ifc` and confirm rc=0 and "
+    "`ifcopenshell.open(path)` succeeds before finalizing."
 )
 
 
@@ -4773,6 +4798,24 @@ def _ifc_split(args):
     return out
 
 
+
+# IFC4 IfcProduct subtypes share Representation at attribute index 6
+# (IfcContext/IFCPROJECT has it at index 7 because of LongName/Phase).
+_HC_IFC_REP_IDX = {
+    "IFCBUILDING": 6, "IFCSITE": 6, "IFCSPACE": 6, "IFCSPATIALZONE": 6,
+    "IFCSTOREY": 6, "IFCBUILDINGSTOREY": 6, "IFCWALL": 6,
+    "IFCWALLSTANDARDCASE": 6, "IFCSLAB": 6, "IFCROOF": 6, "IFCBEAM": 6,
+    "IFCCOLUMN": 6, "IFCDOOR": 6, "IFCWINDOW": 6, "IFCFOOTING": 6,
+    "IFCPILE": 6, "IFCSTAIR": 6, "IFCSTAIRFLIGHT": 6, "IFCRAMP": 6,
+    "IFCRAMPFLIGHT": 6, "IFCCURTAINWALL": 6, "IFCCOVERING": 6,
+    "IFCPLATE": 6, "IFCMEMBER": 6, "IFCOPENINGELEMENT": 6,
+    "IFCELEMENTASSEMBLY": 6, "IFCBUILDINGELEMENTPROXY": 6, "IFCPROXY": 6,
+    "IFCFURNISHINGELEMENT": 6, "IFCFURNITURE": 6, "IFCFLOWTERMINAL": 6,
+    "IFCFLOWSEGMENT": 6, "IFCFLOWFITTING": 6, "IFCENERGYDEVICE": 6,
+    "IFCDISTRIBUTIONELEMENT": 6, "IFCDISTRIBUTIONFLOWELEMENT": 6,
+    "IFCPROJECT": 7,
+}
+
 def analyze_ifc(data):
     """P0-2: static IFC structure flags (no ifcopenshell needed)."""
     rec = {}
@@ -4855,6 +4898,25 @@ def analyze_ifc(data):
                     eas_bad += 1
                     if len(eas_first) < 3:
                         eas_first.append("#%s %s" % (m.group(1) if m else parts[1].strip(), ref[0] if ref else "?"))
+    rep_bad = 0; rep_first = []
+    for eid, (typ, args) in ents.items():
+        idx = _HC_IFC_REP_IDX.get(typ)
+        if idx is None:
+            continue
+        parts = _ifc_split(args)
+        if len(parts) <= idx or parts[idx].strip() in ("$", "*", ""):
+            continue
+        ref_raw = parts[idx].strip()
+        m = re.match(r"#(\d+)$", ref_raw)
+        ref = ents.get(int(m.group(1))) if m else None
+        if not ref or ref[0] != "IFCPRODUCTDEFINITIONSHAPE":
+            rep_bad += 1
+            if len(rep_first) < 3:
+                rep_first.append("#%d %s Representation->%s %s" % (
+                    eid, typ, "#" + m.group(1) if m else ref_raw[:24],
+                    ref[0] if ref else "?"))
+    rec["ifc_rep_bad"] = rep_bad
+    rec["ifc_rep_bad_first"] = rep_first
     rec["ifc_geom_entities"] = sum(1 for typ, _a in ents.values() if typ in (
         "IFCEXTRUDEDAREASOLID", "IFCFACETEDBREP", "IFCBOOLEANRESULT", "IFCPOLYLOOP",
         "IFCCLOSEDSHELL", "IFCFACE", "IFCAPPENDEDFACEFACE"))
@@ -5305,6 +5367,38 @@ def _find_script(name, cwd):
     return None
 
 
+def _scan_bad_ifc_classes(sp):
+    """P1-25: statically list Ifc* class names in create_entity calls that are
+    not declared in the IFC4 schema, so one fatal bounce can fix all typos
+    instead of discovering them one crash at a time."""
+    try:
+        import ifcopenshell
+        schema = ifcopenshell.ifcopenshell_wrapper.schema_by_name("IFC4")
+    except Exception:
+        return []
+    try:
+        text = open(sp, encoding="utf-8", errors="replace").read()
+    except Exception:
+        return []
+    out, seen = [], set()
+    pats = (
+        r"create_entity\s*\(\s*['\"](Ifc[A-Za-z0-9_]+)['\"]",
+        r"ifc_class\s*=\s*['\"](Ifc[A-Za-z0-9_]+)['\"]",
+    )
+    for pat in pats:
+        for m in re.finditer(pat, text):
+            name = m.group(1)
+            if name in seen:
+                continue
+            seen.add(name)
+            try:
+                schema.declaration_by_name(name)
+            except Exception:
+                line = text.count("\n", 0, m.start()) + 1
+                out.append([line, name])
+    return out[:8]
+
+
 def main():
     cfg = json.loads(os.environ.get("PLE_HC_IN") or "{}")
     out_path = cfg["out"]
@@ -5315,6 +5409,9 @@ def main():
         res["error"] = "script missing"
         json.dump({"ifc_run": res}, open(out_path, "w"))
         return
+    bad_cls = _scan_bad_ifc_classes(sp)
+    if bad_cls:
+        res["bad_ifc_classes"] = bad_cls
     tmpd = tempfile.mkdtemp(prefix="ple_ifc_")
     outp = os.path.join(tmpd, "model.ifc")
     t0 = time.time()
