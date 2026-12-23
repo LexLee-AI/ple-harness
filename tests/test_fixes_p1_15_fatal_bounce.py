@@ -83,7 +83,10 @@ def main():
     assert f.fatal_bounce_done is False and not f.messages
     assert any("convergence mode -" in s and "no bounce" in s for s in f.logs)
 
-    # every fatal code is recognized
+    # every fatal code (including IFC deep-check codes C_IFC_SCHEMA/GEOM/NO_BODY) is recognized
+    for required in ("C_IFC_BAD", "C_BAD_DXF", "C_IFC_GEOM", "C_IFC_SCHEMA",
+                     "C_IFC_NO_BODY", "C_MISSING_COLUMN", "C_MISSING_ARCHIVE"):
+        assert required in serve.HC_FATAL_CODES, required
     for code in serve.HC_FATAL_CODES:
         e = _agent([code + ": detail"])
         assert asyncio.run(e.hc_gate()) == "bounce", code
