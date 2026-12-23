@@ -291,6 +291,7 @@ def main():
       "LEDGER_ENABLED": "0",
       "HARDCHECK_ENABLED": "0",
       "PLE_STATE_DIR": os.path.join(workdir, ".ple_state"),
+      "HC_FINAL_SELFCHECK": "0",  # legacy request-count smoke
   })
   start = time.time()
   proc = subprocess.Popen(
