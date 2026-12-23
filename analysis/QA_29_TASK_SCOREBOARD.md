@@ -1,6 +1,6 @@
-# QA · 29 题 0.60 记分板（29-task ≥0.60 scoreboard） — **v18**
+# QA · 29 题 0.60 记分板（29-task ≥0.60 scoreboard） — **v19**
 
-**维护**：QA（值守） · **基线 master**：`1c397d1e`（LexLee-AI/ple-harness，含 P1-9 #99 … P1-15 #105、P1-16 #106、P1-17 #107、P1-18 #108） · **更新**：2026-12-23 09:40Z
+**维护**：QA（值守） · **基线 master**：`8d279533`（LexLee-AI/ple-harness，含 P1-9 #99 … P1-15 #105、P1-16 #106、P1-17 #107、P1-18 #108） · **更新**：2026-12-23 11:02Z
 
 **目标（用户 15:01Z 新令 / lead 15:05Z 楼 7955897159）**：29/29 任务全部 ≥ 0.60。
 
@@ -24,8 +24,9 @@
 | H | `51268887544` | `1e51f7ba` | **5/5 完成** | 5 | mean **0.2081**：fire-test 0.197115、footing 0.274194、emergency 0.027027（坏 docx，已被 J 取代）、permission-to-operate 0.318182、solar-witness **0.223881**（15/67，旧 0.254） |
 | I | `51271193147` | `2bbddcdf` | **5/5 完成** | 5 | mean **0.018125**：data-center 0.000（kit0，P1-15 fatal bounce 实战触发一次但模型新 IFC 仍缺 ENDSEC/无 IFCBUILDING/非法引用）、foundation **0.090625**（kit4）、mep-routing 0.000（kit2 ERR_EXEC）、seismic 0.000（kit1 TypeError）、offset 0.000（kit3 ERR_EXEC） |
 | J | `51282528634` | `8e84fe55` | **1/1 完成** | 1 | `emergency-spillway-check` **0.216216**（8/37，1769 s，08:59Z success）：P1-17 后 docx 正常渲染，candidate_chars 26,745；旧 H 0.027 → +0.189 |
-| K | `51286740851` | `8e84fe55` | 2/3 完成 | 0 | `les-mesh-resolution` **0.280488**（23/82，632 s，旧 1.000 → −0.720）；`pre-application-capacity-response` **0.589744**（23/39，1553 s，旧 0.872 → −0.282）；`fire-solve-convergence`（kit1）仍 in_progress |
-| L | `51290836001` | `1c397d1e` | 0/1 | 0 | 单题 `data-center-site-model`（验 P1-18 `C_IFC_NO_BUILDING`/STEP 结构硬检）；kit0 queued/in_progress |
+| K | `51286740851` | `8e84fe55` | **3/3** | 1 | `fire-solve-convergence` **0.852713**（110/129，2158 s，旧 A 0.969 → −0.1163）；`les-mesh-resolution` **0.280488**（23/82，632 s，旧 1.000 → −0.720）；`pre-application-capacity-response` **0.589744**（23/39，1553 s，旧 0.872 → −0.282） |
+| L | `51290836001` | `1c397d1e` | 1/1 | 0 | `data-center-site-model` **0.000**（job 158441375253，3209 s）：P1-18 实战——round2 `C_IFC_BAD` fatal bounce 一次，round3 仍缺 ENDSEC + `C_IFC_GEOM` log-only；grader `IFC_INVALID` parse_error signal 6 |
+| M | `51297777344` | `8d279533` | 2/2 | 0 | `data-hall-mep-routing` **0.000**（kit0，ERR_NO_SUBMISSION 无输出/桩未替换）；`data-hall-mep-routing-offset` **0.000**（kit1，1338 s，模型写了 solution.py，P1-19 首轮 C_SOLUTION_CRASH bounce 1/2，最终 `NameError STRUCT_GRID_SIZE` L131 → ERR_EXEC） |
 
 - **距 0.60 缺口** = `0.60 − 当前 v4 分`，>0 未达标。
 - **失败主因**：rubric 14 题引 `writeup/sweep_failure_buckets.csv` 及各批回收楼（assist playbook）；checks 15 题引 worker `analysis/CHECKS_60_GAP_ANALYSIS.md` — 计分代数 `score = 0.4p + 0.6[h=1]O′`：任一硬检查族失败 → 上限 0.40。
@@ -44,19 +45,20 @@
 | v4 batch H 5 题（`1e51f7ba`） | 0.2081 | 0/5 | 1.0404 | fire-test .197115、footing .274194、emergency .027027（被 J 取代）、solar-witness .223881、permission .318182 |
 | v4 batch I 5 题（`2bbddcdf`） | 0.0181 | 0/5 | 0.0906 | foundation .090625；data-center/mep/seismic/offset 均 .000 |
 | v4 batch J 1 题（`8e84fe55`） | 0.2162 | 0/1 | 0.2162 | emergency .216216（8/37，P1-17 验证） |
-| v4 batch K 已出 2 题（`8e84fe55`） | 0.4351 | 0/2 | 0.8702 | les-mesh .280488（旧 1.000）；pre-app .589744（旧 0.872，跌 0.60） |
-| **v4 全部 29 题** | **0.1696** | **1/29** | **4.9176** | ≥0.60：仅 fire-solve 0.969（pre-app 0.872→0.589744 跌破线） |
-| ├ rubric 14 题 | — | 1/14 | 4.3550 | 目标 14×0.60=8.40，缺 **4.0450** |
+| v4 batch L/M（`1c397d1e`/`8d279533`） | 0.0000 | 0/3 | 0.0000 | data-center .000（IFC_INVALID）；mep-routing .000（无输出）；offset .000（ERR_EXEC NameError） |
+| v4 batch K 3/3（`8e84fe55`） | 0.5743 | 1/3 | 1.7230 | fire-solve .852713；les-mesh .280488；pre-app .589744 |
+| **v4 全部 29 题** | **0.1656** | **1/29** | **4.8013** | ≥0.60：仅 fire-solve 0.852713 |
+| ├ rubric 14 题 | — | 1/14 | 4.2387 | 目标 14×0.60=8.40，缺 **4.1613** |
 | └ checks 15 题（checks 12 + checks-judge 3） | — | 0/15 | 0.5626 | 目标 15×0.60=9.00，缺 **8.4374** |
-| 目标 | — | 29/29 | 17.40 | 总缺口 **12.4824** |
+| 目标 | — | 29/29 | 17.40 | 总缺口 **12.5987** |
 
-（v17→v18：sum 5.1997→4.9176，mean 0.1793→0.1696；pre-app 0.8718→0.589744（−0.2821）。）
+（v18→v19：sum 4.9176→4.8013，mean 0.1696→0.1656；fire-solve 0.9690→0.852713（−0.1163）；L/M 三题原值即 0.000。）
 
 ## 29 题记分板（按当前 v4 降序）
 
 | # | task | grading | v3.8 | **v4 当前** | 来源（run @master） | 距 0.60 | 旧树 v4（对照） | 失败主因 / 备注 |
 |---:|---|---|---:|---:|---|---:|---:|---|
-| 1 | `fire-solve-convergence` | rubric | 0.9147 | **0.9690** | `51001724012` @旧树 | **达标 ✓** | 0.969 | 尚未在 `ffd060f6` 后复测 |
+| 1 | `fire-solve-convergence` | rubric | 0.9147 | **0.852713** | K kit1 `51286740851` @8e84fe55（logs 17649302670，2158 s） | **达标 ✓** | 0.969（A 旧树） | **110/129**（旧 0.969 → −0.1163）；43 rubric 36 过，失 idx3 w4、idx5 w3、idx6 w1、idx7 w1、idx10 w6、idx11 w3、idx13 w1；candidate_chars 31,444 |
 | 2 | `pre-application-capacity-response` | rubric | 0.6154 | **0.589744** | K kit2 `51286740851` @8e84fe55（job 158427558951，1553 s，09:38Z success） | 0.600 | 0.8718（E kit2） | **23/39**（旧 0.8718 → −0.2821，跌破 0.60）；失 idx0 w10（确认 0.8 MW 现容量未扣留）+ idx2–6 各 w1（PDF 非指定 docx、缺 work package Closed/journal/follow-up/oc_filecache）+ idx13 w1（缺 RA-2025-07-01 §3.7 刷新请求） |
 | 3 | `shoring-design-verification` | rubric | 0.1311 | **0.418033** | F kit2 `51254425661` @d562859e（job 158321320744，1052 s） | 0.182 | 0.139344（E @42d45a52） | **51/122**（旧 17/122，+0.2787）；P1-12 nudge 后 13/13 direct answers；距 0.60 需 74/122，差 23 权重 |
 | 4 | `permission-to-operate-memo` | rubric | 0.0682 | **0.318182** | H kit4 `51268887544` @1e51f7ba（08:05Z lead 回收，14/44，+0.2502） | 0.282 | 0.068（B kit1 @90b0a63） | **14/44**（旧 3/44，+0.2502）；旧 B 失分点：结论写反（应指出 8/04/2025 不能发）、缺 RTU station service、per-inverter 等；新分明细待回收 |
@@ -80,9 +82,9 @@
 | 22 | `mv-conveyance-study` | checks | 0.0488 | **0.019** | C kit3 @752fa82 | 0.581 | — | reward .01931；C04/C05 design 缺失不可解析；register 3/5 forfeit |
 | 23 | `wind-diaphragm-shear` | checks | 0.0000 | **0.000** | G kit1 `51257994291` @1e51f7ba（job 158333001017，978 s） | 0.600 | 0.030（D @42d45a52） | valid=1.0、exec ok；O_raw 0、mean_h 0、installed_cost=Infinity、feasible_all_scenarios=false；register precision 1.0（P1-14 不误伤），模型 7/7 硬族失败 |
 | 24 | `seismic-diaphragm-shear` | checks | 0.0824 | **0.000** | I kit1 `51271193147` @2bbddcdf（07:32Z success；模型侧） | 0.600 | 0.000（B @90b0a63） | grader ERR_EXEC：模型 `deck_zones` 为 dict 致 grader TypeError；P1-8/P1-15 在跑批中未救回（模型侧） |
-| 25 | `data-center-site-model` | checks | 0.0000 | **0.000** | I kit0 `51271193147` @2bbddcdf（job 158376174862，08:19Z 回收） | 0.600 | 0.000（F kit4 @d562859e） | IFC_INVALID 0.000：P1-15 实战验证通过——收敛期 `C_IFC_BAD` 触发**一次** fatal bounce（round 2/2，之后不再 bounce），模型改回首行 `ISO-10303-21;` 但 7856 B 新文件仍缺 `ENDSEC;`、0 个 `IFCBUILDING`、第 33 行非法 `.$.(#12)` → 第三轮 M6 仅 `C_IFC_NO_BUILDING`（当时不在 fatal 集）→ grader parse_error；P1-18（#108，合 `1c397d1e`）补 STEP 结构硬检 + C_IFC_NO_BUILDING fatal，batch L `51290836001` 单题复测 |
+| 25 | `data-center-site-model` | checks | 0.0000 | **0.000** | L kit0 `51290836001` @1c397d1e（job 158441375253，3209 s） | 0.600 | 0.000（I kit0 @2bbddcdf） | **0.000**；P1-18 实战：round2 `C_IFC_BAD` fatal bounce 一次 → round3 仍缺 ENDSEC + `C_IFC_GEOM` log-only → grader `IFC_INVALID`（parse_error signal 6）；首行仍 `ISO-10302-21;` |
 | 26 | `data-hall-mep-routing` | checks | 0.0000 | **0.000** | I kit2 `51271193147` @2bbddcdf（job 158376174465，1158 s，07:26Z success） | 0.600 | 0.000（D） | **模型侧 ERR_EXEC**：solution.py line 147 `ifcospanels.api.run(` → `NameError: name 'ifcospanels' is not defined`（未导入模块）；首轮 M6 `C_IFC_NO_OUTPUT` → bounce 1/2 → convergence；valid=0 |
-| 27 | `data-hall-mep-routing-offset` | checks | 0.0000 | **0.000** | I kit3 `51271193147` @2bbddcdf（07:32Z success，模型侧） | 0.600 | 0.000（D） | grader ERR_EXEC：模型 IfcColumn.OverallHeight 用法错误 |
+| 27 | `data-hall-mep-routing-offset` | checks | 0.0000 | **0.000** | M kit1 `51297777344` @8d279533（job 158464808803，1338 s） | 0.600 | 0.000（I kit3 @2bbddcdf） | **0.000**；模型写了 solution.py（非 stub），首轮 P1-19 `C_SOLUTION_CRASH` bounce 1/2，脚本 `NameError: STRUCT_GRID_SIZE` L131 → grader ERR_EXEC（0.3 s）；P1-19 预运行与 grader 判定一致 |
 | 28 | `division-26-specifications` | checks | 0.0323 | **0.000** | C kit0 @752fa82 | 0.600 | — | 4 section 全判 not an edited guide specification（重写短摘要）；缺 17 hard id |
 | 29 | `heat-rejection-life-cycle-cost` | checks | 0.0000 | **0.000** | D 单题重跑 `51235298405` @42d45a52（4627 s） | 0.600 | 0.000 | 模型提交 6 个 DXF 首行缺 group code → dxf_pairs=0/entities=0；PLANT count=0 → items=0；M6 C_BAD_DXF 真实拦截；register 42 行 recall_hard .762 wrong_rows=0 |
 
@@ -141,4 +143,4 @@
 - QA 独立回读：F kit1 fill grade.json 33/108（`/tmp/F_logs` artifact 17639109117）；H kit0 0.197115 / H kit1 0.274194 / H kit3 0.027027（logs artifacts 17639071679 / 17639641891 / 17638462173）；I kit4 reward 0.090625（logs artifact 17638929173）；I kit2 0.000 ERR_EXEC（logs artifact 17637797487）
 - qwen fire-test `51239649727`：**completed failure**（06:32Z）——judge 3 次 840 s 超时，`unmeasured`，无有效测量分，不进 29 题
 - 仅对照实验、不计入 29 题：GLM-4.7-flash fire-test `51239363367` 0.091346（不进 sweep）；PR #104 真样回放 QA 独立复跑通过（R126 7980771395）
-- 在跑（09:40Z）：batch K `51286740851` 仅剩 kit1 fire-solve in_progress（已 71 min）；batch L `51290836001` @1c397d1e data-center（kit0 job 158441375253）in_progress；batch M `51297777344` @8d279533（P1-19 合并后，复测 mep-routing kit0 / offset kit1）in_progress；master `8d279533`（#109 P1-19 已合）；无 open PR（#80/#77 长期冻结）
+- 在跑（11:02Z）：无（K 3/3、L、M 2/2 均已完成）；master `8d279533`（#109 已合，无新 PR，仅长期冻结 #80/#77）
