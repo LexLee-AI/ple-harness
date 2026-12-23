@@ -2405,9 +2405,11 @@ A2: ...
 Rules for every line:
 - **Stand alone.** A reviewer who reads only that line must see the answer. Never write "see section 3.2" or "as discussed above" as the answer: state the value / the document that governs / the decision, then cite the section.
 - **Prefer the exact token.** Put the number, zone id, clause number, document name or decision word in the sentence exactly as the record writes it (rounded per the instruction).
-- **Conflict item** (kind conflict): name both conflicting values / documents, say which governs and why (revision date, as-built, superseded rule), and the effect on the answer.
-- **Disposition item** (kind disposition): start with the decision word - approve / reject / conditional / cannot be determined - then the clause it rests on, then what would change the conclusion.
+- **Conflict item** (kind conflict): write BOTH conflicting values / dates / revision numbers side by side, each with its document + clause/page; say which governs and why (revision date, as-built, superseded rule), and the effect on the answer. Never cite only one side.
+- **Disposition item** (kind disposition): start with the decision word - approve / reject / conditional / cannot be determined - then the governing clause, then what would change the conclusion. If the record says cannot / not met / fails, copy that wording literally and never soften it to could / may / should.
 - **Scope / caveat item** (kind scope, caveat): say exactly what is not established and why.
+- **Missing evidence**: if a test, research, approval, calculation or record is missing, write the explicit token `inconclusive` / `no record` / `outstanding` / `rejected` / `not performed` (as applicable) — never report an unclosed item as PASS / Approve / verified.
+- **Negative-evidence sweep before finalizing**: scan the instruction and every file you opened for negative / pending terms (not, no, cannot, outstanding, rejected, inconclusive, pending, superseded, discrepancy) and address each one explicitly in the relevant answer line and in the memo.
 - **If the record does not determine the item**, say so in the answer sentence: "The record does not establish X because ...". A wrong or vague line costs more than an honest "not determinable".
 - **Carry out any check the record leaves undone.** If the project record, calculation sheet or draft deliverable omits a calculation, test or analysis that an item or a verification needs, do not stop at recording the omission: reproduce the calculation yourself from the record's own data and report the result (value, formula or assumptions, Basis, Confidence). "Not computed" / "not provided" is an acceptable answer only when the data needed to perform the check are themselves missing.
 - **A verified / approved disposition needs every component closed.** For a disposition item, if any component check, test result or calculation the decision rests on is missing, unresolved or contradictory, the conclusion must NOT be a verified / approved class (e.g. VERIFIED, VERIFIED WITH COMMENT, APPROVED): use the decision word that fits (conditional / cannot be determined / reject), or state plainly that the item is not verified / cannot be closed, and say what would close it.
@@ -2926,19 +2928,21 @@ FINAL_SELFCHECK_ENABLED = (
     not in ("0", "false", "no", "off")
 )
 FINAL_SELFCHECK_PROMPT = (
-    "[harness final self-check] Before this final answer is accepted, verify the "
-    "deliverable and your answer text against the instruction (this does not "
-    "change how the task is graded):\n"
-    "1. Every question / sub-question / item / section in the instruction has an "
-    "explicit answer, in the instruction's order — no omitted sub-items.\n"
-    "2. Negative or conditional conclusions are copied as stated (e.g. "
-    "NOT VERIFIED / Open / rejected / not released / does not apply) — never "
-    "reword them as passed, verified, approved or closed.\n"
-    "3. Every number carries its unit and matches the submitted table/report "
-    "exactly (same value, same unit, same rounding).\n"
-    "4. Every required deliverable file name is present and listed — nothing missing.\n"
-    "If anything is missing or wrong, fix the deliverable and/or the answer now; "
-    "otherwise confirm briefly and submit your final answer again."
+    "[harness final self-check] Verify deliverable and answer against the "
+    "instruction before acceptance:\n"
+    "1. Every question/sub-question/item is answered explicitly, in order.\n"
+    "2. Each conflict (value/date/revision): both values + doc/clause + which "
+    "governs + effect; never one side only.\n"
+    "3. Negative or conditional conclusions/missing evidence: write inconclusive / "
+    "no record / outstanding / rejected / not performed — never PASS/Approve/verified.\n"
+    "4. Each decision: decision word + governing clause + what would change it; "
+    "copy cannot/not met literally, never soften to could.\n"
+    "5. Numbers keep units and match tables; every required deliverable file "
+    "name is present and listed.\n"
+    "6. Scan instruction/files for not/no/cannot/outstanding/rejected/"
+    "inconclusive/pending/superseded/discrepancy; address each.\n"
+    "Fix deliverable/answer now if missing/wrong; else confirm briefly and "
+    "resubmit final answer."
 )
 
 
