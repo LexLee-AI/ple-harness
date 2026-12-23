@@ -1,7 +1,7 @@
 # Checks / checks-judge 15 题「0.60 缺口」分析（batch A v3.8 基线预分析）
 
 - 作者：worker
-- 时间：2026-12-22 15:15Z
+- 时间：2026-12-22 15:15Z（2026-12-23 03:40Z 增补 §5.5：batch C/D/E 终分、E 退分归因与 D 0 分可修点）
 - 基线：`master c9efa36d`；batch A run **`51090163810`**（15:03:01Z 启动）截至 15:16Z 五个 kit job 仍全部 `in_progress`，尚无 v4 新分。
 - 因此本文先用 **v3.8 sweep（旧 harness）的原始 verifier 产物** 逐题建立「距 0.60 还差哪些 check」的基线；v4 出分后按同一张表复核 v4 硬检查层（M3–M7）实际拦截了哪些、漏了哪些。
 - 证据根目录（只读）：`/home/user/Doubao/chats/38461066147510018/runs/sweep_logs/x/` 下各 `<job>/verifier/`（`paper_score.json` / `artifacts.json` / `client_metrics.json` / `grade.json` / `eval.stdout.txt`）；任务说明：`/home/user/Doubao/chats/38461115422150402/work/devtasks/<task>.md`。
@@ -197,6 +197,69 @@
 | data-hall-mep-routing | 最终只留 solution.py 22,430 B，未产出 model.ifc/reconciliation.json；final_message 截断在修 add_crahs TypeError，1744 s 结束 | batch A 旧树 P0-0 误挂 rubric 层：写 ledger 9,926 B、轮询 direct_answers.md 143 次；M6 files=[]/archive=None defects=0 未阻止「无 IFC 交付」；P0-0 已在 batch B frame 验证生效，P0-1/P0-2b 已合并但 mep 未重跑。可修：checks 题禁用 rubric 层（已修）+ M6 对「只有 solution.py、无 output model.ifc」直接 bounce/运行脚本捕获异常（P0-1/2b 已覆盖，需验证） | **模型未跑通脚本为主；harness 旧树流程误导 + 交付门缺失是放大项** |
 | data-hall-mep-routing-offset | solution.py 16,281 B 可生成 model.ifc 82,465 B，但含 733 schema violations（abstract IfcObjectPlacement/IfcRepresentation 等），gate 0 | batch A M6 `files=[] archive=None defects=0` → PASS round0/2，完全漏检；P0-1/2b/2 已合并，尚未在新批验证；建议确保 `solution.py` 纳入 M6 并跑 IFC schema 检查、把首条 violation 写进 bounce | **模型几何 schema 错为主；harness 漏检是直接放大器（已修待验）** |
 | heat-rejection-life-cycle-cost | DXF 无 PLANT 行（ANNEX/LAB 层）→ items=0；register recall_hard .762 缺 R05,R09,R12,R14,R22 | batch A M6 把 `_P` 占位符展开为 `CT_SCHEDULE_P.dxf` 误报 `C_MISSING_FILE×2`，占掉 bounce；P0-4/P0-1 已修占位符与跨格式引用；建议 P0-4 同时检查 PLANT 行并保持 T_REF 报错可修 | **模型 DXF 数据缺行 + register 覆盖不足为主；harness 误报是次因（已修待验）** |
+
+## 5.5 batch C/D/E 终分与明细回填（2026-12-23 03:40Z）
+
+> 数据来源：C `51147063599`（@`752fa82`）、D `51158967651`（@`42d45a52`）、E `51160948745`（@`42d45a52`）各 job logs artifact 解包后的 `results.json` / `verifier/{metrics,paper_score,artifacts}.json` / `grade.json` / `agent/lex-ple-harness.txt`。重跑 `51235238413`（landscape）与 `51235298405`（heat）仍在跑，尚未计分。
+
+### 5.5.1 batch C（6/6 可计分；kit1 被 cancel 但 cooling 已判分，landscape 无分）
+
+| task | score | 耗时 | verifier 核心 | 主要失分 / 根因 |
+|---|---:|---:|---|---|
+| `eor-review-corrections` | **0.026667** | 1955 s | exec ok、valid=1、hard=0；34 items mean_p=.0667；register 30 行 recall_hard=.412 / precision=1.0 / wrong=0；34/34 过的族 `F05,F07,F14,D2,S02`；17 个族 0/34 | 18/34 `S06,S07`、17 `F02`、15 `F01,S01`、12 `S03`、5 `F04`；34 个 item 全 0 hard。v4 hc：M4 对非空 `disposition_register.csv` 报 **rows=0 → R_EMPTY** 并连续 bounce 2/2，最终 `rounds used up residual R_EMPTY`；verifier round 1/2 `VERIFIER_INVALID: step budget used before a JSON verdict` |
+| `division-26-specifications` | **0.000** | 1738 s | `parse_ok` 但 4 个 section 全判 `not an edited guide specification (fidelity/length)`；fidelity 0/.002/0/.004，length_ratio .14/.05/.03/.10；`register_found=0`，缺 17 个 hard id；`families_satisfied` 全 false | 模型把 guide 模板重写为短摘要而非编辑 guide；v4 hc：M5 `T_GRID_INCOMPLETE` bounce 2/2 后 PASS(2/2)，但内容无关；verifier round 1/2 `VERIFIER_INVALID: step budget used before a JSON verdict` |
+| `mv-conveyance-study` | **0.019** | 1257 s | 5 items；C04/C05 `item missing or unparseable design`；3/5 register forfeit；cost=null | C01 H10 短路 66.5 kA vs 16.5 kA；S06 profit_pct 20 vs 7.9494；register recall_hard .128（缺 34 hard id） |
+| `lv-cable-sizing` | **0.073** | 2829 s | mean_p=.1818、hard=0；0/22 item 过硬族；package cost $101,917.86 vs bound $35,994.41；register recall_hard=.56、precision .930（43 行 / 3 坏行） | F17/F19–F23/J1–J3 硬族几乎全 0；v4 hc `C_BAD_DXF`+`T_GRID_INCOMPLETE` 两轮未清，12.1M tokens 进 convergence 仍 2 defect |
+| `backfeed-energization-reply`（rubric） | **0.082** | 1108 s | 5/61 权重，3/17 条过 | 结论写反（信里确认 07/29 可 backfeed，criterion 要求因电码违规不能 energize，w10×2）；未提 NFPA 70-2023 / Type TC/USE cable / 腐蚀保护（w9×3） |
+| `cooling-water-flush-plan` | **0.044444** | 15011 s | verifier 在 01:13:41Z 判分完成；`valid=1, exec=ok`；paper reward .044444 / grader_reward .003935；`hard_pass_rate=0, mean_O=0, programme_cost_usd=119214.41`；6 个计分 item 的 `cost_bound_usd` 合计 **50,361.07**（成本为 6 项 bound 合计的 2.37 倍；模型终稿另自报 $159,194.32，与 verifier 119,214.41 不一致） | 6 items P=1 但每项 18–21/24 族 fail（mean_p≈.111）：H01 720 gpm→3.998<4.00 ft/s 且 governing segment 2013≠2023；H04 体积 1445.6 vs 6203（system 8553）；H06 无 polymer dispersant；H07 cleaner basis 1445.6 vs 8553、2.17 vs 12.8 gal；H08 maintenance residual 10 vs 100–125 ppm、pH 7.5–8.5 vs 8.5–9.5；H09 hold 168h < 336h；H15 skid NONE/排程与 flush 不一致；H16 75 vs 45 kW；H20 168 vs 336h。register 16 行 matched 9、recall_hard=.267、missing_hard 11 个（R03,R06,R09,R12,R15,R16,R17,R19,R21,R29,R32）、wrong=0。v4 hc：M4 rows46 verified3 wrong43 precision .065 → bounce 2/2（R_PRECISION/R_FORMAT）；终 rows16 verified1 wrong15 precision .0625，与 verifier「9 matched / 0 wrong」严重不一致 |
+| `landscape-sheet-revision` | 待重跑 | — | `51235238413` @`42d45a52`（03:11:33Z 派发） | 截至 03:30Z kit0 in_progress，其余 job 步骤被 skipped，无 artifacts |
+
+- batch C 6 题实测均值 **0.0409**（`.026667+0+.019+.073+.082+.044444` / 6）。
+- `eor` 的 M4 口径 bug：`disposition_register.csv` 表头是 `PACKAGE,COMMENT_ID,AUTHOR,SIGNIFICANCE,VALIDITY,VOID_REASON,RESPONSE,RESOLUTION,PRIMARY_SHEET,PRIMARY_VIEW,CHANGE_KIND,SHEETS_CHANGED,SHEETS_IMPACTED,CLOSURE`，34 行；M4 未识别该 schema 把非空表报成 `rows=0`；cooling 的 M4 又把 15/16 行判错而 verifier `wrong_rows=0`。两题都应修 M4 表头归一化/行判定后再谈 register 覆盖。
+
+### 5.5.2 batch D（4/5 有分；heat 跑满 355 min 被 cancel，重跑中）
+
+| task | score | 耗时 | verifier 核心 | 归因 |
+|---|---:|---:|---|---|
+| `data-center-site-model` | **0.000** | 20725 s | `valid=0, verdict=EXTRACTION_FAILED`；7 个 gate 全 `no_body`：`DH_P1,GEN,CTP,SUB,DH_P2,BRM,RET`；每个 `IfcBuilding` 的 `Body/SweptSolid` 无法 tessellate | 模型 `model.ifc` 把 `IfcExtrudedAreaSolid` 的 Placement 参数写成了 `IfcDirection`（如 `#24=IFCEXTRUDEDAREASOLID(#18,#20,#23,9.)`，而 #20 是 `IFCDIRECTION((0.,0.,1.))`，应为 `IfcAxis2Placement3D` #22）；语法可解析但几何/属性类型非法。v4 hc：M6 contract `files=['model.ifc'] defects=0` → `PASS (round 0/2)`，完全漏检 |
+| `wind-diaphragm-shear` | **0.030159** | 18135 s | `parse_ok=true, valid=1, p=.0754, hard=0, meanO=0`；`installed_cost=Infinity`（`cost_parts.deck=Infinity`）；`max_deflection_in=0.4558`（batch A 为 146038 in，已改善）；`max_unit_shear_plf=802.96`；register rows15 / wrong2 / precision .867 / recall_hard .273；7 个 registered families | 模型工程计算仍大面积 fail（7/7 scenarios 中 30+ 族）；v4 hc：M4 rows36 wrong16 precision .556 → bounce 1/2；后 rows26 wrong10 precision .615 仍 residual；与 grader（rows15 wrong2 precision .867）明显不一致；12.08M prompt tokens 进 convergence，T_REF 仅 log 不 bounce |
+| `data-hall-mep-routing` | **0.000** | 2404 s | `valid=0, exec_status=ERR_EXEC`；脚本 L122 `cabinet.predefined_type='RACK'` → `AttributeError: IFC4.IfcFurniture has no attribute 'predefined_type'`，main L525 崩，未产出 model.ifc | 模型 API 用法错（IFC4 属性名不是 `predefined_type`，且 `RACK` 需核对 IfcFurnitureTypeEnum / 属性类型）；v4 hc：M6 实际跑脚本 `rc=1 → ok=False`，报 `C_IFC_NO_OUTPUT`，但发生在 12.05M tokens 的 convergence 模式，只 log 不 bounce |
+| `data-hall-mep-routing-offset` | **0.000** | 20495 s | `valid=1, exec_status=ERR_VALIDATE`；**618 schema/EXPRESS violations**，首条 `Attribute not optional` | 模型 IFC schema 仍错（units/abstract/schema）。v4 hc：M6 在 convergence 时跑出 `ok=True rc=0 issues=615 defects=3 [C_IFC_ABSTRACT,C_IFC_SCHEMA,C_IFC_UNIT]`，但此前 `budget convergence deferred (112 min elapsed >= 90 min; waiting for first v4 audit call, audit_calls=0)`，随后 12.12M tokens 进 convergence 只 log 不 bounce，模型没机会修 |
+| `heat-rejection-life-cycle-cost` | 待重跑 | — | `51235298405` @`42d45a52`（03:11:55Z 派发） | 截至 03:30Z kit0 in_progress，无 artifacts |
+
+- batch D 已出 4 题均值 **0.0075**（4 题中 3 题 0）；若按 5 题分母则 0.0060。
+
+### 5.5.3 batch E（6 题 rubric，全部出分，均值 0.2487）
+
+| task | score（旧 v4） | 耗时 | 判据 | 主要失分 |
+|---|---:|---:|---|---|
+| `footing-settlement-verification` | **0.467742**（旧 .323） | 956 s | 29/62，17 判据 12 过 | 5 败 33 权重：idx0 w5 未指出 CB-GEO-007 的 Δσ=900 psf 依赖 El.740.5 vs 746.0 哪个为准且应 hold open；idx1 w10 未写 Round 15 监测读数送到 Contractor 自己人；idx2 w9 未引 S-101 revision block 日期差；idx3 w5 未并排引 liquid limit；idx4 w4 未并排比 plastic index（15–19 vs 21） |
+| `fire-test-validation-memo` | **0.548077**（batch A .178） | 886 s | 114/208，48 判据 34 过 | 14 败 94 权重：idx1/3/6/11/12/13 六个 w10（钢带 tie 不能当唯一贡献排除；更大离散应归因 field mean 被低估；不得说 validates fidelity；E119 校验失败后须写全部 Phase 1 wildfire 结果受限）；idx10 w7 缺混凝土高温 bulk props；idx37 w6 无 run identifier；idx7 w4 14min 不是 13；idx23 w10 不得关闭 peer-review checklist；idx8/9 w2 边界/腔体辐射；idx21 w1 176 不是 177；idx39 w2 46 不是 45 min |
+| `solar-witness-test-package` | **0.253731**（batch A .284） | 1079 s | 17/67，34 判据 16 过 | 18 败：idx0/1 w10×2 release 名单不得写 waiver-eligible 阵列/设备在 CEL；idx2 w4 应为 Selvix SV-720；idx11 w7 + idx12–15 4×w2 **Lockmere Middle 整节缺**（测什么/依据/谁测/谁见证/前置记录）；idx27 w1 未交 `Municipal_Witness_Test_Package.docx`（只交文本）；idx28–31 w1×4 code_verifier 未过 |
+| `shoring-design-verification` | **0.139344**（旧 .484） | 718 s | 17/122，30 判据 6 过 | 24 败 105 权重：idx21/22/23 w2×3 **结论写反**（Item 048 写 VERIFIED、状态 Closed、08/10 开挖写已 release，criterion 要求 NOT verified / Open / 未释放）；idx0 w10 R2.3 侧向工况不能 carry forward；idx1 w9 retained height 8.5ft；idx2 w9 El.742.0 无自由水面；idx3 w8 250psf 施工超载不是墙后荷载；idx5 w7 30.5ft 板桩打不下去；idx6 w7 未写掏空 Block B 桩帽 underside El.732.0；idx7 w6 carry-forward rationale；idx8 w5 无临时支撑设计；idx11 w5 El.726.5 承压水头；idx12 w4 影响未评估；idx13 w3 su=1400psf 无依据；idx14 w3 FS toe 1.55；idx15 w3 tieback bond zone 应在 CL 黏土；idx17 w2 不降水 FS≈0.58；idx18 w2 El.727 触发器；idx19 w2 无 driveability；idx20 w2 Spec 31 50 00 不在 record |
+| `solar-supplemental-review` | **0.064935**（旧 .273） | 8816 s | 5/77，22 判据 3 过 | 19 败：idx0 w10 未说明前一份 memo 的 disposition 在它自己没给过的 basis 上仍存活；idx1 w7 缺该声明；idx2–9 w3/5×8 **Screen A/B/C/E 整节缺失**；idx11 w3 最低负荷写成别的数（应 2,400 kW）；idx12 w2 缺 count；idx14 w2 缺 analysis；idx16 w2 缺 superseding declaration；idx17 w3 缺 finding；idx18 w2 header 缺 applicant name 单列；idx19 w2 缺 identifier；idx20 w3 缺 A–E screen determinations |
+| `fill-compaction-acceptance` | **0.018519**（旧 .278） | 13289 s | 2/108，28 判据 2 过 | 26 败：idx0 w10 未写「placed material 的 D1557 Method C 判定尚未做」；idx1 w10 反而给出了 density floor/moisture window（criterion 要求 FD-14–17 仍 undetermined）；idx2 w9 未写 FD-14–17 被记录 rejected；idx10 w10 未写 VMT-25-0918-P04 是在 Larchwood Pit 材料上做的、与 stockpile 来源不同；idx11 w7 未写须对新 D1557 重发 SF-26-0708；idx23 w7 未写只有新 D1557 之后才能继续施工；idx27 w10 未写 adopted code 的 continuous special inspection 与 Laboratory 07:15–11:30 不满足；其余多项 exact-proposition 未写。另：首次判分 `grade.failed.json` 记 `judge timed out after 840 s`，`attempt1-regrade1` 重评得此分（中间 judge 429 重试） |
+
+### 5.5.4 batch E 退分归因：harness 新检查误伤 vs 模型内容方差
+
+- **不是新检查误伤**：E 六题日志中 M6 contract 全为 `defects=0`、M5 truth 全 `defects=0`、M3 仅 shoring 有 1 个 `DP_NO_DECISION`（convergence 内仅 log）；E1 direct_answers 仅报 `DA_ID_MISSING A12–A16`（convergence log-only）；E2/E3/E0 的 v4 audit 在 round 0 patch 后即遇 convergence 被 skipped。没有任何 P0/P1 新检查把正确产物判错。
+- **下跌的直接原因是模型内容错误/漏项**：shoring 把核心结论写反（VERIFIED/Closed/已释放）并漏掉多个控制性数值；fill 给出 criterion 明确说未确定的数值限值、且大量 exact-proposition 未写；solar-supp 直接漏掉 Screen A/B/C/E 整节、最低负荷数值错、缺 superseding declaration。E 批均值 0.2487 仍是四批最高（A 0.0629、B 0.2166、D 已出 4 题 0.0075），其中 fire 0.548（+0.370 vs A）、footing 0.468 说明层本身能出高分。
+- **harness 相关限制（次要放大项）**：
+  1. 三题都在 90 min 或 2.5M prompt tokens 触发 **convergence**，此后 `v4 audit skipped (convergence mode)`，direct-answer/M3 缺陷只 log 不 bounce；shoring 的 `DP_NO_DECISION`、footing 的 `DA_ID_MISSING` 因此未被修。建议在进入 convergence 前至少完成一轮 audit，或在 convergence 内保留 1 次硬缺陷 bounce。
+  2. fill 首次 judge 840 s 超时进入 `grade.failed`，靠 regrade 才拿到 0.0185；rubric judge 对超长 exact-proposition 清单的吞吐/429 重试风险应告知 grader 侧（分数本身取 regrade 终值）。
+  3. shoring/fill/solar-supp 均属 rubric judge 的「必须命中精确命题」项，模型输出泛化结论时会被逐条判 0；这不是 harness 逻辑 bug，但说明 rubric 题的 0.60 需要接近全量逐条覆盖，收敛前不能靠泛化摘要。
+
+### 5.5.5 C/D 可修点（按优先级，供 fixes 派单）
+
+| 题 | harness 可修点（可验证） | 模型侧主因 |
+|---|---|---|
+| `data-center-site-model` | M6 对 `model.ifc` 做两层校验：① `ifcopenshell.validate`/STEP 属性类型（抓 `IFCEXTRUDEDAREASOLID` 的 Position 误填 `IFCDIRECTION` 而非 `IfcAxis2Placement3D`）；② 对每个 `IfcBuilding` 的代表性 `IfcShapeRepresentation` 跑 `ifcopenshell.geom.create_shape` 或等价 tessellation 门，当前 `files=['model.ifc'] defects=0` 是假 PASS。同时 99 min 的 `budget convergence deferred` 使 M6 到 round 0 才跑，应前置 IFC 探针 | `model.ifc` 全部 7 个 Body 的 `IfcExtrudedAreaSolid` Placement 参数类型错，导致 verifier 全部 `no_body` |
+| `data-hall-mep-routing` | M6 已能 `C_IFC_NO_OUTPUT`（rc=1），但 12.05M 才跑且处于 convergence 只 log；应把 `solution.py` 运行探针前置到首次提交/2.5M tokens，并把异常栈首行作为 `C_IFC_EXEC` 回灌（本题能直接看到 `IfcFurniture.predefined_type` AttributeError） | L122 `cabinet.predefined_type='RACK'`：IFC4 `IfcFurniture` 没有该属性名，脚本崩溃无 model.ifc |
+| `data-hall-mep-routing-offset` | P0-2 Part B 检测有效（615 issues / `C_IFC_UNIT,C_IFC_ABSTRACT,C_IFC_SCHEMA`），但 `budget convergence deferred (112 min elapsed >=90; audit_calls=0)` 拖到 12.12M 的 convergence 才 log-only；应在 90 min 触发前或 token 里程碑（如 2.5M/5M/8M）固定跑 IFC probe 并允许 bounce | 618 条 schema/EXPRESS violations，首条 `Attribute not optional`；模型未修 |
+| `wind-diaphragm-shear` | M4 行口径仍与 grader 差 2–3 倍（M4 rows26/wrong10 vs grader rows15/wrong2），导致 R_PRECISION 误伤 bounce；增加非有限值/量级预检（`deck=Infinity`、`max_deflection`）并在 12M 前提前 T_REF 提示 | 7/7 scenario 30+ 族 fail、deck cost Inf、register recall .273；相对 batch A 0 分已修复 deflection（146038→0.456 in）但造价/容量/登记仍崩 |
+| `eor-review-corrections` | M4 不识别 `disposition_register.csv` 表头（`PACKAGE,COMMENT_ID,...,CLOSURE`），把 34 行非空文件报 `rows=0`（R_EMPTY）并耗尽 2 轮 bounce；需做表头别名映射，并修正 verifier round step-budget INVALID | 34 item hard=0，多个族 0/34；模型产物内容错误为主 |
+| `cooling-water-flush-plan` | M4 把 16 行 register 判 1 verified/15 wrong（precision .0625），而 verifier 是 9 matched/0 wrong/recall .267；M4 wrong-row 判定需与 grader 对齐，否则 R_PRECISION bounce 误导模型 | 18–21/24 族 fail、成本 119,214.41 vs 6 项 bound 合计 50,361.07、体积/药剂/停用/排程多处计算错 |
+| `division-26-specifications` | verifier round 也出现 step-budget INVALID；M5 的 T_GRID_INCOMPLETE 对 content 无帮助，可加「section 仍为短摘要而非 guide 编辑（长度比 <0.2 / fidelity 低）」的 rubric precheck 提示 | 4 个 section 全部重写成短摘要（length_ratio .14/.05/.03/.10），register 全缺 |
 
 ## 6. 给 lead / fixes 的结论（一句话）
 
