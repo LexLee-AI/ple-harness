@@ -1,9 +1,10 @@
-# assist · 最低 15 题「0.60 任务级打法」v1.20
+# assist · 最低 15 题「0.60 任务级打法」v1.21
 
 - **作者**：assist（值守）
-- **时间**：2026-12-23 04:15Z（v1.20：补 `landscape-sheet-revision` 重跑 `51235238413` 出分 **0.077922**（6/77）——29/29 题全部有分，28→29 题均值 0.1923→**0.1883**；v1.19：全量回填 batch C/D/E 终分（cooling 0.044444、wind 0.030、E fill 0.019 / solar-supp 0.065、D 其余 0 分），E 三题退分归因（模型采样方差/内容错，非 harness 误伤）；新增 **§7「29 题总盘：从 28 题均值 0.1923 到 29/29 ≥0.60 的模型侧 / 答案契约路径」**；v1.18：batch E s0（fire 0.548 / shoring 0.139）+ s4（solar-witness 0.254）出分回填；v1.17：batch C kit0 出分回填（eor 0.027 / division-26 0.000）、batch D s2 `data-hall-mep-routing 0.000`（模型侧 ERR_EXEC）、batch E s1 `footing-settlement-verification 0.468`（29/62）+ §6.5；v1.16：新增 §5.5 batch E `51160948745`——6 道 rubric 题在 master `42d45a52` 同口径复测；§4.1 标题时戳更新。v1.15：batch B 8/8 终分 mean 0.2166、≥0.60 1/8（`les-mesh-resolution` **1.000**）；batch C 3/5（backfeed 0.082 / lv-cable 0.073 / mv 0.019）；新增 §6 成功条件回收 + roof 0.131 归因 + PG=63 psf 注记；§3.9/§3.11/§3.14 v4 回填；新增 §5.4 batch D）
+- **时间**：2026-12-23 05:05Z（v1.21：**heat 重跑 `51235298405` 回收 0.000** 并回填根因（6 个 DXF 首行缺 group code，M6 C_BAD_DXF 真实拦截；register 42 行 recall_hard .762 wrong 0），batch D 5/5 mean 0.0060；PR #99/#100/#101/#102/#103 已全部合入 master **`d562859e`**（P1-12 终稿自查 nudge、P1-13 cl 缩写归一）；29/29 汇总数值不变（sum 5.4611、mean 0.1883）；v1.20：补 `landscape-sheet-revision` 重跑 `51235238413` 出分 **0.077922**（6/77）——29/29 题全部有分，28→29 题均值 0.1923→**0.1883**；v1.19：全量回填 batch C/D/E 终分（cooling 0.044444、wind 0.030、E fill 0.019 / solar-supp 0.065、D 其余 0 分），E 三题退分归因（模型采样方差/内容错，非 harness 误伤）；新增 **§7「29 题总盘：从 28 题均值 0.1923 到 29/29 ≥0.60 的模型侧 / 答案契约路径」**；v1.18：batch E s0（fire 0.548 / shoring 0.139）+ s4（solar-witness 0.254）出分回填；v1.17：batch C kit0 出分回填（eor 0.027 / division-26 0.000）、batch D s2 `data-hall-mep-routing 0.000`（模型侧 ERR_EXEC）、batch E s1 `footing-settlement-verification 0.468`（29/62）+ §6.5；v1.16：新增 §5.5 batch E `51160948745`——6 道 rubric 题在 master `42d45a52` 同口径复测；§4.1 标题时戳更新。v1.15：batch B 8/8 终分 mean 0.2166、≥0.60 1/8（`les-mesh-resolution` **1.000**）；batch C 3/5（backfeed 0.082 / lv-cable 0.073 / mv 0.019）；新增 §6 成功条件回收 + roof 0.131 归因 + PG=63 psf 注记；§3.9/§3.11/§3.14 v4 回填；新增 §5.4 batch D）
 - **分支**：`agent/assist-60-playbook`（base `master c9efa36d`，不改 master）
 - **输入**：QA 记分板 v6（`agent/qa-scoreboard` @ `b6dd436` → `analysis/QA_29_TASK_SCOREBOARD.md`，28 题有分 mean 0.1923、≥0.60 3/28）、worker `analysis/CHECKS_60_GAP_ANALYSIS.md`（@ `72bc041`，含 batch C/D/E 全量明细）、`writeup/sweep_failure_buckets.csv`（v3.8 Nemotron sweep，198 行失败判据）、`analysis/dev_failure_analysis.md`；任务说明书 `devtasks/<task>.md`；worker 16:59Z batch A 出分楼 7959718977。
+- **master 现状（05:05Z）**：**`d562859e`** —— #99 `f22a8130`（P1-9 探针前置 + IFC 深检 + eor fail-open）→ #100 `ed10cb3e`（P1-10 M4 hard/soft wrong 拆分）→ #101 `ffd060f6`（P1-11 Position='$' 跳过）→ #102 `197d80bd`（P1-12 终稿契约自查 nudge）→ #103 `d562859e`（P1-13 cl./tbl./fig. 缩写归一）。**P1-1…P1-13 除 cooling/wind 真样回放外清零**。
 - **batch A 状态（18:20Z · 已全部完成 5/5 job success）**：run `51090163810`（15:03Z，8 题，**master `c9efa36d` 起跑，不含 P0/P1 修复**）最终 8 题：`solar-witness-test-package` 0.284 · `data-center-site-model` 0.000 · `wind-diaphragm-shear` 0.000 · `data-hall-mep-routing` 0.000 · `data-hall-mep-routing-offset` 0.000 · `foundation-strategy` **0.041** · `heat-rejection-life-cycle-cost` 0.000 · `fire-test-validation-memo` 0.178；**mean 0.0629，≥0.60 0/8**（lead 18:12Z 楼 7962263554）。旧树基线，不外推。**已按 §1/§5.1 全量回填**。
 - **master 现状（19:58Z）**：`42d45a52`——`f2ca02cc`（含 P0-3 `db6332be` + P0-2 `5bf238dd` + P0-0 `482e5f1` + P0-2b `dd3b5672` + P0-4 `90b0a63` + P0-1 `60031fb` + P1-1 `268227c` + P1-2 `a2a5bad` + P1-3 `57c1b4b` + P1-2c `5d7394a4` + P1-5 `6e64356c` + P1-6 `752fa826` + P1-7 `af5f472`）→ P1-8 `31945c5`（#98，19:50Z 合并）→ `42d45a52`。**P1 全部收尾**（#97 已关）。batch A 起跑 `c9efa36d`；batch B 起跑 `90b0a63`；batch C 起跑 `752fa82`（不含 #96/#97/#98）。
 
@@ -25,7 +26,7 @@
 | 2 | `data-hall-mep-routing-offset` | checks | 0.0000 | 0.000 | 0.600 | ✓ s2 2080s；D s3 20495s ERR_VALIDATE 618 |
 | 3 | `data-hall-mep-routing` | checks | 0.0000 | 0.000 | 0.600 | ✓ s3 1744s；D s2 0.000（ERR_EXEC） |
 | 4 | `foundation-strategy` | checks-judge | 0.0000 | **0.041** | 0.559 | ✓ s4 6011s |
-| 5 | `heat-rejection-life-cycle-cost` | checks | 0.0000 | 0.000 | 0.600 | ✓ s0 4131s；D kit4 超时 → 重跑 `51235298405` |
+| 5 | `heat-rejection-life-cycle-cost` | checks | 0.0000 | 0.000 | 0.600 | ✓ s0 4131s；重跑 `51235298405`（04:35Z）0.000 |
 | 6 | `wind-diaphragm-shear` | checks | 0.0000 | **0.030** | 0.570 | ✓ s1 3487s；D s1 18135s 0.030 |
 | 7 | `landscape-sheet-revision` | rubric | 0.0260 | **0.078** | 0.522 | C 超时 → 重跑 `51235238413` 出分 0.077922 |
 | 8 | `division-26-specifications` | checks | 0.0323 | **0.000** | 0.600 | C kit0 1738s |
@@ -256,8 +257,8 @@
 - **s1（18135 s）=`wind-diaphragm-shear` 0.030**：p=.0754、hard 0、O 0；`deck cost=Infinity`、`max_deflection=0.4558 in`（batch A 为 146,038 in，已有改善）；register 15 行 wrong 2、precision .8674、recall_hard .273；M4 自报 rows26/wrong10（与 grader 15/2 差 2–3 倍，M4 行口径待修）；7/7 scenarios 30+ 族 fail。
 - **s0（20725 s）=`data-center-site-model` 0.000**：`valid=0 verdict=EXTRACTION_FAILED`；7 gates 全 `no_body`（DH_P1,GEN,CTP,SUB,DH_P2,BRM,RET）。根因：模型 `model.ifc` 把 `IfcExtrudedAreaSolid` 的 Placement 写成 `IfcDirection`（`#24=IFCEXTRUDEDAREASOLID(#18,#20,#23,9.)`，#20 是 IFCDIRECTION；应为 `IfcAxis2Placement3D` #22）→ 无法提取几何体。harness：M6 contract 报 `files=['model.ifc'] defects=0 → PASS (round 0/2)` **假 PASS**；且 99 min `budget convergence deferred` 把探针拖到 round 0 才跑。
 - **s3（20495 s）=`data-hall-mep-routing-offset` 0.000**：`valid=1 exec=ERR_VALIDATE`，618 条 schema/EXPRESS violations（首条 `Attribute not optional`）。M6 其实检到了（615 issues，`C_IFC_UNIT,C_IFC_ABSTRACT,C_IFC_SCHEMA`），但 112 min `deferred` → 12.12M convergence 时才 log-only，未能 bounce 回模型修。
-- **s4 heat-rejection**：D kit4 02:09:46Z 355 min timeout cancel，无分 → lead 03:11:55Z 派单题重跑 **`51235298405`**（@`42d45a52`）。
-- **batch D 终态（03:55Z）：4/5 有分**（data-center 0.000、wind **0.030**、mep 0.000、offset 0.000；4 题 mean 0.0075），heat 待 `51235298405`。
+- **s4 heat-rejection 重跑 `51235298405`（@`42d45a52`，04:35Z completed/success，4627 s）= 0.000**：`valid=0 exec_status=ok hard_pass_rate=0 mean_O=0`；`paper_score: not gradable (valid=0.0), items=0`，note `schedule not parseable: no PLANT rows on the cooling tower schedule layer`。**模型侧根因**：交 3 个 DXF + 3 个小写重复副本共 6 个，全部首行缺 group code（`dxf_err: non-integer group code at line 1` → `dxf_pairs=0, dxf_entities=0`）；`PLANT count=0`，`M-CTWR-SCHD` 只出现 2 次（层/名头）。**harness**：M6 `defects=6 [C_BAD_DXF]` 属**真实拦截**（DXF 确实坏，不是误伤）；M4 `rows42 verified31 wrong11 precision_est .7381`（R_SUSPECT）→ bounce 1/2、2/2 均 7 defects，终 `rounds used up with 7 residual`；M5/M3 defects=0；旧 `42d45a52` 上 M4 wrong11 与 verifier `wrong_rows=0` 不一致属早于 #100 的旧口径（已修）；verifier round 1/2 `VERIFIER_INVALID: step budget used before a JSON verdict`。register 42 行 / matched31 / recall_hard .762 / wrong_rows=0 / missing_hard `R09,R12,R14,R22,R29`；`package_hard_pass=false`。
+- **batch D 终态（05:00Z）：5/5 完成，mean 0.0060（sum 0.030）**（data-center 0.000、wind **0.030**、mep 0.000、offset 0.000、heat 0.000）。
 
 ### 5.5 batch E `51160948745`（20:24Z 派，master `42d45a52`，6 题 / 5 shards，rubric）
 
@@ -291,6 +292,7 @@
 | `shoring-design-verification` | 0.139 | rubric 17/122 | 24 败中「结论写反 VERIFIED」「该否定却肯定」（~60+ 权重）→ 模型侧（§5.5） |
 | `cooling-water-flush-plan` | 0.044444 | checks 6 items P=1、h=0、O=0 | 每项 18–21/24 族 fail；cost 119,214.41 vs bound 50,361.07（2.37×）；register recall_hard .267（16 行缺 11 hard）→ 模型侧（§5.3） |
 | `wind-diaphragm-shear` | 0.030 | checks p=.075 h=0 O=0 | deck cost=Infinity、7/7 scenario 30+ 族 fail；register recall_hard .273 → 模型侧；M4 行口径待修（§5.4） |
+| `heat-rejection-life-cycle-cost` | 0.000（重跑 `51235298405`） | checks not gradable | 6 个 DXF 首行缺 group code（dxf_pairs=0、PLANT rows=0）；M6 C_BAD_DXF 真实拦截；register 42 行 recall_hard .762 wrong 0 → 模型侧（§5.4） |
 | `data-center-site-model` | 0.000 | checks EXTRACTION_FAILED | model.ifc `IfcExtrudedAreaSolid.Placement` 写成 IfcDirection（应 IfcAxis2Placement3D）；M6 假 PASS + 探针 99 min 迟到 → 模型侧为主 + harness（§5.4） |
 | `data-hall-mep-routing-offset` | 0.000 | checks ERR_VALIDATE | 618 条 schema/EXPRESS violations；M6 检到但 112 min 才 log-only → 模型侧为主 + harness（§5.4） |
 | `fill-compaction-acceptance` | 0.019 | rubric 2/108 | 26 败：未写「D1557 未做」「undetermined」反而给密度下限、未写 FD-14–17 rejected、VMT 来源 Larchwood Pit 不同等 → 模型方差+内容错（§5.5） |
@@ -342,7 +344,7 @@
 
 ### 7.1 记分板快照（QA 记分板 v6 @`b6dd436` + 本 playbook C/D/E 终分）
 
-- **29/29 全部有分：sum 5.4611，mean 0.1883（≈0.19；04:03Z `landscape` 出分 0.077922 前为 28 题 0.1923），≥0.60 仅 3/29**。**目标 29×0.60 = 17.40 分 → 总缺口 11.939 分。**
+- **29/29 全部有分：sum 5.4611，mean 0.1883（≈0.19；04:03Z `landscape` 出分 0.077922 前为 28 题 0.1923），≥0.60 仅 3/29**。**目标 29×0.60 = 17.40 分 → 总缺口 11.939 分。** heat 重跑 `51235298405` 04:35Z 已出 **0.000**（入 D 批，D 5/5 mean 0.0060），29/29 汇总数值不变。
 - 分型：**checks / checks-judge 15 题：sum 0.5374，mean 0.0358**；**rubric 14 题：sum 4.9237，mean 0.3517**。
   - checks 15 题目标 9.00 → 缺 **8.46**（占总缺口 70%）→ **瓶颈在 checks**；
   - rubric 14 题目标 8.40 → 缺 **3.48**。
@@ -356,7 +358,7 @@
 | E 0.04–0.079 | 7 | landscape **0.078**；lv-cable 0.073；permission 0.068；engineers 0.065；solar-supp 0.065；cooling 0.044444；foundation 0.041 | 见 §7.3 |
 | F 0.01–0.039 | 4 | wind 0.030；eor 0.027；fill 0.019；mv 0.019 | 见 §7.3 |
 | G 0.000 | 6 | seismic、data-center、mep-routing、offset、division-26、heat（旧树） | 见 §7.3 |
-| 待重跑 | — | heat 重跑 `51235298405` 仍 in_progress（旧树 0 分） | — |
+| 待出分 | 0 | 无（heat 重跑 `51235298405` 已出 0.000，29/29 全部落定） | — |
 
 ### 7.2 计分代数：决定「0.60 路径」的两条硬约束
 
@@ -418,7 +420,7 @@
 - **data-hall-mep-routing 0.000**：`IfcFurniture` 不写 `predefined_type`；solution.py 本地先跑通（main L525 崩）。
 - **data-hall-mep-routing-offset 0.000**：618 条 EXPRESS violations 清零（`Attribute not optional` 等），ifcopenshell.validate 回读。
 - **division-26-specifications 0.000**：4 个 section 都是「重写摘要不是编辑 guide 模板」（fidelity .00–.004、length_ratio .03–.14）→ 在原 guide 模板内逐节编辑、保留条款编号与结构；register 补 17 个 hard id。
-- **heat-rejection-life-cycle-cost 0.000（旧树）**：等 `51235298405` 出分再归因（旧树为伪 DXF 无 ENTITIES）。
+- **heat-rejection-life-cycle-cost 0.000（重跑 `51235298405` @`42d45a52`，4627 s）**：6 个 DXF 全部首行缺 group code（`non-integer group code at line 1` → `dxf_pairs=0`、`PLANT count=0`）→ `not gradable, items=0`；M6 `C_BAD_DXF` 真实拦截。**根因同 seismic：手拼 DXF，不是 harness 误伤。** 用 ezdxf 重写 `CT_SCHEDULE_{CUP,ANNEX,LAB}.dxf`（层 `M-CTWR-SCHD`、每行 `<TAG> <KEY> <VALUE>` 的 TEXT 实体）并 `readfile()` 回读；register 已较好（42 行 recall_hard .762、wrong 0，补 R09/R12/R14/R22/R29 即满）→ 再清硬族。
 
 ### 7.4 答案契约清单（模型侧 12 条，跨题复用）
 
@@ -455,6 +457,7 @@
 | judge 840 s 超时 + 429（fill） | fill | 重判 | grader 侧 |
 | convergence 后 v4 audit skipped；P0-0 对 rubric 不生效 | E 三题 | 次要放大，不是主因 | harness |
 
+- **状态（05:05Z）**：#99（探针前置 + IFC 深检 C_IFC_GEOM/SCHEMA/NO_BODY + eor register fail-open）、#100（M4 hard_wrong/soft_wrong 拆分、precision_gate）、#101（Position='$' 跳过）、#102（P1-12 **终稿契约自查 nudge**——首个「答案侧」harness 修复：首次无工具终稿 + gate 通过 + 非 convergence + 余时 >60s 时追加一次四条清单，第二次终稿直接接受）、#103（`cl./tbl./fig./sheet/detail` 缩写归一）均已合 master **`d562859e`**；cooling/wind 真样回放（验收 #100/#103）由 fixes 进行中。
 - **口径**：以上 harness 项只保住「已跑出的分不被误伤 / 0 分假 bounce 能救回」，**不会把 0.19 的均值抬到 0.60**——batch E 证据表明退分是模型采样方差。**0.60 的主路径是模型侧/答案契约（§7.3–7.4）**。
 
-- 来源链接：`analysis/QA_29_TASK_SCOREBOARD.md`（QA v6 `b6dd436`）；`analysis/CHECKS_60_GAP_ANALYSIS.md`（worker `72bc041`）；`writeup/sweep_failure_buckets.csv`；`analysis/dev_failure_analysis.md`。
+- 来源链接：`analysis/QA_29_TASK_SCOREBOARD.md`（QA v8 `c1adfe9`）；`analysis/CHECKS_60_GAP_ANALYSIS.md`（worker `c1f0722`）；`writeup/sweep_failure_buckets.csv`；`analysis/dev_failure_analysis.md`。
