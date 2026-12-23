@@ -28,14 +28,17 @@ def main():
                        "doesn't have the following attributes: ObjectTypeEnum.",
         "bad_ifc_classes": [[12, "IfcElement"]],
         "bad_ifc_kwargs": [[117, "IfcFurniture", "ObjectTypeEnum"]],
+        "bad_ifc_attrs": [[119, "IfcAxis2Placement3D", "Point"]],
     })
     assert len(d) == 1 and d[0].startswith("C_SOLUTION_CRASH:"), d
     assert "第 12 行 IfcElement" in d[0] and "抽象类" in d[0], d
     assert "第 117 行 IfcFurniture" in d[0] and "ObjectTypeEnum" in d[0], d
+    assert "第 119 行 IfcAxis2Placement3D.Point" in d[0], d
 
     h = serve.HC_IFC_API_HINT
     assert "ObjectTypeEnum" in h and "Coordinates` must contain floats" in h
     assert "After EVERY edit" in h and "IfcElement" in h
+    assert "ifcopenshell.guid.new()" in h and "not `.Point`" in h
 
     try:
         import ifcopenshell  # noqa: F401
@@ -69,10 +72,28 @@ def main():
             "import ifcopenshell\n"
             "m = ifcopenshell.file(schema='IFC4')\n"
             "p = m.create_entity('IfcCartesianPoint', Coordinates=(0.0, 0.0, 0.0))\n"
+            "pl = m.create_entity('IfcAxis2Placement3D', Location=p)\n"
+            "pl.Location = p\n"
             "f = m.create_entity('IfcFurniture', Name='R', PredefinedType='USERDEFINED')\n")
         ir2 = _run_probe(td)
         assert not ir2.get("bad_ifc_classes"), ir2
         assert not ir2.get("bad_ifc_kwargs"), ir2
+        assert not ir2.get("bad_ifc_attrs"), ir2
+    # Attribute assignment on an IFC entity (IfcAxis2Placement3D.Point).
+    with tempfile.TemporaryDirectory() as td:
+        os.makedirs(os.path.join(td, "output"))
+        open(os.path.join(td, "output", "solution.py"), "w").write(
+            "import ifcopenshell\n"
+            "m = ifcopenshell.file(schema='IFC4')\n"
+            "pl = m.create_entity('IfcAxis2Placement3D')\n"
+            "try:\n"
+            "    pl.Point = (0.0, 0.0, 0.0)\n"
+            "except Exception:\n"
+            "    pass\n")
+        ir3 = _run_probe(td)
+        assert ir3.get("bad_ifc_attrs") == [[5, "IfcAxis2Placement3D", "Point"]], ir3
+        dd3 = serve._hc_ifc_run_defects(dict(ir3, rc=1))
+        assert "IfcAxis2Placement3D.Point" in dd3[0], dd3
     print("ok")
 
 

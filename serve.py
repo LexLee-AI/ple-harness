@@ -3812,6 +3812,16 @@ def _hc_ifc_run_defects(ir: dict[str, Any]) -> list[str]:
           bits.append(str(x))
       msg += ("；create_entity 关键字属性名不存在于该实体 schema（同轮全部改掉）: "
               + "；".join(bits))
+    bad_at = ir.get("bad_ifc_attrs") or []
+    if bad_at:
+      bits = []
+      for x in bad_at[:8]:
+        try:
+          bits.append(f"第 {int(x[0])} 行 {str(x[1])}.{str(x[2])}")
+        except Exception:  # pylint: disable=broad-except
+          bits.append(str(x))
+      msg += ("；实体属性赋值不存在于该实体 schema（同轮全部改掉，如 IfcAxis2Placement3D 用 Location 而非 Point）: "
+              + "；".join(bits))
     return [msg]
   if ir.get("error"):
     err = str(ir["error"])
@@ -4386,7 +4396,10 @@ HC_IFC_API_HINT = (
     "`doc.create_entity('IfcRel...', ...)` or the matching API usecase. "
     "(4) Abstract classes (`IfcElement`, `IfcProduct`, `IfcBuildingElement`, "
     "etc.) cannot be instantiated — use a concrete subtype with its schema "
-    "attributes. IFC semantic checks before finalizing: each IfcBuilding's "
+    "attributes. Attribute assignments (`obj.Attr = ...`) must also use real "
+    "schema attributes (e.g. `IfcAxis2Placement3D.Location`, not `.Point`). "
+    "Generate GlobalId with `ifcopenshell.guid.new()` (22-char IFC GUID), not "
+    "an arbitrary string/UUID. IFC semantic checks before finalizing: each IfcBuilding's "
     "`Representation` must point to an `IfcProductDefinitionShape` (whose "
     "`Representations` contain the `IfcShapeRepresentation`), never directly "
     "to `IfcIndexedPolyCurve`/`IfcExtrudedAreaSolid`; `ObjectPlacement` must "
@@ -5266,6 +5279,52 @@ def _resolve_deliverable(p, cwd):
     return hits[0]
 
 
+def _scan_bad_ifc_attrs(sp):
+    """P1-27: flag obj.Attr = ... where obj is a simple variable assigned from
+    create_entity('IfcX', ...) and Attr is not an attribute of IfcX."""
+    try:
+        import ast
+        import ifcopenshell
+        schema = ifcopenshell.ifcopenshell_wrapper.schema_by_name("IFC4")
+        text = open(sp, encoding="utf-8", errors="replace").read()
+        tree = ast.parse(text)
+    except Exception:
+        return []
+    cls_of = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            val = node.value
+            if (isinstance(val, ast.Call)
+                    and isinstance(val.func, ast.Attribute)
+                    and val.func.attr == "create_entity"
+                    and val.args and isinstance(val.args[0], ast.Constant)
+                    and isinstance(val.args[0].value, str)
+                    and val.args[0].value.startswith("Ifc")):
+                for tgt in node.targets:
+                    if isinstance(tgt, ast.Name):
+                        cls_of.setdefault(tgt.id, set()).add(val.args[0].value)
+    # Only infer vars whose class is unambiguous.
+    cls_one = {k: next(iter(v)) for k, v in cls_of.items() if len(v) == 1}
+    if not cls_one:
+        return []
+    out = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Attribute) or not isinstance(node.ctx, ast.Store):
+            continue
+        if not isinstance(node.value, ast.Name) or node.value.id not in cls_one:
+            continue
+        cls_name = cls_one[node.value.id]
+        try:
+            decl = schema.declaration_by_name(cls_name)
+            attrs = {a.name() for a in decl.all_attributes()}
+        except Exception:
+            continue
+        if node.attr and node.attr not in attrs:
+            out.append([node.lineno, cls_name, node.attr])
+    out.sort(key=lambda x: x[0])
+    return out[:8]
+
+
 def main():
     cfg = json.loads(os.environ.get("PLE_HC_IN") or "{}")
     out_path = cfg["out"]
@@ -5466,6 +5525,52 @@ def _scan_bad_ifc_kwargs(sp):
     return out[:8]
 
 
+def _scan_bad_ifc_attrs(sp):
+    """P1-27: flag obj.Attr = ... where obj is a simple variable assigned from
+    create_entity('IfcX', ...) and Attr is not an attribute of IfcX."""
+    try:
+        import ast
+        import ifcopenshell
+        schema = ifcopenshell.ifcopenshell_wrapper.schema_by_name("IFC4")
+        text = open(sp, encoding="utf-8", errors="replace").read()
+        tree = ast.parse(text)
+    except Exception:
+        return []
+    cls_of = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            val = node.value
+            if (isinstance(val, ast.Call)
+                    and isinstance(val.func, ast.Attribute)
+                    and val.func.attr == "create_entity"
+                    and val.args and isinstance(val.args[0], ast.Constant)
+                    and isinstance(val.args[0].value, str)
+                    and val.args[0].value.startswith("Ifc")):
+                for tgt in node.targets:
+                    if isinstance(tgt, ast.Name):
+                        cls_of.setdefault(tgt.id, set()).add(val.args[0].value)
+    # Only infer vars whose class is unambiguous.
+    cls_one = {k: next(iter(v)) for k, v in cls_of.items() if len(v) == 1}
+    if not cls_one:
+        return []
+    out = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Attribute) or not isinstance(node.ctx, ast.Store):
+            continue
+        if not isinstance(node.value, ast.Name) or node.value.id not in cls_one:
+            continue
+        cls_name = cls_one[node.value.id]
+        try:
+            decl = schema.declaration_by_name(cls_name)
+            attrs = {a.name() for a in decl.all_attributes()}
+        except Exception:
+            continue
+        if node.attr and node.attr not in attrs:
+            out.append([node.lineno, cls_name, node.attr])
+    out.sort(key=lambda x: x[0])
+    return out[:8]
+
+
 def main():
     cfg = json.loads(os.environ.get("PLE_HC_IN") or "{}")
     out_path = cfg["out"]
@@ -5482,6 +5587,9 @@ def main():
     bad_kw = _scan_bad_ifc_kwargs(sp)
     if bad_kw:
         res["bad_ifc_kwargs"] = bad_kw
+    bad_at = _scan_bad_ifc_attrs(sp)
+    if bad_at:
+        res["bad_ifc_attrs"] = bad_at
     tmpd = tempfile.mkdtemp(prefix="ple_ifc_")
     outp = os.path.join(tmpd, "model.ifc")
     t0 = time.time()
@@ -5547,6 +5655,52 @@ if __name__ == "__main__":
 HC_CORPUS_PY = r'''#!/usr/bin/env python3
 """PLE v4 hard-check corpus scan (M5): governing-document flags + id hits."""
 ''' + _HC_PRELUDE + r'''
+def _scan_bad_ifc_attrs(sp):
+    """P1-27: flag obj.Attr = ... where obj is a simple variable assigned from
+    create_entity('IfcX', ...) and Attr is not an attribute of IfcX."""
+    try:
+        import ast
+        import ifcopenshell
+        schema = ifcopenshell.ifcopenshell_wrapper.schema_by_name("IFC4")
+        text = open(sp, encoding="utf-8", errors="replace").read()
+        tree = ast.parse(text)
+    except Exception:
+        return []
+    cls_of = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            val = node.value
+            if (isinstance(val, ast.Call)
+                    and isinstance(val.func, ast.Attribute)
+                    and val.func.attr == "create_entity"
+                    and val.args and isinstance(val.args[0], ast.Constant)
+                    and isinstance(val.args[0].value, str)
+                    and val.args[0].value.startswith("Ifc")):
+                for tgt in node.targets:
+                    if isinstance(tgt, ast.Name):
+                        cls_of.setdefault(tgt.id, set()).add(val.args[0].value)
+    # Only infer vars whose class is unambiguous.
+    cls_one = {k: next(iter(v)) for k, v in cls_of.items() if len(v) == 1}
+    if not cls_one:
+        return []
+    out = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Attribute) or not isinstance(node.ctx, ast.Store):
+            continue
+        if not isinstance(node.value, ast.Name) or node.value.id not in cls_one:
+            continue
+        cls_name = cls_one[node.value.id]
+        try:
+            decl = schema.declaration_by_name(cls_name)
+            attrs = {a.name() for a in decl.all_attributes()}
+        except Exception:
+            continue
+        if node.attr and node.attr not in attrs:
+            out.append([node.lineno, cls_name, node.attr])
+    out.sort(key=lambda x: x[0])
+    return out[:8]
+
+
 def main():
     cfg = json.loads(os.environ.get("PLE_HC_IN") or "{}")
     out_path = cfg["out"]
@@ -5815,6 +5969,52 @@ def _fill_grader_recall(out, cfg, cwd):
     ded = list(dict.fromkeys(ids))[:60]
     fam = list(dict.fromkeys(fams))[:30]
     out["grader_recall"] = {"ids": ded, "families": fam, "sources": srcs[:5]}
+
+
+def _scan_bad_ifc_attrs(sp):
+    """P1-27: flag obj.Attr = ... where obj is a simple variable assigned from
+    create_entity('IfcX', ...) and Attr is not an attribute of IfcX."""
+    try:
+        import ast
+        import ifcopenshell
+        schema = ifcopenshell.ifcopenshell_wrapper.schema_by_name("IFC4")
+        text = open(sp, encoding="utf-8", errors="replace").read()
+        tree = ast.parse(text)
+    except Exception:
+        return []
+    cls_of = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            val = node.value
+            if (isinstance(val, ast.Call)
+                    and isinstance(val.func, ast.Attribute)
+                    and val.func.attr == "create_entity"
+                    and val.args and isinstance(val.args[0], ast.Constant)
+                    and isinstance(val.args[0].value, str)
+                    and val.args[0].value.startswith("Ifc")):
+                for tgt in node.targets:
+                    if isinstance(tgt, ast.Name):
+                        cls_of.setdefault(tgt.id, set()).add(val.args[0].value)
+    # Only infer vars whose class is unambiguous.
+    cls_one = {k: next(iter(v)) for k, v in cls_of.items() if len(v) == 1}
+    if not cls_one:
+        return []
+    out = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Attribute) or not isinstance(node.ctx, ast.Store):
+            continue
+        if not isinstance(node.value, ast.Name) or node.value.id not in cls_one:
+            continue
+        cls_name = cls_one[node.value.id]
+        try:
+            decl = schema.declaration_by_name(cls_name)
+            attrs = {a.name() for a in decl.all_attributes()}
+        except Exception:
+            continue
+        if node.attr and node.attr not in attrs:
+            out.append([node.lineno, cls_name, node.attr])
+    out.sort(key=lambda x: x[0])
+    return out[:8]
 
 
 def main():
