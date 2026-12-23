@@ -3764,6 +3764,11 @@ def _hc_ifc_defects(name: str, e: dict[str, Any]) -> list[str]:
     defects.append(
         f"C_IFC_SCHEMA: `{name}` 有 {int(e.get('ifc_rep_bad') or 0)} 处 IfcProduct.Representation 语义关系错误（{first}；Representation 必须指向 IfcProductDefinitionShape，不得直接指向 IfcIndexedPolyCurve/IfcExtrudedAreaSolid 等几何项，否则 grader 报 cannot be cast to IfcProductRepresentation / no_body）"
     )
+  if e.get("ifc_header_ok") and int(e.get("ifc_guid_bad") or 0) > 0:
+    first = "; ".join(str(x) for x in (e.get("ifc_guid_bad_first") or [])[:3])[:280]
+    defects.append(
+        f"C_IFC_SCHEMA: `{name}` 有 {int(e.get('ifc_guid_bad') or 0)} 个 GlobalId 不是 22 字符 IFC GUID（{first}；应用 ifcopenshell.guid.new() 生成 22 位 base64 GUID，不得用 '#4EX_DH1' 或 36 位 UUID 字符串）"
+    )
   if e.get("ifs_available") and int(e.get("ifs_issues") or 0) > 0:
     first = "; ".join(str(x) for x in (e.get("ifs_first") or [])[:3])[:320]
     defects.append(
@@ -4405,11 +4410,17 @@ HC_IFC_API_HINT = (
     "attributes. Attribute assignments (`obj.Attr = ...`) must also use real "
     "schema attributes (e.g. `IfcAxis2Placement3D.Location`, not `.Point`). "
     "Generate GlobalId with `ifcopenshell.guid.new()` (22-char IFC GUID), not "
-    "an arbitrary string/UUID. IFC semantic checks before finalizing: each IfcBuilding's "
-    "`Representation` must point to an `IfcProductDefinitionShape` (whose "
+    "an arbitrary string/UUID. IFC semantic checks before finalizing: "
+    "`IfcBuilding` has 12 attributes in schema order (GlobalId, OwnerHistory, "
+    "Name, Description, ObjectType, ObjectPlacement, Representation, LongName, "
+    "CompositionType, ElevationOfRefHeight, ElevationOfTerrain, BuildingAddress) "
+    "— its `Representation` must point to an `IfcProductDefinitionShape` (whose "
     "`Representations` contain the `IfcShapeRepresentation`), never directly "
     "to `IfcIndexedPolyCurve`/`IfcExtrudedAreaSolid`; `ObjectPlacement` must "
-    "be an `IfcLocalPlacement` or `$`. (5) After EVERY edit to the script, run "
+    "be an `IfcLocalPlacement` or `$`. After writing, verify with "
+    "`ifcopenshell.open(path)` and check "
+    "`building.Representation.is_a('IfcProductDefinitionShape')` for every "
+    "`IfcBuilding`. (5) After EVERY edit to the script, run "
     "`python3 <script> <tmp>/model.ifc` and confirm rc=0 and "
     "`ifcopenshell.open(path)` succeeds before finalizing; if rc!=0 do NOT "
     "finalize and do not blindly switch APIs — read the last traceback line, "
@@ -4891,9 +4902,12 @@ def analyze_ifc(data):
     ms = re.search(r"FILE_SCHEMA\s*\(\s*\(\s*'([^']+)'", text)
     rec["ifc_schema"] = ms.group(1) if ms else ""
     ents = {}
+    ent_lines = {}
     for m in re.finditer(
             r"#(\d+)\s*=\s*([A-Za-z0-9_]+)\s*\((.*?)\)\s*;", text, re.S):
-        ents[int(m.group(1))] = (m.group(2).upper(), m.group(3))
+        eid = int(m.group(1))
+        ents[eid] = (m.group(2).upper(), m.group(3))
+        ent_lines[eid] = text.count("\n", 0, m.start()) + 1
     rec["ifc_entities"] = len(ents)
     b = p = st = abstract = 0
     unit_assign = set()
@@ -4951,11 +4965,25 @@ def analyze_ifc(data):
         if not ref or ref[0] != "IFCPRODUCTDEFINITIONSHAPE":
             rep_bad += 1
             if len(rep_first) < 3:
-                rep_first.append("#%d %s Representation->%s %s" % (
-                    eid, typ, "#" + m.group(1) if m else ref_raw[:24],
+                rep_first.append("第 %d 行 #%d %s Representation->%s %s" % (
+                    ent_lines.get(eid, 0), eid, typ,
+                    "#" + m.group(1) if m else ref_raw[:24],
                     ref[0] if ref else "?"))
     rec["ifc_rep_bad"] = rep_bad
     rec["ifc_rep_bad_first"] = rep_first
+    guid_bad = 0; guid_first = []
+    for eid, (typ, args) in ents.items():
+        if typ not in ("IFCBUILDING", "IFCBUILDINGSTOREY", "IFCSITE", "IFCPROJECT"):
+            continue
+        parts = _ifc_split(args)
+        g = parts[0].strip() if parts else ""
+        if not re.match(r"^'[0-3][0-9A-Za-z_$]{21}'$", g):
+            guid_bad += 1
+            if len(guid_first) < 3:
+                guid_first.append("第 %d 行 #%d %s GlobalId=%s" % (
+                    ent_lines.get(eid, 0), eid, typ, g[:40]))
+    rec["ifc_guid_bad"] = guid_bad
+    rec["ifc_guid_bad_first"] = guid_first
     rec["ifc_geom_entities"] = sum(1 for typ, _a in ents.values() if typ in (
         "IFCEXTRUDEDAREASOLID", "IFCFACETEDBREP", "IFCBOOLEANRESULT", "IFCPOLYLOOP",
         "IFCCLOSEDSHELL", "IFCFACE", "IFCAPPENDEDFACEFACE"))
