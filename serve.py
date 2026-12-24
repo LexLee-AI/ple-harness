@@ -3778,6 +3778,10 @@ def _hc_ifc_defects(name: str, e: dict[str, Any]) -> list[str]:
   if e.get("ifc_bad_entity_id_line"):
     struct.append(
         f"第 {int(e.get('ifc_bad_entity_id_line') or 0)} 行非法实体号（STEP 实体实例号必须为纯十进制 #<数字>=）: `{str(e.get('ifc_bad_entity_id_snip') or '')[:100]}`")
+  if int(e.get("ifc_bad_entity_class_n") or 0) > 0:
+    _first = "; ".join(str(x) for x in (e.get("ifc_bad_entity_class_first") or [])[:4])[:300]
+    struct.append(
+        f"有 {int(e.get('ifc_bad_entity_class_n'))} 行实体类名语法非法（`#id=` 与 `(` 之间只能有一个全大写 IFCNAME，不能有空格/多余 token；如 `IFCEXTRUDEDAREA solid(` 应写 `IFCEXTRUDEDAREASOLID(`）：{_first}")
   if int(e.get("ifc_dup_entity_id_n") or 0) > 0:
     _ids = ", ".join("#%s" % x for x in (e.get("ifc_dup_entity_ids") or [])[:8])
     struct.append(f"重复实体号 {_ids}（STEP 实体号必须唯一，后者会覆盖前者）")
@@ -4635,13 +4639,33 @@ HC_IFC_STEP_STANDALONE_HINT = (
     "  #   #26=IFCEXTRUDEDAREASOLID(#23,#20,#25,9.0);\n"
     "  # WRONG: IFCEXTRUDEDAREASOLID(#23,#24,#25,9.0) when #24 is IFCDIRECTION(...) "
     "in the Position slot (grader cannot tessellate it → no_body).\n"
-    "After editing, validate READ-ONLY (never rewrite from scratch just to check): "
-    "`python3 -c \"import ifcopenshell; m=ifcopenshell.open('<path>'); "
+    "STEP DATA hard syntax rules (common hand-edit failures):\n"
+    "  - NEVER put `#` comment lines inside DATA: STEP has no `#` comments, `#` starts an entity. "
+    "No decorative `# ====` lines (use `/* ... */` or nothing).\n"
+    "  - Each entity line must be `#<digits>=IFCNAME(args);` with ONE uppercase IFCNAME and NO space: "
+    "`#24=IFCEXTRUDEDAREA solid(...)` is invalid; write `IFCEXTRUDEDAREASOLID(...)`.\n"
+    "  - The DATA section MUST end with `ENDSEC;` and then `END-ISO-10303-21;` "
+    "(there are TWO `ENDSEC;` lines total: HEADER and DATA).\n"
+    "  - Never write `$(` or `$.(` before an entity list: `$(#32,#33)` is invalid; write `(#32,#33)`.\n"
+    "  - Never reuse one GlobalId for multiple IfcBuilding/IfcBuildingStorey entities; use distinct 22-char GUIDs.\n"
+    "After editing, validate READ-ONLY (never rewrite from scratch just to check). "
+    "If `import ifcopenshell` succeeds, run `python3 -c \"import ifcopenshell; m=ifcopenshell.open('<path>'); "
     "print({t: len(m.by_type(t)) for t in ('IfcProject','IfcSite','IfcBuilding',"
-    "'IfcExtrudedAreaSolid')}); print([str(s) for s in "
-    "m.by_type('IfcExtrudedAreaSolid')])\"` (replace <path> with the .ifc path); "
-    "for each IfcExtrudedAreaSolid verify its Position is IfcAxis2Placement3D "
-    "or `$` and ExtrudedDirection is IfcDirection.\n"
+    "'IfcExtrudedAreaSolid')}); print([str(s) for s in m.by_type('IfcExtrudedAreaSolid')])\"`. "
+    "If the task container has NO ifcopenshell (ModuleNotFoundError), DO NOT install it and DO NOT rely on it; "
+    "use this pure-Python static check instead:\n"
+    "  python3 - <<'PY'\n"
+    "  import re\n"
+    "  p='<path>'; t=open(p).read(); lines=t.splitlines()\n"
+    "  assert t.startswith('ISO-10303-21;') and t.rstrip().endswith('END-ISO-10303-21;')\n"
+    "  assert sum(1 for l in lines if l.strip()=='ENDSEC;') >= 2, 'DATA missing ENDSEC;'\n"
+    "  bad=[(i,l[:90]) for i,l in enumerate(lines,1) if re.match(r'\\s*#\\d+\\s*=',l) and not re.match(r'\\s*#\\d+\\s*=\\s*[A-Z][A-Z0-9_]*\\s*\\(',l)]\n"
+    "  print('bad entity lines', bad[:8])\n"
+    "  ids=[int(m.group(1)) for m in re.finditer(r'(?m)^\\s*#(\\d+)\\s*=',t)]\n"
+    "  print('dup ids', sorted({i for i in ids if ids.count(i)>1}))\n"
+    "  print('#-comments', [(i,l[:50]) for i,l in enumerate(lines,1) if re.match(r'\\s*#\\s',l)][:4])\n"
+    "  PY\n"
+    "For each IfcExtrudedAreaSolid verify its Position is IfcAxis2Placement3D or `$` and ExtrudedDirection is IfcDirection.\n"
 )
 
 
@@ -5207,6 +5231,15 @@ def analyze_ifc(data):
             break
     rec["ifc_bad_entity_id_line"] = bad_id_ln
     rec["ifc_bad_entity_id_snip"] = bad_id_snip
+    bad_cls_n = 0; bad_cls_first = []
+    for _i, ln in enumerate(lines, 1):
+        m = re.match(r"\s*#\d+\s*=\s*([A-Za-z0-9_]+)([^(\n]*)\(.*", ln)
+        if m and m.group(2).strip():
+            bad_cls_n += 1
+            if len(bad_cls_first) < 8:
+                bad_cls_first.append(f"第 {_i} 行 `{ln.strip()[:90]}`")
+    rec["ifc_bad_entity_class_n"] = bad_cls_n
+    rec["ifc_bad_entity_class_first"] = bad_cls_first
     ms = re.search(r"FILE_SCHEMA\s*\(\s*\(\s*'([^']+)'", text)
     rec["ifc_schema"] = ms.group(1) if ms else ""
     ents = {}
