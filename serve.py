@@ -2989,6 +2989,11 @@ CAP_FATAL_REPAIR_TURNS = max(
 CAP_FATAL_REPAIR_CLOSING_TURNS = max(
     0, int(os.environ.get("CAP_FATAL_REPAIR_CLOSING_TURNS", "1"))
 )
+# P1-34 (QA R177): at the soft convergence cap finish() calls
+# complete(tool_choice="none"); if that summary is still a dangling plan
+# sentence ("Let me rewrite:"), nudge once and grant ONE restricted
+# tool-enabled turn (conv_rounds = conv_cap - 1).  Hard caps never enter.
+CAP_FINISH_NUDGES = max(0, int(os.environ.get("CAP_FINISH_NUDGES", "1")))
 
 
 HC_PROBE_SCRIPT = "hc_probe.py"
@@ -3905,6 +3910,8 @@ def _hc_ifc_scan_sections(ir: dict[str, Any]) -> list[tuple[str, list[str]]]:
         elif kind in ("placement_rel_to_literal",
                       "placement_rel_to_not_placement"):
           bits.append(f"第 {ln} 行 IfcLocalPlacement.PlacementRelTo 使用了 `{name}`（非法：只能是 None 或 IfcLocalPlacement 实体；用 parent.ObjectPlacement，绝不能传字符串 \"$\" 或 IfcProject/IfcSite/IfcBuilding 本体；参见上方 COPYABLE 模板）")
+        elif kind == "ifc_local_import_shadow":
+          bits.append(f"第 {ln} 行函数内 import 把 `{name}` 变局部变量，删除该行并移到模块顶层（同一函数此前已使用全局 `{name}` → 否则 UnboundLocalError；参见上方 COPYABLE 模板的顶层 import 说明）")
         else:
           bits.append(f"第 {ln} 行 {kind} {name}")
       except Exception:  # pylint: disable=broad-except
@@ -4503,6 +4510,7 @@ HC_IFC_COPYABLE_TEMPLATES = (
     "Location=m.create_entity('IfcCartesianPoint', Coordinates=(float(x), float(y), float(z))), "
     "Axis=m.create_entity('IfcDirection', DirectionRatios=(0.0, 0.0, 1.0)), "
     "RefDirection=m.create_entity('IfcDirection', DirectionRatios=(1.0, 0.0, 0.0)))\n"
+    "  # POSITIVE root example: PlacementRelTo=None (bare None, NO quotes):\n"
     "  lp = m.create_entity('IfcLocalPlacement', PlacementRelTo=None, "
     "RelativePlacement=axis)\n"
     "  prod.ObjectPlacement = lp\n"
@@ -4510,11 +4518,11 @@ HC_IFC_COPYABLE_TEMPLATES = (
     "(site.ObjectPlacement / building.ObjectPlacement / storey.ObjectPlacement):\n"
     "  child_lp = m.create_entity('IfcLocalPlacement', "
     "PlacementRelTo=parent.ObjectPlacement, RelativePlacement=axis)\n"
-    "  # WRONG: PlacementRelTo=\"$\", PlacementRelTo=\"None\", "
-    "PlacementRelTo=project (IfcProject), PlacementRelTo=building "
-    "(IfcBuilding) -> TypeError. PlacementRelTo must be None or an "
-    "IfcLocalPlacement entity (e.g. parent.ObjectPlacement), NEVER a string "
-    "or a non-placement entity.\n"
+    "  # WRONG: PlacementRelTo=\"$\" (string), PlacementRelTo=project "
+    "(IfcProject), PlacementRelTo=building (IfcBuilding) -> TypeError. "
+    "Never quote None (\"None\" is a string too). PlacementRelTo must be "
+    "the bare Python None or an IfcLocalPlacement entity (e.g. "
+    "parent.ObjectPlacement), NEVER a string or a non-placement entity.\n"
     "  # (2) IfcExtrudedAreaSolid box + Body representation:\n"
     "  profile = m.create_entity('IfcRectangleProfileDef', "
     "ProfileType='AREA', XDim=float(w), YDim=float(d))\n"
@@ -5947,6 +5955,76 @@ def _scan_bad_ifc_api(sp):
         classes = {k: next(iter(v)) for k, v in cls_sets.items()
                    if len(v) == 1}
 
+    # P1-34 (batch X kit1): a function-local `import ifcopenshell...` makes
+    # `ifcopenshell` a local variable for the WHOLE function, so any earlier
+    # `ifcopenshell...` use in that function raises UnboundLocalError (kit1:
+    # L95 `ifcopenshell.file(...)` then L113 `import ifcopenshell.guid`).
+    # Flag the local import when the module imports ifcopenshell at top level
+    # and the same function already used the global name before that import.
+    global_ifc = set()
+
+    def _collect_top_imports(stmts):
+        for st in stmts:
+            if isinstance(st, ast.Import):
+                for al in st.names:
+                    if (al.name == "ifcopenshell"
+                            or al.name.startswith("ifcopenshell.")):
+                        global_ifc.add(al.asname or al.name.split(".")[0])
+            elif isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef,
+                                 ast.ClassDef)):
+                continue
+            else:
+                for child in ast.iter_child_nodes(st):
+                    if isinstance(child, ast.stmt):
+                        _collect_top_imports([child])
+
+    _collect_top_imports(tree.body)
+    if global_ifc:
+        def _shadow_walk(node, stack):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                ctx = {"use": {}, "imp": []}
+                stack.append(ctx)
+                for sub in node.body:
+                    _shadow_walk(sub, stack)
+                stack.pop()
+                for ln, col, name in ctx["imp"]:
+                    first = ctx["use"].get(name)
+                    if first is not None and first < (ln, col):
+                        _add(("shadow", ln, name),
+                             [ln, "ifc_local_import_shadow", name])
+                return
+            if isinstance(node, ast.Lambda):
+                return
+            if isinstance(node, ast.ClassDef):
+                for sub in node.body:
+                    if isinstance(sub, (ast.FunctionDef,
+                                        ast.AsyncFunctionDef,
+                                        ast.ClassDef)):
+                        _shadow_walk(sub, stack)
+                return
+            if isinstance(node, ast.Import):
+                if stack:
+                    for al in node.names:
+                        if (al.name == "ifcopenshell"
+                                or al.name.startswith("ifcopenshell.")):
+                            bound = al.asname or al.name.split(".")[0]
+                            if bound in global_ifc:
+                                stack[-1]["imp"].append(
+                                    (node.lineno, node.col_offset, bound))
+                return
+            if isinstance(node, ast.Name):
+                if (stack and isinstance(node.ctx, ast.Load)
+                        and node.id in global_ifc):
+                    ctx = stack[-1]
+                    key = (node.lineno, node.col_offset)
+                    if node.id not in ctx["use"] or key < ctx["use"][node.id]:
+                        ctx["use"][node.id] = key
+                return
+            for child in ast.iter_child_nodes(node):
+                _shadow_walk(child, stack)
+
+        _shadow_walk(tree, [])
+
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute):
             ch = _chain(node)
@@ -7166,19 +7244,22 @@ class Agent:
     )
     return tail if cue else ""
 
-  async def nudge_incomplete_final(self, text: str, left) -> bool:
+  async def nudge_incomplete_final(self, text: str, left, *,
+                                   limit: int | None = None,
+                                   counter: str = "_incomplete_final_nudges") -> bool:
     """P1-31: reject a dangling 'Let me rewrite:' as a final answer."""
-    if INCOMPLETE_FINAL_NUDGES <= 0:
+    budget = INCOMPLETE_FINAL_NUDGES if limit is None else limit
+    if budget <= 0:
       return False
-    n = getattr(self, "_incomplete_final_nudges", 0)
-    if n >= INCOMPLETE_FINAL_NUDGES:
+    n = getattr(self, counter, 0)
+    if n >= budget:
       return False
     if left is not None and left <= self.finish_margin:
       return False
     frag = self.incomplete_final_candidate(text)
     if not frag:
       return False
-    self._incomplete_final_nudges = n + 1
+    setattr(self, counter, n + 1)
     self.messages.append({
         "role": "user",
         "content": (
@@ -7202,12 +7283,14 @@ class Agent:
     answers 'Let me rewrite the script:' there used to be returned verbatim
     (batch W/X 4/4 nudge 0 hits).  If the summary text is such a plan, nudge
     it and hand back one bounded tool-enabled turn (conv_rounds=cap-1); the
-    nudge counter (INCOMPLETE_FINAL_NUDGES) bounds the number of recoveries.
-    Hard cap triggers keep the old behavior."""
+    separate CAP_FINISH_NUDGES=1 budget bounds this to ONE recovery; hard cap
+    triggers keep the old behavior."""
     text = await self.finish(why)
     if getattr(self, "conv_hard_trigger", ""):
       return text, False
-    if await self.nudge_incomplete_final(text, self.session.time_left()):
+    if await self.nudge_incomplete_final(
+        text, self.session.time_left(), limit=CAP_FINISH_NUDGES,
+        counter="_cap_finish_nudges"):
       self.conv_rounds = max(0, self.conv_cap - 1)
       return text, True
     return text, False
