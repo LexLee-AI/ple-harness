@@ -43,7 +43,7 @@ DATA;
 #20=IFCEXTRUDEDAREASOLID(#18,#19,#7,4.);
 #21=IFCSHAPEREPRESENTATION(#11,'Body','SweptSolid',(#20));
 #22=IFCPRODUCTDEFINITIONSHAPE($,$,(#21));
-#23=IFCPROPERTYSET('0PSET0000000000000000',$,'P',$,(#24));
+#23=IFCPROPERTYSET('0PSET00000000000000000',$,'P',$,(#24));
 #24=IFCPROPERTYSINGLEVALUE('Height',$,$,IFCINTEGER(4));
 #25=IFCRELDEFINESBYPROPERTIES('0RELDEFPROPS0000000001',$,$,$,(#14),#23);
 #26=IFCSPACE('0SPACE0000000000000001',$,'ROOM',$,$,$,#22,$,$);
@@ -78,8 +78,8 @@ def test_duplicate_spatial_globalid_flagged():
 
 def test_dollar_paren_null_list_flagged():
     bad = IFC_OK.replace(
-        "#23=IFCPROPERTYSET('0PSET0000000000000000',$,'P',$,(#24));",
-        "#23=IFCPROPERTYSET('0PSET0000000000000000',$,'P',$(#24));",
+        "#23=IFCPROPERTYSET('0PSET00000000000000000',$,'P',$,(#24));",
+        "#23=IFCPROPERTYSET('0PSET00000000000000000',$,'P',$(#24));",
     )
     assert bad != IFC_OK
     e = analyze_ifc(bad.encode())
@@ -117,8 +117,8 @@ def test_rel_defines_by_properties_ifcspace_target_flagged():
 
 def test_rel_defines_by_properties_quantity_set_allowed():
     good = IFC_OK.replace(
-        "#23=IFCPROPERTYSET('0PSET0000000000000000',$,'P',$,(#24));",
-        "#23=IFCELEMENTQUANTITY('0PSET0000000000000000',$,'Q',$,.,(#24));",
+        "#23=IFCPROPERTYSET('0PSET00000000000000000',$,'P',$,(#24));",
+        "#23=IFCELEMENTQUANTITY('0PSET00000000000000000',$,'Q',$,.,(#24));",
     )
     assert good != IFC_OK
     e = analyze_ifc(good.encode())
@@ -127,8 +127,8 @@ def test_rel_defines_by_properties_quantity_set_allowed():
 
 def test_rel_defines_by_properties_permeable_covering_allowed():
     good = IFC_OK.replace(
-        "#23=IFCPROPERTYSET('0PSET0000000000000000',$,'P',$,(#24));",
-        "#23=IFCPERMEABLECOVERINGPROPERTIES('0PSET0000000000000000',$,'PC',$,.WINDOW.,.LEFT.,.LEFT.,0.1,0.05,$);",
+        "#23=IFCPROPERTYSET('0PSET00000000000000000',$,'P',$,(#24));",
+        "#23=IFCPERMEABLECOVERINGPROPERTIES('0PSET00000000000000000',$,'PC',$,.WINDOW.,.LEFT.,.LEFT.,0.1,0.05,$);",
     )
     assert good != IFC_OK
     e = analyze_ifc(good.encode())
