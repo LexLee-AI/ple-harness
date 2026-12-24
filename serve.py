@@ -3872,7 +3872,18 @@ def _hc_ifc_scan_sections(ir: dict[str, Any]) -> list[tuple[str, list[str]]]:
     bits = []
     for x in bad_cls[:8]:
       try:
-        bits.append(f"第 {int(x[0])} 行 {str(x[1])}")
+        ln, cls = int(x[0]), str(x[1])
+        all_lines = []
+        if len(x) > 2 and isinstance(x[2], (list, tuple)):
+          all_lines = [int(v) for v in x[2] if str(v).strip().isdigit()]
+        extra = []
+        if len(all_lines) > 1:
+          extra.append("全部出现行: " + ", ".join(str(v) for v in all_lines))
+        replacement = HC_IFC_CLASS_REPLACEMENTS.get(cls)
+        if replacement:
+          extra.append(f"IFC4 无此实体，改用 `{replacement}`")
+        suffix = ("（" + "；".join(extra) + "）") if extra else ""
+        bits.append(f"第 {ln} 行 {cls}{suffix}")
       except Exception:  # pylint: disable=broad-except
         bits.append(str(x))
     sections.append(
@@ -3886,7 +3897,19 @@ def _hc_ifc_scan_sections(ir: dict[str, Any]) -> list[tuple[str, list[str]]]:
         valid = ""
         if len(x) > 3 and isinstance(x[3], (list, tuple)) and x[3]:
           valid = "（合法属性: " + ", ".join(str(a) for a in x[3][:12]) + "）"
-        bits.append(f"第 {int(x[0])} 行 {str(x[1])} 属性名 `{str(x[2])}`{valid}")
+        extra = ""
+        cls, kw = str(x[1]), str(x[2])
+        if cls == "IfcExtrudedAreaSolid":
+          extra = ("；IfcExtrudedAreaSolid 只有 SweptArea/Position/"
+                   "ExtrudedDirection/Depth")
+          mapped = HC_IFC_EXTRUDED_KW_HINTS.get(kw)
+          if kw == "Axis":
+            extra += ("（`Axis`：若值是 IfcAxis2Placement3D 用 `Position`，"
+                      "若值是 IfcDirection 用 `ExtrudedDirection`）")
+          elif mapped:
+            extra += f"（`{kw}` 应改为 `{mapped}`）"
+        bits.append(
+            f"第 {int(x[0])} 行 {cls} 属性名 `{kw}`{valid}{extra}")
       except Exception:  # pylint: disable=broad-except
         bits.append(str(x))
     sections.append(
@@ -3906,7 +3929,7 @@ def _hc_ifc_scan_sections(ir: dict[str, Any]) -> list[tuple[str, list[str]]]:
   bad_api = ir.get("bad_ifc_api") or []
   if bad_api:
     bits = []
-    for x in bad_api[:8]:
+    for x in bad_api[:12]:
       try:
         ln, kind, name = int(x[0]), str(x[1]), str(x[2])
         if kind == "missing_import":
@@ -3922,6 +3945,8 @@ def _hc_ifc_scan_sections(ir: dict[str, Any]) -> list[tuple[str, list[str]]]:
           bits.append(f"第 {ln} 行 IfcLocalPlacement.PlacementRelTo 使用了 `{name}`（非法：只能是 None 或 IfcLocalPlacement 实体；用 parent.ObjectPlacement，绝不能传字符串 \"$\" 或 IfcProject/IfcSite/IfcBuilding 本体；参见下方 COPYABLE 模板）")
         elif kind == "ifc_local_import_shadow":
           bits.append(f"第 {ln} 行函数内 import 把 `{name}` 变局部变量，删除该行并移到模块顶层（同一函数此前已使用全局 `{name}` → 否则 UnboundLocalError；参见下方 COPYABLE 模板的顶层 import 说明）")
+        elif kind == "coordinates_not_float":
+          bits.append(f"第 {ln} 行 IfcCartesianPoint.Coordinates 含非 float 表达式 `{name}`（ifcopenshell 要求实数序列；整型字面量/裸变量会抛 AGGREGATE OF REAL needs a python sequence of floats。改为 Coordinates=(float(x), float(y), float(z)) 或字面量 (0.0, 0.0, 3000.0)，不要用 [0, 0, 150]）")
         else:
           bits.append(f"第 {ln} 行 {kind} {name}")
       except Exception:  # pylint: disable=broad-except
@@ -4559,6 +4584,67 @@ HC_IFC_COPYABLE_TEMPLATES = (
 )
 
 
+# P1-35: common wrong IFC class names and their real IFC4 replacements.
+HC_IFC_CLASS_REPLACEMENTS = {
+    "IfcElementProxy": "IfcBuildingElementProxy",
+    "IfcRelNesting": "IfcRelNests",
+}
+
+# P1-35: IfcExtrudedAreaSolid has exactly four attributes. Map common wrong
+# keyword names to the schema slot the model almost certainly meant so the
+# bounce prompt is directly actionable (Axis is resolved by value type in the
+# formatter below because it can mean Position or ExtrudedDirection).
+HC_IFC_EXTRUDED_KW_HINTS = {
+    "Profile": "SweptArea",
+    "SweptProfile": "SweptArea",
+    "Area": "SweptArea",
+    "CrossSection": "SweptArea",
+    "Placement": "Position",
+    "Axis": "Position",
+    "Location": "Position",
+    "Direction": "ExtrudedDirection",
+    "ExtrusionDirection": "ExtrudedDirection",
+    "RefDirection": "ExtrudedDirection",
+    "Normal": "ExtrudedDirection",
+    "Height": "Depth",
+    "StartDepth": "Depth",
+    "ExtrusionDepth": "Depth",
+    "Length": "Depth",
+}
+
+# P1-36-1: standalone IFC tasks deliver the .ifc (STEP) file directly and have
+# no output/solution.py.  Sending them the Python m.create_entity() templates
+# and "run python3 output/solution.py" makes the repair cycle waste turns on a
+# non-existent script.  Keep this hint free of Python API templates.
+HC_IFC_STEP_STANDALONE_HINT = (
+    "\nSTANDALONE IFC (STEP) DELIVERABLE — this task has NO Python generator "
+    "script:\n"
+    "  The deliverable is the .ifc file itself (e.g. submission/model.ifc). "
+    "Do NOT look for, create, or run any Python script, and do NOT use the "
+    "Python API generator templates — edit the failing STEP line(s) in the "
+    ".ifc file directly (edit_file / targeted write_file).\n"
+    "COPYABLE IFC4 STEP template for IfcExtrudedAreaSolid (exact 4-arg order):\n"
+    "  #<id>=IFCEXTRUDEDAREASOLID(#profile,#IfcAxis2Placement3D 或 $,#IfcDirection,float depth);\n"
+    "  # 1st arg SweptArea: profile entity id (IFCRECTANGLEPROFILEDEF etc.).\n"
+    "  # 2nd arg Position: an IFCAXIS2PLACEMENT3D entity id, OR `$` (optional origin) — "
+    "NEVER an IFCDIRECTION entity id.\n"
+    "  # 3rd arg ExtrudedDirection: an IFCDIRECTION entity id — must not be `$`.\n"
+    "  # 4th arg Depth: a plain REAL float literal (e.g. 9.0), not an entity id.\n"
+    "  # Correct example (reuse an existing axis placement when the file has one):\n"
+    "  #   #20=IFCAXIS2PLACEMENT3D(#6,#7,#8);\n"
+    "  #   #26=IFCEXTRUDEDAREASOLID(#23,#20,#25,9.0);\n"
+    "  # WRONG: IFCEXTRUDEDAREASOLID(#23,#24,#25,9.0) when #24 is IFCDIRECTION(...) "
+    "in the Position slot (grader cannot tessellate it → no_body).\n"
+    "After editing, validate READ-ONLY (never rewrite from scratch just to check): "
+    "`python3 -c \"import ifcopenshell; m=ifcopenshell.open('<path>'); "
+    "print({t: len(m.by_type(t)) for t in ('IfcProject','IfcSite','IfcBuilding',"
+    "'IfcExtrudedAreaSolid')}); print([str(s) for s in "
+    "m.by_type('IfcExtrudedAreaSolid')])\"` (replace <path> with the .ifc path); "
+    "for each IfcExtrudedAreaSolid verify its Position is IfcAxis2Placement3D "
+    "or `$` and ExtrudedDirection is IfcDirection.\n"
+)
+
+
 HC_IFC_API_HINT = (
     HC_IFC_COPYABLE_TEMPLATES
     + "\nIFC/ifcopenshell quick facts for this environment (verified against "
@@ -4645,8 +4731,13 @@ HC_IFC_API_HINT = (
 )
 
 
-def hc_fix_prompt(defects: list[str], round_no: int, total: int) -> str:
-  """Patch prompt sent back to the worker on a hard-check bounce."""
+def hc_fix_prompt(defects: list[str], round_no: int, total: int,
+                  standalone_ifc: bool = False) -> str:
+  """Patch prompt sent back to the worker on a hard-check bounce.
+
+  ``standalone_ifc=True`` (P1-36-1) selects the STEP-editing hint for tasks
+  whose deliverable is a direct .ifc file with no solution.py generator.
+  """
   head = (
       f"[harness hard-check] round {round_no}/{total} — {len(defects)} "
       "mechanical defect(s) found in the deliverables on disk. Fix ALL "
@@ -4670,7 +4761,7 @@ def hc_fix_prompt(defects: list[str], round_no: int, total: int) -> str:
   hint = ""
   if any(d.startswith("C_SOLUTION_CRASH:") or d.startswith("C_IFC_")
          for d in defects):
-    hint = HC_IFC_API_HINT
+    hint = HC_IFC_STEP_STANDALONE_HINT if standalone_ifc else HC_IFC_API_HINT
   return head + format_hc_defects(defects) + hint + tail
 
 
@@ -5787,29 +5878,39 @@ def _find_script(name, cwd):
 
 
 def _scan_bad_ifc_classes(sp):
-    """P1-25/P1-26: statically list Ifc* class names in create_entity calls that
-    are not declared in IFC4 or are abstract (IfcElement/IfcProduct/...)."""
-    try:
-        import ifcopenshell
-        schema = ifcopenshell.ifcopenshell_wrapper.schema_by_name("IFC4")
-    except Exception:
-        return []
+    """P1-25/P1-26/P1-35: statically list Ifc* class names in create_entity
+    calls that are not declared in IFC4 or are abstract. Aggregate ALL line
+    numbers per class (not just the first) and map common wrong aliases."""
     try:
         text = open(sp, encoding="utf-8", errors="replace").read()
     except Exception:
         return []
-    out, seen = [], set()
+    try:
+        import ifcopenshell
+        schema = ifcopenshell.ifcopenshell_wrapper.schema_by_name("IFC4")
+    except Exception:
+        schema = None
+    known_bad = {
+        "IfcElementProxy": "IfcBuildingElementProxy",
+        "IfcRelNesting": "IfcRelNests",
+    }
     pats = (
         r"create_entity\s*\(\s*['\"](Ifc[A-Za-z0-9_]+)['\"]",
         r"ifc_class\s*=\s*['\"](Ifc[A-Za-z0-9_]+)['\"]",
     )
+    lines_by_name = {}
     for pat in pats:
         for m in re.finditer(pat, text):
             name = m.group(1)
-            if name in seen:
-                continue
-            seen.add(name)
-            bad = False
+            line = text.count("\n", 0, m.start()) + 1
+            bucket = lines_by_name.setdefault(name, [])
+            if line not in bucket:
+                bucket.append(line)
+    out = []
+    for name in sorted(lines_by_name, key=lambda n: min(lines_by_name[n])):
+        lines = sorted(lines_by_name[name])
+        bad = False
+        if schema is not None:
             try:
                 decl = schema.declaration_by_name(name)
                 try:
@@ -5818,9 +5919,16 @@ def _scan_bad_ifc_classes(sp):
                     bad = False
             except Exception:
                 bad = True
-            if bad:
-                line = text.count("\n", 0, m.start()) + 1
-                out.append([line, name])
+        elif name in known_bad:
+            bad = True
+        else:
+            continue  # cannot validate unknown class without schema
+        if bad:
+            if len(lines) == 1:
+                out.append([lines[0], name])
+            else:
+                out.append([lines[0], name, lines])
+    out.sort(key=lambda x: x[0])
     return out[:8]
 
 
@@ -6154,6 +6262,78 @@ def _scan_bad_ifc_api(sp):
     return out[:8]
 
 
+def _scan_bad_ifc_coords(sp):
+    """P1-35: flag IfcCartesianPoint Coordinates built from Python ints or
+    bare variables/expressions without float(...); ifcopenshell requires a
+    sequence of REAL floats."""
+    try:
+        import ast
+        text = open(sp, encoding="utf-8", errors="replace").read()
+        tree = ast.parse(text)
+    except Exception:
+        return []
+
+    def _is_float_expr(n):
+        if isinstance(n, ast.Call):
+            return isinstance(n.func, ast.Name) and n.func.id == "float"
+        if isinstance(n, ast.Constant):
+            return isinstance(n.value, float)
+        if isinstance(n, ast.UnaryOp) and isinstance(n.op, (ast.USub, ast.UAdd)):
+            return _is_float_expr(n.operand)
+        if isinstance(n, ast.BinOp) and isinstance(n.op, ast.Div):
+            return _is_float_expr(n.left) and _is_float_expr(n.right)
+        return False
+
+    out = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        fn = node.func
+        is_create = (
+            (isinstance(fn, ast.Attribute) and fn.attr == "create_entity")
+            or (isinstance(fn, ast.Name) and fn.id == "create_entity")
+        )
+        if not is_create:
+            continue
+        if not (node.args and isinstance(node.args[0], ast.Constant)
+                and isinstance(node.args[0].value, str)
+                and node.args[0].value == "IfcCartesianPoint"):
+            continue
+        coords = None
+        anchor = None
+        for kw in node.keywords:
+            if kw.arg == "Coordinates":
+                coords = kw.value
+                anchor = kw
+        if coords is None and len(node.args) >= 2:
+            coords = node.args[1]
+            anchor = coords
+        if coords is None:
+            continue
+        bad = False
+        if isinstance(coords, (ast.Tuple, ast.List)):
+            if not coords.elts:
+                bad = True
+            for elt in coords.elts:
+                if not _is_float_expr(elt):
+                    bad = True
+                    break
+        elif isinstance(coords, ast.Constant):
+            bad = not isinstance(coords.value, float)
+        else:
+            bad = True
+        if bad:
+            try:
+                snip = ast.get_source_segment(text, coords) or ""
+            except Exception:
+                snip = ""
+            ln = getattr(anchor, "lineno", getattr(coords, "lineno",
+                                                   node.lineno))
+            out.append([ln, "coordinates_not_float", snip[:80], ""])
+    out.sort(key=lambda x: x[0])
+    return out[:8]
+
+
 def main():
     cfg = json.loads(os.environ.get("PLE_HC_IN") or "{}")
     out_path = cfg["out"]
@@ -6174,6 +6354,11 @@ def main():
     if bad_at:
         res["bad_ifc_attrs"] = bad_at
     bad_api = _scan_bad_ifc_api(sp)
+    bad_coords = _scan_bad_ifc_coords(sp)
+    if bad_coords:
+        bad_api = list(bad_api or []) + bad_coords
+        bad_api.sort(key=lambda x: x[0] if isinstance(x, (list, tuple)) and x else 0)
+        bad_api = bad_api[:12]
     if bad_api:
         res["bad_ifc_api"] = bad_api
     tmpd = tempfile.mkdtemp(prefix="ple_ifc_")
@@ -7399,6 +7584,7 @@ class Agent:
         0, self.conv_cap - CAP_FATAL_REPAIR_TURNS
         - CAP_FATAL_REPAIR_CLOSING_TURNS)
     self.hc_last_round = None
+    standalone_ifc = self.hc_standalone_ifc_mode()
     self.hc_log.append({
         "t": _hc_now(), "event": "cap_repair",
         "round": self.hc_round,
@@ -7406,40 +7592,79 @@ class Agent:
         "turns": CAP_FATAL_REPAIR_TURNS,
         "closing_turns": CAP_FATAL_REPAIR_CLOSING_TURNS,
         "codes": [d.split(":", 1)[0] for d in fatal[:8]],
+        "standalone_ifc": standalone_ifc,
     })
     remaining = CAP_FATAL_REPAIR_ROUNDS - n
     total_turns = CAP_FATAL_REPAIR_TURNS + CAP_FATAL_REPAIR_CLOSING_TURNS
+    if standalone_ifc:
+      repair_action = (
+          f". Repair cycle {n + 1}/{CAP_FATAL_REPAIR_ROUNDS} "
+          f"({remaining} cycle(s) left): you now have "
+          f"{CAP_FATAL_REPAIR_TURNS} consecutive tool turns WITH tool "
+          "results returned to you between turns, plus "
+          f"{CAP_FATAL_REPAIR_CLOSING_TURNS} closing turn to act on the "
+          f"last tool result ({total_turns} turns total). This is a "
+          "STANDALONE IFC (STEP) deliverable: do NOT look for, create, or run "
+          "any Python script and do NOT apply Python API generator templates. "
+          "Use the COPYABLE IFC4 STEP template in this message "
+          "(right after the numbered defects, before Rules) verbatim; edit the "
+          "failing `.ifc` STEP line(s) on disk directly (edit_file / targeted "
+          "write_file). Do NOT spend repair turns on standalone `python3 <<` "
+          "API-probe scripts or fresh whole-file rewrites. Work in this fixed "
+          "loop: (1) make ONE targeted edit to the exact failing STEP line(s) "
+          "named in the defect message; (2) READ the .ifc parse output in the "
+          "next turn using a read-only check: "
+          "`python3 -c \"import ifcopenshell; m=ifcopenshell.open('<path>'); "
+          "print([str(s) for s in m.by_type('IfcExtrudedAreaSolid')])\"` "
+          "and verify each IfcExtrudedAreaSolid Position is an "
+          "IfcAxis2Placement3D entity or `$`, ExtrudedDirection is an "
+          "IfcDirection entity, and Depth is a float; (3) patch the next STEP "
+          "error; repeat until no fatal defect / static-scan finding remains "
+          "and the read-only geometry check passes; (4) only then finish with "
+          "a short summary. If a previous full rewrite still failed, do NOT "
+          "rewrite the whole file from scratch again. If the deliverable file "
+          "is missing (C_MISSING_FILE), write the complete fixed file back "
+          "FIRST before running any check; never end a turn with the "
+          "deliverable absent. A reply with no tool call before the loop is "
+          "finished ends the run immediately and scores 0."
+      )
+    else:
+      repair_action = (
+          f". Repair cycle {n + 1}/{CAP_FATAL_REPAIR_ROUNDS} "
+          f"({remaining} cycle(s) left): you now have "
+          f"{CAP_FATAL_REPAIR_TURNS} consecutive tool turns WITH tool "
+          "results returned to you between turns, plus "
+          f"{CAP_FATAL_REPAIR_CLOSING_TURNS} closing turn to act on the "
+          f"last tool result ({total_turns} turns total). Use the "
+          "COPYABLE IFC4 templates in this message (right after the "
+          "numbered defects, before Rules) verbatim. "
+          "Do NOT spend repair turns on standalone `python3 <<` API-probe "
+          "scripts or fresh whole-file rewrites: edit the deliverable on "
+          "disk directly (edit_file / targeted write_file) and run the "
+          "actual solution script. Work in this fixed loop: (1) make ONE targeted "
+          "edit to the exact failing lines named in the defect message; "
+          "(2) run `python3 output/solution.py <tmp>/model.ifc`; (3) READ the "
+          "traceback/check output in the next turn and patch the next "
+          "error; repeat until rc=0 AND no static-scan findings remain; "
+          "(4) only then finish with a short summary. If a previous full "
+          "rewrite still crashed, do NOT rewrite the whole file from "
+          "scratch again. If the deliverable file is missing "
+          "(C_MISSING_FILE) because you just removed it, write the "
+          "complete fixed file back FIRST before running any check; "
+          "never end a turn with the deliverable absent. A reply with "
+          "no tool call before the loop is finished ends the run "
+          "immediately and scores 0."
+      )
     self.messages.append({
         "role": "user",
         "content": (
-            hc_fix_prompt(defects[:HC_MAX_DEFECTS], HC_ROUNDS, HC_ROUNDS)
+            hc_fix_prompt(defects[:HC_MAX_DEFECTS], HC_ROUNDS, HC_ROUNDS,
+                          standalone_ifc=standalone_ifc)
             + "\n[critical] The convergence round budget is reached, but the "
               "deliverable on disk still has fatal defect(s): "
             + ", ".join(d.split(":", 1)[0] for d in fatal[:8])
-            + f". Repair cycle {n + 1}/{CAP_FATAL_REPAIR_ROUNDS} "
-              f"({remaining} cycle(s) left): you now have "
-              f"{CAP_FATAL_REPAIR_TURNS} consecutive tool turns WITH tool "
-              "results returned to you between turns, plus "
-              f"{CAP_FATAL_REPAIR_CLOSING_TURNS} closing turn to act on the "
-              f"last tool result ({total_turns} turns total). Use the "
-              "COPYABLE IFC4 templates in this message (right after the "
-              "numbered defects, before Rules) verbatim. "
-              "Do NOT spend repair turns on standalone `python3 <<` API-probe "
-              "scripts or fresh whole-file rewrites: edit the deliverable on "
-              "disk directly (edit_file / targeted write_file) and run the "
-              "actual solution script. Work in this fixed loop: (1) make ONE targeted "
-              "edit to the exact failing lines named in the defect message; "
-              "(2) run `python3 output/solution.py <tmp>/model.ifc`; (3) READ the "
-              "traceback/check output in the next turn and patch the next "
-              "error; repeat until rc=0 AND no static-scan findings remain; "
-              "(4) only then finish with a short summary. If a previous full "
-              "rewrite still crashed, do NOT rewrite the whole file from "
-              "scratch again. If the deliverable file is missing "
-              "(C_MISSING_FILE) because you just removed it, write the "
-              "complete fixed file back FIRST before running any check; "
-              "never end a turn with the deliverable absent. A reply with "
-              "no tool call before the loop is finished ends the run "
-              "immediately and scores 0.\n"
+            + repair_action
+            + "\n"
             + self.state_line()
         ),
     })
@@ -8638,6 +8863,38 @@ class Agent:
         return _cfg(str(k), _hc_runtime_sec(text) or 300)
     return None
 
+  def hc_standalone_ifc_mode(self) -> bool:
+    """P1-36-1: direct .ifc deliverable with no solution.py generator."""
+    instr = str(getattr(self.session, "instruction", "") or "")
+    low = instr.lower()
+    deliverables = [str(x) for x in (getattr(self, "deliverables", None) or [])]
+    spec = getattr(self, "hc_contract", None) or {}
+    files = []
+    roles = []
+    if isinstance(spec, dict):
+      for f in spec.get("files") or []:
+        if isinstance(f, dict):
+          files.append(str(f.get("name") or ""))
+          roles.append(str(f.get("role") or ""))
+    snap = getattr(self, "hc_snapshot", None) or {}
+    snap_files = ([str(k) for k in (snap.get("files") or {})]
+                  if isinstance(snap, dict) and isinstance(snap.get("files"), dict)
+                  else [])
+    all_paths = deliverables + files + snap_files
+    has_solution = (
+        "solution.py" in low
+        or "script" in roles
+        or any(p.lower().replace("\\", "/").endswith("solution.py")
+               for p in all_paths)
+    )
+    if has_solution:
+      return False
+    return bool(
+        any(p.lower().endswith(".ifc") for p in all_paths)
+        or ".ifc" in low
+        or "iso-10303-21" in low
+    )
+
   async def hc_contract_check(self) -> tuple[list[str], dict[str, Any]]:
     """M6: parse the instruction's output contract and validate the files."""
     if self.hc_contract is None:
@@ -9248,8 +9505,9 @@ class Agent:
         self.hc_last_round = None  # allow the post-repair check to run
         self.messages.append({
             "role": "user",
-            "content": hc_fix_prompt(defects, max(1, min(self.hc_round, HC_ROUNDS)),
-                                     HC_ROUNDS)
+            "content": hc_fix_prompt(
+                defects, max(1, min(self.hc_round, HC_ROUNDS)), HC_ROUNDS,
+                standalone_ifc=self.hc_standalone_ifc_mode())
             + "\n[critical] The defect(s) above (fatal: "
             + ", ".join(d.split(":", 1)[0] for d in fatal[:8])
             + ") would make the whole submission score 0; fix EVERY listed "
@@ -9301,7 +9559,9 @@ class Agent:
       self.hc_round += 1
       self.messages.append({
           "role": "user",
-          "content": hc_fix_prompt(defects, self.hc_round, HC_ROUNDS)
+          "content": hc_fix_prompt(
+              defects, self.hc_round, HC_ROUNDS,
+              standalone_ifc=self.hc_standalone_ifc_mode())
           + "\n" + self.state_line(),
       })
       self.hc_log.append({
