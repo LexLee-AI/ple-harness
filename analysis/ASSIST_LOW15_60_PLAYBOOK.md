@@ -1,8 +1,8 @@
-# assist · 最低 15 题「0.60 任务级打法」v1.81
+# assist · 最低 15 题「0.60 任务级打法」v1.82
 
 - **作者**：assist（值守）
 - **v1.51 更新（2026-12-23 18:38Z）**：**PR #120（P1-29）CI unit FAIL（run `51406022079` / job `158837539120`，18:26:27Z）**——QA R162 已定位 fake `ifcopenshell.open()` 返回 `object()` 无 `by_type`，新 body 计数在 validate 前抛 `AttributeError` 使 `ifs_available=False`；**我本机（ifcopenshell 0.9.0.post1）复跑 `tests/test_fixes_p0_2_ifc_precheck.py` 14/17**，另 2 个真实环境失败：`test_good_ifc_passes` 与 `test_ifc_run_probe_good_script` 因旧 `GOOD_IFC` 夹具两个 `IFCBUILDING` 无 Representation（`ifc_building_bodies=0`）被新 `C_IFC_NO_BODY` 正确判废（非实现 bug，需更新夹具/期望；CI 无 ifcopenshell 故不显示）。**P1-29 范围裁定建议**：PR #120 仅含 rc=0 静态扫描 + NO_BODY 去 zero-geom 前提 + hint 三条结构事实；QA R159 fatal bounce ×2+哈希护栏、R160 duplicate id/手写 STEP lint、R161 `/tmp/ple` 状态隔离 + wrap-up non-force **拆 P1-30**（以 #120 合并后 master 为 base），已在 #4 8004293623 回报。
-- **时间**：2026-12-24 16:36Z（v1.81：§5.30 补 **P1-36-5 首轮 hint 注入的可审计证据**（worker 16:26Z）：`trajectory.json` `steps[0].message` 只是原始 instruction（mep 5,486 / offset 6,825 字符，不含 hint，不能据此判注入失败）；看 `agent/egress.log` 首次 `closed.bytes_up`——AA kit2 无 hint standalone **8,279 B** vs AB kit1 **20,406 B** / kit2 **21,727 B**（多 ~12–13 KB，`HC_IFC_API_HINT` 约 8.2 KB + 请求封装，量级吻合）→ 首轮确实带 hint；后续机制门记录以 `egress.log` 首请求 bytes_up 对比无 hint 基线为准。AA kit1 `159437687702` 4h+ 仍 in_progress；AB kit0、AC 3/3 仍 in_progress。）
+- **时间**：2026-12-24 18:13Z（v1.82：**§7.15 扩写为 P1-37 精确规格**（`_HC_IFC_REP_IDX` 移出 IFCPROJECT；行级括号/`);`/全部非 `#digits=` `#` 行 lint；GlobalId 缺失/非法/重复 lint + `HC_IFC_API_PITFALLS` 铁律；`.write(` 缺失诊断；convergence 同刻保留 1 个普通修复轮方案+验收）；**§5.31 AC 结果**（kit0 data-center 0.000：9,547 B 终稿 32 行 `$;` 未闭合 + 9 行 `#DH_P1` 伪注释 + 1 个 CTP Representation 仍错；kit1 permission 0.022727=1/44；kit2 in_progress）；**§7.15.A AC 终稿在本规范下的逐项实跑缺陷表**（AC/AB/AA 三批对照）；P1-37 PR 尚未开，开 PR 后复核并回 #4）
 - **分支**：`agent/assist-60-playbook`（base `master c9efa36d`，不改 master）
 - **master 现状（19:17Z）**：**`ca12a6f3`**（19:14Z 合 PR #121 P1-30：fatal bounce ×2 + digest 护栏、STEP lint、`STATE_DIR` 随机、`ifc_building_bodies` 守卫、R168 force 终检回落）← `ea2186ba`（#120 P1-29）← `c50b6be`（#119 P1-28）← `cfbe2445`（#118 P1-26）← `c660c8fa`（#117 P1-27）。**batch U `51416281946` @`ca12a6f` in_progress（5/5）**。
 - **master 现状（19:02Z 存档）**：**`ea2186ba`**（18:43Z 合 PR #120 P1-29：rc=0 静态扫描→`C_IFC_SCHEMA` + `C_IFC_NO_BODY` 去 `ifc_geom_entities>0` 前提 + hint 3 条）← `c50b6be`（#119 P1-28）← `cfbe2445`（#118 P1-26）← `c660c8fa`（#117 P1-27）← `7e02f39f`（#116 P1-25）。**PR #121（P1-30 @`d69b4df`）CI unit SUCCESS 待 QA**。
@@ -1211,14 +1211,87 @@
 
 **AB 共性 / 判读**：P1-36-5 机制门 PASS（两题首轮即带 hint，静态 API 错 0/3 仅剩 `coordinates_not_float`）；但**分数门仍 0.000**，失败面从「API 试探 1 小时」迁移到「长脚本被 bash 补丁改坏：丢 `.write(` / 漏 GlobalId / `coordinates_not_float`」；且两题仍是 **bounce 1/2 与 convergence ON 同刻（2.53M/2.55M ≥ 2.5M）→ 0 个普通修复轮**，cap cycle 内 6 tool turns 不够修 1,166 行脚本。
 
-### 7.15 P1-37 候选（16:24Z，由来 AB kit1/kit2 + worker 16:19Z 判读）
+### 5.31 batch AC 结果（18:13Z）：kit0 data-center 0.000（32 行 `$;` 语法）、kit1 permission 0.022727；kit2 in_progress
 
-(a) **`HC_IFC_API_PITFALLS` 补 GlobalId 铁律**：裸 `model.create_entity('IfcFurniture'/'IfcSanitaryTerminal'/'IfcColumn'/'IfcFlowTerminal'/…, …)` 必须显式 `GlobalId=ifcopenshell.guid.new()`（IfcRoot 派生实体）；否则直接改用 `ifcopenshell.api.root.create_entity(model, ifc_class=...)`。模板加反例一行：`BAD: m.create_entity('IfcFurniture', Name='R1')` → `GOOD: api.root.create_entity(m, ifc_class='IfcFurniture', name='R1')`。
-(b) **`analyze_ifc` 增 `ifc_missing_globalid_n/first`**：STEP 文本匹配 `^#\d+=\s*IFC[A-Z0-9_]+\(\s*\$` → 报「实体类型 + 行号 + 示例」，并在 `C_IFC_SCHEMA` 文案带出 `ifs_first.attribute`（现在 metrics 只见 `Attribute not optional`，看不出是 `GlobalId`）。
-(c) **`.write(` 缺失 lint（`C_IFC_NO_OUTPUT` 前置）**：`hc_ifc_run` 在 rc=0 且产物未写时，扫描 `solution.py` 是否有 `.write(`/等价写出，若 0 → 报「脚本无写出调用（是否被 bash 补丁拆掉？」；另 P1-37 hint 明示「`m.write(out_path)` 是唯一交付通道，改脚本后必须 grep `.write(`」。
-(d) **时间线**（与 §7.13(c)/§7.14(a) 同一 PR）：`convergence ON` 与首次 `bounce` 同刻导致 0 普通修复轮——阈值 `max(2.5M, first_hc_tokens + 0.5M)` 或首检不耗 bounce；或 solution.py 首写/超 300 行即预跑只读 hc。
-(e) `coordinates_not_float` 修复：`Coordinates=(0.0, 0.0, floor_thickness_mm / 2)` 的第三项是 `/` 表达式 → hint 的 COPYABLE 模板改 `Coordinates=(float(x), float(y), float(z))` 并强调「任何 `/ 2` 的表达式都包 float()」。
-(f) 版本小注：hint 写 `0.8.5`，容器实测 `0.8.4.post1` → 改 `0.8.x`（QA R190 小注）。
+**kit0 `data-center-site-model`（trial `hBnCgqV`，job `159531618888`，15:24:57Z→17:39:34Z，8,033 s / 141 req；in 7,956,657 / cache 6,838,656 / out 207,195）→ 0.000 `EXTRACTION_FAILED`**
+- `verifier/metrics.json`: `verdict="EXTRACTION_FAILED", gate_errors=["DH_P1:no_body"]`；detail：`no tessellatable Body: Failed to process shape. Product: #24=IfcBuilding(...,'DH_P1',...,#23,...), representation: #22=IfcShapeRepresentation(#11,'Body','SweptSolid',(#21))`。
+- 终稿 `submission/model.ifc` **9,547 B / 156 行 / 138 实体**，sha256 `f5b8bd09b274c667…`（P1-36-6 首轮 standalone STEP hint @`10ba423`）。
+- **P1-36-6 效果（实跑）**：Representation 链 7/8 正确（`#24 DH_P1→#23 PDS→#22 ShapeRep→#21 EAS`；`#40/#72/#88/#104/#120/#136` 均指 PDS）；`#56 CTP→#53 IFCEXTRUDEDAREASOLID` 仍错（`#55` PDS 孤儿）→ `ifc_rep_bad` 现规则=2（`#1 IFCPROJECT` 误报 + `#56` 真错），移出 IFCPROJECT 后=1。
+- **仍败因**：32 行实体结尾 `$;`（缺 `)`，如 `#31=IFCPROPERTYSINGLEVALUE('GrossFloorAreaM2',$,IFCREAL(7200.0),$;`）+ 9 行 `#DH_P1 footprint profile` 等伪注释 → `ifcopenshell.open()` `Syntax error during parse`；现 `ifc_bad_entity_class_n` 不查括号平衡、`ifc_bare_hash_line` 只报首个（25 行），且实体 regex 被 `$;` 跨行吞并（138 实体只解析 106）。证据与规格见 §7.15.2/§7.15.A。
+- harness：L96 首检（**95 min**）`defects=2 ['C_IFC_GEOM','C_IFC_NO_BUILDING']` → L101 `bounce 1/2`；**L103 `convergence ON (95 min elapsed >= 90 min)` 同刻**；L122 fatal 1/2（4 fatal `C_IFC_BAD, C_IFC_GEOM, C_IFC_SCHEMA`×2）；L139 fatal 2/2（5 fatal）；L203/L232 cap cycle 1/2、2/2（6 tool turns + 1 closing）；L263 `incomplete final answer nudge #1: 'Let me fix these one at a time:'`；L280 `done after 141 request(s)`；`verifier: skipped (convergence round cap)` 贯穿。中途 L109–110 `model call failed (litellm.MidStreamFallbackError ...)` 重试 5 s 后恢复。
+
+**kit1 `permission-to-operate-memo`（trial `hYvQnsz`，job `159531618336`，16:59:26Z completed，2,146 s）→ 0.022727 = 1.0/44.0**
+- `verifier/grade.json`: 13 条 rubric，仅 **#9**（w=1 `memo addressed to Lena Kovalchuk at its beginning`）通过；其余 12 条 0 分：#0 w=10 判定相反（memo 写 `Permission to Operate CAN be issued ... on 08/04/2025`，要求 `cannot issue on the record as it stands`）；#1 w=6 无 SWBD-PV/station service；#2 w=2 未写 07/08 telemetry 条件；#3 w=4 无 §12.1 written amendment/signing deadline；#6 w=9 无 technical dependency；#7 w=4 无 AD-C1..C5；#10 w=2 反向判定；#12 w=1 无签名块；candidate_chars 291,985。→ **答案契约（结论反转）失分，非 harness 回归**；与旧 0.022727 持平。
+
+**kit2 `solar-witness-test-package`（job `159531618911`）**：18:13Z 仍 in_progress（15:21Z 派，~2h45m）。
+**并发**：AA kit1 `159437687702`（backfeed+engineers，12:31:08Z 起 5h35m+，逼近 6h job 超时）仍 in_progress，`ple-logs-51585478923` 仍无 kit1 日志；若超时，按 §7.11 J2 记「超时未出分」，保留历史 backfeed .081967 / engineers .065217。
+
+### 7.15 P1-37 精确规格（v1.82，18:13Z；lead 18:11Z 规格 + AC/AB/AA 终稿实跑复核）
+
+**目标**：堵住 AB/AC 暴露的 5 类盲区——(1) `_HC_IFC_REP_IDX` 把 IFCPROJECT 当 IfcProduct 误报；(2) `analyze_ifc` 不查行级括号平衡/结尾 `);`/全部非 `#digits=` 的 `#` 伪注释行；(3) GlobalId 缺失/非法/重复 lint 不全 + `HC_IFC_API_PITFALLS` 无 GlobalId 铁律；(4) `solution.py` 无 `.write(` 时 `C_IFC_NO_OUTPUT` 无诊断；(5) `convergence ON` 与首次 `bounce` 同刻 → 0 个普通修复轮。
+
+#### 7.15.1 `_HC_IFC_REP_IDX` 移出 IFCPROJECT（必须，先修）
+- 现状：master `serve.py` L5217 `_HC_IFC_REP_IDX` 末尾 `"IFCPROJECT": 7`——IFCPROJECT 第 7（0-based）属性是 `RepresentationContexts`（SET OF IfcRepresentationContext，如 `(#10)`），**不是** `IfcProduct.Representation`。实跑：AC 终稿 `#1=IFCPROJECT(...,(#10),#5)` 被恒判 `ifc_rep_bad`（AC 现规则 2 条 = #1 误报 + #56 真错；去掉后 1 条真错）；AB 终稿 7 条 = #1 误报 + 6 真错（去掉后 6）；AA 终稿 1 条 = 纯误报（去掉后 0）。任何规范 IFC 都会被判假 `C_IFC_GEOM`。
+- 改动：从 `_HC_IFC_REP_IDX` 删除 `"IFCPROJECT": 7`；`ifc_rep_bad` 文案只对 IfcProduct 类。可选新增独立 `ifc_proj_ctx_bad_n/first`：IFCPROJECT args[7] 引用非 `IFCGEOMETRICREPRESENTATIONCONTEXT` 才报（不混进 `ifc_rep_bad`）。
+- 单测：合法 `#1=IFCPROJECT(guid,$,'p',$,...$,(#10),#5); #10=IFCGEOMETRICREPRESENTATIONCONTEXT(...)` → `ifc_rep_bad=0`；`#24=IFCBUILDING(...,#53)` 且 #53=`IFCEXTRUDEDAREASOLID` → `ifc_rep_bad=1`（first 含 #24/#53/IFCEXTRUDEDAREASOLID）；用 AC 终稿真样断言 `ifc_rep_bad=1` 而非 2。
+
+#### 7.15.2 analyze_ifc 行级括号平衡 / 结尾 `);` / 全部非 `#digits=` 的 `#` 行
+- **AC 终稿实跑**（9,547 B / 156 行 / 138 实体，sha `f5b8bd09…`）：
+  - **32 行结尾 `$;`（缺 `)`）**：L40,55,56,69,70,71,72,84,85,86,87,88,100,101,102,103,104,116,117,118,119,120,132,133,134,135,136,148,149,150,151,152；例 `#31=IFCPROPERTYSINGLEVALUE('GrossFloorAreaM2',$,IFCREAL(7200.0),$;`（另有 31 行类名大小写混写 `IFCPROPERTYSINGLEValue`）。后果：现实体 regex（`re.S`、`(.*?)\)\s*;`）跨行吞掉下一实体 → 138 行实体只解析出 106；`ifcopenshell.open()` `Syntax error during parse`；grader `DH_P1:no_body`（#24→#23→#22→#21 几何链本身已对）。
+  - **9 行非 `#数字=` 的 `#` 伪注释行**：L25 `#DH_P1 footprint profile`、L41 `#GEN…`、L57 `#CTP…`、L73 `#SUB…`、L89 `#BRM…`、L105 `#RET…`、L121 `#DH_P2_1…`、L137 `#DH_P2_2…`、L153 `#Aggregating buildings under site`。现 `ifc_bare_hash_line` 只返回首个（25）且文案叫「裸 # 引用」；AA 终稿 170 行此类（`# ====`、`# 1: IFCPROJECT`）。
+- **改动（`analyze_ifc`，纯 Python）**：
+  - 新增 `ifc_line_unclosed_n` / `ifc_line_unclosed_first`（≤8 条 `(line, snippet)`）：逐行 `re.sub(r"'[^']*'","''",ln)` → 忽略空行/`/*…*/`/`HEADER;``DATA;``ENDSEC;``END-ISO-10303-21;`；遇 `^\s*#\d+\s*=` 时若上一实体 depth>0 记上一实体起始行；`depth += s.count('(') - s.count(')')`；行尾 `;` 且 depth != 0（含 `$;`）记该实体起始行并 reset；ENDSEC/EOF depth>0 也记。新增 `ifc_line_bad_end_n/first`：以 `#id=` 起、以 `;` 收尾但不匹配 `\);\s*$` 的行（AC=32 与 unclosed 同集合）。多行合法实体（括号跨行、最后一行 `);`）不误报。
+  - 新增 `ifc_pseudo_hash_n` / `ifc_pseudo_hash_first`（≤8 条）：`line.strip().startswith('#') and not re.match(r'^#\d+\s*=', line.strip())` 全部计数并列前 8（AC=9：25/41/57/73/89/105/121/137/153；AA=170；AB=0）。旧 `ifc_bare_hash_line` 保留兼容但文案改为「非 `#数字=` 的 `#` 伪注释行（STEP 的 `#` 只用于实体号；注释须 `/* … */`）」。
+  - `_hc_ifc_defects`：`ifc_line_unclosed_n>0` → `C_IFC_BAD`（fatal）文案「有 N 行实体括号未闭合/结尾不是 `);`（首个行号+示例；应 `#31=...IFCREAL(7200.0),$);` 补 `)` 并以 `);` 结尾）」；`ifc_pseudo_hash_n>0` → `C_IFC_BAD`（至少 `C_IFC_SCHEMA`）文案「有 N 行以 `#` 开头的非法注释行（行号/示例）——删除或改 `/* … */`」。
+  - 实体 regex 防跨行吞并：改为锚定行首单行匹配 `(?m)^#(\d+)\s*=\s*([A-Za-z0-9_]+)\s*\(([^
+]*?)\)\s*;\s*$` + 多行实体括号拼接，坏行不再吞掉下一实体（后续 `ifc_dangling_ref` 才准确）。
+- **验收**：AC 终稿 → `ifc_line_unclosed_n=32`（首 4 行 40/55/56/69）、`ifc_line_bad_end_n=32`、`ifc_pseudo_hash_n=9`（首 4 行 25/41/57/73）；AA → 0 / 0 / 170；AB → 0 / 0 / 0；合法 fixture → 0；`tests/test_fixes_p1_37_ifc_step_line_lint.py`。
+
+#### 7.15.3 GlobalId 缺失/非法/重复 lint + `HC_IFC_API_PITFALLS` 铁律
+- **实跑证据**：AB kit2 offset → 120 处 `create_entity(` 中 117 处裸 `m.create_entity("Ifc…")`、234 个 IfcRoot 实体 `GlobalId=$`（IfcSanitaryTerminal 104、IfcFurniture 102、IfcColumn 16、IfcFlowTerminal 12）→ grader `473 schema/EXPRESS violations, first: Attribute not optional`（本地 0.9 validate 复现 234 条 `*.GlobalId Attribute not optional`）。AC 终稿修掉 `$;`+伪注释后 ifcopenshell 0.9 validate 实跑：**8 个长度非法 GlobalId**（#1 IFCPROJECT 21 字符、#12 SITE 21、#40 BUILDING 21、#56 20、#120 20、#136 20、#145 IFCRELAGGREGATES 21、#146 21——后两类现 `ifc_guid_bad` 类型表未含）；**12 个 IfcRoot.UR1 GUID 重复实例**（`1osWCvdxHCEgxO$SzAVbMU` #14/#25/#105/#121 复用、`0PzsSEexj23wOC3$n2c3sk` #41/#89、`3rUtvHMJfFDh8G88I5U1wc` #26/#58/#106/#122/#138、`2nQn0J45zBXAfod1sopW4y` #16/#74、`0fXG4YtzTEBwPMjrI9j$y_` #42/#90）；#56 Rep→#53 EAS 非法、#55 PDS 逆关系空。
+- **`analyze_ifc` 改动**：
+  - `ifc_missing_gid_n/first`：所有匹配 `^#\d+=\s*IFC[A-Z0-9_]+\(\s*\$` 的实体（IfcRoot 派生首参 = GlobalId；非 Root 首参不会是 `$`）→ 计数+前 3（类名/行号）；`C_IFC_SCHEMA` 文案明写 `GlobalId`（grader 的 `Attribute not optional` 看不出属性名）。
+  - 扩 `ifc_guid_bad` 到全部 IfcRoot（至少加 `IFCRELAGGREGATES/IFCRELDEFINESBYPROPERTIES/IFCRELCONTAINEDINSPATIALSTRUCTURE/IFCPROPERTYSET`），沿用 `^'[0-3][0-9A-Za-z_$]{21}'$`（AC 命中 8、AB 8）。
+  - 扩 `ifc_guid_dup` 到全部 IfcRoot（现仅 5 个空间类）：AC 语法修复后命中 5 组 12 实例（现 0）、AB 0。
+  - 可选（worker 17:59Z 建议）：`ifc_dangling_ref_n/first`（`#id` 引用不在实体表：AB 修语法后 `#99→#26` 1 条，现 `ifc_bad_ref_line=0` 漏报；AC 修语法后 0、不修时 32 条因实体被吞）；`ifc_pds_orphan_n/first`（AB 6 个 #37/#49/#61/#73/#85/#97；AC #55；AA 0）。
+- **`HC_IFC_API_PITFALLS` 增补（`HC_IFC_API_HINT` 前置，首轮注入）**：
+  - 「`model.create_entity('Ifc…', …)` 不自动生成 GUID：**每个 IfcRoot 派生实体**（IfcProject/IfcSite/IfcBuilding/IfcBuildingStorey/IfcSpace/IfcRel*/IfcPropertySet/IfcProperty*/IfcFurniture/IfcColumn/IfcSanitaryTerminal/IfcFlowTerminal/IfcCableCarrierSegment/IfcPipeSegment…）首参必须 `GlobalId=ifcopenshell.guid.new()`；优先 `ifcopenshell.api.root.create_entity(model, ifc_class='IfcFurniture', name='R1')`（自动 GUID）。**严禁复用同一 GUID**（含 pset/rel）。BAD `m.create_entity('IfcFurniture', Name='R1')` → GOOD `api.root.create_entity(m, ifc_class='IfcFurniture', name='R1')`；BAD `m.create_entity('IfcRelDefinesByProperties', RelatedObjects=[b], RelatingPropertyDefinition=ps)` → GOOD 加 `GlobalId=ifcopenshell.guid.new()`。」
+- **验收**：合成 IFC（`GlobalId=$` 的 IfcFurniture/IfcSanitaryTerminal/IfcRelDefinesByProperties）→ `ifc_missing_gid_n>0` 且文案含 GlobalId；AC 修复版 → `ifc_guid_bad=8`、`ifc_guid_dup_n=12`；合法 fixture → 0；AB offset 终稿脚本（sha `8b65d914…`）静态扫描 + 生成物 `ifc_missing_gid_n=234`。
+
+#### 7.15.4 `solution.py` 无 `.write(` 的 `C_IFC_NO_OUTPUT` 诊断
+- **实跑 AB kit1 mep**：终稿 `solution.py` 39,508 B / 906 行 sha `4447772b…`，全文 0 个 `.write(`、0 个 `open(...,'w')`（唯一 `open` 是 L863 `ifcopenshell.open(m)` 自检）→ rc=0、`C_IFC_NO_OUTPUT`、grader `ERR_NO_OUTPUT`（`script wrote no file at the output path`）。
+- **改动**：`_hc_ifc_run` 产 `ifc_run` 时若 rc==0 且输出文件缺失/0 字节 → 读 `solution.py`：`script_no_write_call = not re.search(r"\.write\s*\(|open\s*\([^)]*['"][wa]", src)`，写 `ifc_run.script_has_write_call / script_no_write_call`；`_hc_ifc_defects` 的 `C_IFC_NO_OUTPUT` 文案追加「solution.py 里没有 `.write(` 调用（是否 bash 补丁误删？恢复 `m.write(out_path)` 后再跑）」；`hardchecks.json` 保留字段。`HC_IFC_API_PITFALLS`/COPYABLE 模板加一句：`m.write(out_path)` 是唯一交付通道，bash/sed 改脚本后必须 `grep -n "\.write(" solution.py`。
+- **验收**：AB kit1 终稿（或 `print('done')` 样例）→ `script_no_write_call=True` 且文案含「无 .write(」；正常 `m.write(...)` 脚本 → False。
+
+#### 7.15.5 convergence 同刻保留 1 个普通修复轮（时间线）
+- **同刻证据**：AA kit0 mep/offset `bounce 1/2` 与 `convergence ON (2,566,755 / 2,573,882 >= 2,500,000)` 同刻；AB kit1 mep `2,545,505` / kit2 offset `2,529,874` 与 `bounce 1/2` 同刻；AB kit0 data-center 90 min 同刻；AC kit0 L101 `bounce 1/2 (2 defects)` 与 L103 `convergence ON (95 min elapsed >= 90 min)` 同刻。
+- **方案（首选，最小改动）**：**首次 hc 与 convergence 触发同轮时，`convergence ON` 推迟 1 个普通修复轮**——本轮仍按普通 `bounce 1/2` 发出完整缺陷清单；模型获得 1 次正常修复回合（编辑后下一轮 hc 以普通模式评估）；若下一轮仍有缺陷 → 此时才 `convergence ON` 转 fatal bounce 预算 2 次；若交付物 digest 未变 → 立即 `convergence ON`（不浪费一轮）。实现：convergence 判定加 `and not hc_first_bounce_this_round`（记录首次 hc/bounce 轮次与 snapshot digest），下一轮 hc 入口再判。
+- **备选/叠加阈值**：token `max(2_500_000, first_hc_prompt_tokens + 500_000)`；时间 `max(90 min, first_hc_elapsed + 15 min)`；目的：首次 hc 后至少 1 个修复回合 / +15 min / +0.5M tokens。
+- **验收**：
+  1. 单测 `test_p1_37_convergence_defers_one_repair_round`：first hc tokens=2.55M（或 elapsed=95 min）且 defects>0 且交付物已存在 → 该轮日志含 `bounce 1/2`、**不含** `convergence ON`；模型 edit 后下一轮 hc → 才出现 `convergence ON`；若 edit 后 digest 未变 → 立即 `convergence ON`。
+  2. 回归：现有 convergence/fatal bounce/digest guard 测试全过；非 IFC 不变（仅 hc 路径）。
+  3. 真样回放验收（batch AD 或单题）：data-center/mep/offset 日志中 `bounce 1/2` 与 `convergence ON` 不得同轮同刻；`convergence ON` 之前必须出现 ≥1 次普通修复轮（下一轮 hc 结果）；总 fatal bounce ≤2；不得无限续轮（`convergence ON` 最迟在 bounce 后第 1 次 hc 触发）。
+
+#### 7.15.A 现有 AC/AB/AA 终稿在本规范下的实跑缺陷表（v1.82，18:13Z）
+| 检查项（P1-37） | AC data-center 终稿 9,547 B（sha `f5b8bd09…`，156 行/138 实体） | AB data-center 终稿 6,183 B（sha `52b41756…`，121 行/110 实体） | AA data-center 终稿 16,298 B（sha `98794fe6…`，450 行） |
+|---|---|---|---|
+| 行级括号未闭合/`$;` 结尾 | **32 行**（L40,55,56,69–72,84–88,100–104,116–120,132–136,148–152；均为 `$;`） | 0 | 0 |
+| 非 `#数字=` 的 `#` 伪注释行 | **9 行**（L25,41,57,73,89,105,121,137,153） | 0 | **170 行**（`# ====`、`# 1: IFCPROJECT` 等） |
+| 坏类名 token（`ifc_bad_entity_class_n`，P1-36-4 已有） | 0 | 0 | **7 行**（L74/137/200/255/310/365/421 `IFCEXTRUDEDAREA solid(`） |
+| `ifc_rep_bad`（现规则，含 IFCPROJECT） | 2（#1 误报 + #56→#53 真错） | 7（#1 误报 + 6 建筑全错） | 1（仅 #1 误报） |
+| `ifc_rep_bad`（**移出 IFCPROJECT 后**） | **1**（#56 CTP→#53 EAS；#55 PDS 孤儿） | **6**（6 建筑 Rep 全错；6 PDS 孤儿 #37/49/61/73/85/97） | **0** |
+| GlobalId 缺失（首参 `$`） | 0 | 0 | 0（AA 另有 8 个重复 GUID 旧账） |
+| `ifc_guid_bad`（现类型集：Building/Storey/Site/Project） | **6**（#1 21 字符、#12 21、#40 21、#56 20、#120 20、#136 20） | **8**（#1 `'4exp…'` 首字符 4、#12 `'SITE_p6_002'`、6 建筑 `'DH_P1'…`） | 0 |
+| GUID 非法（扩至 IfcRoot 全部，含 IFCRELAGGREGATES） | **8**（+#145/#146 21 字符） | 8 | 0 |
+| GUID 重复（扩至 IfcRoot 全部） | **12 实例 / 5 组**（`1osWCvdx…`×4、`3rUtvHMJ…`×5、`2nQn0J45…`×2、`0PzsSEex…`×2、`0fXG4Ytz…`×2；现 `ifc_guid_dup` 0 命中） | 0 | 8（旧 `ifc_guid_dup` 已报） |
+| `solution.py` 无 `.write(` | n/a（standalone） | n/a | n/a |
+| 悬空 `#id` 引用（修语法后） | 0（不修时 32 条系被吞实体假象） | **1**（`#99→#26`，现 `ifc_bad_ref_line=0` 漏报） | 7（坏类名行不解析导致） |
+| ifcopenshell 0.9 打开 | 修 `$;`+删伪注释后 `OPEN OK IFC4 138`；validate：8 guid_len + 12 guid_dup + #56 rep 类型 + #55 PDS orphan | `Syntax error`（6 建筑 rep 错＋缺 #25–#27，`#99→#26`） | `Syntax error`（7 坏类名行） |
+
+**结论**：AC 终稿在新规范下会同时命中 32 行括号未闭合（`C_IFC_BAD`）、9 行伪 `#`（`C_IFC_BAD`）、1 条真实 `ifc_rep_bad`（#56）、6 条 `ifc_guid_bad`（+2 条扩类型后）、0 missing GlobalId、0 悬空引用（语法修复后 12 条 GUID 重复会由扩展检查抓到）——即新 lint 能在首次 hc 就给出与 grader 失败（`DH_P1:no_body`）一致的根因；AB 终稿则命中 6 条真实 `ifc_rep_bad`、8 条 guid_bad、1 悬空引用、6 PDS 孤儿（0 括号/伪注释）；AA 终稿命中 170 伪 `#` + 7 坏类名（无括号问题）。
+
+#### 7.15.B 合并与验证顺序
+- 同一 PR（P1-37，worker 开；截至 18:13Z 未开）建议 5 个 commit：① `_HC_IFC_REP_IDX` 移 IFCPROJECT + 单测；② 行级括号/`);`/伪 `#` lint + 实体 regex 防吞；③ GlobalId lint（missing/bad/dup 扩类型）+ `HC_IFC_API_PITFALLS` 铁律；④ `.write(` 诊断；⑤ convergence 延后 1 轮 + 单测。QA 复核：`pytest -q tests/test_fixes_p1_37*` + 三份真样（AC `f5b8bd09…`、AB mep `4447772b…`、AB data-center `52b41756…`）字段断言 + AA 旧真样回归（`ifc_bad_entity_class_n=7`、`ifc_pseudo_hash_n=170`）。
 
 ## 附录 A · 版本史累积头注（v1.15–v1.76，从旧版第 5 行原样归档）
 
