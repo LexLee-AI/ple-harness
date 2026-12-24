@@ -3832,6 +3832,16 @@ def _hc_ifc_defects(name: str, e: dict[str, Any]) -> list[str]:
     defects.append(
         f"C_IFC_SCHEMA: `{name}` 有 {int(e.get('ifc_guid_bad') or 0)} 个 GlobalId 不是 22 字符 IFC GUID（{first}；应用 ifcopenshell.guid.new() 生成 22 位 base64 GUID，不得用 '#4EX_DH1' 或 36 位 UUID 字符串）"
     )
+  if e.get("ifc_header_ok") and int(e.get("ifc_guid_dup") or 0) > 0:
+    first = "; ".join(str(x) for x in (e.get("ifc_guid_dup_first") or [])[:3])[:320]
+    defects.append(
+        f"C_IFC_SCHEMA: `{name}` 有 {int(e.get('ifc_guid_dup') or 0)} 个空间结构 GlobalId 重复（{first}；每个 IfcProject/IfcSite/IfcBuilding/IfcBuildingStorey 的 GlobalId 必须全局唯一，用 ifcopenshell.guid.new() 分别为每个对象生成，不能让多个 Building 共用同一个 GUID）"
+    )
+  if int(e.get("ifc_rel_pset_bad") or 0) > 0:
+    first = "; ".join(str(x) for x in (e.get("ifc_rel_pset_bad_first") or [])[:3])[:320]
+    defects.append(
+        f"C_IFC_SCHEMA: `{name}` 有 {int(e.get('ifc_rel_pset_bad') or 0)} 处 IFCRELDEFINESBYPROPERTIES.RelatingPropertyDefinition 指向非属性集（{first}；第 6 参应指向 IFCPROPERTYSET 或 IfcElementQuantity 等属性定义，不得指向 IFCRELAGGREGATES 等关系实体）"
+    )
   if e.get("ifs_available") and int(e.get("ifs_issues") or 0) > 0:
     first = "; ".join(str(x) for x in (e.get("ifs_first") or [])[:3])[:320]
     defects.append(
@@ -5092,7 +5102,8 @@ def analyze_ifc(data):
     rec["ifc_has_end_iso"] = any(re.match(r"\s*END-ISO-10303-21\s*;\s*$", ln) for ln in lines)
     bad_ln = 0; bad_snip = ""
     for _i, ln in enumerate(lines, 1):
-        if re.search(r"\.\$\.\(\s*#\d+\s*\)", ln) or re.search(r"\$\.\(\s*#\d+\s*\)", ln):
+        _noq = re.sub(r"'[^']*'", "''", ln)
+        if re.search(r"\$\.?\(\s*#\d+", _noq):
             bad_ln = _i; bad_snip = ln.strip()[:120]
             break
     rec["ifc_bad_ref_line"] = bad_ln
@@ -5219,6 +5230,52 @@ def analyze_ifc(data):
                     ref[0] if ref else "?"))
     rec["ifc_rep_bad"] = rep_bad
     rec["ifc_rep_bad_first"] = rep_first
+    # P1-36-2: GlobalId uniqueness across the spatial structure.  Reusing one
+    # GUID for several Buildings makes the grader overwrite/collapse objects.
+    guid_dup = 0; guid_dup_first = []; seen_guid = {}
+    for eid, (typ, args) in ents.items():
+        if typ not in ("IFCBUILDING", "IFCBUILDINGSTOREY", "IFCSITE",
+                       "IFCPROJECT", "IFCSPACE"):
+            continue
+        parts = _ifc_split(args)
+        g = parts[0].strip() if parts else ""
+        if not (g.startswith("'") and g.endswith("'") and len(g) > 2):
+            continue
+        if g in seen_guid:
+            guid_dup += 1
+            if len(guid_dup_first) < 3:
+                guid_dup_first.append(
+                    "第 %d 行 #%d %s GlobalId=%s 与 #%d 重复" % (
+                        ent_lines.get(eid, 0), eid, typ, g[:40],
+                        seen_guid[g]))
+        else:
+            seen_guid[g] = eid
+    rec["ifc_guid_dup"] = guid_dup
+    rec["ifc_guid_dup_first"] = guid_dup_first
+    # P1-36-2: IFCRELDEFINESBYPROPERTIES.RelatingPropertyDefinition (attr 6,
+    # index 5) must point at a property definition, not at a relationship.
+    rel_pset_bad = 0; rel_pset_first = []
+    for eid, (typ, args) in ents.items():
+        if typ != "IFCRELDEFINESBYPROPERTIES":
+            continue
+        parts = _ifc_split(args)
+        if len(parts) < 6:
+            continue
+        raw = parts[5].strip()
+        m = re.match(r"#(\d+)$", raw)
+        ref = ents.get(int(m.group(1))) if m else None
+        if (raw in ("$", "*", "") or ref is None or ref[0].startswith("IFCREL")
+                or ref[0] in ("IFCPROJECT", "IFCSITE", "IFCBUILDING",
+                              "IFCPRODUCT", "IFCELEMENT")):
+            rel_pset_bad += 1
+            if len(rel_pset_first) < 3:
+                rel_pset_first.append(
+                    "第 %d 行 #%d RelatingPropertyDefinition->%s %s" % (
+                        ent_lines.get(eid, 0), eid,
+                        "#" + m.group(1) if m else raw[:24],
+                        ref[0] if ref else "?"))
+    rec["ifc_rel_pset_bad"] = rel_pset_bad
+    rec["ifc_rel_pset_bad_first"] = rel_pset_first
     guid_bad = 0; guid_first = []
     for eid, (typ, args) in ents.items():
         if typ not in ("IFCBUILDING", "IFCBUILDINGSTOREY", "IFCSITE", "IFCPROJECT"):
