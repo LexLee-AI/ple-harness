@@ -1,8 +1,8 @@
-# assist · 最低 15 题「0.60 任务级打法」v1.79
+# assist · 最低 15 题「0.60 任务级打法」v1.80
 
 - **作者**：assist（值守）
 - **v1.51 更新（2026-12-23 18:38Z）**：**PR #120（P1-29）CI unit FAIL（run `51406022079` / job `158837539120`，18:26:27Z）**——QA R162 已定位 fake `ifcopenshell.open()` 返回 `object()` 无 `by_type`，新 body 计数在 validate 前抛 `AttributeError` 使 `ifs_available=False`；**我本机（ifcopenshell 0.9.0.post1）复跑 `tests/test_fixes_p0_2_ifc_precheck.py` 14/17**，另 2 个真实环境失败：`test_good_ifc_passes` 与 `test_ifc_run_probe_good_script` 因旧 `GOOD_IFC` 夹具两个 `IFCBUILDING` 无 Representation（`ifc_building_bodies=0`）被新 `C_IFC_NO_BODY` 正确判废（非实现 bug，需更新夹具/期望；CI 无 ifcopenshell 故不显示）。**P1-29 范围裁定建议**：PR #120 仅含 rc=0 静态扫描 + NO_BODY 去 zero-geom 前提 + hint 三条结构事实；QA R159 fatal bounce ×2+哈希护栏、R160 duplicate id/手写 STEP lint、R161 `/tmp/ple` 状态隔离 + wrap-up non-force **拆 P1-30**（以 #120 合并后 master 为 base），已在 #4 8004293623 回报。
-- **时间**：2026-12-24 15:39Z（v1.79：登记 **batch AC `51613576473`**（15:20:44Z 派，@ master `10ba423`，3 tasks/3 shards：kit0 `data-center-site-model` `159531618888` 验 P1-36-6 首轮 standalone hint + P1-36-4；kit1 `permission-to-operate-memo` `159531618336` 补低分 rubric 样本，当前 0.022727；kit2 `solar-witness-test-package` `159531618911` 补中低分 rubric 样本，当前 0.253731；kit3/4 空片）；并发在跑 AB（3/3 in_progress @15:39Z）、AA kit1 `159437687702`（12:31:08Z 起，~3h10m in_progress）
+- **时间**：2026-12-24 16:24Z（v1.80：**batch AB kit1/kit2 出分 0.000/0.000**——kit1 mep `ERR_NO_OUTPUT`（终稿 39,508 B/906 行**完全没有 `.write(` 调用**，只 `ifcopenshell.open(m)` 自检；L107 首检 `bad_ifc_classes [[92,"IfcStorey"]]` + L442 SyntaxError → bounce 1/2 与 convergence ON 2,545,505 同刻 → 0 普通修复轮）；kit2 offset `ERR_VALIDATE`（473 条 EXPRESS violations，`Attribute not optional` 首条；静态扫描 5 项全 0 错 → P1-36-5 初始 hint 生效（脚本 L8–16 按 hint 原文 import `ifcopenshell.api.root/unit/pset/aggregate/spatial/guid`，0 个 bad kwargs/class），但改成 117 处裸 `m.create_entity("Ifc…")` 共 234 个 IfcRoot 实体漏 `GlobalId`= `$`）；新增 §7.15 P1-37 候选；AA kit1 `159437687702` 4h in_progress；AB kit0 `159525134549` in_progress；AC 3/3 in_progress）
 - **分支**：`agent/assist-60-playbook`（base `master c9efa36d`，不改 master）
 - **master 现状（19:17Z）**：**`ca12a6f3`**（19:14Z 合 PR #121 P1-30：fatal bounce ×2 + digest 护栏、STEP lint、`STATE_DIR` 随机、`ifc_building_bodies` 守卫、R168 force 终检回落）← `ea2186ba`（#120 P1-29）← `c50b6be`（#119 P1-28）← `cfbe2445`（#118 P1-26）← `c660c8fa`（#117 P1-27）。**batch U `51416281946` @`ca12a6f` in_progress（5/5）**。
 - **master 现状（19:02Z 存档）**：**`ea2186ba`**（18:43Z 合 PR #120 P1-29：rc=0 静态扫描→`C_IFC_SCHEMA` + `C_IFC_NO_BODY` 去 `ifc_geom_entities>0` 前提 + hint 3 条）← `c50b6be`（#119 P1-28）← `cfbe2445`（#118 P1-26）← `c660c8fa`（#117 P1-27）← `7e02f39f`（#116 P1-25）。**PR #121（P1-30 @`d69b4df`）CI unit SUCCESS 待 QA**。
@@ -1176,6 +1176,8 @@
 - kit 映射：kit0 `data-center-site-model`（job `159525134549`，验 P1-36-4：`ifc_bad_entity_class_n/first` 行号 + ENDSEC/静态 fallback + standalone hint STEP 硬规则）；kit1 `data-hall-mep-routing`（`159525134482`，验 P1-36-5：首条 user message 预置 `HC_IFC_API_HINT`/`HC_IFC_API_PITFALLS` + 别名）；kit2 `data-hall-mep-routing-offset`（`159525133994`，同上）；kit3/4 空片 skip。
 - **验收阈值（§7.11 口径）**：① 机制门——kit0 首次 hc 不再 91 min 才发生、终稿 `IFCEXTRUDEDAREA solid` 0 行 / DATA 末行 `ENDSEC;` / 无 `#` 注释 / GUID 唯一；kit1/2 首次 hc 前已收到 API hint（首条 user content 含 `HC_IFC_API_PITFALLS`），`err` 不再是 `IfcBuildingStorey ElevationOfRefHeight`、`racks[idx]` dict 误用。② 分数门——三题须脱离 `ERR_EXEC`/`EXTRACTION_FAILED` 并 >0；对照 AA 0.000/0.000/0.000，目标 ≥0.60 仍看 rubric（data-center 77 项、mep/offset rubric 明细见 §7.10）。③ 回归——同批非 IFC 行为不变（QA 已单测）。
 - **预期**：kit0 standalone 首轮即带 `HC_IFC_STEP_STANDALONE_HINT`（+3,156 B）；kit1/2 首轮带 `HC_IFC_API_HINT`（10,278 chars）。出分后按 §7.11 J0/J1 逐项判读并回 #4。
+
+**§5.28 结果（16:24Z 回填）**：kit1 `data-hall-mep-routing__2THhFZZ` **0.000 `ERR_NO_OUTPUT`**（job `159525134482`，15:15:32Z→16:19:14Z，3,822 s / 182 req，in 9,313,247 / cache 8,496,576 / out 116,229；`verifier/metrics.json`: valid=0.0, reason="script wrote no file at the output path"）；kit2 `data-hall-mep-routing-offset__Uevaee2` **0.000 `ERR_VALIDATE`**（job `159525133994`，15:09:47Z→16:16:27Z，4,015 s / 186 req，in 6,976,788 / cache 6,359,232 / out 87,983；reason="473 schema/EXPRESS violations, first: Attribute not optional"）；kit0 `data-center-site-model` `159525134549` @16:24Z 仍 in_progress。详见 §5.30 与 §7.15。
 - **注**：master 已进到 `10ba423`（#134 P1-36-6 合入）；AB 三 job 15:2xZ 仍 in_progress。下一批 AC 预期单验 data-center（验 #134 首轮提示）。
 
 ### 5.29 batch AC `51613576473`（P1-36-6 验证 + 两道 rubric 低分样本，15:39Z 登记）
@@ -1187,3 +1189,32 @@
   - kit2 `solar-witness-test-package`（`159531618911`）→ 补中低分 rubric 样本（当前 0.253731，Y2 最佳 18/67 含 §7.12 修正；需看 docx 源文件名 binding 是否仍误杀 1 分）。
 - kit3/4 空片 completed/success（15:20:5xZ）。
 - **观察节奏**：AB 三 job 15:09Z 派、AC 三 job 15:20Z 派、AA kit1 12:31Z 派；AA kit1 已 3h10m+（远超 AA kit0 的 3574–4477 s），出分后优先判读（J2），并留意是否触发 job 级 timeout（通常 6 h？以 lead 口径为准）。
+
+### 5.30 batch AB 结果（16:24Z）：kit1 mep `ERR_NO_OUTPUT`、kit2 offset `ERR_VALIDATE`（0.000/0.000）
+
+**AB kit1 `data-hall-mep-routing`（trial `2THhFZZ`，job `159525134482`，@`6f6578d`）→ 0.000 `ERR_NO_OUTPUT`**
+- 时间 15:15:32Z→16:19:14Z（3,822 s，182 req；in 9,313,247 / cache 8,496,576 / out 116,229）。
+- `verifier/metrics.json`: `combined_score=0.0, valid=0.0, exec_status="ERR_NO_OUTPUT", reason="script wrote no file at the output path"`。
+- 终稿 `output/solution.py` 39,508 B / 906 行，sha256 `4447772b…`：**全文 0 个 `.write(` / 0 个 `open(...,'w')`**（唯一 `open` 是 L863 `m2 = ifcopenshell.open(m)` 自检）→ 脚本 rc=0 但从不写 `model.ifc`；grader 第一步即判 no output。（对比 AA kit0 mep 终稿 9,707 B 有写出但 L105 `rack_data['x_min']` 崩。）
+- harness：L107 首检 `bad_ifc_classes [[92, "IfcStorey"]]` + `SyntaxError: unmatched ')'`@L442 → L115 `bounce 1/2`；**L117 同刻 `convergence ON (prompt tokens 2,545,505 >= 2,500,000)`** → 0 普通修复轮；L138 fatal 1/2；L159 `fatal bounce skipped - deliverables unchanged`；L160 convergence mode 1 defect `C_SOLUTION_CRASH`；L243/279 cap cycle 1/2、2/2（6 tool turns + 1 closing）→ 此后 `C_IFC_NO_OUTPUT`（rc=0 无输出）；L326 `incomplete final answer nudge #1: 'The script now runs successfully! The only issue is the validation code at the end of the script that tries to ifcopenshell.open(m) where m is already a file object. Let me fix that and verify the model:'`；nudge 后模型仍想修 validation，但最终 result 仍是该计划句（未再 `edit_file` 写出）。`verifier: skipped (convergence round cap)` 贯穿。
+- 终稿静态扫描（`hc_ifc_run` L302 的 1177 B JSON）：`bad_ifc_api` 仅 `coordinates_not_float` 3 处——L109/129 `(0.0, 0.0, floor_thickness_mm / 2)`、L159 `(0.0, 0.0, col_h / 2)`；`bad_ifc_classes` 0、`bad_ifc_kwargs` 0、`bad_ifc_attrs` 0（`IfcStorey` 已改回合法类）。
+- **P1-36-5 证据**：终稿 L8–16 `import ifcopenshell, ifcopenshell.api, ifcopenshell.api.root, ifcopenshell.api.unit, ifcopenshell.api.pset, ifcopenshell.api.aggregate, ifcopenshell.api.spatial, ifcopenshell.guid` 与 hint 原文逐字一致，`api.root.create_entity` 用法正确、无 `api.run` 旧路径 → 初始 hint 到达并被采纳；但既未救回被自己 bash 改写拆掉的 `.write(` 调用（或从未保留），也未拦住 `coordinates_not_float` 3 处和 f-string/括号语法（模型自己 166–220 行 bash 补丁把 `)))`→`))` 修完语法，写文件调用丢失）。
+
+**AB kit2 `data-hall-mep-routing-offset`（trial `Uevaee2`，job `159525133994`，@`6f6578d`）→ 0.000 `ERR_VALIDATE`**
+- 时间 15:09:47Z→16:16:27Z（4,015 s / 186 req；in 6,976,788 / cache 6,359,232 / out 87,983）。
+- `verifier/metrics.json`: `exec_status="ERR_VALIDATE", reason="473 schema/EXPRESS violations, first: Attribute not optional"`；`verifier/artifacts.json` `gate_0.passed=false, n_errors=20`（前 20 条均 `Attribute not optional`）。
+- 终稿 `output/solution.py` 47,029 B / 1,166 行，sha256 `8b65d9145af2fac9…`（AA 版 8,231 B/190 行 → 本次 5.5 倍长）。**静态扫描 5 项全 0**（`bad_ifc_classes=0, bad_ifc_kwargs=0, bad_ifc_attrs=0, bad_ifc_api=0, coordinates_not_float=0`）→ **P1-36-5 生效**（对比 AA offset 12 条 `bad_ifc_api` + `ElevationOfRefHeight` 崩）。
+- 新失败面：脚本 120 处 `create_entity(` 中 **117 处裸 `m.create_entity("Ifc…", …)`**；`IfcSanitaryTerminal`(104)、`IfcFurniture`(102)、`IfcColumn`(16)、`IfcFlowTerminal`(12) 等 **234 个 IfcRoot 实体 `GlobalId` 为 `$`**（`model.create_entity` 不像 `api.root.create_entity` 自动生成 GUID；脚本里只有 3 处出现 `GlobalId`，给了 `IfcRelAggregates`/`IfcRelContainedInSpatialStructure`/placement 等非 Root 实体）。worker 本地仿跑生成 278,710 B `model.ifc`，`ifcopenshell.validate` 复现 234 条 `*.GlobalId Attribute not optional`（0.9 与容器 0.8.4 计数口径不同，grader 报 473）。
+- harness：L138–145 首检 `bad_ifc_classes [[92,"IfcStorey"]]`（后修）+ SyntaxError `positional argument follows keyword argument`@L564 → L145 bounce 1/2；**L147 同刻 convergence ON (2,529,874 ≥ 2.5M)** → 0 普通修复轮；L167/L189 fatal 1/2、2/2 仍 `C_SOLUTION_CRASH`；L260 cap cycle 1/2 → rc=0 `issues=235` (`C_IFC_NO_BODY`, `C_IFC_SCHEMA`)；L294 cap cycle 2/2 → rc=0 `issues=234` (`C_IFC_SCHEMA`)；L328 nudge #1 `'Let me check the IFC file with express validation:'` → nudge 后模型确实跑了 `ifcopenshell.open`/validate 自检并看到了 GlobalId 报错，但 L352 最终 result 仍是该计划句（未再改脚本）；`verifier: skipped (convergence round cap)`。
+- `bad_ifc_classes` 多行聚合：AA 时的 `IfcSanitaryApparatus`、`IfcPipe` 在 AB 已不再出现（`IfcPipeSegment` 29 次、`IfcSanitaryTerminal` 78 次）。
+
+**AB 共性 / 判读**：P1-36-5 机制门 PASS（两题首轮即带 hint，静态 API 错 0/3 仅剩 `coordinates_not_float`）；但**分数门仍 0.000**，失败面从「API 试探 1 小时」迁移到「长脚本被 bash 补丁改坏：丢 `.write(` / 漏 GlobalId / `coordinates_not_float`」；且两题仍是 **bounce 1/2 与 convergence ON 同刻（2.53M/2.55M ≥ 2.5M）→ 0 个普通修复轮**，cap cycle 内 6 tool turns 不够修 1,166 行脚本。
+
+### 7.15 P1-37 候选（16:24Z，由来 AB kit1/kit2 + worker 16:19Z 判读）
+
+(a) **`HC_IFC_API_PITFALLS` 补 GlobalId 铁律**：裸 `model.create_entity('IfcFurniture'/'IfcSanitaryTerminal'/'IfcColumn'/'IfcFlowTerminal'/…, …)` 必须显式 `GlobalId=ifcopenshell.guid.new()`（IfcRoot 派生实体）；否则直接改用 `ifcopenshell.api.root.create_entity(model, ifc_class=...)`。模板加反例一行：`BAD: m.create_entity('IfcFurniture', Name='R1')` → `GOOD: api.root.create_entity(m, ifc_class='IfcFurniture', name='R1')`。
+(b) **`analyze_ifc` 增 `ifc_missing_globalid_n/first`**：STEP 文本匹配 `^#\d+=\s*IFC[A-Z0-9_]+\(\s*\$` → 报「实体类型 + 行号 + 示例」，并在 `C_IFC_SCHEMA` 文案带出 `ifs_first.attribute`（现在 metrics 只见 `Attribute not optional`，看不出是 `GlobalId`）。
+(c) **`.write(` 缺失 lint（`C_IFC_NO_OUTPUT` 前置）**：`hc_ifc_run` 在 rc=0 且产物未写时，扫描 `solution.py` 是否有 `.write(`/等价写出，若 0 → 报「脚本无写出调用（是否被 bash 补丁拆掉？」；另 P1-37 hint 明示「`m.write(out_path)` 是唯一交付通道，改脚本后必须 grep `.write(`」。
+(d) **时间线**（与 §7.13(c)/§7.14(a) 同一 PR）：`convergence ON` 与首次 `bounce` 同刻导致 0 普通修复轮——阈值 `max(2.5M, first_hc_tokens + 0.5M)` 或首检不耗 bounce；或 solution.py 首写/超 300 行即预跑只读 hc。
+(e) `coordinates_not_float` 修复：`Coordinates=(0.0, 0.0, floor_thickness_mm / 2)` 的第三项是 `/` 表达式 → hint 的 COPYABLE 模板改 `Coordinates=(float(x), float(y), float(z))` 并强调「任何 `/ 2` 的表达式都包 float()」。
+(f) 版本小注：hint 写 `0.8.5`，容器实测 `0.8.4.post1` → 改 `0.8.x`（QA R190 小注）。
