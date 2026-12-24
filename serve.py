@@ -7398,6 +7398,16 @@ class Agent:
     self.conv_cap = max(0, HC_CONVERGE_MAX_ROUNDS)
     self.conv_trigger = ""
     self.conv_hard_trigger = ""
+    # P1-37b: when the first ordinary hc bounce coincides with a soft budget
+    # convergence trigger, keep convergence OFF for one ordinary repair
+    # round.  hc_defer_digest is the snapshot digest at that bounce; if the
+    # deliverable is still byte-identical after the model has had its turn,
+    # convergence turns on immediately instead of spending another round.
+    self.hc_defer_repair = False
+    self.hc_defer_used = False
+    self.hc_defer_digest = ""
+    self.hc_defer_waiting_model = False
+    self.hc_defer_changed_logged = False
     self.verify_fails = 0
     self.cum_prompt_tokens = 0
     self.cum_completion_tokens = 0
@@ -7495,8 +7505,14 @@ class Agent:
                 continue
             except Exception as exc:  # pylint: disable=broad-except
               await self.session.log(f"v4 hc pre-convergence gate failed ({str(exc)[:160]})")
-          await self.enter_convergence(reason)
-          if self.conv_cap <= 0:
+          if await self.hc_defer_convergence_round(reason):
+            # P1-37b: bounce 1/2 at the same moment as the soft budget
+            # trigger; keep this loop ordinary so the model gets one real
+            # repair turn and the next hc evaluates it in ordinary mode.
+            pass
+          else:
+            await self.enter_convergence(reason)
+          if self.conv_cap <= 0 and self.convergence:
             await self.wrap_up_gates()
             await self.save_hc_state()
             msg = (
@@ -9591,6 +9607,7 @@ class Agent:
     """M7: turns convergence mode on once (notice appended to the loop)."""
     if self.convergence:
       return
+    self.hc_defer_repair = False
     self.convergence = True
     self.conv_rounds = 0
     cap = max(0, HC_CONVERGE_MAX_ROUNDS)
@@ -9631,6 +9648,10 @@ class Agent:
           "conv_rounds": self.conv_rounds,
           "conv_cap": self.conv_cap,
           "conv_trigger": self.conv_trigger,
+          "hc_defer_repair": bool(getattr(self, "hc_defer_repair", False)),
+          "hc_defer_digest": str(getattr(self, "hc_defer_digest", "") or ""),
+          "hc_defer_waiting_model": bool(
+              getattr(self, "hc_defer_waiting_model", False)),
           "verify_fails": self.verify_fails,
           "cum_prompt_tokens": self.cum_prompt_tokens,
           "cum_completion_tokens": self.cum_completion_tokens,
@@ -9685,6 +9706,77 @@ class Agent:
                    int(rec.get("size") or 0)])
     return hashlib.sha256(
         json.dumps(rows, sort_keys=True).encode("utf-8")).hexdigest()
+
+  @staticmethod
+  def _hc_convergence_deferrable(reason: str) -> bool:
+    """P1-37b: only soft token/elapsed triggers defer for one repair round.
+
+    Hard caps and verifier-FAILED convergence must fire immediately.
+    """
+    r = str(reason or "")
+    if not r:
+      return False
+    if r.startswith("hard cap ") or r.startswith("verifier FAILED "):
+      return False
+    return r.startswith("prompt tokens ") or " min elapsed >=" in r
+
+  async def hc_refresh_snapshot_digest(self) -> str:
+    """Re-probe deliverables and return the fresh snapshot digest.
+
+    Used only while the P1-37b deferral is active, so a no-op model turn can
+    be detected (digest unchanged -> convergence ON immediately) without
+    waiting for the next hc_gate.
+    """
+    self.hc_snapshot = None
+    probe = getattr(self, "hc_probe", None)
+    if probe is not None:
+      try:
+        await probe()
+      except Exception:  # pylint: disable=broad-except
+        pass
+    return self.hc_snapshot_digest()
+
+  async def hc_defer_convergence_round(self, reason: str) -> bool:
+    """P1-37b: hold convergence OFF for one ordinary repair round.
+
+    Called at the top of run() before enter_convergence().  Returns True when
+    this loop iteration must stay in ordinary mode.  The first call after the
+    bounce lets the model take its repair turn; later calls stay deferred only
+    while the deliverable digest changed since the bounce snapshot.  If the
+    digest is unchanged after that turn, convergence is allowed to turn on
+    immediately (returns False) so no round is wasted.
+    """
+    if not getattr(self, "hc_defer_repair", False):
+      return False
+    if not self._hc_convergence_deferrable(reason):
+      self.hc_defer_repair = False
+      return False
+    if getattr(self, "hc_defer_waiting_model", False):
+      self.hc_defer_waiting_model = False
+      await self.session.log(
+          "v4 hc: convergence deferred one repair round "
+          f"(first bounce coincided with {reason})"
+      )
+      try:
+        await self.save_hc_state()
+      except Exception:  # pylint: disable=broad-except
+        pass
+      return True
+    cur = await self.hc_refresh_snapshot_digest()
+    if cur != str(getattr(self, "hc_defer_digest", "") or ""):
+      if not getattr(self, "hc_defer_changed_logged", False):
+        self.hc_defer_changed_logged = True
+        await self.session.log(
+            "v4 hc: convergence deferral active - deliverable changed; "
+            "next hc evaluates in ordinary mode"
+        )
+      return True
+    self.hc_defer_repair = False
+    await self.session.log(
+        "v4 hc: convergence deferral ended - deliverable digest unchanged "
+        "after repair round"
+    )
+    return False
 
   async def hc_conv_cap_check(self) -> bool:
     """P1-30(c): one non-force gate at the convergence round cap.
@@ -9805,6 +9897,7 @@ class Agent:
         "warnings": [w[:120] for w in m3_warn[:8]],
     }
     if not defects:
+      self.hc_defer_repair = False
       if m3_warn:
         # M3 warnings only (state-only direct answers, or deliverable text
         # unchanged since the last M3 check): no bounce; the verifier takes
@@ -9829,6 +9922,22 @@ class Agent:
       )
       await self.save_hc_state()
       return "pass"
+    if not conv and getattr(self, "hc_defer_repair", False):
+      # P1-37b: the repair turn after the deferred bounce just produced its
+      # final answer (hc_gate runs after a no-tool reply).  If the deliverable
+      # digest did not move, convergence turns on immediately (no wasted
+      # ordinary bounce); if it changed, the next hc evaluates it in ordinary
+      # mode and only a still-failing result is followed by convergence ON.
+      cur_dig = self.hc_snapshot_digest()
+      same_digest = (
+          not getattr(self, "hc_defer_waiting_model", False)
+          and cur_dig == str(getattr(self, "hc_defer_digest", "") or ""))
+      self.hc_defer_repair = False
+      if same_digest:
+        r2 = self.hc_budget_reason()
+        if r2 and self._hc_convergence_deferrable(r2):
+          await self.enter_convergence(r2)
+          conv = True
     if conv:
       # P1-15: a fatal defect that makes the grader return 0 (model.ifc not
       # SPF / register missing columns / missing archive / bad DXF /
@@ -9911,6 +10020,16 @@ class Agent:
       return "pass"
     if self.hc_round < HC_ROUNDS:
       self.hc_round += 1
+      # P1-37b: first ordinary bounce coinciding with a soft (token/elapsed)
+      # convergence trigger -> hold convergence OFF for one repair round.
+      if self.hc_round == 1 and not getattr(self, "hc_defer_used", False):
+        r1 = self.hc_budget_reason()
+        if self._hc_convergence_deferrable(r1):
+          self.hc_defer_used = True
+          self.hc_defer_repair = True
+          self.hc_defer_digest = self.hc_snapshot_digest()
+          self.hc_defer_waiting_model = True
+          self.hc_defer_changed_logged = False
       self.messages.append({
           "role": "user",
           "content": hc_fix_prompt(

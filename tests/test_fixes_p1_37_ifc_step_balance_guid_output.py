@@ -490,3 +490,178 @@ if __name__ == "__main__":
     test_globalid_ast_scanner_complete_root_table()
     test_p1_37_convergence_timeline()
     print("ok")
+
+def test_p1_37_convergence_defers_one_repair_round():
+    """P1-37b (§7.15.5): the first hc bounce coinciding with a soft budget
+    trigger keeps convergence OFF for one ordinary repair round.
+
+    Timeline A (deliverable edited):
+      bounce 1/2 (NO convergence ON) -> model repair turn -> digest changed,
+      still deferred -> next hc evaluates in ordinary mode -> bounce 2/2 ->
+      next loop top convergence ON -> fatal bounce 1/2.
+    Timeline B (deliverable not edited): after the model turn the digest is
+    unchanged -> convergence ON immediately, with no wasted bounce 2/2.
+    """
+    # Only soft token/elapsed triggers may be deferred.
+    assert serve.Agent._hc_convergence_deferrable(
+        "prompt tokens 2550000 >= 2500000")
+    assert serve.Agent._hc_convergence_deferrable(
+        "95 min elapsed >= 90 min")
+    assert not serve.Agent._hc_convergence_deferrable(
+        "hard cap prompt tokens 12000000 >= 10000000")
+    assert not serve.Agent._hc_convergence_deferrable(
+        "verifier FAILED 2 times")
+
+    snap = {"files": {"model.ifc": {"sha256": "a" * 64, "size": 12}}}
+    a = _timeline_agent(snap)
+    a.cum_prompt_tokens = 2_550_000
+
+    async def probe():
+      a.hc_snapshot = snap
+
+    a.hc_probe = probe
+    reason = a.hc_budget_reason()
+    assert "prompt tokens" in reason, reason
+
+    assert asyncio.run(a.hc_gate()) == "bounce"
+    assert a.hc_round == 1 and a.hc_defer_repair is True
+    assert a.hc_defer_waiting_model is True
+    assert any("v4 hc: bounce 1/2" in x for x in a.logs), a.logs
+    assert not any("convergence ON" in x for x in a.logs), a.logs
+
+    # Loop top right after the bounce: convergence is deferred so the model
+    # gets its ordinary repair turn.
+    assert asyncio.run(a.hc_defer_convergence_round(reason)) is True
+    assert a.hc_defer_waiting_model is False
+    assert any("convergence deferred one repair round" in x
+               for x in a.logs), a.logs
+    assert not any("convergence ON" in x for x in a.logs), a.logs
+
+    # Model edits the deliverable; next loop top still stays ordinary while
+    # the digest differs from the bounce snapshot.
+    snap["files"]["model.ifc"]["sha256"] = "b" * 64
+    assert asyncio.run(a.hc_defer_convergence_round(reason)) is True
+    assert any("deliverable changed; next hc evaluates in ordinary mode" in x
+               for x in a.logs), a.logs
+    assert not any("convergence ON" in x for x in a.logs), a.logs
+
+    # Next hc evaluates the edited deliverable in ORDINARY mode: still
+    # defective -> bounce 2/2; convergence is still not on yet.
+    assert asyncio.run(a.hc_gate()) == "bounce"
+    assert a.hc_round == 2 and a.hc_defer_repair is False
+    assert any("v4 hc: bounce 2/2" in x for x in a.logs), a.logs
+    assert not any("convergence ON" in x for x in a.logs), a.logs
+
+    # Following loop top now turns convergence ON; the next gate is fatal 1/2.
+    assert asyncio.run(a.hc_defer_convergence_round(reason)) is False
+    asyncio.run(a.enter_convergence(reason))
+    assert any("convergence ON" in x for x in a.logs), a.logs
+    assert asyncio.run(a.hc_gate()) == "bounce"
+    assert a.fatal_bounce_count == 1
+    assert any("convergence fatal bounce (once)" in x for x in a.logs), a.logs
+
+    # Timeline B1: model takes a tool turn that does not change the
+    # deliverable -> loop top sees unchanged digest -> convergence ON now.
+    snap2 = {"files": {"model.ifc": {"sha256": "c" * 64, "size": 12}}}
+    b = _timeline_agent(snap2)
+    b.cum_prompt_tokens = 2_550_000
+
+    async def probe2():
+      b.hc_snapshot = snap2
+
+    b.hc_probe = probe2
+    r2 = b.hc_budget_reason()
+    assert asyncio.run(b.hc_gate()) == "bounce"
+    assert b.hc_defer_repair is True and b.hc_round == 1
+    assert asyncio.run(b.hc_defer_convergence_round(r2)) is True
+    assert asyncio.run(b.hc_defer_convergence_round(r2)) is False
+    assert any("deliverable digest unchanged" in x for x in b.logs), b.logs
+    assert not any("convergence ON" in x for x in b.logs), b.logs
+    asyncio.run(b.enter_convergence(r2))
+    assert any("convergence ON" in x for x in b.logs), b.logs
+
+    # Timeline B2: model answers without editing -> hc_gate sees the same
+    # digest after the repair turn and turns convergence ON immediately
+    # before its fatal bounce (no ordinary bounce 2/2).
+    snap3 = {"files": {"model.ifc": {"sha256": "d" * 64, "size": 12}}}
+    c = _timeline_agent(snap3)
+    c.cum_prompt_tokens = 2_550_000
+
+    async def probe3():
+      c.hc_snapshot = snap3
+
+    c.hc_probe = probe3
+    r3 = c.hc_budget_reason()
+    assert asyncio.run(c.hc_gate()) == "bounce"
+    assert asyncio.run(c.hc_defer_convergence_round(r3)) is True
+    assert asyncio.run(c.hc_gate()) == "bounce"
+    assert c.convergence is True and c.fatal_bounce_count == 1
+    assert any("convergence ON" in x for x in c.logs), c.logs
+    assert any("convergence fatal bounce (once)" in x for x in c.logs), c.logs
+    assert not any("bounce 2/2" in x for x in c.logs), c.logs
+
+def test_p1_37_convergence_defer_run_loop():
+    """Full run() wiring: bounce 1/2 is followed by one ordinary repair turn
+    and an ordinary hc evaluation; convergence ON only appears after that
+    evaluation still fails (bounce 2/2)."""
+    sys.path.insert(0, os.path.join(ROOT, "tests"))
+    from test_v4_hardchecks import SMALL_INST, build_small_zip, _hc_env  # noqa: E402
+    from test_v4_rubric import FakeSession, make_reply  # noqa: E402
+
+    old = (serve.HC_ROUNDS, serve.HC_MIN_SECONDS, serve.STATE_DIR,
+           serve.HARDCHECK_ENABLED, serve.HC_CONVERGE_MAX_ROUNDS,
+           serve.VERIFY_ROUNDS, serve.LEDGER_ENABLED, serve.AUDIT_ROUNDS)
+    try:
+      serve.HARDCHECK_ENABLED = True
+      serve.HC_ROUNDS = 2
+      serve.HC_MIN_SECONDS = 240
+      serve.AUDIT_ROUNDS = 0
+      serve.VERIFY_ROUNDS = 0
+      serve.LEDGER_ENABLED = False
+      serve.HC_CONVERGE_MAX_ROUNDS = 5
+      tmp = _hc_env(tempfile.mkdtemp(prefix="ple_defer_run_"))
+      serve.STATE_DIR = os.path.join(tmp, "ple_state")
+      zpath = os.path.join(tmp, "output", "submission.zip")
+      build_small_zip(zpath, good=False)
+      sess = FakeSession(tmp, SMALL_INST, seconds=3600)
+      ag = serve.Agent(sess)
+      state = {"n": 0}
+
+      async def fake_complete(self, tool_choice="auto", reserve=None, head=None):
+        state["n"] += 1
+        n = state["n"]
+        self.prompt_tokens = 100
+        self.total_tokens += 100
+        if n == 1:
+          self.cum_prompt_tokens = 2_550_000
+          return make_reply("Wrote the package to output/submission.zip.")
+        if n == 2:
+          # changed bytes, still broken: ordinary hc after the repair round
+          # must evaluate this deliverable and issue bounce 2/2
+          with open(zpath, "ab") as fh:
+            fh.write(b"X")
+          return make_reply("Trying a fix.")
+        build_small_zip(zpath, good=True)
+        return make_reply("Wrote the package to output/submission.zip.")
+
+      orig = serve.Agent.complete
+      serve.Agent.complete = fake_complete
+      try:
+        out = asyncio.run(ag.run())
+      finally:
+        serve.Agent.complete = orig
+      assert out == "Wrote the package to output/submission.zip.", out
+      assert state["n"] == 3 and ag.hc_round == 2 and ag.hc_pass is True
+      logs = sess.logs
+      i1 = next(i for i, x in enumerate(logs) if "v4 hc: bounce 1/2" in x)
+      idf = next(i for i, x in enumerate(logs)
+                 if "convergence deferred one repair round" in x)
+      i2 = next(i for i, x in enumerate(logs) if "v4 hc: bounce 2/2" in x)
+      ic = next(i for i, x in enumerate(logs) if "v4 hc: convergence ON" in x)
+      assert i1 < idf < i2 < ic, (i1, idf, i2, ic, logs)
+      assert ag.convergence is True and ag.fatal_bounce_count == 0
+    finally:
+      (serve.HC_ROUNDS, serve.HC_MIN_SECONDS, serve.STATE_DIR,
+       serve.HARDCHECK_ENABLED, serve.HC_CONVERGE_MAX_ROUNDS,
+       serve.VERIFY_ROUNDS, serve.LEDGER_ENABLED,
+       serve.AUDIT_ROUNDS) = old
