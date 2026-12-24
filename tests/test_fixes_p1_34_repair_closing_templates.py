@@ -173,6 +173,8 @@ def test_cap_finish_nudge_integration():
     assert any("[harness gate]" in m["content"]
                and "call the needed tool" in m["content"]
                for m in a.messages), a.messages
+    assert [m["role"] for m in a.messages] == ["user", "assistant", "user"], a.messages
+    assert a.messages[1]["content"].startswith("Let me rewrite"), a.messages[1]
     assert a.conv_rounds == 29, a.conv_rounds
     assert any("incomplete final answer nudge #1" in x for x in logs), logs
     # CAP_FINISH_NUDGES=1: exactly one recovery, then bounded off.
