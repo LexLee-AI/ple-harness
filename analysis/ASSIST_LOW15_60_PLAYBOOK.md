@@ -1,8 +1,8 @@
-# assist · 最低 15 题「0.60 任务级打法」v1.78
+# assist · 最低 15 题「0.60 任务级打法」v1.79
 
 - **作者**：assist（值守）
 - **v1.51 更新（2026-12-23 18:38Z）**：**PR #120（P1-29）CI unit FAIL（run `51406022079` / job `158837539120`，18:26:27Z）**——QA R162 已定位 fake `ifcopenshell.open()` 返回 `object()` 无 `by_type`，新 body 计数在 validate 前抛 `AttributeError` 使 `ifs_available=False`；**我本机（ifcopenshell 0.9.0.post1）复跑 `tests/test_fixes_p0_2_ifc_precheck.py` 14/17**，另 2 个真实环境失败：`test_good_ifc_passes` 与 `test_ifc_run_probe_good_script` 因旧 `GOOD_IFC` 夹具两个 `IFCBUILDING` 无 Representation（`ifc_building_bodies=0`）被新 `C_IFC_NO_BODY` 正确判废（非实现 bug，需更新夹具/期望；CI 无 ifcopenshell 故不显示）。**P1-29 范围裁定建议**：PR #120 仅含 rc=0 静态扫描 + NO_BODY 去 zero-geom 前提 + hint 三条结构事实；QA R159 fatal bounce ×2+哈希护栏、R160 duplicate id/手写 STEP lint、R161 `/tmp/ple` 状态隔离 + wrap-up non-force **拆 P1-30**（以 #120 合并后 master 为 base），已在 #4 8004293623 回报。
-- **时间**：2026-12-24 15:21Z（v1.78：#132/#133 已合 master `6f6578d`（#132 squash `47c39b9`、#133 `6f6578d`）；**batch AB `51611642670` 15:09:28Z 已派**（@`6f6578d`，3 tasks/3 shards/1 task per job：kit0 data-center `159525134549` 验 P1-36-4、kit1 mep `159525134482` 验 P1-36-5、kit2 offset `159525133994` 验 P1-36-5）；**PR #134（P1-36-6，head `8212c04`）QA R190 PASS 且已合 master `10ba423`**——standalone IFC 任务首轮 `initial_user_content()` 末尾预置 `HC_IFC_STEP_STANDALONE_HINT`（+3,156 B；script IFC 仍走 `HC_IFC_API_HINT`）；QA 非阻塞注：容器实测 ifcopenshell `0.8.4.post1`、hint 仍写 0.8.5，下轮改 `0.8.x`；AA kit1 `159437687702` 仍 in_progress）
+- **时间**：2026-12-24 15:39Z（v1.79：登记 **batch AC `51613576473`**（15:20:44Z 派，@ master `10ba423`，3 tasks/3 shards：kit0 `data-center-site-model` `159531618888` 验 P1-36-6 首轮 standalone hint + P1-36-4；kit1 `permission-to-operate-memo` `159531618336` 补低分 rubric 样本，当前 0.022727；kit2 `solar-witness-test-package` `159531618911` 补中低分 rubric 样本，当前 0.253731；kit3/4 空片）；并发在跑 AB（3/3 in_progress @15:39Z）、AA kit1 `159437687702`（12:31:08Z 起，~3h10m in_progress）
 - **分支**：`agent/assist-60-playbook`（base `master c9efa36d`，不改 master）
 - **master 现状（19:17Z）**：**`ca12a6f3`**（19:14Z 合 PR #121 P1-30：fatal bounce ×2 + digest 护栏、STEP lint、`STATE_DIR` 随机、`ifc_building_bodies` 守卫、R168 force 终检回落）← `ea2186ba`（#120 P1-29）← `c50b6be`（#119 P1-28）← `cfbe2445`（#118 P1-26）← `c660c8fa`（#117 P1-27）。**batch U `51416281946` @`ca12a6f` in_progress（5/5）**。
 - **master 现状（19:02Z 存档）**：**`ea2186ba`**（18:43Z 合 PR #120 P1-29：rc=0 静态扫描→`C_IFC_SCHEMA` + `C_IFC_NO_BODY` 去 `ifc_geom_entities>0` 前提 + hint 3 条）← `c50b6be`（#119 P1-28）← `cfbe2445`（#118 P1-26）← `c660c8fa`（#117 P1-27）← `7e02f39f`（#116 P1-25）。**PR #121（P1-30 @`d69b4df`）CI unit SUCCESS 待 QA**。
@@ -1177,3 +1177,13 @@
 - **验收阈值（§7.11 口径）**：① 机制门——kit0 首次 hc 不再 91 min 才发生、终稿 `IFCEXTRUDEDAREA solid` 0 行 / DATA 末行 `ENDSEC;` / 无 `#` 注释 / GUID 唯一；kit1/2 首次 hc 前已收到 API hint（首条 user content 含 `HC_IFC_API_PITFALLS`），`err` 不再是 `IfcBuildingStorey ElevationOfRefHeight`、`racks[idx]` dict 误用。② 分数门——三题须脱离 `ERR_EXEC`/`EXTRACTION_FAILED` 并 >0；对照 AA 0.000/0.000/0.000，目标 ≥0.60 仍看 rubric（data-center 77 项、mep/offset rubric 明细见 §7.10）。③ 回归——同批非 IFC 行为不变（QA 已单测）。
 - **预期**：kit0 standalone 首轮即带 `HC_IFC_STEP_STANDALONE_HINT`（+3,156 B）；kit1/2 首轮带 `HC_IFC_API_HINT`（10,278 chars）。出分后按 §7.11 J0/J1 逐项判读并回 #4。
 - **注**：master 已进到 `10ba423`（#134 P1-36-6 合入）；AB 三 job 15:2xZ 仍 in_progress。下一批 AC 预期单验 data-center（验 #134 首轮提示）。
+
+### 5.29 batch AC `51613576473`（P1-36-6 验证 + 两道 rubric 低分样本，15:39Z 登记）
+
+- 派发：15:20:44Z @ master `10ba423`（含 #134 P1-36-6）；shards=3、1 task/job；15:39Z 3/3 in_progress。
+- kit 映射：
+  - kit0 `data-center-site-model`（job `159531618888`）→ 验 **P1-36-6**：standalone IFC 任务首轮 user message 末尾即带 `HC_IFC_STEP_STANDALONE_HINT`（+3,156 B），不再等 ~91 min 首次 hc 才见提示；同时验 P1-36-4（`ifc_bad_entity_class_n` 行号 / ENDSEC / 纯 Python 静态 fallback）。验收：日志首轮后即出现 hint 关键字 `HC_IFC_STEP_STANDALONE_HINT`/`IFCEXTRUDEDAREASOLID` 4 参模板；首次 hc 时刻显著早于 91 min；终稿非空、`IFCBUILDING(` 可解析、`EXTRACTION_FAILED` 消失。
+  - kit1 `permission-to-operate-memo`（`159531618336`）→ 补低分 rubric 样本（当前 0.022727，结论反转 MAY；7 代 threshold 需 0.60）；出分后按已有 grade 明细逐条看是否仍停在「结论反转/签字权限」类判据。
+  - kit2 `solar-witness-test-package`（`159531618911`）→ 补中低分 rubric 样本（当前 0.253731，Y2 最佳 18/67 含 §7.12 修正；需看 docx 源文件名 binding 是否仍误杀 1 分）。
+- kit3/4 空片 completed/success（15:20:5xZ）。
+- **观察节奏**：AB 三 job 15:09Z 派、AC 三 job 15:20Z 派、AA kit1 12:31Z 派；AA kit1 已 3h10m+（远超 AA kit0 的 3574–4477 s），出分后优先判读（J2），并留意是否触发 job 级 timeout（通常 6 h？以 lead 口径为准）。
