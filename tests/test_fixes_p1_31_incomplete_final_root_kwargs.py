@@ -131,19 +131,22 @@ def test_cap_fatal_repair():
     a = _cap_agent(defects=["C_SOLUTION_CRASH: `solution.py` rc=1"])
     rounds = serve.CAP_FATAL_REPAIR_ROUNDS
     turns = serve.CAP_FATAL_REPAIR_TURNS
-    assert rounds >= 1 and turns >= 4, (rounds, turns)
+    closing = serve.CAP_FATAL_REPAIR_CLOSING_TURNS
+    assert rounds >= 1 and turns >= 4 and closing >= 1, (rounds, turns, closing)
     for i in range(1, rounds + 1):
         assert asyncio.run(a.cap_fatal_repair()) is True, a.logs
-        assert a.conv_rounds == 30 - turns, a.conv_rounds
+        assert a.conv_rounds == 30 - turns - closing, a.conv_rounds
         assert len(a.messages) == i
         m = a.messages[-1]["content"]
         assert f"Repair cycle {i}/{rounds}" in m, m
         assert f"{turns} consecutive tool turns" in m, m
         assert "tool results returned to you between turns" in m, m
+        assert f"{closing} closing turn" in m, m
+        assert "standalone `python3 <<` API-probe" in m, m
         assert "do NOT rewrite the whole file from scratch" in m, m
         assert "If the deliverable file is missing (C_MISSING_FILE)" in m, m
         assert "C_SOLUTION_CRASH" in m and "targeted edit" in m, m
-        assert any(f"convergence cap fatal repair cycle {i}/{rounds} ({turns} tool turns)" in s
+        assert any(f"convergence cap fatal repair cycle {i}/{rounds} ({turns} tool turns + {closing} closing)" in s
                    for s in a.logs), a.logs
         if i < rounds:
             assert a._cap_repair_done is False
@@ -171,7 +174,7 @@ def test_cap_fatal_repair():
     src = open(os.path.join(ROOT, "serve.py")).read()
     seg = src[src.index("if self.conv_rounds >= self.conv_cap:"):]
     assert "await self.cap_fatal_repair()" in seg[:600], seg[:600]
-    assert seg.index("await self.cap_fatal_repair()") < seg.index("return await self.finish(")
+    assert seg.index("await self.cap_fatal_repair()") < seg.index("finish_cap_with_nudge(")
 
 
 def test_root_create_entity_kwargs_lint():
