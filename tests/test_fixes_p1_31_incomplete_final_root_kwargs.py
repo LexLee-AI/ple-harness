@@ -174,7 +174,7 @@ def test_cap_fatal_repair():
     src = open(os.path.join(ROOT, "serve.py")).read()
     seg = src[src.index("if self.conv_rounds >= self.conv_cap:"):]
     assert "await self.cap_fatal_repair()" in seg[:600], seg[:600]
-    assert seg.index("await self.cap_fatal_repair()") < seg.index("return await self.finish(")
+    assert seg.index("await self.cap_fatal_repair()") < seg.index("finish_cap_with_nudge(")
 
 
 def test_root_create_entity_kwargs_lint():

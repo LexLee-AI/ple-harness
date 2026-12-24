@@ -1,10 +1,12 @@
 """P1-34: closing repair turn + copyable IfcLocalPlacement/IfcExtrudedAreaSolid
 templates + static PlacementRelTo lint (batch X mep/offset)."""
+import asyncio
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import types
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import serve  # noqa: E402
@@ -71,6 +73,68 @@ def test_placement_relto_static_lint():
     assert "PlacementRelTo" in text and "parent.ObjectPlacement" in text, text
 
 
+
+def test_cap_finish_nudge_integration():
+    a = serve.Agent.__new__(serve.Agent)
+    a.messages = []
+    a.finish_margin = 60
+    a.conv_cap = 30
+    a.conv_rounds = 30
+    a.conv_hard_trigger = ""
+    a._incomplete_final_nudges = 0
+    logs = []
+
+    async def log(msg):
+        logs.append(msg)
+
+    async def save():
+        pass
+
+    async def finish(why):
+        return "Let me rewrite the entire solution.py with the fixes:"
+
+    a.session = types.SimpleNamespace(time_left=lambda: 600, log=log,
+                                      final_message="")
+    a.save_hc_state = save
+    a.state_line = lambda: "[state] bits=deliverable"
+    a.finish = finish
+    text, nudged = asyncio.run(a.finish_cap_with_nudge("cap reached"))
+    assert nudged is True and text.startswith("Let me rewrite"), (text, nudged)
+    assert a.conv_rounds == 29, a.conv_rounds
+    assert any("incomplete final answer nudge #1" in x for x in logs), logs
+    assert any("[harness gate]" in m["content"] for m in a.messages), a.messages
+    # 2nd recovery allowed, 3rd is bounded off
+    assert asyncio.run(a.finish_cap_with_nudge("cap reached"))[1] is True
+    assert asyncio.run(a.finish_cap_with_nudge("cap reached"))[1] is False
+    # hard cap never nudges
+    b = serve.Agent.__new__(serve.Agent)
+    b.messages = []
+    b.finish_margin = 60
+    b.conv_cap = 0
+    b.conv_rounds = 0
+    b.conv_hard_trigger = "prompt"
+    b._incomplete_final_nudges = 0
+    b.session = types.SimpleNamespace(time_left=lambda: 600, log=log,
+                                      final_message="")
+    b.state_line = lambda: "[state]"
+    b.finish = finish
+    assert asyncio.run(b.finish_cap_with_nudge("hard cap"))[1] is False
+    # normal final summary passes through
+    c = serve.Agent.__new__(serve.Agent)
+    c.messages = []
+    c.finish_margin = 60
+    c.conv_cap = 30
+    c.conv_rounds = 30
+    c.conv_hard_trigger = ""
+    c._incomplete_final_nudges = 0
+    c.session = types.SimpleNamespace(time_left=lambda: 600, log=log,
+                                      final_message="")
+    c.state_line = lambda: "[state]"
+    async def finish_ok(why):
+        return "Delivered solution.py; all checks rc=0."
+    c.finish = finish_ok
+    assert asyncio.run(c.finish_cap_with_nudge("cap"))[1] is False
+
 def test_closing_turn_constant():
     assert serve.CAP_FATAL_REPAIR_CLOSING_TURNS >= 1
     src = open(os.path.join(os.path.dirname(os.path.dirname(
@@ -82,6 +146,7 @@ def test_closing_turn_constant():
 def main():
     test_templates_in_fix_prompt()
     test_placement_relto_static_lint()
+    test_cap_finish_nudge_integration()
     test_closing_turn_constant()
     print("ok")
 

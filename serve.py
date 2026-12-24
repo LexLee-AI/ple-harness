@@ -7115,9 +7115,13 @@ class Agent:
           if await self.cap_fatal_repair():
             nudges, head = 0, ""
             continue
-          return await self.finish(
+          text, nudged = await self.finish_cap_with_nudge(
               "Convergence round budget reached; delivering the current state."
           )
+          if nudged:
+            nudges, head = 0, ""
+            continue
+          return text
 
   def incomplete_final_candidate(self, text: str) -> str:
     """P1-31: return the dangling action sentence if `text` is not final.
@@ -7191,6 +7195,22 @@ class Agent:
         f"incomplete final answer nudge #{n + 1}: {frag[:160]!r}"
     )
     return True
+
+  async def finish_cap_with_nudge(self, why: str) -> tuple[str, bool]:
+    """P1-34: do not let the convergence-cap finish() bypass the dangling-plan
+    gate.  finish() calls complete(tool_choice='none'), so a model that
+    answers 'Let me rewrite the script:' there used to be returned verbatim
+    (batch W/X 4/4 nudge 0 hits).  If the summary text is such a plan, nudge
+    it and hand back one bounded tool-enabled turn (conv_rounds=cap-1); the
+    nudge counter (INCOMPLETE_FINAL_NUDGES) bounds the number of recoveries.
+    Hard cap triggers keep the old behavior."""
+    text = await self.finish(why)
+    if getattr(self, "conv_hard_trigger", ""):
+      return text, False
+    if await self.nudge_incomplete_final(text, self.session.time_left()):
+      self.conv_rounds = max(0, self.conv_cap - 1)
+      return text, True
+    return text, False
 
   async def cap_fatal_repair(self) -> bool:
     """P1-33: bounded multi-turn repair cycle at the soft conv cap.
