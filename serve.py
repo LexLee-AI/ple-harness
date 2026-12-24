@@ -3782,6 +3782,14 @@ def _hc_ifc_defects(name: str, e: dict[str, Any]) -> list[str]:
     _first = "; ".join(str(x) for x in (e.get("ifc_bad_entity_class_first") or [])[:4])[:300]
     struct.append(
         f"有 {int(e.get('ifc_bad_entity_class_n'))} 行实体类名语法非法（`#id=` 与 `(` 之间只能有一个全大写 IFCNAME，不能有空格/多余 token；如 `IFCEXTRUDEDAREA solid(` 应写 `IFCEXTRUDEDAREASOLID(`）：{_first}")
+  if int(e.get("ifc_paren_bad_n") or 0) > 0:
+    _first = "; ".join(str(x) for x in (e.get("ifc_paren_bad_first") or [])[:6])[:360]
+    struct.append(
+        f"有 {int(e.get('ifc_paren_bad_n'))} 行括号不平衡或实体行未以 `);` 结尾（如 `#31=IFCPROPERTYSINGLEVALUE(...,$;` 缺 `)`；括号必须成对且每条实体行以 `);` 结束）：{_first}")
+  if int(e.get("ifc_hash_junk_n") or 0) > 0:
+    _first = "; ".join(str(x) for x in (e.get("ifc_hash_junk_first") or [])[:6])[:360]
+    struct.append(
+        f"有 {int(e.get('ifc_hash_junk_n'))} 行以 `#` 开头但不是合法的 `#<数字>=` 实体行（如 `#DH_P1`/`#GEN` 注释行；DATA 段中 `#` 只能开始实体，不能当注释，改用 `/* ... */` 或删除）：{_first}")
   if int(e.get("ifc_dup_entity_id_n") or 0) > 0:
     _ids = ", ".join("#%s" % x for x in (e.get("ifc_dup_entity_ids") or [])[:8])
     struct.append(f"重复实体号 {_ids}（STEP 实体号必须唯一，后者会覆盖前者）")
@@ -3835,6 +3843,11 @@ def _hc_ifc_defects(name: str, e: dict[str, Any]) -> list[str]:
     first = "; ".join(str(x) for x in (e.get("ifc_guid_bad_first") or [])[:3])[:280]
     defects.append(
         f"C_IFC_SCHEMA: `{name}` 有 {int(e.get('ifc_guid_bad') or 0)} 个 GlobalId 不是 22 字符 IFC GUID（{first}；应用 ifcopenshell.guid.new() 生成 22 位 base64 GUID，不得用 '#4EX_DH1' 或 36 位 UUID 字符串）"
+    )
+  if e.get("ifc_header_ok") and int(e.get("ifc_missing_globalid_n") or 0) > 0:
+    first = "; ".join(str(x) for x in (e.get("ifc_missing_globalid_first") or [])[:3])[:280]
+    defects.append(
+        f"C_IFC_SCHEMA: `{name}` 有 {int(e.get('ifc_missing_globalid_n'))} 个 IfcRoot 实体缺 GlobalId（{first}；IfcProject/IfcSite/IfcBuilding/IfcBuildingStorey/IfcSpace/IfcPropertySet/IfcRel* 的第一个属性必须是 22 位 GUID，不得为 `$` 或空；生成时传 GlobalId=ifcopenshell.guid.new()）"
     )
   if e.get("ifc_header_ok") and int(e.get("ifc_guid_dup") or 0) > 0:
     first = "; ".join(str(x) for x in (e.get("ifc_guid_dup_first") or [])[:3])[:320]
@@ -3957,6 +3970,19 @@ def _hc_ifc_scan_sections(ir: dict[str, Any]) -> list[tuple[str, list[str]]]:
         bits.append(str(x))
     sections.append(
         ("ifcopenshell 0.8.5 API 用法错误（同轮全部改掉）", bits))
+  miss_gid = ir.get("bad_ifc_missing_globalid") or []
+  if miss_gid:
+    bits = []
+    for x in miss_gid[:12]:
+      try:
+        bits.append(
+            f"第 {int(x[0])} 行 create_entity('{str(x[1])}') 缺 `GlobalId=ifcopenshell.guid.new()`"
+        )
+      except Exception:  # pylint: disable=broad-except
+        bits.append(str(x))
+    sections.append(
+        ("create_entity 构造 IfcRoot 实体漏传 GlobalId（ifcopenshell 不会自动生成；缺省会导致 validate 报 `Attribute not optional`，逐个补 GlobalId=ifcopenshell.guid.new()）",
+         bits))
   return sections
 
 
@@ -3985,10 +4011,16 @@ def _hc_ifc_run_defects(ir: dict[str, Any]) -> list[str]:
           f"C_SOLUTION_CRASH: `{script}` 运行超时（{err}，"
           f"{ir.get('sec', '?')}s）"
       ]
-    return [
-        f"C_IFC_NO_OUTPUT: `{script}` 执行后没有产出 IFC（{err}，"
-        f"rc={ir.get('rc')}，{ir.get('sec', '?')}s）"
-    ]
+    msg = (f"C_IFC_NO_OUTPUT: `{script}` 执行后没有产出 IFC（{err}，"
+           f"rc={ir.get('rc')}，{ir.get('sec', '?')}s）")
+    if ir.get("no_write_call"):
+      msg += ("；静态前置诊断：solution.py 全文未出现 `.write(` / `.writelines(` / `write_text(` / "
+              "`open(...,'w')` 等写文件调用（脚本自检/打印成功并不等于写出交付文件）；"
+              "必须在脚本中把 IFC 写到 sys.argv[1]，例如 `model.write(sys.argv[1])` 或 "
+              "`open(sys.argv[1], 'w').write(text)`")
+    for label, bits in sections:
+      msg += ("；" + label + ": " + "；".join(bits))
+    return [msg]
   if ir.get("expect_ifc") is False:
     return []
   defects = _hc_ifc_defects(f"model.ifc（{script} 输出）", ir)
@@ -4651,6 +4683,13 @@ HC_IFC_STEP_STANDALONE_HINT = (
     "(there are TWO `ENDSEC;` lines total: HEADER and DATA).\n"
     "  - Never write `$(` or `$.(` before an entity list: `$(#32,#33)` is invalid; write `(#32,#33)`.\n"
     "  - Never reuse one GlobalId for multiple IfcBuilding/IfcBuildingStorey entities; use distinct 22-char GUIDs.\n"
+    "  - Every entity line MUST have balanced parentheses and end with `);`: "
+    "`#31=IFCPROPERTYSINGLEVALUE('x',$,IFCLABEL('y'),$;` is invalid because `)` is missing before `;`; "
+    "check every entity line's `(` / `)` count and fix ALL unbalanced lines.\n"
+    "  - ONLY `#<digits>=` starts an entity: lines beginning with `#DH_P1`, `#GEN`, `# ---`, `# comment` are NOT comments "
+    "and make the STEP file unparsable (batch AC had 9 such lines and the grader reported no_body); delete them or wrap in `/* ... */`.\n"
+    "  - GlobalId is mandatory on every IfcRoot entity (IfcProject / IfcSite / IfcBuilding / IfcBuildingStorey / IfcSpace / "
+    "IfcPropertySet / IfcRel* / IfcProduct subtypes): first argument must be a quoted 22-char GUID, never `$` or a plain name like 'DH_P1'.\n"
     "After editing, validate READ-ONLY (never rewrite from scratch just to check). "
     "If `import ifcopenshell` succeeds, run `python3 -c \"import ifcopenshell; m=ifcopenshell.open('<path>'); "
     "print({t: len(m.by_type(t)) for t in ('IfcProject','IfcSite','IfcBuilding',"
@@ -4664,6 +4703,10 @@ HC_IFC_STEP_STANDALONE_HINT = (
     "  assert sum(1 for l in lines if l.strip()=='ENDSEC;') >= 2, 'DATA missing ENDSEC;'\n"
     "  bad=[(i,l[:90]) for i,l in enumerate(lines,1) if re.match(r'\\s*#\\d+\\s*=',l) and not re.match(r'\\s*#\\d+\\s*=\\s*[A-Z][A-Z0-9_]*\\s*\\(',l)]\n"
     "  print('bad entity lines', bad[:8])\n"
+    "  badp=[(i,l[:90]) for i,l in enumerate(lines,1) if re.match(r'\\s*#\\d+\\s*=',l) and (l.count('(')!=l.count(')') or not l.strip().endswith(');'))]\n"
+    "  print('unbalanced/end lines', badp[:8])\n"
+    "  junk=[(i,l[:60]) for i,l in enumerate(lines,1) if re.match(r'\\s*#',l) and not re.match(r'\\s*#\\d+\\s*=',l)]\n"
+    "  print('# non-entity lines', junk[:8])\n"
     "  ids=[int(m.group(1)) for m in re.finditer(r'(?m)^\\s*#(\\d+)\\s*=',t)]\n"
     "  print('dup ids', sorted({i for i in ids if ids.count(i)>1}))\n"
     "  print('#-comments', [(i,l[:50]) for i,l in enumerate(lines,1) if re.match(r'\\s*#\\s',l)][:4])\n"
@@ -4693,6 +4736,13 @@ HC_IFC_API_PITFALLS = (
     "product=obj, name='Pset_X'); ifcopenshell.api.pset.edit_pset(model, pset=ps, "
     "properties={'Key': 'Val'})` — first arg model, keywords `pset=` and `properties=`; "
     "NEVER `edit_pset(pset, **props)`.\n"
+    "  - GlobalId is REQUIRED on every IfcRoot entity — ifcopenshell does NOT auto-generate it for `file.create_entity`. "
+    "Always pass `GlobalId=ifcopenshell.guid.new()` when creating IfcProject / IfcSite / IfcBuilding / IfcBuildingStorey / "
+    "IfcSpace / any IfcProduct or IfcElement subtype (e.g. IfcSanitaryTerminal, IfcFurniture, IfcColumn, IfcFlowTerminal) / "
+    "any IfcRel* / IfcPropertySet / IfcElementQuantity. Bare `m.create_entity('IfcSanitaryTerminal')` causes hundreds of "
+    "`Attribute not optional` schema violations; use `m.create_entity('IfcSanitaryTerminal', GlobalId=ifcopenshell.guid.new(), ...)`.\n"
+    "  - The script MUST write the IFC to `sys.argv[1]`: `model.write(sys.argv[1])` or `open(sys.argv[1],'w').write(...)`. "
+    "A script that only builds the model in memory, prints checks and exits rc=0 produces NO deliverable (C_IFC_NO_OUTPUT).\n"
     "  - Geometric context: `model.create_entity('IfcGeometricRepresentationContext', "
     "ContextIdentifier='Body', ContextType='Model', CoordinateSpaceDimension=3, Precision=1e-5, "
     "WorldCoordinateSystem=axis, TrueNorth=None)` — exact attribute names (`ContextIdentifier`, "
@@ -5226,7 +5276,10 @@ _HC_IFC_REP_IDX = {
     "IFCFURNISHINGELEMENT": 6, "IFCFURNITURE": 6, "IFCFLOWTERMINAL": 6,
     "IFCFLOWSEGMENT": 6, "IFCFLOWFITTING": 6, "IFCENERGYDEVICE": 6,
     "IFCDISTRIBUTIONELEMENT": 6, "IFCDISTRIBUTIONFLOWELEMENT": 6,
-    "IFCPROJECT": 7,
+    # NOTE: IFCPROJECT is NOT an IfcProduct and has no Representation attr.
+    # Its attribute 7 is RepresentationContexts (IfcRepresentationContext),
+    # so treating it as IfcProduct.Representation falsely flags every valid
+    # IFC4 project that links a geometric context (P1-37).
 }
 
 def analyze_ifc(data):
@@ -5272,6 +5325,37 @@ def analyze_ifc(data):
                 bad_cls_first.append(f"第 {_i} 行 `{ln.strip()[:90]}`")
     rec["ifc_bad_entity_class_n"] = bad_cls_n
     rec["ifc_bad_entity_class_first"] = bad_cls_first
+    # P1-37: line-level STEP syntax lint.  Batch AC data-center wrote 32 lines
+    # like `#31=IFCPROPERTYSINGLEVALUE(...,$;` (unclosed paren, no `);`) and 9
+    # lines starting with `#DH_P1` / `#GEN` as if they were comments; both made
+    # ifcopenshell drop entities and the grader report no_body.
+    paren_bad = 0; paren_first = []
+    hash_junk_n = 0; hash_junk_first = []
+    for _i, ln in enumerate(lines, 1):
+        _raw_s = ln.strip()
+        if not _raw_s:
+            continue
+        _noq = re.sub(r"'(?:[^']|'')*'", "''", ln)
+        _s = _noq.strip()
+        if _s.startswith("#") and not re.match(r"#\d+\s*=", _s):
+            hash_junk_n += 1
+            if len(hash_junk_first) < 8:
+                hash_junk_first.append("第 %d 行 `%s`" % (_i, _raw_s[:100]))
+            continue
+        if _raw_s.startswith("/*") or _raw_s.startswith("*"):
+            continue
+        if re.match(r"#\d+\s*=", _s) or "(" in _s or ")" in _s:
+            _no_c = re.sub(r"/\*.*?\*/", "", _s).strip()
+            _bal = _no_c.count("(") - _no_c.count(")")
+            _is_ent = bool(re.match(r"#\d+\s*=", _s))
+            if _bal != 0 or (_is_ent and not _no_c.endswith(");")):
+                paren_bad += 1
+                if len(paren_first) < 8:
+                    paren_first.append("第 %d 行 `%s`" % (_i, _raw_s[:110]))
+    rec["ifc_paren_bad_n"] = paren_bad
+    rec["ifc_paren_bad_first"] = paren_first
+    rec["ifc_hash_junk_n"] = hash_junk_n
+    rec["ifc_hash_junk_first"] = hash_junk_first
     ms = re.search(r"FILE_SCHEMA\s*\(\s*\(\s*'([^']+)'", text)
     rec["ifc_schema"] = ms.group(1) if ms else ""
     ents = {}
@@ -5458,18 +5542,33 @@ def analyze_ifc(data):
     rec["ifc_rel_pset_bad"] = rel_pset_bad
     rec["ifc_rel_pset_bad_first"] = rel_pset_first
     guid_bad = 0; guid_first = []
+    guid_miss = 0; guid_miss_first = []
+    _GUID_REQ = {
+        "IFCBUILDING", "IFCBUILDINGSTOREY", "IFCSITE", "IFCPROJECT",
+        "IFCSPACE", "IFCPROPERTYSET", "IFCRELAGGREGATES",
+        "IFCRELCONTAINEDINSPATIALSTRUCTURE", "IFCRELDEFINESBYPROPERTIES",
+    }
     for eid, (typ, args) in ents.items():
-        if typ not in ("IFCBUILDING", "IFCBUILDINGSTOREY", "IFCSITE", "IFCPROJECT"):
+        if typ not in _GUID_REQ:
             continue
         parts = _ifc_split(args)
         g = parts[0].strip() if parts else ""
-        if not re.match(r"^'[0-3][0-9A-Za-z_$]{21}'$", g):
-            guid_bad += 1
-            if len(guid_first) < 3:
-                guid_first.append("第 %d 行 #%d %s GlobalId=%s" % (
-                    ent_lines.get(eid, 0), eid, typ, g[:40]))
+        if not parts or g in ("", "$", "''"):
+            guid_miss += 1
+            if len(guid_miss_first) < 3:
+                guid_miss_first.append("第 %d 行 #%d %s 缺 GlobalId" % (
+                    ent_lines.get(eid, 0), eid, typ))
+            continue
+        if typ in ("IFCBUILDING", "IFCBUILDINGSTOREY", "IFCSITE", "IFCPROJECT"):
+            if not re.match(r"^'[0-3][0-9A-Za-z_$]{21}'$", g):
+                guid_bad += 1
+                if len(guid_first) < 3:
+                    guid_first.append("第 %d 行 #%d %s GlobalId=%s" % (
+                        ent_lines.get(eid, 0), eid, typ, g[:40]))
     rec["ifc_guid_bad"] = guid_bad
     rec["ifc_guid_bad_first"] = guid_first
+    rec["ifc_missing_globalid_n"] = guid_miss
+    rec["ifc_missing_globalid_first"] = guid_miss_first
     rec["ifc_geom_entities"] = sum(1 for typ, _a in ents.values() if typ in (
         "IFCEXTRUDEDAREASOLID", "IFCFACETEDBREP", "IFCBOOLEANRESULT", "IFCPOLYLOOP",
         "IFCCLOSEDSHELL", "IFCFACE", "IFCAPPENDEDFACEFACE"))
@@ -6427,6 +6526,89 @@ def _scan_bad_ifc_coords(sp):
     return out[:8]
 
 
+def _scan_bad_ifc_missing_globalid(sp):
+    """P1-37: statically flag create_entity('IfcRoot subtype') calls that omit
+    GlobalId.  ifcopenshell never auto-generates GlobalId, so batch AB kit2
+    emitted 234 `Attribute not optional` schema violations from 117 bare calls.
+    Uses ifcopenshell schema when available; otherwise a conservative IfcRoot
+    fallback list so the scan still works in containers without ifcopenshell.
+    """
+    try:
+        import ast
+        text = open(sp, encoding="utf-8", errors="replace").read()
+        tree = ast.parse(text)
+    except Exception:
+        return []
+    schema = None
+    try:
+        import ifcopenshell
+        schema = ifcopenshell.ifcopenshell_wrapper.schema_by_name("IFC4")
+    except Exception:
+        schema = None
+    root_names = {
+        "IfcProject", "IfcSite", "IfcBuilding", "IfcBuildingStorey",
+        "IfcSpace", "IfcSpatialZone", "IfcPropertySet", "IfcElementQuantity",
+        "IfcRelAggregates", "IfcRelContainedInSpatialStructure",
+        "IfcRelDefinesByProperties", "IfcRelDefinesByType",
+        "IfcRelAssociatesMaterial", "IfcRelFillsElement", "IfcRelVoidsElement",
+        "IfcRelNests", "IfcBuildingElementProxy", "IfcFurniture",
+        "IfcFurnishingElement", "IfcColumn", "IfcBeam", "IfcSlab",
+        "IfcWall", "IfcWallStandardCase", "IfcDoor", "IfcWindow", "IfcRoof",
+        "IfcStair", "IfcRamp", "IfcFooting", "IfcPile", "IfcFlowTerminal",
+        "IfcFlowSegment", "IfcFlowFitting", "IfcFlowController",
+        "IfcEnergyDevice", "IfcSanitaryTerminal", "IfcPipeSegment",
+        "IfcDuctSegment", "IfcValve", "IfcPump", "IfcFan", "IfcActuator",
+        "IfcSensor", "IfcElectricAppliance",
+    }
+    root_tokens = (
+        "BUILDING", "SITE", "PROJECT", "STOREY", "SPACE", "WALL", "SLAB",
+        "COLUMN", "BEAM", "DOOR", "WINDOW", "ROOF", "STAIR", "RAMP",
+        "FOOTING", "PILE", "FURNITURE", "FURNISHING", "FLOW", "SANITARY",
+        "VALVE", "PUMP", "FAN", "ACTUATOR", "SENSOR", "DISTRIBUTION",
+        "ENERGYDEVICE", "PIPE", "DUCT", "ELECTRIC", "LIGHTING", "PROXY",
+        "RAILING", "CURTAIN", "COVERING", "PLATE", "MEMBER", "OPENING",
+        "TRANSPORT", "VIRTUAL", "REINFORC", "TENDON",
+    )
+    def _needs_gid(name):
+        if schema is not None:
+            try:
+                decl = schema.declaration_by_name(name)
+                attrs = [a.name() for a in decl.all_attributes()]
+                return bool(attrs) and attrs[0] == "GlobalId"
+            except Exception:
+                return False
+        if name in root_names:
+            return True
+        u = name.upper()
+        if u.startswith("IFCREL") or u in ("IFCPROPERTYSET", "IFCELEMENTQUANTITY"):
+            return True
+        return any(tok in u for tok in root_tokens)
+    out = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        fn = node.func
+        is_ce = ((isinstance(fn, ast.Attribute) and fn.attr == "create_entity")
+                 or (isinstance(fn, ast.Name) and fn.id == "create_entity"))
+        if not is_ce:
+            continue
+        if any(kw.arg == "ifc_class" for kw in node.keywords):
+            continue
+        cls_name = None
+        if (node.args and isinstance(node.args[0], ast.Constant)
+                and isinstance(node.args[0].value, str)
+                and node.args[0].value.startswith("Ifc")):
+            cls_name = node.args[0].value
+        if not cls_name or not _needs_gid(cls_name):
+            continue
+        has_kw = any(kw.arg == "GlobalId" for kw in node.keywords)
+        has_pos = len(node.args) >= 2
+        if not has_kw and not has_pos:
+            out.append([getattr(node, "lineno", 0), cls_name])
+    out.sort(key=lambda x: x[0])
+    return out[:12]
+
+
 def main():
     cfg = json.loads(os.environ.get("PLE_HC_IN") or "{}")
     out_path = cfg["out"]
@@ -6437,6 +6619,16 @@ def main():
         res["error"] = "script missing"
         json.dump({"ifc_run": res}, open(out_path, "w"))
         return
+    try:
+        _src = open(sp, encoding="utf-8", errors="replace").read()
+        _has_write = bool(re.search(
+            r"\.write\s*\(|\.writelines\s*\(|write_text\s*\(|"
+            r"write_bytes\s*\(|open\s*\([^)]*['\"][wax][bt+]*['\"]",
+            _src))
+        res["script_has_write"] = _has_write
+        res["no_write_call"] = not _has_write
+    except Exception:
+        res["script_has_write"] = True
     bad_cls = _scan_bad_ifc_classes(sp)
     if bad_cls:
         res["bad_ifc_classes"] = bad_cls
@@ -6454,6 +6646,9 @@ def main():
         bad_api = bad_api[:12]
     if bad_api:
         res["bad_ifc_api"] = bad_api
+    bad_gid = _scan_bad_ifc_missing_globalid(sp)
+    if bad_gid:
+        res["bad_ifc_missing_globalid"] = bad_gid
     tmpd = tempfile.mkdtemp(prefix="ple_ifc_")
     outp = os.path.join(tmpd, "model.ifc")
     t0 = time.time()
