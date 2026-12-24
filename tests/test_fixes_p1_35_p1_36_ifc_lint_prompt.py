@@ -248,10 +248,98 @@ def test_bad_ifc_kwargs_probe_extruded_if_available():
     assert "`RefDirection` 应改为 `ExtrudedDirection`" in blob
 
 
+def _hc_gate_agent(instruction, deliverables, defects, convergence=False):
+    a = _agent(instruction=instruction, deliverables=deliverables,
+               defects=defects,
+               contract={"files": [{"name": "submission/model.ifc",
+                                    "role": "deliverable"}]})
+    a.convergence = convergence
+    a.conv_hard_trigger = ""
+    a.conv_cap = 30
+    a.conv_rounds = 0
+    a.hc_round = serve.HC_ROUNDS if convergence else 0
+    a.hc_last_round = None
+    a.hc_snapshot = None
+    a.cum_prompt_tokens = 0
+    a.cum_completion_tokens = 0
+    a.verify_fails = 0
+    a.fatal_bounce_done = False
+    a.fatal_bounce_count = 0
+    a.fatal_bounce_digest = ""
+
+    async def d6():
+        return list(defects), {"files": [], "archive": None, "codes": []}
+
+    async def d4(spec):
+        return [], {"rows": 0, "verified": 0, "wrong": 0,
+                    "precision_est": 1.0}
+
+    async def d5(spec, snap):
+        return [], {}
+
+    async def d3():
+        return [], {"warnings": []}
+
+    a.hc_contract_check = d6
+    a.hc_register_check = d4
+    a.hc_truth_check = d5
+    a.hc_conflict_check = d3
+    return a
+
+
+def test_hc_gate_actual_bounce_paths_are_standalone_aware():
+    # Normal hard-check bounce (non-convergence, rounds left).
+    a = _hc_gate_agent(
+        "Produce submission/model.ifc (IFC4 ISO-10303-21 geometry).",
+        ["submission/model.ifc"],
+        ["C_IFC_GEOM: missing body Representation"])
+    assert asyncio.run(a.hc_gate()) == "bounce"
+    assert a.hc_round == 1 and a.hc_log[-1]["event"] == "bounce"
+    m = a.messages[-1]["content"]
+    for s in (
+        "IFCEXTRUDEDAREASOLID(#profile,#IfcAxis2Placement3D 或 $,#IfcDirection,float depth)",
+        "ifcopenshell.open",
+        "by_type",
+        "edit_file",
+    ):
+        assert s in m, s
+    assert "solution.py" not in m
+    assert "python3 output/solution.py" not in m
+    assert "COPYABLE IFC4 templates" not in m
+    assert "m.create_entity(" not in m
+
+    # Convergence fatal bounce path (once, fatal defect, rounds already used).
+    b = _hc_gate_agent(
+        "Produce submission/model.ifc (IFC4 ISO-10303-21 geometry).",
+        ["submission/model.ifc"],
+        ["C_IFC_GEOM: no body Representation"], convergence=True)
+    assert asyncio.run(b.hc_gate()) == "bounce"
+    assert b.hc_log[-1]["event"] == "fatal_bounce"
+    fatal_msg = b.messages[-1]["content"]
+    assert "IFCEXTRUDEDAREASOLID(#profile,#IfcAxis2Placement3D 或 $,#IfcDirection,float depth)" in fatal_msg
+    assert "ifcopenshell.open" in fatal_msg and "by_type" in fatal_msg
+    assert "solution.py" not in fatal_msg
+    assert "COPYABLE IFC4 templates" not in fatal_msg
+    assert "m.create_entity(" not in fatal_msg
+
+    # Script task keeps the Python templates on the same normal bounce path.
+    c = _hc_gate_agent(
+        "Write output/solution.py which emits output/model.ifc.",
+        ["output/solution.py", "output/model.ifc"],
+        ["C_IFC_GEOM: missing body Representation"])
+    assert asyncio.run(c.hc_gate()) == "bounce"
+    cm = c.messages[-1]["content"]
+    assert "COPYABLE IFC4 templates" in cm
+    assert "m.create_entity('IfcLocalPlacement'" in cm
+    assert "IFC/ifcopenshell quick facts" in cm
+    assert "COPYABLE IFC4 STEP template" not in cm
+
+
 def main():
     test_standalone_ifc_cap_repair_prompt_is_step_aware()
     test_script_task_cap_repair_prompt_keeps_python_templates()
     test_hc_fix_prompt_standalone_has_no_python_template()
+    test_hc_gate_actual_bounce_paths_are_standalone_aware()
     test_bad_ifc_classes_formats_all_lines_and_aliases()
     test_bad_ifc_kwargs_formats_extruded_mapping_and_coords()
     test_bad_ifc_classes_probe_aggregates_lines_without_ifcopenshell()

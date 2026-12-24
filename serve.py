@@ -9448,8 +9448,9 @@ class Agent:
         self.hc_last_round = None  # allow the post-repair check to run
         self.messages.append({
             "role": "user",
-            "content": hc_fix_prompt(defects, max(1, min(self.hc_round, HC_ROUNDS)),
-                                     HC_ROUNDS)
+            "content": hc_fix_prompt(
+                defects, max(1, min(self.hc_round, HC_ROUNDS)), HC_ROUNDS,
+                standalone_ifc=self.hc_standalone_ifc_mode())
             + "\n[critical] The defect(s) above (fatal: "
             + ", ".join(d.split(":", 1)[0] for d in fatal[:8])
             + ") would make the whole submission score 0; fix EVERY listed "
@@ -9501,7 +9502,9 @@ class Agent:
       self.hc_round += 1
       self.messages.append({
           "role": "user",
-          "content": hc_fix_prompt(defects, self.hc_round, HC_ROUNDS)
+          "content": hc_fix_prompt(
+              defects, self.hc_round, HC_ROUNDS,
+              standalone_ifc=self.hc_standalone_ifc_mode())
           + "\n" + self.state_line(),
       })
       self.hc_log.append({
