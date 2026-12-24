@@ -72,6 +72,7 @@ def test_incomplete_final_detection():
     assert a.incomplete_final_candidate(vkit0), vkit0
     assert a.incomplete_final_candidate("I'll rewrite solution.py now."), "will rewrite"
     assert a.incomplete_final_candidate("我来修复这个问题。"), "zh fix"
+    assert a.incomplete_final_candidate("Let me just fix this."), "just fix"
     # False positives must stay out.
     assert a.incomplete_final_candidate(
         "All checks passed. Let me know if you need anything else.") == ""
@@ -129,27 +130,31 @@ def test_cap_fatal_repair():
 
     a = _cap_agent(defects=["C_SOLUTION_CRASH: `solution.py` rc=1"])
     rounds = serve.CAP_FATAL_REPAIR_ROUNDS
-    assert rounds >= 2, rounds
+    turns = serve.CAP_FATAL_REPAIR_TURNS
+    assert rounds >= 1 and turns >= 4, (rounds, turns)
     for i in range(1, rounds + 1):
         assert asyncio.run(a.cap_fatal_repair()) is True, a.logs
-        assert a.conv_rounds == 29, a.conv_rounds
+        assert a.conv_rounds == 30 - turns, a.conv_rounds
         assert len(a.messages) == i
         m = a.messages[-1]["content"]
-        assert f"Repair attempt {i}/{rounds}" in m, m
-        assert "tool-enabled round(s) left" in m, m
+        assert f"Repair cycle {i}/{rounds}" in m, m
+        assert f"{turns} consecutive tool turns" in m, m
+        assert "tool results returned to you between turns" in m, m
         assert "do NOT rewrite the whole file from scratch" in m, m
         assert "If the deliverable file is missing (C_MISSING_FILE)" in m, m
-        assert "C_SOLUTION_CRASH" in m and "write_file" in m, m
-        assert any(f"convergence cap fatal repair round {i}/{rounds}" in s
+        assert "C_SOLUTION_CRASH" in m and "targeted edit" in m, m
+        assert any(f"convergence cap fatal repair cycle {i}/{rounds} ({turns} tool turns)" in s
                    for s in a.logs), a.logs
         if i < rounds:
             assert a._cap_repair_done is False
         else:
             assert a._cap_repair_done is True
-    # all bounded rounds spent -> finish path
+    # all bounded cycles spent -> finish path
     assert asyncio.run(a.cap_fatal_repair()) is False
     assert len(a.messages) == rounds
     assert len([x for x in a.hc_log if x.get("event") == "cap_repair"]) == rounds
+    assert all(x.get("turns") == turns for x in a.hc_log
+               if x.get("event") == "cap_repair")
     # non-fatal only -> no repair round
     b = _cap_agent(defects=["R_FORMAT: too many rows"])
     assert asyncio.run(b.cap_fatal_repair()) is False and not b.messages

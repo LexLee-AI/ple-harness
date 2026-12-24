@@ -2968,15 +2968,20 @@ FINAL_SELFCHECK_PROMPT = (
 INCOMPLETE_FINAL_NUDGES = max(
     0, int(os.environ.get("INCOMPLETE_FINAL_NUDGES", "2"))
 )
-# P1-32 (batch V offset, 2026-12-23 20:38Z): one cap repair round was spent
-# on a full rewrite of a 40KB solution.py that still crashed (IfcRelAggregates
-# RelatedElements + abstract IfcDistributionBoard).  Give the cap a small
-# bounded series of tool-enabled repair rounds, each fed the exact remaining
-# fatal defects, so the worker can apply targeted fixes and re-run hc_ifc_run
-# until rc=0 before the final summary.  Hard caps and low time still never
-# enter this path.
+# P1-33 (batch W, 2026-12-23 21:23Z): P1-32 granted 3 cap-repair rounds but
+# each was only ONE model request: the worker could edit once and run
+# hc_ifc_run in the same request, but could not see the result and apply the
+# next fix until the following round.  In batch W the worker ran hc_ifc_run,
+# read bad_ifc_kwargs (e.g. IfcExtrudedAreaSolid Profile/StartDepth), and
+# still ran out of turns before fixing.  Each repair cycle therefore gets a
+# consecutive block of CAP_FATAL_REPAIR_TURNS tool turns (feedback between
+# turns), with up to CAP_FATAL_REPAIR_ROUNDS cycles before the hard finish.
+# Hard caps and low time still never enter this path.
 CAP_FATAL_REPAIR_ROUNDS = max(
-    1, int(os.environ.get("CAP_FATAL_REPAIR_ROUNDS", "3"))
+    1, int(os.environ.get("CAP_FATAL_REPAIR_ROUNDS", "2"))
+)
+CAP_FATAL_REPAIR_TURNS = max(
+    1, int(os.environ.get("CAP_FATAL_REPAIR_TURNS", "6"))
 )
 
 
@@ -7016,10 +7021,12 @@ class Agent:
       )
       return last[-240:] if cue else ""
     # P1-32: V kit0's final line was a period-terminated promise to fix.
+    # P1-33: allow "just"/"first" ("Let me just fix this.") per QA R176.
     tail = last[-240:]
     cue = re.search(
         r"(?i)\b(let me|let's|i'll|i will|i'm going to|i am going to|"
-        r"i'm now going to|now i(?:'ll| will))\s+(?:now\s+)?"
+        r"i'm now going to|now i(?:'ll| will))\s+"
+        r"(?:(?:just|now|first)\s+)?"
         r"(fix|rewrite|repair|patch|update|edit|modify|adjust|correct|"
         r"revise|replace|regenerate|write|create)\b"
         r"|(?:让我|我来|我这就|现在(?:就)?(?:修复|重写|修正|修好|修改|改正))",
@@ -7058,19 +7065,17 @@ class Agent:
     return True
 
   async def cap_fatal_repair(self) -> bool:
-    """P1-31: one bounded tool-enabled repair round at the soft conv cap.
+    """P1-33: bounded multi-turn repair cycle at the soft conv cap.
 
     In batch U2 mep/offset the convergence round cap (30) was reached while
     C_SOLUTION_CRASH / C_IFC_BAD defects remained; wrap_up_gates logged them
-    and the caller went straight to finish() with tool_choice=none.  The
-    worker answered with "Let me rewrite:" (a plan, no tool call), which was
-    returned as the final answer and the still-crashing solution.py scored 0.
-    When a fatal defect is still on disk and this is soft-budget convergence
-    (not a hard token/cost cap), give the worker ONE last tool-enabled round
-    to fix the file instead of asking for a summary it cannot act on.
-
-    Bounded by _cap_repair_done (one per run); hard caps and low time never
-    enter this path.  Returns True when the caller should continue the loop.
+    and the caller went straight to finish() with tool_choice=none.  P1-31/32
+    granted individual repair requests, but a single request cannot see the
+    result of the hc_ifc_run it calls, so batch W showed workers editing once,
+    observing bad_ifc_kwargs, and still running out of turns.  Each repair
+    cycle now grants CAP_FATAL_REPAIR_TURNS consecutive tool turns (feedback
+    between turns), up to CAP_FATAL_REPAIR_ROUNDS cycles; hard caps and low
+    time never enter this path.  Returns True when the caller should continue.
     """
     if getattr(self, "_cap_repair_done", False):
       return False
@@ -7094,16 +7099,16 @@ class Agent:
       return False
     self._cap_repair_count = n + 1
     if self._cap_repair_count >= CAP_FATAL_REPAIR_ROUNDS:
-      # Final round granted: block any further cap repair after it runs.
       self._cap_repair_done = True
     else:
       self._cap_repair_done = False
-    self.conv_rounds = max(0, self.conv_cap - 1)
+    self.conv_rounds = max(0, self.conv_cap - CAP_FATAL_REPAIR_TURNS)
     self.hc_last_round = None
     self.hc_log.append({
         "t": _hc_now(), "event": "cap_repair",
         "round": self.hc_round,
         "attempt": self._cap_repair_count,
+        "turns": CAP_FATAL_REPAIR_TURNS,
         "codes": [d.split(":", 1)[0] for d in fatal[:8]],
     })
     remaining = CAP_FATAL_REPAIR_ROUNDS - n
@@ -7114,26 +7119,28 @@ class Agent:
             + "\n[critical] The convergence round budget is reached, but the "
               "deliverable on disk still has fatal defect(s): "
             + ", ".join(d.split(":", 1)[0] for d in fatal[:8])
-            + f". Repair attempt {n + 1}/{CAP_FATAL_REPAIR_ROUNDS} "
-              f"({remaining} tool-enabled round(s) left). Call write_file / "
-              "edit_file / exec NOW to fix the file on disk and run the "
-              "verification named above. If a previous full rewrite still "
-              "crashed, do NOT rewrite the whole file from scratch again: "
-              "apply minimal targeted edits to the exact lines named in the "
+            + f". Repair cycle {n + 1}/{CAP_FATAL_REPAIR_ROUNDS} "
+              f"({remaining} cycle(s) left): you now have "
+              f"{CAP_FATAL_REPAIR_TURNS} consecutive tool turns WITH tool "
+              "results returned to you between turns. Work iteratively: "
+              "(1) make ONE targeted edit to the exact lines named in the "
               "defect message (wrong attribute names, abstract/nonexistent "
-              "IFC classes), then re-run the crash check until rc=0 and no "
-              "static-scan findings remain. If the deliverable file is "
-              "missing (C_MISSING_FILE) because you just removed it, write "
-              "the complete fixed file back FIRST before running any check; "
-              "never end a round with the deliverable absent. Do not reply "
-              "with a plan or a summary only — a reply with no tool call "
-              "ends the run and scores 0.\n"
+              "IFC classes); (2) run the crash check / hc_ifc_run; (3) READ "
+              "its output in the next turn, fix the next remaining error; "
+              "repeat until rc=0 AND no static-scan findings remain; (4) "
+              "only then finish with a short summary. If a previous full "
+              "rewrite still crashed, do NOT rewrite the whole file from "
+              "scratch again. If the deliverable file is missing "
+              "(C_MISSING_FILE) because you just removed it, write the "
+              "complete fixed file back FIRST before running any check; "
+              "never end a turn with the deliverable absent. A reply with "
+              "no tool call ends the run immediately and scores 0.\n"
             + self.state_line()
         ),
     })
     await self.session.log(
-        f"v4 hc: convergence cap fatal repair round {n + 1}/"
-        f"{CAP_FATAL_REPAIR_ROUNDS} (1 tool round) - "
+        f"v4 hc: convergence cap fatal repair cycle {n + 1}/"
+        f"{CAP_FATAL_REPAIR_ROUNDS} ({CAP_FATAL_REPAIR_TURNS} tool turns) - "
         + ", ".join(d.split(":", 1)[0] for d in fatal[:8])
     )
     await self.save_hc_state()
