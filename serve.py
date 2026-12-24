@@ -3840,7 +3840,7 @@ def _hc_ifc_defects(name: str, e: dict[str, Any]) -> list[str]:
   if int(e.get("ifc_rel_pset_bad") or 0) > 0:
     first = "; ".join(str(x) for x in (e.get("ifc_rel_pset_bad_first") or [])[:3])[:320]
     defects.append(
-        f"C_IFC_SCHEMA: `{name}` 有 {int(e.get('ifc_rel_pset_bad') or 0)} 处 IFCRELDEFINESBYPROPERTIES.RelatingPropertyDefinition 指向非属性集（{first}；第 6 参必须指向 IfcPropertySetDefinition 正向白名单实体：IFCPROPERTYSET、IFCELEMENTQUANTITY、IFCDOORLININGPROPERTIES、IFCDOORPANELPROPERTIES、IFCPERMEABLEACOVERINGPROPERTIES、IFCREINFORCEMENTDEFINITIONPROPERTIES、IFCWINDOWLININGPROPERTIES、IFCWINDOWPANELPROPERTIES，不得指向 IFCSPACE/IFCRELAGGREGATES 等非属性集实体）"
+        f"C_IFC_SCHEMA: `{name}` 有 {int(e.get('ifc_rel_pset_bad') or 0)} 处 IFCRELDEFINESBYPROPERTIES.RelatingPropertyDefinition 指向非属性集（{first}；第 6 参必须指向 IfcPropertySetDefinition 正向白名单实体：IFCPROPERTYSET、IFCELEMENTQUANTITY、IFCDOORLININGPROPERTIES、IFCDOORPANELPROPERTIES、IFCPERMEABLECOVERINGPROPERTIES、IFCREINFORCEMENTDEFINITIONPROPERTIES、IFCWINDOWLININGPROPERTIES、IFCWINDOWPANELPROPERTIES，不得指向 IFCSPACE/IFCRELAGGREGATES 等非属性集实体）"
     )
   if e.get("ifs_available") and int(e.get("ifs_issues") or 0) > 0:
     first = "; ".join(str(x) for x in (e.get("ifs_first") or [])[:3])[:320]
@@ -5353,7 +5353,7 @@ def analyze_ifc(data):
         "IFCELEMENTQUANTITY",
         "IFCDOORLININGPROPERTIES",
         "IFCDOORPANELPROPERTIES",
-        "IFCPERMEABLEACOVERINGPROPERTIES",
+        "IFCPERMEABLECOVERINGPROPERTIES",
         "IFCREINFORCEMENTDEFINITIONPROPERTIES",
         "IFCWINDOWLININGPROPERTIES",
         "IFCWINDOWPANELPROPERTIES",

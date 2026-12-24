@@ -125,6 +125,18 @@ def test_rel_defines_by_properties_quantity_set_allowed():
     assert e["ifc_rel_pset_bad"] == 0, e
 
 
+def test_rel_defines_by_properties_permeable_covering_allowed():
+    good = IFC_OK.replace(
+        "#23=IFCPROPERTYSET('0PSET0000000000000000',$,'P',$,(#24));",
+        "#23=IFCPERMEABLECOVERINGPROPERTIES('0PSET0000000000000000',$,'PC',$,.WINDOW.,.LEFT.,.LEFT.,0.1,0.05,$);",
+    )
+    assert good != IFC_OK
+    e = analyze_ifc(good.encode())
+    assert e["ifc_rel_pset_bad"] == 0, e
+    dd = serve._hc_ifc_defects("model.ifc", e)
+    assert not any("RelatingPropertyDefinition" in d for d in dd), dd
+
+
 if __name__ == "__main__":
     test_valid_model_has_no_new_defects()
     test_duplicate_spatial_globalid_flagged()
@@ -132,4 +144,5 @@ if __name__ == "__main__":
     test_rel_defines_by_properties_bad_target_flagged()
     test_rel_defines_by_properties_ifcspace_target_flagged()
     test_rel_defines_by_properties_quantity_set_allowed()
+    test_rel_defines_by_properties_permeable_covering_allowed()
     print("ok")
