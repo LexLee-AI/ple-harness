@@ -46,6 +46,7 @@ DATA;
 #23=IFCPROPERTYSET('0PSET0000000000000000',$,'P',$,(#24));
 #24=IFCPROPERTYSINGLEVALUE('Height',$,$,IFCINTEGER(4));
 #25=IFCRELDEFINESBYPROPERTIES('0RELDEFPROPS0000000001',$,$,$,(#14),#23);
+#26=IFCSPACE('0SPACE0000000000000001',$,'ROOM',$,$,$,#22,$,$);
 ENDSEC;
 END-ISO-10303-21;
 """
@@ -100,9 +101,48 @@ def test_rel_defines_by_properties_bad_target_flagged():
     assert any(d.startswith("C_IFC_SCHEMA:") and "RelatingPropertyDefinition" in d for d in dd), dd
 
 
+def test_rel_defines_by_properties_ifcspace_target_flagged():
+    bad = IFC_OK.replace(
+        "#25=IFCRELDEFINESBYPROPERTIES('0RELDEFPROPS0000000001',$,$,$,(#14),#23);",
+        "#25=IFCRELDEFINESBYPROPERTIES('0RELDEFPROPS0000000001',$,$,$,(#14),#26);",
+    )
+    assert bad != IFC_OK
+    e = analyze_ifc(bad.encode())
+    assert e["ifc_rel_pset_bad"] == 1, e
+    assert "RelatingPropertyDefinition->#26 IFCSPACE" in e["ifc_rel_pset_bad_first"][0], e
+    dd = serve._hc_ifc_defects("model.ifc", e)
+    assert any(d.startswith("C_IFC_SCHEMA:") and "RelatingPropertyDefinition" in d
+               and "IFCSPACE" in d for d in dd), dd
+
+
+def test_rel_defines_by_properties_quantity_set_allowed():
+    good = IFC_OK.replace(
+        "#23=IFCPROPERTYSET('0PSET0000000000000000',$,'P',$,(#24));",
+        "#23=IFCELEMENTQUANTITY('0PSET0000000000000000',$,'Q',$,.,(#24));",
+    )
+    assert good != IFC_OK
+    e = analyze_ifc(good.encode())
+    assert e["ifc_rel_pset_bad"] == 0, e
+
+
+def test_rel_defines_by_properties_permeable_covering_allowed():
+    good = IFC_OK.replace(
+        "#23=IFCPROPERTYSET('0PSET0000000000000000',$,'P',$,(#24));",
+        "#23=IFCPERMEABLECOVERINGPROPERTIES('0PSET0000000000000000',$,'PC',$,.WINDOW.,.LEFT.,.LEFT.,0.1,0.05,$);",
+    )
+    assert good != IFC_OK
+    e = analyze_ifc(good.encode())
+    assert e["ifc_rel_pset_bad"] == 0, e
+    dd = serve._hc_ifc_defects("model.ifc", e)
+    assert not any("RelatingPropertyDefinition" in d for d in dd), dd
+
+
 if __name__ == "__main__":
     test_valid_model_has_no_new_defects()
     test_duplicate_spatial_globalid_flagged()
     test_dollar_paren_null_list_flagged()
     test_rel_defines_by_properties_bad_target_flagged()
+    test_rel_defines_by_properties_ifcspace_target_flagged()
+    test_rel_defines_by_properties_quantity_set_allowed()
+    test_rel_defines_by_properties_permeable_covering_allowed()
     print("ok")

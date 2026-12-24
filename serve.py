@@ -3840,7 +3840,7 @@ def _hc_ifc_defects(name: str, e: dict[str, Any]) -> list[str]:
   if int(e.get("ifc_rel_pset_bad") or 0) > 0:
     first = "; ".join(str(x) for x in (e.get("ifc_rel_pset_bad_first") or [])[:3])[:320]
     defects.append(
-        f"C_IFC_SCHEMA: `{name}` 有 {int(e.get('ifc_rel_pset_bad') or 0)} 处 IFCRELDEFINESBYPROPERTIES.RelatingPropertyDefinition 指向非属性集（{first}；第 6 参应指向 IFCPROPERTYSET 或 IfcElementQuantity 等属性定义，不得指向 IFCRELAGGREGATES 等关系实体）"
+        f"C_IFC_SCHEMA: `{name}` 有 {int(e.get('ifc_rel_pset_bad') or 0)} 处 IFCRELDEFINESBYPROPERTIES.RelatingPropertyDefinition 指向非属性集（{first}；第 6 参必须指向 IfcPropertySetDefinition 正向白名单实体：IFCPROPERTYSET、IFCELEMENTQUANTITY、IFCDOORLININGPROPERTIES、IFCDOORPANELPROPERTIES、IFCPERMEABLECOVERINGPROPERTIES、IFCREINFORCEMENTDEFINITIONPROPERTIES、IFCWINDOWLININGPROPERTIES、IFCWINDOWPANELPROPERTIES，不得指向 IFCSPACE/IFCRELAGGREGATES 等非属性集实体）"
     )
   if e.get("ifs_available") and int(e.get("ifs_issues") or 0) > 0:
     first = "; ".join(str(x) for x in (e.get("ifs_first") or [])[:3])[:320]
@@ -5343,8 +5343,21 @@ def analyze_ifc(data):
             seen_guid[g] = eid
     rec["ifc_guid_dup"] = guid_dup
     rec["ifc_guid_dup_first"] = guid_dup_first
-    # P1-36-2: IFCRELDEFINESBYPROPERTIES.RelatingPropertyDefinition (attr 6,
-    # index 5) must point at a property definition, not at a relationship.
+    # P1-36-2 / follow-up: IFCRELDEFINESBYPROPERTIES.RelatingPropertyDefinition
+    # (attr 6, index 5) is a SELECT of IfcPropertySetDefinition or a set of
+    # IfcPropertySetDefinition.  Use a POSITIVE whitelist of concrete IFC4
+    # subtypes (not a relationship/product blacklist) so IFCSPACE and other
+    # unrelated entities are rejected too.
+    _PSET_DEF_TYPES = {
+        "IFCPROPERTYSET",
+        "IFCELEMENTQUANTITY",
+        "IFCDOORLININGPROPERTIES",
+        "IFCDOORPANELPROPERTIES",
+        "IFCPERMEABLECOVERINGPROPERTIES",
+        "IFCREINFORCEMENTDEFINITIONPROPERTIES",
+        "IFCWINDOWLININGPROPERTIES",
+        "IFCWINDOWPANELPROPERTIES",
+    }
     rel_pset_bad = 0; rel_pset_first = []
     for eid, (typ, args) in ents.items():
         if typ != "IFCRELDEFINESBYPROPERTIES":
@@ -5353,18 +5366,30 @@ def analyze_ifc(data):
         if len(parts) < 6:
             continue
         raw = parts[5].strip()
-        m = re.match(r"#(\d+)$", raw)
-        ref = ents.get(int(m.group(1))) if m else None
-        if (raw in ("$", "*", "") or ref is None or ref[0].startswith("IFCREL")
-                or ref[0] in ("IFCPROJECT", "IFCSITE", "IFCBUILDING",
-                              "IFCPRODUCT", "IFCELEMENT")):
+        ids = []
+        if re.fullmatch(r"\(\s*#\d+(?:\s*,\s*#\d+)*\s*\)", raw):
+            ids = [int(x) for x in re.findall(r"#(\d+)", raw)]
+        else:
+            m = re.match(r"#(\d+)$", raw)
+            if m:
+                ids = [int(m.group(1))]
+        refs = [(rid, ents.get(rid)) for rid in ids]
+        ok = bool(refs) and all(ref is not None and ref[0] in _PSET_DEF_TYPES
+                                for _rid, ref in refs)
+        if not ok:
+            if refs:
+                ref_label = ("#" + str(ids[0]) if len(ids) == 1
+                             else "(" + ",".join("#" + str(i) for i in ids) + ")")
+                type_label = (" ".join(ref[0] if ref else "?"
+                                        for _rid, ref in refs))
+            else:
+                ref_label = raw[:24] or "?"
+                type_label = "?"
             rel_pset_bad += 1
             if len(rel_pset_first) < 3:
                 rel_pset_first.append(
                     "第 %d 行 #%d RelatingPropertyDefinition->%s %s" % (
-                        ent_lines.get(eid, 0), eid,
-                        "#" + m.group(1) if m else raw[:24],
-                        ref[0] if ref else "?"))
+                        ent_lines.get(eid, 0), eid, ref_label, type_label))
     rec["ifc_rel_pset_bad"] = rel_pset_bad
     rec["ifc_rel_pset_bad_first"] = rel_pset_first
     guid_bad = 0; guid_first = []
