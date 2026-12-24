@@ -12,6 +12,7 @@ Evidence:
 - Batch AB kit1 mep wrote a 906-line solution.py with zero `.write(` calls and
   exited rc=0 -> grader ERR_NO_OUTPUT.
 """
+import asyncio
 import json
 import os
 import subprocess
@@ -56,7 +57,7 @@ DATA;
 #17=IFCEXTRUDEDAREASOLID(#16,#9,#7,4.0);
 #18=IFCSHAPEREPRESENTATION(#11,'Body','SweptSolid',(#17));
 #19=IFCPRODUCTDEFINITIONSHAPE($,$,(#18));
-#20=IFCPROPERTYSET('0PSET0000000000000000',$,'P',$,(#21));
+#20=IFCPROPERTYSET('0PSET00000000000000000',$,'P',$,(#21));
 #21=IFCPROPERTYSINGLEVALUE('Height',$,IFCLABEL('note #DH_P1 not a comment'),$);
 #22=IFCPRODUCTDEFINITIONSHAPE($,$,(#18));
 #23=IFCRELDEFINESBYPROPERTIES('0RELDEFPROPS0000000001',$,$,$,(#14),#20);
@@ -198,6 +199,285 @@ def test_hints_carry_new_step_and_globalid_rules():
         assert s in h2, s
 
 
+def _append_entities(doc, ents):
+    return doc.replace("ENDSEC;\nEND-ISO", "\n".join(ents) + "\nENDSEC;\nEND-ISO")
+
+
+def test_all_ifcroot_globalid_missing_bad_duplicate():
+    counts = [("IFCSANITARYTERMINAL", 104), ("IFCFURNITURE", 102),
+              ("IFCCOLUMN", 16), ("IFCFLOWTERMINAL", 12)]
+    ents = []
+    eid = 100
+    for cls, n in counts:
+        for i in range(n):
+            eid += 1
+            ents.append("#%d=%s($,$,'%s_%d',$,$,$,$,$,$);" % (eid, cls, cls, i))
+    # non-IfcRoot with `$` first arg must NOT be counted as missing GlobalId
+    ents.append("#900=IFCAXIS2PLACEMENT3D($,$,$);")
+    rec = analyze_ifc(_append_entities(GOOD, ents).encode("latin1"))
+    assert rec["ifc_missing_globalid_n"] == 234, rec
+    assert "IFCSANITARYTERMINAL 缺 GlobalId" in rec["ifc_missing_globalid_first"][0], rec
+    assert len(rec["ifc_missing_globalid_first"]) == 3, rec
+    dd = serve._hc_ifc_defects("model.ifc", rec)
+    assert any(d.startswith("C_IFC_SCHEMA:") and "234 个 IfcRoot 实体缺 GlobalId"
+               in d for d in dd), dd
+
+    # bad 22-char GUID on IfcRelAggregates / IfcPropertySet (all-IfcRoot lint)
+    short_rel = GOOD.replace("'0AGGREGATES00000000001'", "'0AGGREGATES0000000001'")
+    assert short_rel != GOOD
+    r_bad = analyze_ifc(short_rel.encode("latin1"))
+    assert r_bad["ifc_guid_bad"] == 1, r_bad
+    assert "IFCRELAGGREGATES GlobalId=" in r_bad["ifc_guid_bad_first"][0], r_bad
+    short_pset = GOOD.replace("'0PSET00000000000000000'", "'0PSET0000000000000000'")
+    assert short_pset != GOOD
+    r_bad2 = analyze_ifc(short_pset.encode("latin1"))
+    assert r_bad2["ifc_guid_bad"] == 1, r_bad2
+    assert "IFCPROPERTYSET GlobalId=" in r_bad2["ifc_guid_bad_first"][0], r_bad2
+
+    # duplicate GUID on non-spatial IfcRoot (PropertySet / RelDefinesByProperties)
+    dup = _append_entities(GOOD, [
+        "#31=IFCPROPERTYSET('0PSET00000000000000000',$,'P2',$,(#21));",
+        "#32=IFCRELDEFINESBYPROPERTIES('0RELDEFPROPS0000000001',$,$,$,(#14),#20);",
+    ])
+    r_dup = analyze_ifc(dup.encode("latin1"))
+    assert r_dup["ifc_guid_dup"] == 2, r_dup
+    jd = " ".join(r_dup["ifc_guid_dup_first"])
+    assert "IFCPROPERTYSET" in jd and "IFCRELDEFINESBYPROPERTIES" in jd, jd
+
+
+def test_legal_multiline_entity_no_false_positive():
+    pretty = (
+        "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n"
+        "#1=IFCPROJECT('0CCCCCCCCCCCCCCCCCCCCC',$,'p',$,$,$,$,$,$);\n"
+        "#2=IFCPROPERTYSET(\n"
+        "  '0PSET00000000000000000',\n"
+        "  $,\n"
+        "  'P (note ) inside string',\n"
+        "  $,\n"
+        "  /* comment with ( and ) */\n"
+        "  (#3)\n"
+        ");\n"
+        "#3=IFCPROPERTYSINGLEVALUE('Height',$,$,$);\n"
+        "ENDSEC;\nEND-ISO-10303-21;\n"
+    )
+    rec = analyze_ifc(pretty.encode("latin1"))
+    assert rec["ifc_paren_bad_n"] == 0, rec
+    assert rec["ifc_hash_junk_n"] == 0, rec
+    # single-line `$;` (missing `)`) is still flagged
+    bad = pretty.replace("  (#3)\n);", "  (#3);")
+    r_bad = analyze_ifc(bad.encode("latin1"))
+    assert r_bad["ifc_paren_bad_n"] == 1, r_bad
+    assert "IFCPROPERTYSET" in r_bad["ifc_paren_bad_first"][0], r_bad
+
+
+def test_globalid_ast_scanner_complete_root_table():
+    src = (
+        "m.create_entity('IfcFurniture', Name='rack')\n"
+        "m.create_entity('IfcColumn')\n"
+        "m.create_entity('IfcSanitaryTerminal')\n"
+        "m.create_entity('IfcFlowTerminal')\n"
+        "m.create_entity('IfcPropertySet', Name='P')\n"
+        "m.create_entity('IfcCartesianPoint', Coordinates=(0.0, 0.0, 0.0))\n"
+        "m.create_entity('IfcAxis2Placement3D')\n"
+        "m.create_entity('IfcRelAggregates', RelatingObject=None, RelatedObjects=[])\n"
+        "m.create_entity('IfcRelDefinesByProperties', RelatedObjects=[], RelatingPropertyDefinition=None)\n"
+        "m.create_entity('IfcDoorLiningProperties', Name='root_pset_def')\n"
+    )
+    with tempfile.TemporaryDirectory() as td:
+        sp = os.path.join(td, "solution.py")
+        open(sp, "w").write(src)
+        ns = {"__name__": "ifc_run_test"}
+        exec(compile(serve.HC_IFC_RUN_PY, "hc_ifc_run.py", "exec"), ns)  # noqa: S102
+        hits = ns["_scan_bad_ifc_missing_globalid"](sp)
+    # 8 IfcRoot call sites (including IfcDoorLiningProperties -> IfcRoot
+    # property-set-definition); IfcCartesianPoint/IfcAxis2Placement3D are not.
+    assert [h[1] for h in hits] == [
+        "IfcFurniture", "IfcColumn", "IfcSanitaryTerminal", "IfcFlowTerminal",
+        "IfcPropertySet", "IfcRelAggregates", "IfcRelDefinesByProperties",
+        "IfcDoorLiningProperties"], hits
+
+
+def _timeline_agent(snapshot, left=600, cap=30):
+    import types
+    a = serve.Agent.__new__(serve.Agent)
+    a.convergence = False
+    a.fatal_bounce_done = False
+    a.fatal_bounce_count = 0
+    a.fatal_bounce_digest = ""
+    a.hc_round = 0
+    a.hc_last_round = None
+    a.hc_pass = False
+    a.hc_log = []
+    a.hc_snapshot = snapshot
+    a.hc_contract = {}
+    a.messages = []
+    a.bits = 0
+    a.conv_rounds = 0
+    a.conv_cap = cap
+    a.conv_hard_trigger = ""
+    a.conv_trigger = ""
+    a.verify_fails = 0
+    a.verify_rounds = 0
+    a.cum_prompt_tokens = 0
+    a.cum_completion_tokens = 0
+    a.rubric_layer = False
+    a.verify_rounds = serve.VERIFY_ROUNDS
+    a.finish_margin = 0
+    a.deliverables = []
+    logs = []
+
+    async def log(msg):
+        logs.append(msg)
+
+    async def save():
+        pass
+
+    a.session = types.SimpleNamespace(time_left=lambda: left, log=log)
+    a.save_hc_state = save
+    a.state_line = lambda: "[state]"
+
+    async def contract():
+        a.hc_snapshot = snapshot
+        return ["C_SOLUTION_CRASH: `solution.py` rc=1"], {
+            "files": ["solution.py"], "codes": ["C_SOLUTION_CRASH"]}
+
+    async def register(_spec):
+        return [], {"rows": 1, "verified": 1, "wrong": 0, "precision_est": 1.0}
+
+    async def conflict():
+        return [], {"items": [], "warnings": []}
+
+    async def truth(_spec, _snap):
+        return [], {}
+
+    a.hc_contract_check = contract
+    a.hc_register_check = register
+    a.hc_conflict_check = conflict
+    a.hc_truth_check = truth
+    a.logs = logs
+    return a
+
+
+def test_p1_37_convergence_timeline():
+    """Full P1-30/P1-33 convergence timeline ordering + counters.
+
+    bounce 1/2 -> convergence ON -> fatal 1/2 -> same-digest skip -> changed
+    digest fatal 2/2 -> wrap_up_gates(allow_fatal_bounce=True) force fallback
+    -> cap fatal repair cycle 1/2 then 2/2 (6 tool turns + closing) -> finish.
+    """
+    snap = {"files": {"model.ifc": {"sha256": "a" * 64, "size": 12}}}
+    a = _timeline_agent(snap)
+    assert serve.HC_CONVERGE_MAX_ROUNDS == 30
+    assert serve.CAP_FATAL_REPAIR_TURNS == 6
+    assert serve.CAP_FATAL_REPAIR_CLOSING_TURNS == 1
+    assert serve.CAP_FATAL_REPAIR_ROUNDS == 2
+    assert serve.HC_FATAL_BOUNCE_MAX == 2
+
+    assert asyncio.run(a.hc_gate()) == "bounce"
+    assert a.hc_round == 1 and a.fatal_bounce_count == 0
+    assert len(a.messages) == 1
+    # same-round soft convergence trigger
+    asyncio.run(a.enter_convergence(
+        "prompt tokens 2550000 >= 2500000"))
+    assert a.convergence is True and a.conv_cap == 30 and a.conv_rounds == 0
+    assert len(a.messages) == 2
+    assert asyncio.run(a.hc_gate()) == "bounce"
+    assert a.fatal_bounce_count == 1 and len(a.messages) == 3
+    # same digest -> fatal bounce skipped (log-only, hc_last_round reset)
+    assert asyncio.run(a.hc_gate()) == "pass"
+    assert a.fatal_bounce_count == 1 and len(a.messages) == 3
+    assert any("fatal bounce skipped - deliverables unchanged" in x
+               for x in a.logs), a.logs
+    # deliverable changed -> second fatal bounce allowed
+    snap["files"]["model.ifc"]["sha256"] = "b" * 64
+    assert asyncio.run(a.hc_gate()) == "bounce"
+    assert a.fatal_bounce_count == 2 and len(a.messages) == 4
+    # fatal bounces spent: next gate is log-only
+    assert asyncio.run(a.hc_gate()) == "pass"
+    assert a.fatal_bounce_count == 2 and len(a.messages) == 4
+
+    # convergence cap: allow_fatal_bounce=True but count == max -> non-force
+    # gate is skipped (_hc_cap_gate_ran stays False) and force fallback logs
+    a.conv_rounds = a.conv_cap
+    a.verify_rounds = serve.VERIFY_ROUNDS
+    before_wrap = len(a.logs)
+    r = asyncio.run(a.wrap_up_gates(allow_fatal_bounce=True))
+    assert r is False
+    assert a._hc_cap_gate_ran is False
+    new_logs = a.logs[before_wrap:]
+    assert any("v4 hc M6 contract:" in x for x in new_logs), new_logs
+    assert any(x.startswith("v4 hc: convergence mode - ")
+               for x in new_logs), new_logs
+    assert not any("fatal bounce" in x or x.startswith("v4 hc: bounce")
+                   for x in new_logs), new_logs
+    assert len(a.messages) == 4
+
+    # cap repairs: cycle 1/2 then 2/2, each resets conv_rounds to 30-6-1
+    assert asyncio.run(a.cap_fatal_repair()) is True
+    assert a.conv_rounds == 23 and a._cap_repair_count == 1
+    assert len(a.messages) == 5
+    assert any("convergence cap fatal repair cycle 1/2 (6 tool turns + 1 closing)"
+               in x for x in a.logs), a.logs
+    a.conv_rounds = a.conv_cap
+    assert asyncio.run(a.cap_fatal_repair()) is True
+    assert a.conv_rounds == 23 and a._cap_repair_count == 2
+    assert len(a.messages) == 6
+    assert any("convergence cap fatal repair cycle 2/2 (6 tool turns + 1 closing)"
+               in x for x in a.logs), a.logs
+    assert a._cap_repair_done is True
+    assert asyncio.run(a.cap_fatal_repair()) is False
+    # finish follows the spent cycle budget
+    fin = []
+    async def fake_finish(why):
+        fin.append(("finish", why))
+        return "Final summary."
+    a.finish = fake_finish
+    async def fake_nudge(*_a, **_kw):
+        return False
+    a.nudge_incomplete_final = fake_nudge
+    text, nudged = asyncio.run(a.finish_cap_with_nudge(
+        "Convergence round budget reached; delivering the current state."))
+    assert (text, nudged) == ("Final summary.", False) and len(fin) == 1
+
+    # ordered key events in the log (the same-digest gate logs its skip and
+    # a convergence-mode log line before the deliverable change allows fatal 2)
+    keys = ["v4 hc: bounce 1/2", "v4 hc: convergence ON",
+            "v4 hc: convergence fatal bounce (once)",
+            "v4 hc: convergence fatal bounce skipped - deliverables unchanged",
+            "v4 hc: convergence fatal bounce (2/2)",
+            "convergence cap fatal repair cycle 1/2",
+            "convergence cap fatal repair cycle 2/2"]
+    idx = [next(i for i, x in enumerate(a.logs) if k in x) for k in keys]
+    assert idx == sorted(idx), (idx, a.logs)
+    assert any(x.startswith("v4 hc: convergence mode - ")
+               for x in a.logs[idx[4]:]), a.logs[idx[4]:]
+
+    # non-force allow_fatal_bounce=True path: changed digest at cap ->
+    # hc_conv_cap_check runs and sets _hc_cap_gate_ran=True; caller resets
+    # conv_rounds to conv_cap-1 and continues the loop instead of finishing.
+    snap2 = {"files": {"model.ifc": {"sha256": "c" * 64, "size": 12}}}
+    b = _timeline_agent(snap2, cap=3)
+    b.convergence = True
+    b.conv_rounds = 3
+    b.hc_round = 1
+    b.fatal_bounce_count = 1
+    b.fatal_bounce_done = True
+    b.fatal_bounce_digest = "x" * 16
+    b.hc_last_round = None
+    snap2["files"]["model.ifc"]["sha256"] = "d" * 64
+    rb = asyncio.run(b.wrap_up_gates(allow_fatal_bounce=True))
+    assert rb is True and b._hc_cap_gate_ran is True
+    assert b.fatal_bounce_count == 2
+    assert any("convergence fatal bounce (2/2)" in x for x in b.logs), b.logs
+    # source loop order at the convergence cap
+    src = open(os.path.join(ROOT, "serve.py")).read()
+    seg = src[src.index("if self.conv_rounds >= self.conv_cap:"):]
+    assert "await self.wrap_up_gates(allow_fatal_bounce=True)" in seg[:200]
+    assert seg.index("wrap_up_gates(allow_fatal_bounce=True)") < \
+        seg.index("await self.cap_fatal_repair()") < \
+        seg.index("await self.finish_cap_with_nudge(")
+
+
 if __name__ == "__main__":
     test_ifcproject_context_is_not_flagged_as_representation()
     test_step_line_paren_balance_and_stray_hash_lines_aggregated()
@@ -205,4 +485,8 @@ if __name__ == "__main__":
     test_solution_missing_globalid_scanner_and_prompt_format()
     test_no_write_call_pre_diagnostic_in_no_output()
     test_hints_carry_new_step_and_globalid_rules()
+    test_all_ifcroot_globalid_missing_bad_duplicate()
+    test_legal_multiline_entity_no_false_positive()
+    test_globalid_ast_scanner_complete_root_table()
+    test_p1_37_convergence_timeline()
     print("ok")

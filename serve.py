@@ -3842,17 +3842,17 @@ def _hc_ifc_defects(name: str, e: dict[str, Any]) -> list[str]:
   if e.get("ifc_header_ok") and int(e.get("ifc_guid_bad") or 0) > 0:
     first = "; ".join(str(x) for x in (e.get("ifc_guid_bad_first") or [])[:3])[:280]
     defects.append(
-        f"C_IFC_SCHEMA: `{name}` 有 {int(e.get('ifc_guid_bad') or 0)} 个 GlobalId 不是 22 字符 IFC GUID（{first}；应用 ifcopenshell.guid.new() 生成 22 位 base64 GUID，不得用 '#4EX_DH1' 或 36 位 UUID 字符串）"
+        f"C_IFC_SCHEMA: `{name}` 有 {int(e.get('ifc_guid_bad') or 0)} 个 IfcRoot 实体 GlobalId 不是 22 字符 IFC GUID（{first}；全部 IfcRoot 的首属性都必须是 22 位 base64 GUID，应用 ifcopenshell.guid.new() 生成，不得用 '#4EX_DH1' 或 36 位 UUID 字符串）"
     )
   if e.get("ifc_header_ok") and int(e.get("ifc_missing_globalid_n") or 0) > 0:
     first = "; ".join(str(x) for x in (e.get("ifc_missing_globalid_first") or [])[:3])[:280]
     defects.append(
-        f"C_IFC_SCHEMA: `{name}` 有 {int(e.get('ifc_missing_globalid_n'))} 个 IfcRoot 实体缺 GlobalId（{first}；IfcProject/IfcSite/IfcBuilding/IfcBuildingStorey/IfcSpace/IfcPropertySet/IfcRel* 的第一个属性必须是 22 位 GUID，不得为 `$` 或空；生成时传 GlobalId=ifcopenshell.guid.new()）"
+        f"C_IFC_SCHEMA: `{name}` 有 {int(e.get('ifc_missing_globalid_n'))} 个 IfcRoot 实体缺 GlobalId（{first}；全部 IfcRoot（含 IfcProject/IfcSite/IfcBuilding/IfcBuildingStorey/IfcSpace/IfcPropertySet/IfcRel*/IfcFurniture/IfcColumn/IfcFlowTerminal/IfcSanitaryTerminal 等）的第一个属性必须是 22 位 GUID，不得为 `$` 或空；生成时传 GlobalId=ifcopenshell.guid.new()）"
     )
   if e.get("ifc_header_ok") and int(e.get("ifc_guid_dup") or 0) > 0:
     first = "; ".join(str(x) for x in (e.get("ifc_guid_dup_first") or [])[:3])[:320]
     defects.append(
-        f"C_IFC_SCHEMA: `{name}` 有 {int(e.get('ifc_guid_dup') or 0)} 个空间结构 GlobalId 重复（{first}；每个 IfcProject/IfcSite/IfcBuilding/IfcBuildingStorey 的 GlobalId 必须全局唯一，用 ifcopenshell.guid.new() 分别为每个对象生成，不能让多个 Building 共用同一个 GUID）"
+        f"C_IFC_SCHEMA: `{name}` 有 {int(e.get('ifc_guid_dup') or 0)} 个 IfcRoot 实体 GlobalId 重复（{first}；每个 IfcRoot（空间结构、PropertySet、IfcRel* 以及全部 IfcProduct）的 GlobalId 必须全局唯一，用 ifcopenshell.guid.new() 分别为每个对象生成，不能复用同一个 GUID）"
     )
   if int(e.get("ifc_rel_pset_bad") or 0) > 0:
     first = "; ".join(str(x) for x in (e.get("ifc_rel_pset_bad_first") or [])[:3])[:320]
@@ -3980,8 +3980,11 @@ def _hc_ifc_scan_sections(ir: dict[str, Any]) -> list[tuple[str, list[str]]]:
         )
       except Exception:  # pylint: disable=broad-except
         bits.append(str(x))
+    more = len(miss_gid) - 12
+    if more > 0:
+      bits.append(f"另有 {more} 个调用点（bad_ifc_missing_globalid 上限 12）")
     sections.append(
-        ("create_entity 构造 IfcRoot 实体漏传 GlobalId（ifcopenshell 不会自动生成；缺省会导致 validate 报 `Attribute not optional`，逐个补 GlobalId=ifcopenshell.guid.new()）",
+        (f"脚本中 {len(miss_gid)} 个 create_entity 调用点构造 IfcRoot 实体漏传 GlobalId（循环内调用会在运行期生成更多实例；ifcopenshell 不会自动生成，缺省导致 validate 报 `Attribute not optional`，逐个补 GlobalId=ifcopenshell.guid.new()）",
          bits))
   return sections
 
@@ -4895,6 +4898,11 @@ M3_CONTRACT = (
 # task container's python3; stdlib first, openpyxl / pymupdf / pdfplumber when
 # present).  They only read: the deliverables and the project document corpus.
 # ===========================================================================
+# P1-37b: complete IFC4 IfcRoot class set (419 subtypes; GlobalId is
+# attribute 0).  Used by analyze_ifc and the no-ifcopenshell fallback.
+_HC_IFC_ROOT_CLASSES_CSV = "IFCACTIONREQUEST IFCACTOR IFCACTUATOR IFCACTUATORTYPE IFCAIRTERMINAL IFCAIRTERMINALBOX IFCAIRTERMINALBOXTYPE IFCAIRTERMINALTYPE IFCAIRTOAIRHEATRECOVERY IFCAIRTOAIRHEATRECOVERYTYPE IFCALARM IFCALARMTYPE IFCANNOTATION IFCASSET IFCAUDIOVISUALAPPLIANCE IFCAUDIOVISUALAPPLIANCETYPE IFCBEAM IFCBEAMSTANDARDCASE IFCBEAMTYPE IFCBOILER IFCBOILERTYPE IFCBUILDING IFCBUILDINGELEMENT IFCBUILDINGELEMENTPART IFCBUILDINGELEMENTPARTTYPE IFCBUILDINGELEMENTPROXY IFCBUILDINGELEMENTPROXYTYPE IFCBUILDINGELEMENTTYPE IFCBUILDINGSTOREY IFCBUILDINGSYSTEM IFCBURNER IFCBURNERTYPE IFCCABLECARRIERFITTING IFCCABLECARRIERFITTINGTYPE IFCCABLECARRIERSEGMENT IFCCABLECARRIERSEGMENTTYPE IFCCABLEFITTING IFCCABLEFITTINGTYPE IFCCABLESEGMENT IFCCABLESEGMENTTYPE IFCCHILLER IFCCHILLERTYPE IFCCHIMNEY IFCCHIMNEYTYPE IFCCIVILELEMENT IFCCIVILELEMENTTYPE IFCCOIL IFCCOILTYPE IFCCOLUMN IFCCOLUMNSTANDARDCASE IFCCOLUMNTYPE IFCCOMMUNICATIONSAPPLIANCE IFCCOMMUNICATIONSAPPLIANCETYPE IFCCOMPLEXPROPERTYTEMPLATE IFCCOMPRESSOR IFCCOMPRESSORTYPE IFCCONDENSER IFCCONDENSERTYPE IFCCONSTRUCTIONEQUIPMENTRESOURCE IFCCONSTRUCTIONEQUIPMENTRESOURCETYPE IFCCONSTRUCTIONMATERIALRESOURCE IFCCONSTRUCTIONMATERIALRESOURCETYPE IFCCONSTRUCTIONPRODUCTRESOURCE IFCCONSTRUCTIONPRODUCTRESOURCETYPE IFCCONSTRUCTIONRESOURCE IFCCONSTRUCTIONRESOURCETYPE IFCCONTEXT IFCCONTROL IFCCONTROLLER IFCCONTROLLERTYPE IFCCOOLEDBEAM IFCCOOLEDBEAMTYPE IFCCOOLINGTOWER IFCCOOLINGTOWERTYPE IFCCOSTITEM IFCCOSTSCHEDULE IFCCOVERING IFCCOVERINGTYPE IFCCREWRESOURCE IFCCREWRESOURCETYPE IFCCURTAINWALL IFCCURTAINWALLTYPE IFCDAMPER IFCDAMPERTYPE IFCDISCRETEACCESSORY IFCDISCRETEACCESSORYTYPE IFCDISTRIBUTIONCHAMBERELEMENT IFCDISTRIBUTIONCHAMBERELEMENTTYPE IFCDISTRIBUTIONCIRCUIT IFCDISTRIBUTIONCONTROLELEMENT IFCDISTRIBUTIONCONTROLELEMENTTYPE IFCDISTRIBUTIONELEMENT IFCDISTRIBUTIONELEMENTTYPE IFCDISTRIBUTIONFLOWELEMENT IFCDISTRIBUTIONFLOWELEMENTTYPE IFCDISTRIBUTIONPORT IFCDISTRIBUTIONSYSTEM IFCDOOR IFCDOORLININGPROPERTIES IFCDOORPANELPROPERTIES IFCDOORSTANDARDCASE IFCDOORSTYLE IFCDOORTYPE IFCDUCTFITTING IFCDUCTFITTINGTYPE IFCDUCTSEGMENT IFCDUCTSEGMENTTYPE IFCDUCTSILENCER IFCDUCTSILENCERTYPE IFCELECTRICAPPLIANCE IFCELECTRICAPPLIANCETYPE IFCELECTRICDISTRIBUTIONBOARD IFCELECTRICDISTRIBUTIONBOARDTYPE IFCELECTRICFLOWSTORAGEDEVICE IFCELECTRICFLOWSTORAGEDEVICETYPE IFCELECTRICGENERATOR IFCELECTRICGENERATORTYPE IFCELECTRICMOTOR IFCELECTRICMOTORTYPE IFCELECTRICTIMECONTROL IFCELECTRICTIMECONTROLTYPE IFCELEMENT IFCELEMENTASSEMBLY IFCELEMENTASSEMBLYTYPE IFCELEMENTCOMPONENT IFCELEMENTCOMPONENTTYPE IFCELEMENTQUANTITY IFCELEMENTTYPE IFCENERGYCONVERSIONDEVICE IFCENERGYCONVERSIONDEVICETYPE IFCENGINE IFCENGINETYPE IFCEVAPORATIVECOOLER IFCEVAPORATIVECOOLERTYPE IFCEVAPORATOR IFCEVAPORATORTYPE IFCEVENT IFCEVENTTYPE IFCEXTERNALSPATIALELEMENT IFCEXTERNALSPATIALSTRUCTUREELEMENT IFCFAN IFCFANTYPE IFCFASTENER IFCFASTENERTYPE IFCFEATUREELEMENT IFCFEATUREELEMENTADDITION IFCFEATUREELEMENTSUBTRACTION IFCFILTER IFCFILTERTYPE IFCFIRESUPPRESSIONTERMINAL IFCFIRESUPPRESSIONTERMINALTYPE IFCFLOWCONTROLLER IFCFLOWCONTROLLERTYPE IFCFLOWFITTING IFCFLOWFITTINGTYPE IFCFLOWINSTRUMENT IFCFLOWINSTRUMENTTYPE IFCFLOWMETER IFCFLOWMETERTYPE IFCFLOWMOVINGDEVICE IFCFLOWMOVINGDEVICETYPE IFCFLOWSEGMENT IFCFLOWSEGMENTTYPE IFCFLOWSTORAGEDEVICE IFCFLOWSTORAGEDEVICETYPE IFCFLOWTERMINAL IFCFLOWTERMINALTYPE IFCFLOWTREATMENTDEVICE IFCFLOWTREATMENTDEVICETYPE IFCFOOTING IFCFOOTINGTYPE IFCFURNISHINGELEMENT IFCFURNISHINGELEMENTTYPE IFCFURNITURE IFCFURNITURETYPE IFCGEOGRAPHICELEMENT IFCGEOGRAPHICELEMENTTYPE IFCGRID IFCGROUP IFCHEATEXCHANGER IFCHEATEXCHANGERTYPE IFCHUMIDIFIER IFCHUMIDIFIERTYPE IFCINTERCEPTOR IFCINTERCEPTORTYPE IFCINVENTORY IFCJUNCTIONBOX IFCJUNCTIONBOXTYPE IFCLABORRESOURCE IFCLABORRESOURCETYPE IFCLAMP IFCLAMPTYPE IFCLIGHTFIXTURE IFCLIGHTFIXTURETYPE IFCMECHANICALFASTENER IFCMECHANICALFASTENERTYPE IFCMEDICALDEVICE IFCMEDICALDEVICETYPE IFCMEMBER IFCMEMBERSTANDARDCASE IFCMEMBERTYPE IFCMOTORCONNECTION IFCMOTORCONNECTIONTYPE IFCOBJECT IFCOBJECTDEFINITION IFCOCCUPANT IFCOPENINGELEMENT IFCOPENINGSTANDARDCASE IFCOUTLET IFCOUTLETTYPE IFCPERFORMANCEHISTORY IFCPERMEABLECOVERINGPROPERTIES IFCPERMIT IFCPILE IFCPILETYPE IFCPIPEFITTING IFCPIPEFITTINGTYPE IFCPIPESEGMENT IFCPIPESEGMENTTYPE IFCPLATE IFCPLATESTANDARDCASE IFCPLATETYPE IFCPORT IFCPREDEFINEDPROPERTYSET IFCPROCEDURE IFCPROCEDURETYPE IFCPROCESS IFCPRODUCT IFCPROJECT IFCPROJECTIONELEMENT IFCPROJECTLIBRARY IFCPROJECTORDER IFCPROPERTYDEFINITION IFCPROPERTYSET IFCPROPERTYSETDEFINITION IFCPROPERTYSETTEMPLATE IFCPROPERTYTEMPLATE IFCPROPERTYTEMPLATEDEFINITION IFCPROTECTIVEDEVICE IFCPROTECTIVEDEVICETRIPPINGUNIT IFCPROTECTIVEDEVICETRIPPINGUNITTYPE IFCPROTECTIVEDEVICETYPE IFCPROXY IFCPUMP IFCPUMPTYPE IFCQUANTITYSET IFCRAILING IFCRAILINGTYPE IFCRAMP IFCRAMPFLIGHT IFCRAMPFLIGHTTYPE IFCRAMPTYPE IFCREINFORCEMENTDEFINITIONPROPERTIES IFCREINFORCINGBAR IFCREINFORCINGBARTYPE IFCREINFORCINGELEMENT IFCREINFORCINGELEMENTTYPE IFCREINFORCINGMESH IFCREINFORCINGMESHTYPE IFCRELAGGREGATES IFCRELASSIGNS IFCRELASSIGNSTOACTOR IFCRELASSIGNSTOCONTROL IFCRELASSIGNSTOGROUP IFCRELASSIGNSTOGROUPBYFACTOR IFCRELASSIGNSTOPROCESS IFCRELASSIGNSTOPRODUCT IFCRELASSIGNSTORESOURCE IFCRELASSOCIATES IFCRELASSOCIATESAPPROVAL IFCRELASSOCIATESCLASSIFICATION IFCRELASSOCIATESCONSTRAINT IFCRELASSOCIATESDOCUMENT IFCRELASSOCIATESLIBRARY IFCRELASSOCIATESMATERIAL IFCRELATIONSHIP IFCRELCONNECTS IFCRELCONNECTSELEMENTS IFCRELCONNECTSPATHELEMENTS IFCRELCONNECTSPORTS IFCRELCONNECTSPORTTOELEMENT IFCRELCONNECTSSTRUCTURALACTIVITY IFCRELCONNECTSSTRUCTURALMEMBER IFCRELCONNECTSWITHECCENTRICITY IFCRELCONNECTSWITHREALIZINGELEMENTS IFCRELCONTAINEDINSPATIALSTRUCTURE IFCRELCOVERSBLDGELEMENTS IFCRELCOVERSSPACES IFCRELDECLARES IFCRELDECOMPOSES IFCRELDEFINES IFCRELDEFINESBYOBJECT IFCRELDEFINESBYPROPERTIES IFCRELDEFINESBYTEMPLATE IFCRELDEFINESBYTYPE IFCRELFILLSELEMENT IFCRELFLOWCONTROLELEMENTS IFCRELINTERFERESELEMENTS IFCRELNESTS IFCRELPROJECTSELEMENT IFCRELREFERENCEDINSPATIALSTRUCTURE IFCRELSEQUENCE IFCRELSERVICESBUILDINGS IFCRELSPACEBOUNDARY IFCRELSPACEBOUNDARY1STLEVEL IFCRELSPACEBOUNDARY2NDLEVEL IFCRELVOIDSELEMENT IFCRESOURCE IFCROOF IFCROOFTYPE IFCROOT IFCSANITARYTERMINAL IFCSANITARYTERMINALTYPE IFCSENSOR IFCSENSORTYPE IFCSHADINGDEVICE IFCSHADINGDEVICETYPE IFCSIMPLEPROPERTYTEMPLATE IFCSITE IFCSLAB IFCSLABELEMENTEDCASE IFCSLABSTANDARDCASE IFCSLABTYPE IFCSOLARDEVICE IFCSOLARDEVICETYPE IFCSPACE IFCSPACEHEATER IFCSPACEHEATERTYPE IFCSPACETYPE IFCSPATIALELEMENT IFCSPATIALELEMENTTYPE IFCSPATIALSTRUCTUREELEMENT IFCSPATIALSTRUCTUREELEMENTTYPE IFCSPATIALZONE IFCSPATIALZONETYPE IFCSTACKTERMINAL IFCSTACKTERMINALTYPE IFCSTAIR IFCSTAIRFLIGHT IFCSTAIRFLIGHTTYPE IFCSTAIRTYPE IFCSTRUCTURALACTION IFCSTRUCTURALACTIVITY IFCSTRUCTURALANALYSISMODEL IFCSTRUCTURALCONNECTION IFCSTRUCTURALCURVEACTION IFCSTRUCTURALCURVECONNECTION IFCSTRUCTURALCURVEMEMBER IFCSTRUCTURALCURVEMEMBERVARYING IFCSTRUCTURALCURVEREACTION IFCSTRUCTURALITEM IFCSTRUCTURALLINEARACTION IFCSTRUCTURALLOADCASE IFCSTRUCTURALLOADGROUP IFCSTRUCTURALMEMBER IFCSTRUCTURALPLANARACTION IFCSTRUCTURALPOINTACTION IFCSTRUCTURALPOINTCONNECTION IFCSTRUCTURALPOINTREACTION IFCSTRUCTURALREACTION IFCSTRUCTURALRESULTGROUP IFCSTRUCTURALSURFACEACTION IFCSTRUCTURALSURFACECONNECTION IFCSTRUCTURALSURFACEMEMBER IFCSTRUCTURALSURFACEMEMBERVARYING IFCSTRUCTURALSURFACEREACTION IFCSUBCONTRACTRESOURCE IFCSUBCONTRACTRESOURCETYPE IFCSURFACEFEATURE IFCSWITCHINGDEVICE IFCSWITCHINGDEVICETYPE IFCSYSTEM IFCSYSTEMFURNITUREELEMENT IFCSYSTEMFURNITUREELEMENTTYPE IFCTANK IFCTANKTYPE IFCTASK IFCTASKTYPE IFCTENDON IFCTENDONANCHOR IFCTENDONANCHORTYPE IFCTENDONTYPE IFCTRANSFORMER IFCTRANSFORMERTYPE IFCTRANSPORTELEMENT IFCTRANSPORTELEMENTTYPE IFCTUBEBUNDLE IFCTUBEBUNDLETYPE IFCTYPEOBJECT IFCTYPEPROCESS IFCTYPEPRODUCT IFCTYPERESOURCE IFCUNITARYCONTROLELEMENT IFCUNITARYCONTROLELEMENTTYPE IFCUNITARYEQUIPMENT IFCUNITARYEQUIPMENTTYPE IFCVALVE IFCVALVETYPE IFCVIBRATIONISOLATOR IFCVIBRATIONISOLATORTYPE IFCVIRTUALELEMENT IFCVOIDINGFEATURE IFCWALL IFCWALLELEMENTEDCASE IFCWALLSTANDARDCASE IFCWALLTYPE IFCWASTETERMINAL IFCWASTETERMINALTYPE IFCWINDOW IFCWINDOWLININGPROPERTIES IFCWINDOWPANELPROPERTIES IFCWINDOWSTANDARDCASE IFCWINDOWSTYLE IFCWINDOWTYPE IFCWORKCALENDAR IFCWORKCONTROL IFCWORKPLAN IFCWORKSCHEDULE IFCZONE"
+_HC_IFC_ROOT_CLASSES = frozenset(_HC_IFC_ROOT_CLASSES_CSV.split())
+
 _HC_PRELUDE = r'''
 import csv, hashlib, io, json, math, os, re, subprocess, sys, tempfile, time, zipfile
 
@@ -5262,6 +5270,12 @@ def _ifc_split(args):
 
 
 
+# P1-37b: full IFC4 IfcRoot classes: every subtype has GlobalId as
+# attribute 0 (missing/bad/duplicate lint must cover ALL of them,
+# not just the 9 spatial/pset classes).  Keep in sync with
+# _HC_IFC_ROOT_CLASSES above (injected from the same CSV).
+_HC_IFC_ROOT_NAMES = frozenset("""__HC_IFC_ROOT_CLASSES_CSV__""".split())
+
 # IFC4 IfcProduct subtypes share Representation at attribute index 6
 # (IfcContext/IFCPROJECT has it at index 7 because of LongName/Phase).
 _HC_IFC_REP_IDX = {
@@ -5329,29 +5343,82 @@ def analyze_ifc(data):
     # like `#31=IFCPROPERTYSINGLEVALUE(...,$;` (unclosed paren, no `);`) and 9
     # lines starting with `#DH_P1` / `#GEN` as if they were comments; both made
     # ifcopenshell drop entities and the grader report no_body.
+    # P1-37 / G3: statement-aware parenthesis + terminator lint.  Depth is
+    # tracked ACROSS lines (a valid pretty-printed entity spans several lines
+    # and ends with `);`), while single-quoted strings and /* ... */ comments
+    # are ignored.  A malformed line such as `#31=IFC...($;` ends at `;` with
+    # depth != 0 -> counted (and reset so the next line is parsed fresh).
+    def _step_clean(line, in_blk):
+        out = []; j = 0; in_s = False
+        while j < len(line):
+            if in_blk:
+                k = line.find("*/", j)
+                if k < 0:
+                    return "".join(out), True
+                in_blk = False; j = k + 2; continue
+            ch = line[j]
+            if in_s:
+                if ch == "'":
+                    if j + 1 < len(line) and line[j + 1] == "'":
+                        j += 2; continue
+                    in_s = False
+                j += 1; continue
+            if line.startswith("/*", j):
+                in_blk = True; j += 2; continue
+            if ch == "'":
+                in_s = True; j += 1; continue
+            out.append(ch); j += 1
+        return "".join(out), in_blk
+
     paren_bad = 0; paren_first = []
     hash_junk_n = 0; hash_junk_first = []
+    _in_blk = False; _in_ent = False; _depth = 0
+    _stmt_line = 0; _stmt_snip = ""; _last_ch = ""
     for _i, ln in enumerate(lines, 1):
         _raw_s = ln.strip()
         if not _raw_s:
             continue
-        _noq = re.sub(r"'(?:[^']|'')*'", "''", ln)
-        _s = _noq.strip()
-        if _s.startswith("#") and not re.match(r"#\d+\s*=", _s):
-            hash_junk_n += 1
-            if len(hash_junk_first) < 8:
-                hash_junk_first.append("第 %d 行 `%s`" % (_i, _raw_s[:100]))
+        _clean, _in_blk = _step_clean(ln, _in_blk)
+        _cs = _clean.strip()
+        if not _cs:
             continue
-        if _raw_s.startswith("/*") or _raw_s.startswith("*"):
-            continue
-        if re.match(r"#\d+\s*=", _s) or "(" in _s or ")" in _s:
-            _no_c = re.sub(r"/\*.*?\*/", "", _s).strip()
-            _bal = _no_c.count("(") - _no_c.count(")")
-            _is_ent = bool(re.match(r"#\d+\s*=", _s))
-            if _bal != 0 or (_is_ent and not _no_c.endswith(");")):
-                paren_bad += 1
-                if len(paren_first) < 8:
-                    paren_first.append("第 %d 行 `%s`" % (_i, _raw_s[:110]))
+        _is_new = bool(re.match(r"#\d+\s*=", _cs))
+        if _in_ent and _is_new and _depth == 0:
+            # previous entity was not terminated with `;` before the next one
+            paren_bad += 1
+            if len(paren_first) < 8:
+                paren_first.append("第 %d 行 `%s`" % (_stmt_line, _stmt_snip))
+            _in_ent = False; _depth = 0; _last_ch = ""
+        if not _in_ent:
+            if _cs.startswith("#") and not _is_new:
+                hash_junk_n += 1
+                if len(hash_junk_first) < 8:
+                    hash_junk_first.append("第 %d 行 `%s`" % (_i, _raw_s[:100]))
+                continue
+            if not _is_new:
+                continue
+            _in_ent = True; _depth = 0
+            _stmt_line = _i; _stmt_snip = _raw_s[:110]; _last_ch = ""
+        for _ch in _clean:
+            if _ch.isspace():
+                continue
+            if _ch == "(":
+                _depth += 1
+            elif _ch == ")":
+                _depth -= 1; _last_ch = _ch
+            elif _ch == ";":
+                if _depth != 0 or _last_ch != ")":
+                    paren_bad += 1
+                    if len(paren_first) < 8:
+                        paren_first.append("第 %d 行 `%s`" % (_stmt_line, _stmt_snip))
+                _in_ent = False; _depth = 0; _last_ch = ""
+                break
+            else:
+                _last_ch = _ch
+    if _in_ent:
+        paren_bad += 1
+        if len(paren_first) < 8:
+            paren_first.append("第 %d 行 `%s`" % (_stmt_line, _stmt_snip))
     rec["ifc_paren_bad_n"] = paren_bad
     rec["ifc_paren_bad_first"] = paren_first
     rec["ifc_hash_junk_n"] = hash_junk_n
@@ -5470,28 +5537,6 @@ def analyze_ifc(data):
                     ref[0] if ref else "?"))
     rec["ifc_rep_bad"] = rep_bad
     rec["ifc_rep_bad_first"] = rep_first
-    # P1-36-2: GlobalId uniqueness across the spatial structure.  Reusing one
-    # GUID for several Buildings makes the grader overwrite/collapse objects.
-    guid_dup = 0; guid_dup_first = []; seen_guid = {}
-    for eid, (typ, args) in ents.items():
-        if typ not in ("IFCBUILDING", "IFCBUILDINGSTOREY", "IFCSITE",
-                       "IFCPROJECT", "IFCSPACE"):
-            continue
-        parts = _ifc_split(args)
-        g = parts[0].strip() if parts else ""
-        if not (g.startswith("'") and g.endswith("'") and len(g) > 2):
-            continue
-        if g in seen_guid:
-            guid_dup += 1
-            if len(guid_dup_first) < 3:
-                guid_dup_first.append(
-                    "第 %d 行 #%d %s GlobalId=%s 与 #%d 重复" % (
-                        ent_lines.get(eid, 0), eid, typ, g[:40],
-                        seen_guid[g]))
-        else:
-            seen_guid[g] = eid
-    rec["ifc_guid_dup"] = guid_dup
-    rec["ifc_guid_dup_first"] = guid_dup_first
     # P1-36-2 / follow-up: IFCRELDEFINESBYPROPERTIES.RelatingPropertyDefinition
     # (attr 6, index 5) is a SELECT of IfcPropertySetDefinition or a set of
     # IfcPropertySetDefinition.  Use a POSITIVE whitelist of concrete IFC4
@@ -5541,15 +5586,18 @@ def analyze_ifc(data):
                         ent_lines.get(eid, 0), eid, ref_label, type_label))
     rec["ifc_rel_pset_bad"] = rel_pset_bad
     rec["ifc_rel_pset_bad_first"] = rel_pset_first
+    # P1-37 / P1-37b: GlobalId missing / bad format / duplicate across ALL
+    # IFC4 IfcRoot subtypes (419 classes).  Batch AB kit2 emitted 234 missing
+    # GlobalIds on IfcSanitaryTerminal/IfcFurniture/IfcColumn/IfcFlowTerminal;
+    # batch AC fixed-syntax emitted 8 length-bad (incl. IfcRelAggregates) and
+    # 12 duplicate instances (incl. IfcPropertySet/IfcRelDefinesByProperties).
     guid_bad = 0; guid_first = []
     guid_miss = 0; guid_miss_first = []
-    _GUID_REQ = {
-        "IFCBUILDING", "IFCBUILDINGSTOREY", "IFCSITE", "IFCPROJECT",
-        "IFCSPACE", "IFCPROPERTYSET", "IFCRELAGGREGATES",
-        "IFCRELCONTAINEDINSPATIALSTRUCTURE", "IFCRELDEFINESBYPROPERTIES",
-    }
+    guid_dup = 0; guid_dup_first = []
+    seen_guid = {}
+    _GUID_RE = re.compile(r"^'[0-3][0-9A-Za-z_$]{21}'$")
     for eid, (typ, args) in ents.items():
-        if typ not in _GUID_REQ:
+        if typ not in _HC_IFC_ROOT_NAMES:
             continue
         parts = _ifc_split(args)
         g = parts[0].strip() if parts else ""
@@ -5559,16 +5607,27 @@ def analyze_ifc(data):
                 guid_miss_first.append("第 %d 行 #%d %s 缺 GlobalId" % (
                     ent_lines.get(eid, 0), eid, typ))
             continue
-        if typ in ("IFCBUILDING", "IFCBUILDINGSTOREY", "IFCSITE", "IFCPROJECT"):
-            if not re.match(r"^'[0-3][0-9A-Za-z_$]{21}'$", g):
-                guid_bad += 1
-                if len(guid_first) < 3:
-                    guid_first.append("第 %d 行 #%d %s GlobalId=%s" % (
-                        ent_lines.get(eid, 0), eid, typ, g[:40]))
+        if not _GUID_RE.match(g):
+            guid_bad += 1
+            if len(guid_first) < 3:
+                guid_first.append("第 %d 行 #%d %s GlobalId=%s" % (
+                    ent_lines.get(eid, 0), eid, typ, g[:40]))
+            continue
+        if g in seen_guid:
+            guid_dup += 1
+            if len(guid_dup_first) < 3:
+                guid_dup_first.append(
+                    "第 %d 行 #%d %s GlobalId=%s 与 #%d 重复" % (
+                        ent_lines.get(eid, 0), eid, typ, g[:40],
+                        seen_guid[g]))
+        else:
+            seen_guid[g] = eid
     rec["ifc_guid_bad"] = guid_bad
     rec["ifc_guid_bad_first"] = guid_first
     rec["ifc_missing_globalid_n"] = guid_miss
     rec["ifc_missing_globalid_first"] = guid_miss_first
+    rec["ifc_guid_dup"] = guid_dup
+    rec["ifc_guid_dup_first"] = guid_dup_first
     rec["ifc_geom_entities"] = sum(1 for typ, _a in ents.values() if typ in (
         "IFCEXTRUDEDAREASOLID", "IFCFACETEDBREP", "IFCBOOLEANRESULT", "IFCPOLYLOOP",
         "IFCCLOSEDSHELL", "IFCFACE", "IFCAPPENDEDFACEFACE"))
@@ -5583,7 +5642,7 @@ def analyze_ifc(data):
     rec["ifc_length_unit_ok"] = len_unit_ok
     rec["ifc_abstract"] = abstract
     return rec
-'''
+'''.replace("__HC_IFC_ROOT_CLASSES_CSV__", _HC_IFC_ROOT_CLASSES_CSV)
 
 HC_PROBE_PY = r'''#!/usr/bin/env python3
 """PLE v4 hard-check probe (M6/M5 snapshot of the deliverables)."""
@@ -6545,30 +6604,6 @@ def _scan_bad_ifc_missing_globalid(sp):
         schema = ifcopenshell.ifcopenshell_wrapper.schema_by_name("IFC4")
     except Exception:
         schema = None
-    root_names = {
-        "IfcProject", "IfcSite", "IfcBuilding", "IfcBuildingStorey",
-        "IfcSpace", "IfcSpatialZone", "IfcPropertySet", "IfcElementQuantity",
-        "IfcRelAggregates", "IfcRelContainedInSpatialStructure",
-        "IfcRelDefinesByProperties", "IfcRelDefinesByType",
-        "IfcRelAssociatesMaterial", "IfcRelFillsElement", "IfcRelVoidsElement",
-        "IfcRelNests", "IfcBuildingElementProxy", "IfcFurniture",
-        "IfcFurnishingElement", "IfcColumn", "IfcBeam", "IfcSlab",
-        "IfcWall", "IfcWallStandardCase", "IfcDoor", "IfcWindow", "IfcRoof",
-        "IfcStair", "IfcRamp", "IfcFooting", "IfcPile", "IfcFlowTerminal",
-        "IfcFlowSegment", "IfcFlowFitting", "IfcFlowController",
-        "IfcEnergyDevice", "IfcSanitaryTerminal", "IfcPipeSegment",
-        "IfcDuctSegment", "IfcValve", "IfcPump", "IfcFan", "IfcActuator",
-        "IfcSensor", "IfcElectricAppliance",
-    }
-    root_tokens = (
-        "BUILDING", "SITE", "PROJECT", "STOREY", "SPACE", "WALL", "SLAB",
-        "COLUMN", "BEAM", "DOOR", "WINDOW", "ROOF", "STAIR", "RAMP",
-        "FOOTING", "PILE", "FURNITURE", "FURNISHING", "FLOW", "SANITARY",
-        "VALVE", "PUMP", "FAN", "ACTUATOR", "SENSOR", "DISTRIBUTION",
-        "ENERGYDEVICE", "PIPE", "DUCT", "ELECTRIC", "LIGHTING", "PROXY",
-        "RAILING", "CURTAIN", "COVERING", "PLATE", "MEMBER", "OPENING",
-        "TRANSPORT", "VIRTUAL", "REINFORC", "TENDON",
-    )
     def _needs_gid(name):
         if schema is not None:
             try:
@@ -6576,13 +6611,10 @@ def _scan_bad_ifc_missing_globalid(sp):
                 attrs = [a.name() for a in decl.all_attributes()]
                 return bool(attrs) and attrs[0] == "GlobalId"
             except Exception:
-                return False
-        if name in root_names:
-            return True
-        u = name.upper()
-        if u.startswith("IFCREL") or u in ("IFCPROPERTYSET", "IFCELEMENTQUANTITY"):
-            return True
-        return any(tok in u for tok in root_tokens)
+                pass
+        # P1-37b: exact complete IFC4 IfcRoot set, never substring tokens
+        # (IfcDoorLiningProperties is a non-root IfcPropertySetDefinition).
+        return str(name or "").upper() in _HC_IFC_ROOT_NAMES
     out = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
