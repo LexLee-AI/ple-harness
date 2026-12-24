@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""M7 app side-effect gate: executable reference implementation (QA analysis).
+"""SE app side-effect gate: executable reference implementation (QA analysis).
 
 This file is a *reference prototype* for auditing tasks whose prompt asks for
 side effects in connected apps (OpenProject case tracking, Nextcloud document
@@ -582,7 +582,7 @@ def evaluate(
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="M7 app side-effect gate (reference)")
+    ap = argparse.ArgumentParser(description="SE app side-effect gate (reference)")
     ap.add_argument("--data-dir", required=True, help="snapshot root containing .apps_data/")
     ap.add_argument("--workdir", default="/filesystem", help="delivered filesystem tree")
     ap.add_argument("--prompt-file", help="task prompt text")
