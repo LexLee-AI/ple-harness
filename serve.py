@@ -2983,6 +2983,12 @@ CAP_FATAL_REPAIR_ROUNDS = max(
 CAP_FATAL_REPAIR_TURNS = max(
     1, int(os.environ.get("CAP_FATAL_REPAIR_TURNS", "6"))
 )
+# P1-34: after the last repair tool turn the model must still get one closing
+# assistant turn to act on that turn's tool result (batch X: both tasks ended
+# right after a diagnostic bash whose output could no longer be used).
+CAP_FATAL_REPAIR_CLOSING_TURNS = max(
+    0, int(os.environ.get("CAP_FATAL_REPAIR_CLOSING_TURNS", "1"))
+)
 
 
 HC_PROBE_SCRIPT = "hc_probe.py"
@@ -3896,6 +3902,9 @@ def _hc_ifc_scan_sections(ir: dict[str, Any]) -> list[tuple[str, list[str]]]:
           bits.append(f"第 {ln} 行 assign_unit 不接受 `{name}` 关键字（0.8.5 用 length/area/volume 三个 {{'is_metric': True, 'raw': ...}} 字典；见下方 API facts）")
         elif kind == "root_create_entity_kwarg":
           bits.append(f"第 {ln} 行 ifcopenshell.api.root.create_entity 不接受 `{name}` 关键字（只接受 ifc_class / predefined_type / name；构造几何实体改用 `model.create_entity('Ifc...', Attr=...)` 且 Attr 必须是 schema 属性名）")
+        elif kind in ("placement_rel_to_literal",
+                      "placement_rel_to_not_placement"):
+          bits.append(f"第 {ln} 行 IfcLocalPlacement.PlacementRelTo 使用了 `{name}`（非法：只能是 None 或 IfcLocalPlacement 实体；用 parent.ObjectPlacement，绝不能传字符串 \"$\" 或 IfcProject/IfcSite/IfcBuilding 本体；参见上方 COPYABLE 模板）")
         else:
           bits.append(f"第 {ln} 行 {kind} {name}")
       except Exception:  # pylint: disable=broad-except
@@ -4480,8 +4489,60 @@ def _hc_now() -> str:
   return time.strftime("%H:%M:%SZ", time.gmtime())
 
 
+HC_IFC_COPYABLE_TEMPLATES = (
+    "\nCOPYABLE IFC4 templates (verified on the installed ifcopenshell 0.8.5 "
+    "runtime; copy verbatim and replace <...> with floats/names):\n"
+    "  # Keep ALL ifcopenshell imports at module top level. NEVER put "
+    "`import ifcopenshell.guid` (or any `import ifcopenshell...`) inside a "
+    "function: it makes `ifcopenshell` a local variable for the whole "
+    "function and raises UnboundLocalError at earlier uses.\n"
+    "  import ifcopenshell, ifcopenshell.api, ifcopenshell.api.root, "
+    "ifcopenshell.api.unit, ifcopenshell.guid\n"
+    "  # (1) IfcAxis2Placement3D + IfcLocalPlacement (parent=None for root):\n"
+    "  axis = m.create_entity('IfcAxis2Placement3D', "
+    "Location=m.create_entity('IfcCartesianPoint', Coordinates=(float(x), float(y), float(z))), "
+    "Axis=m.create_entity('IfcDirection', DirectionRatios=(0.0, 0.0, 1.0)), "
+    "RefDirection=m.create_entity('IfcDirection', DirectionRatios=(1.0, 0.0, 0.0)))\n"
+    "  lp = m.create_entity('IfcLocalPlacement', PlacementRelTo=None, "
+    "RelativePlacement=axis)\n"
+    "  prod.ObjectPlacement = lp\n"
+    "  # child product relative to an existing parent placement "
+    "(site.ObjectPlacement / building.ObjectPlacement / storey.ObjectPlacement):\n"
+    "  child_lp = m.create_entity('IfcLocalPlacement', "
+    "PlacementRelTo=parent.ObjectPlacement, RelativePlacement=axis)\n"
+    "  # WRONG: PlacementRelTo=\"$\", PlacementRelTo=\"None\", "
+    "PlacementRelTo=project (IfcProject), PlacementRelTo=building "
+    "(IfcBuilding) -> TypeError. PlacementRelTo must be None or an "
+    "IfcLocalPlacement entity (e.g. parent.ObjectPlacement), NEVER a string "
+    "or a non-placement entity.\n"
+    "  # (2) IfcExtrudedAreaSolid box + Body representation:\n"
+    "  profile = m.create_entity('IfcRectangleProfileDef', "
+    "ProfileType='AREA', XDim=float(w), YDim=float(d))\n"
+    "  solid = m.create_entity('IfcExtrudedAreaSolid', SweptArea=profile, "
+    "Position=m.create_entity('IfcAxis2Placement3D', "
+    "Location=m.create_entity('IfcCartesianPoint', Coordinates=(0.0, 0.0, 0.0))), "
+    "ExtrudedDirection=m.create_entity('IfcDirection', "
+    "DirectionRatios=(0.0, 0.0, 1.0)), Depth=float(h))\n"
+    "  # body_ctx: existing IfcGeometricRepresentationSubContext with "
+    "ContextIdentifier='Body', else m.by_type("
+    "'IfcGeometricRepresentationContext')[0] (create an "
+    "IfcGeometricRepresentationContext first if the file has none)\n"
+    "  rep = m.create_entity('IfcShapeRepresentation', "
+    "ContextOfItems=body_ctx, RepresentationIdentifier='Body', "
+    "RepresentationType='SweptSolid', Items=[solid])\n"
+    "  prod.Representation = m.create_entity('IfcProductDefinitionShape', "
+    "Representations=[rep])\n"
+    "  # WRONG extruded kwargs: Profile=, StartDepth=, ExtrusionDepth=, "
+    "Height= -> AttributeError/TypeError. Use SweptArea, Position, "
+    "ExtrudedDirection (IfcDirection), Depth (float). IfcRectangleProfileDef "
+    "uses XDim/YDim, not Width/Depth. IfcShapeRepresentation.Items must be "
+    "a list of geometry items and ContextOfItems must be the Body context.\n"
+)
+
+
 HC_IFC_API_HINT = (
-    "\nIFC/ifcopenshell quick facts for this environment (verified against "
+    HC_IFC_COPYABLE_TEMPLATES
+    + "\nIFC/ifcopenshell quick facts for this environment (verified against "
     "the installed 0.8.5 runtime): (0) 0.8.5 minimal working skeleton — "
     "`import ifcopenshell, ifcopenshell.api.root, ifcopenshell.api.unit; "
     "m=ifcopenshell.file(schema='IFC4'); "
@@ -5843,6 +5904,49 @@ def _scan_bad_ifc_api(sp):
             seen.add(key)
             out.append(row)
 
+    # P1-34: map simple variables to the IFC class they were created as, so
+    # `PlacementRelTo=project` (IfcProject) and `PlacementRelTo="$"` are
+    # flagged statically instead of only crashing at runtime.
+    cls_sets = {}
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Assign):
+            continue
+        cls = None
+        val = node.value
+        if isinstance(val, ast.Call):
+            fn = val.func
+            is_ce = ((isinstance(fn, ast.Attribute)
+                      and fn.attr == "create_entity")
+                     or (isinstance(fn, ast.Name)
+                         and fn.id == "create_entity"))
+            if is_ce:
+                if (val.args and isinstance(val.args[0], ast.Constant)
+                        and isinstance(val.args[0].value, str)
+                        and val.args[0].value.startswith("Ifc")):
+                    cls = val.args[0].value
+                else:
+                    for kw in val.keywords:
+                        if (kw.arg == "ifc_class"
+                                and isinstance(kw.value, ast.Constant)
+                                and isinstance(kw.value.value, str)):
+                            cls = kw.value.value
+        if cls:
+            for tgt in node.targets:
+                if isinstance(tgt, ast.Name):
+                    cls_sets.setdefault(tgt.id, set()).add(cls)
+    classes = {k: next(iter(v)) for k, v in cls_sets.items()
+               if len(v) == 1}
+    for _ in range(2):  # aliases such as proj = project
+        for node in ast.walk(tree):
+            if (isinstance(node, ast.Assign) and len(node.targets) == 1
+                    and isinstance(node.targets[0], ast.Name)
+                    and isinstance(node.value, ast.Name)):
+                src = classes.get(node.value.id)
+                if src and node.targets[0].id not in cls_sets:
+                    cls_sets.setdefault(node.targets[0].id, set()).add(src)
+        classes = {k: next(iter(v)) for k, v in cls_sets.items()
+                   if len(v) == 1}
+
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute):
             ch = _chain(node)
@@ -5866,6 +5970,30 @@ def _scan_bad_ifc_api(sp):
                     ln = getattr(kw, "lineno", getattr(node, "lineno", 0))
                     _add(("rootkw", ln, kw.arg),
                          [ln, "root_create_entity_kwarg", kw.arg, ""])
+            if ch and ch[-1] == "create_entity" and node.args:
+                a0 = node.args[0]
+                if (isinstance(a0, ast.Constant)
+                        and isinstance(a0.value, str)
+                        and a0.value == "IfcLocalPlacement"):
+                    for kw in node.keywords:
+                        if kw.arg != "PlacementRelTo":
+                            continue
+                        ln = getattr(kw, "lineno",
+                                     getattr(node, "lineno", 0))
+                        val = kw.value
+                        if isinstance(val, ast.Constant):
+                            if val.value is None:
+                                continue
+                            _add(("prt_const", ln, str(val.value)),
+                                 [ln, "placement_rel_to_literal",
+                                  str(val.value), "None or IfcLocalPlacement"])
+                        elif isinstance(val, ast.Name):
+                            c = classes.get(val.id)
+                            if (c and c != "IfcLocalPlacement"
+                                    and not c.endswith("Placement")):
+                                _add(("prt_cls", ln, c),
+                                     [ln, "placement_rel_to_not_placement",
+                                      c, "IfcLocalPlacement"])
             if ch == ["ifcopenshell", "api", "run"] and node.args:
                 a0 = node.args[0]
                 if isinstance(a0, ast.Constant) and isinstance(a0.value, str):
@@ -7102,16 +7230,20 @@ class Agent:
       self._cap_repair_done = True
     else:
       self._cap_repair_done = False
-    self.conv_rounds = max(0, self.conv_cap - CAP_FATAL_REPAIR_TURNS)
+    self.conv_rounds = max(
+        0, self.conv_cap - CAP_FATAL_REPAIR_TURNS
+        - CAP_FATAL_REPAIR_CLOSING_TURNS)
     self.hc_last_round = None
     self.hc_log.append({
         "t": _hc_now(), "event": "cap_repair",
         "round": self.hc_round,
         "attempt": self._cap_repair_count,
         "turns": CAP_FATAL_REPAIR_TURNS,
+        "closing_turns": CAP_FATAL_REPAIR_CLOSING_TURNS,
         "codes": [d.split(":", 1)[0] for d in fatal[:8]],
     })
     remaining = CAP_FATAL_REPAIR_ROUNDS - n
+    total_turns = CAP_FATAL_REPAIR_TURNS + CAP_FATAL_REPAIR_CLOSING_TURNS
     self.messages.append({
         "role": "user",
         "content": (
@@ -7122,25 +7254,33 @@ class Agent:
             + f". Repair cycle {n + 1}/{CAP_FATAL_REPAIR_ROUNDS} "
               f"({remaining} cycle(s) left): you now have "
               f"{CAP_FATAL_REPAIR_TURNS} consecutive tool turns WITH tool "
-              "results returned to you between turns. Work iteratively: "
-              "(1) make ONE targeted edit to the exact lines named in the "
-              "defect message (wrong attribute names, abstract/nonexistent "
-              "IFC classes); (2) run the crash check / hc_ifc_run; (3) READ "
-              "its output in the next turn, fix the next remaining error; "
-              "repeat until rc=0 AND no static-scan findings remain; (4) "
-              "only then finish with a short summary. If a previous full "
+              "results returned to you between turns, plus "
+              f"{CAP_FATAL_REPAIR_CLOSING_TURNS} closing turn to act on the "
+              f"last tool result ({total_turns} turns total). Use the "
+              "COPYABLE IFC4 templates at the top of this message verbatim. "
+              "Do NOT spend repair turns on standalone `python3 <<` API-probe "
+              "scripts or fresh whole-file rewrites: edit the deliverable on "
+              "disk directly (edit_file / targeted write_file) and run the "
+              "actual solution script. Work in this fixed loop: (1) make ONE targeted "
+              "edit to the exact failing lines named in the defect message; "
+              "(2) run `python3 output/solution.py <tmp>/model.ifc`; (3) READ the "
+              "traceback/check output in the next turn and patch the next "
+              "error; repeat until rc=0 AND no static-scan findings remain; "
+              "(4) only then finish with a short summary. If a previous full "
               "rewrite still crashed, do NOT rewrite the whole file from "
               "scratch again. If the deliverable file is missing "
               "(C_MISSING_FILE) because you just removed it, write the "
               "complete fixed file back FIRST before running any check; "
               "never end a turn with the deliverable absent. A reply with "
-              "no tool call ends the run immediately and scores 0.\n"
+              "no tool call before the loop is finished ends the run "
+              "immediately and scores 0.\n"
             + self.state_line()
         ),
     })
     await self.session.log(
         f"v4 hc: convergence cap fatal repair cycle {n + 1}/"
-        f"{CAP_FATAL_REPAIR_ROUNDS} ({CAP_FATAL_REPAIR_TURNS} tool turns) - "
+        f"{CAP_FATAL_REPAIR_ROUNDS} ({CAP_FATAL_REPAIR_TURNS} tool turns + "
+        f"{CAP_FATAL_REPAIR_CLOSING_TURNS} closing) - "
         + ", ".join(d.split(":", 1)[0] for d in fatal[:8])
     )
     await self.save_hc_state()
