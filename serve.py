@@ -4592,6 +4592,9 @@ HC_IFC_COPYABLE_TEMPLATES = (
 HC_IFC_CLASS_REPLACEMENTS = {
     "IfcElementProxy": "IfcBuildingElementProxy",
     "IfcRelNesting": "IfcRelNests",
+    "IfcPipe": "IfcPipeSegment",
+    "IfcSanitaryApparatus": "IfcSanitaryTerminal",
+    "IfcRelDecomposes": "IfcRelAggregates",
 }
 
 # P1-35: IfcExtrudedAreaSolid has exactly four attributes. Map common wrong
@@ -4669,8 +4672,37 @@ HC_IFC_STEP_STANDALONE_HINT = (
 )
 
 
+HC_IFC_API_PITFALLS = (
+    "\nIFC 0.8.5 API pitfalls seen in real runs — copy these exact patterns:\n"
+    "  - `import ifcopenshell.api` does NOT load submodules. Put ALL imports at module top: "
+    "`import ifcopenshell, ifcopenshell.api, ifcopenshell.api.root, ifcopenshell.api.unit, "
+    "ifcopenshell.api.pset, ifcopenshell.api.aggregate, ifcopenshell.api.spatial, ifcopenshell.guid`. "
+    "Calling `ifcopenshell.api.root.create_entity` without `import ifcopenshell.api.root` raises "
+    "`AttributeError: module 'ifcopenshell.api' has no attribute 'root'`.\n"
+    "  - `ifcopenshell.api.root.create_entity(model, ifc_class='IfcProject', name='...')` is ONLY for IfcRoot "
+    "subtypes and takes `ifc_class` / `name` / `predefined_type`. NEVER pass relationship kwargs "
+    "(`relating_object`, `related_objects`) or `context_type` / `context_identifier` / `target_view`; "
+    "set ObjectType yourself after creation if needed (`obj.ObjectType = 'Rack'`).\n"
+    "  - Spatial aggregation: `import ifcopenshell.api.aggregate; "
+    "ifcopenshell.api.aggregate.assign_object(model, products=[building], relating_object=site)`. "
+    "Or direct entity: `model.create_entity('IfcRelAggregates', GlobalId=ifcopenshell.guid.new(), "
+    "Name='...', RelatingObject=site, RelatedObjects=[building])` (exact schema attribute names). "
+    "Containment: `import ifcopenshell.api.spatial; "
+    "ifcopenshell.api.spatial.assign_container(model, products=[obj], relating_structure=storey)`.\n"
+    "  - Property sets: `import ifcopenshell.api.pset; ps = ifcopenshell.api.pset.add_pset(model, "
+    "product=obj, name='Pset_X'); ifcopenshell.api.pset.edit_pset(model, pset=ps, "
+    "properties={'Key': 'Val'})` — first arg model, keywords `pset=` and `properties=`; "
+    "NEVER `edit_pset(pset, **props)`.\n"
+    "  - Geometric context: `model.create_entity('IfcGeometricRepresentationContext', "
+    "ContextIdentifier='Body', ContextType='Model', CoordinateSpaceDimension=3, Precision=1e-5, "
+    "WorldCoordinateSystem=axis, TrueNorth=None)` — exact attribute names (`ContextIdentifier`, "
+    "`ContextType`), NOT `context_type` / `context_identifier` / `target_view`.\n"
+)
+
+
 HC_IFC_API_HINT = (
-    HC_IFC_COPYABLE_TEMPLATES
+    HC_IFC_API_PITFALLS
+    + HC_IFC_COPYABLE_TEMPLATES
     + "\nIFC/ifcopenshell quick facts for this environment (verified against "
     "the installed 0.8.5 runtime): (0) 0.8.5 minimal working skeleton — "
     "`import ifcopenshell, ifcopenshell.api.root, ifcopenshell.api.unit; "
@@ -5951,6 +5983,9 @@ def _scan_bad_ifc_classes(sp):
     known_bad = {
         "IfcElementProxy": "IfcBuildingElementProxy",
         "IfcRelNesting": "IfcRelNests",
+        "IfcPipe": "IfcPipeSegment",
+        "IfcSanitaryApparatus": "IfcSanitaryTerminal",
+        "IfcRelDecomposes": "IfcRelAggregates",
     }
     pats = (
         r"create_entity\s*\(\s*['\"](Ifc[A-Za-z0-9_]+)['\"]",
@@ -7201,7 +7236,10 @@ class Agent:
                 minutes=int(left / 60) if left else "unlimited",
             ),
         },
-        {"role": "user", "content": self.session.instruction},
+        {
+            "role": "user",
+            "content": self.initial_user_content(),
+        },
     ]
     await self.session.log(
         "grading: kind=%s matched_by=%s" % (
@@ -8952,6 +8990,35 @@ class Agent:
         or ".ifc" in low
         or "iso-10303-21" in low
     )
+
+  def hc_initial_ifc_script_mode(self) -> bool:
+    """P1-36-5: script-based IFC tasks get HC_IFC_API_HINT at turn 0.
+
+    Batch AA mep-routing/offset showed models blindly trial-and-erroring the
+    ifcopenshell 0.8.5 API for an hour; the hint was only injected after a
+    fatal cap bounce.  Preload it for tasks that include a .py generator
+    (solution.py) and an IFC deliverable/instruction.
+    """
+    instr = str(getattr(self.session, "instruction", "") or "")
+    low = instr.lower()
+    deliverables = [str(x) for x in (getattr(self, "deliverables", None) or [])]
+    has_py = (
+        "solution.py" in low
+        or any(p.lower().replace("\\", "/").endswith(".py") for p in deliverables)
+    )
+    if not has_py:
+      return False
+    return bool(
+        "ifc" in low
+        or "iso-10303-21" in low
+        or any(p.lower().endswith(".ifc") for p in deliverables)
+    )
+
+  def initial_user_content(self) -> str:
+    instr = str(getattr(self.session, "instruction", "") or "")
+    if self.hc_initial_ifc_script_mode():
+      return instr.rstrip() + "\n\n" + HC_IFC_API_HINT
+    return instr
 
   async def hc_contract_check(self) -> tuple[list[str], dict[str, Any]]:
     """M6: parse the instruction's output contract and validate the files."""
