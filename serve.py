@@ -3909,9 +3909,9 @@ def _hc_ifc_scan_sections(ir: dict[str, Any]) -> list[tuple[str, list[str]]]:
           bits.append(f"第 {ln} 行 ifcopenshell.api.root.create_entity 不接受 `{name}` 关键字（只接受 ifc_class / predefined_type / name；构造几何实体改用 `model.create_entity('Ifc...', Attr=...)` 且 Attr 必须是 schema 属性名）")
         elif kind in ("placement_rel_to_literal",
                       "placement_rel_to_not_placement"):
-          bits.append(f"第 {ln} 行 IfcLocalPlacement.PlacementRelTo 使用了 `{name}`（非法：只能是 None 或 IfcLocalPlacement 实体；用 parent.ObjectPlacement，绝不能传字符串 \"$\" 或 IfcProject/IfcSite/IfcBuilding 本体；参见上方 COPYABLE 模板）")
+          bits.append(f"第 {ln} 行 IfcLocalPlacement.PlacementRelTo 使用了 `{name}`（非法：只能是 None 或 IfcLocalPlacement 实体；用 parent.ObjectPlacement，绝不能传字符串 \"$\" 或 IfcProject/IfcSite/IfcBuilding 本体；参见下方 COPYABLE 模板）")
         elif kind == "ifc_local_import_shadow":
-          bits.append(f"第 {ln} 行函数内 import 把 `{name}` 变局部变量，删除该行并移到模块顶层（同一函数此前已使用全局 `{name}` → 否则 UnboundLocalError；参见上方 COPYABLE 模板的顶层 import 说明）")
+          bits.append(f"第 {ln} 行函数内 import 把 `{name}` 变局部变量，删除该行并移到模块顶层（同一函数此前已使用全局 `{name}` → 否则 UnboundLocalError；参见下方 COPYABLE 模板的顶层 import 说明）")
         else:
           bits.append(f"第 {ln} 行 {kind} {name}")
       except Exception:  # pylint: disable=broad-except
@@ -4498,7 +4498,8 @@ def _hc_now() -> str:
 
 HC_IFC_COPYABLE_TEMPLATES = (
     "\nCOPYABLE IFC4 templates (verified on the installed ifcopenshell 0.8.5 "
-    "runtime; copy verbatim and replace <...> with floats/names):\n"
+    "runtime; assign floats/names to x,y,z,w,d,h, parent and body_ctx before "
+    "copying the lines below):\n"
     "  # Keep ALL ifcopenshell imports at module top level. NEVER put "
     "`import ifcopenshell.guid` (or any `import ifcopenshell...`) inside a "
     "function: it makes `ifcopenshell` a local variable for the whole "
@@ -7291,6 +7292,10 @@ class Agent:
     if await self.nudge_incomplete_final(
         text, self.session.time_left(), limit=CAP_FINISH_NUDGES,
         counter="_cap_finish_nudges"):
+      # finish() never appended its summary reply to history; insert it as
+      # the assistant turn before the gate message so the model sees an
+      # alternating user -> assistant -> user recovery exchange.
+      self.messages.insert(-1, {"role": "assistant", "content": text})
       self.conv_rounds = max(0, self.conv_cap - 1)
       return text, True
     return text, False
@@ -7360,7 +7365,8 @@ class Agent:
               "results returned to you between turns, plus "
               f"{CAP_FATAL_REPAIR_CLOSING_TURNS} closing turn to act on the "
               f"last tool result ({total_turns} turns total). Use the "
-              "COPYABLE IFC4 templates at the top of this message verbatim. "
+              "COPYABLE IFC4 templates in this message (right after the "
+              "numbered defects, before Rules) verbatim. "
               "Do NOT spend repair turns on standalone `python3 <<` API-probe "
               "scripts or fresh whole-file rewrites: edit the deliverable on "
               "disk directly (edit_file / targeted write_file) and run the "
