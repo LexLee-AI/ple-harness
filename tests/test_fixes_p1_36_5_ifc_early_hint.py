@@ -31,11 +31,17 @@ def test_ifc_script_task_preloads_api_hint():
     assert "edit_pset(model, pset=ps" in content
 
 
-def test_standalone_ifc_and_non_ifc_tasks_not_preloaded():
+def test_standalone_preloads_step_hint_and_non_ifc_not_preloaded():
     a = _agent("Produce submission/model.ifc (IFC4 STEP) directly.",
                ["submission/model.ifc"])
     assert a.hc_initial_ifc_script_mode() is False
-    assert a.initial_user_content() == a.session.instruction
+    assert a.hc_standalone_ifc_mode() is True
+    content = a.initial_user_content()
+    assert content.startswith(a.session.instruction.rstrip())
+    assert content.endswith(serve.HC_IFC_STEP_STANDALONE_HINT)
+    assert "STANDALONE IFC (STEP) DELIVERABLE" in content
+    assert "HC_IFC_API_HINT" not in content
+    assert "output/solution.py" not in content.split("STANDALONE IFC", 1)[1]
 
     b = _agent("Write output/solution.py to compute a CSV table.", ["output/solution.py"])
     assert b.hc_initial_ifc_script_mode() is False
@@ -86,9 +92,23 @@ def test_new_ifc_class_replacement_aliases():
     assert "IfcRelAggregates" in joined
 
 
+def test_standalone_hint_has_step_hard_rules_and_static_fallback():
+    h = serve.HC_IFC_STEP_STANDALONE_HINT
+    for s in (
+        "DATA section MUST end with `ENDSEC;`",
+        "Never write `$(`",
+        "ONE uppercase IFCNAME and NO space",
+        "If the task container has NO ifcopenshell",
+        "bad entity lines",
+        "END-ISO-10303-21;",
+    ):
+        assert s in h, s
+
+
 if __name__ == "__main__":
     test_ifc_script_task_preloads_api_hint()
-    test_standalone_ifc_and_non_ifc_tasks_not_preloaded()
+    test_standalone_preloads_step_hint_and_non_ifc_not_preloaded()
+    test_standalone_hint_has_step_hard_rules_and_static_fallback()
     test_api_hint_has_working_aggregate_container_pset_context_patterns()
     test_new_ifc_class_replacement_aliases()
     print("ok")

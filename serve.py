@@ -9018,6 +9018,8 @@ class Agent:
     instr = str(getattr(self.session, "instruction", "") or "")
     if self.hc_initial_ifc_script_mode():
       return instr.rstrip() + "\n\n" + HC_IFC_API_HINT
+    if self.hc_standalone_ifc_mode():
+      return instr.rstrip() + "\n\n" + HC_IFC_STEP_STANDALONE_HINT
     return instr
 
   async def hc_contract_check(self) -> tuple[list[str], dict[str, Any]]:
