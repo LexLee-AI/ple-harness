@@ -4188,6 +4188,31 @@ def _hc_ifc_defects(name: str, e: dict[str, Any]) -> list[str]:
     defects.append(
         f"C_IFC_SCHEMA: `{name}` 有 {int(e.get('ifc_project_nonspatial_n'))} 处 IFCRELAGGREGATES 空间聚合错误（IfcProject 的 RelatedObjects 只能指向 IfcSite/IfcBuilding/IfcBuildingStorey/IfcSpace 空间实体，不能聚合几何上下文等非空间实体；IfcProject 也不能作为任何聚合的 RelatedObject）：{first}；请删除/改写该 IFCRELAGGREGATES，几何上下文应通过 IfcProject.RepresentationContexts（IFCPROJECT 第 8 参）或 IfcShapeRepresentation.ContextOfItems 引用，不要用 IFCRELAGGREGATES 聚合"
     )
+  if int(e.get("ifc_object_placement_type_n") or 0) > 0:
+    first = "; ".join(str(x) for x in (e.get("ifc_object_placement_type_first") or [])[:4])[:480]
+    defects.append(
+        f"C_IFC_SCHEMA: `{name}` 有 {int(e.get('ifc_object_placement_type_n'))} 处 IfcProduct.ObjectPlacement 直接指向 IfcAxis2Placement3D（{first}）；IFC4 要求 ObjectPlacement 只能是 IfcLocalPlacement/IfcGridPlacement，不能把 Axis2Placement3D 直接赋给产品（batch AE mep 257 条 = 128 IfcColumn + 128 IfcFurniture + 1 IfcSpace，grader validate(express_rules=True) 全部报 ERR_VALIDATE、该题 0 分）。Python 修法：`axis = m.create_entity('IfcAxis2Placement3D', Location=..., Axis=..., RefDirection=...); lp = m.create_entity('IfcLocalPlacement', PlacementRelTo=parent.ObjectPlacement, RelativePlacement=axis); prod.ObjectPlacement = lp`（根对象 PlacementRelTo=None）；STEP 修法：`#21=IFCAXIS2PLACEMENT3D(#p,#z,#x); #20=IFCLOCALPLACEMENT(#parent,#21); #12=IFCCOLUMN(guid,$,'C',$,$,#20,...);`"
+    )
+  if int(e.get("ifc_userdefined_no_objecttype_n") or 0) > 0:
+    first = "; ".join(str(x) for x in (e.get("ifc_userdefined_no_objecttype_first") or [])[:4])[:480]
+    defects.append(
+        f"C_IFC_SCHEMA: `{name}` 有 {int(e.get('ifc_userdefined_no_objecttype_n'))} 个实体 PredefinedType=.USERDEFINED. 但第 5 参 ObjectType 为空（{first}）；IFC4 CorrectPredefinedType 规则要求 USERDEFINED 必须同时给出非空 ObjectType（batch AE mep 128 个 IfcColumn 缺 ObjectType）。Python 修法：创建后 `col.ObjectType = 'Column'`（或直接 `predefined_type='COLUMN'` 不用 USERDEFINED）；STEP 修法：把第 5 参 `$` 改为非空字符串，如 `#19=IFCCOLUMN(guid,$,'Structural Column',$,'Column',#20,#30,$,.USERDEFINED.);`"
+    )
+  if int(e.get("ifc_context_missing_wcs_n") or 0) > 0:
+    first = "; ".join(str(x) for x in (e.get("ifc_context_missing_wcs_first") or [])[:4])[:480]
+    defects.append(
+        f"C_IFC_SCHEMA: `{name}` 有 {int(e.get('ifc_context_missing_wcs_n'))} 个 IfcGeometricRepresentationContext 缺必填的第 5 参 WorldCoordinateSystem（{first}）；Python 创建 `IfcGeometricRepresentationContext` 不传该参时 0.8.5 可能先通过，但 EXPRESS validate 报 `Attribute not optional`（batch AE offset 1 条）。修法：`axis0 = m.create_entity('IfcAxis2Placement3D', Location=m.create_entity('IfcCartesianPoint', Coordinates=(0.0,0.0,0.0)), Axis=m.create_entity('IfcDirection', DirectionRatios=(0.0,0.0,1.0)), RefDirection=m.create_entity('IfcDirection', DirectionRatios=(1.0,0.0,0.0))); ctx = m.create_entity('IfcGeometricRepresentationContext', ContextIdentifier='Body', ContextType='Model', CoordinateSpaceDimension=3, Precision=1e-5, WorldCoordinateSystem=axis0)`；STEP 修法：`#11=IFCGEOMETRICREPRESENTATIONCONTEXT('Body','Model',3,1.E-05,#9,$);`（第 5 参必须是 #IFCAXIS2PLACEMENT3D，不能是 `$`）"
+    )
+  if int(e.get("ifc_axis_ref_parallel_n") or 0) > 0:
+    first = "; ".join(str(x) for x in (e.get("ifc_axis_ref_parallel_first") or [])[:4])[:480]
+    defects.append(
+        f"C_IFC_SCHEMA: `{name}` 有 {int(e.get('ifc_axis_ref_parallel_n'))} 个 IfcAxis2Placement3D 的 Axis 与 RefDirection 平行/共线（{first}）；IFC4 EXPRESS AxisToRefDirPosition 要求 `IfcCrossProduct(Axis,RefDirection).Magnitude > 0`（两者必须正交，不能用相同向量 (0,1,0)/(0,1,0)）。batch AE offset 13 条 = 5 busway + 8 CHW。修法：Axis 沿构件长度方向，RefDirection 取任一垂直向量（如 Axis=(1,0,0) 配 RefDirection=(0,1,0)；Axis=(0,0,1) 配 RefDirection=(1,0,0)），Step 模板 `#21=IFCAXIS2PLACEMENT3D(#p,#axis,#ref);`，构建后可用 ifcopenshell.validate.validate(model, logger, express_rules=True) 确认 0 条"
+    )
+  if int(e.get("ifc_extruded_dir_perp_n") or 0) > 0:
+    first = "; ".join(str(x) for x in (e.get("ifc_extruded_dir_perp_first") or [])[:4])[:480]
+    defects.append(
+        f"C_IFC_SCHEMA: `{name}` 有 {int(e.get('ifc_extruded_dir_perp_n'))} 个 IfcExtrudedAreaSolid.ExtrudedDirection 与 (0,0,1) 垂直（即 z 分量为 0，{first}）；IFC4 EXPRESS ValidExtrusionDirection 检查 `dot(IfcDirection([0,0,1]), ExtrudedDirection) != 0`（注意它检查的是方向向量的全局 z 分量，不是只靠 Position 旋转就能规避；batch AE offset 18 条 ExtrudedDirection=(1,0,0)/(0,1,0) 全部失败）。修法：IfcExtrudedAreaSolid.ExtrudedDirection 固定用局部坐标 `(0.0,0.0,1.0)`，把构件朝向放进 Position.Axis/RefDirection（如沿 X 的托盘：Position.Axis=(1,0,0), RefDirection=(0,1,0), ExtrudedDirection=(0,0,1), Depth=长度；沿 Y 则 Axis=(0,1,0), RefDirection=(1,0,0)）；STEP：`#22=IFCDIRECTION((0.,0.,1.)); #21=IFCAXIS2PLACEMENT3D(#p,#axis,#ref); #26=IFCEXTRUDEDAREASOLID(#profile,#21,#22,9.0);`"
+    )
   if e.get("ifs_available") and int(e.get("ifs_issues") or 0) > 0:
     first = "; ".join(str(x) for x in (e.get("ifs_first") or [])[:3])[:320]
     defects.append(
@@ -4310,6 +4335,45 @@ def _hc_ifc_scan_sections(ir: dict[str, Any]) -> list[tuple[str, list[str]]]:
     if bits:
       sections.append(
           ("ifcopenshell 0.8.5 API 用法错误（同轮全部改掉）", bits))
+  schema_pat = ir.get("bad_ifc_schema_patterns") or []
+  if schema_pat:
+    _kind_msg = {
+        "ifc_object_placement_type":
+            "ObjectPlacement 直接赋 IfcAxis2Placement3D → 必须包成 IfcLocalPlacement"
+            "（`axis=m.create_entity('IfcAxis2Placement3D', Location=..., Axis=..., "
+            "RefDirection=...); lp=m.create_entity('IfcLocalPlacement', "
+            "PlacementRelTo=parent.ObjectPlacement, RelativePlacement=axis); "
+            "prod.ObjectPlacement=lp`，根对象 PlacementRelTo=None）",
+        "ifc_userdefined_no_objecttype":
+            "predefined_type='USERDEFINED' 未设置 ObjectType → 创建后写 "
+            "`obj.ObjectType='Column'`（或改用 predefined_type='COLUMN'），"
+            "IFC4 CorrectPredefinedType 要求 USERDEFINED 必须有非空 ObjectType",
+        "ifc_context_missing_wcs":
+            "IfcGeometricRepresentationContext 缺第 5 参 WorldCoordinateSystem → "
+            "创建时传 `WorldCoordinateSystem=axis0`（IfcAxis2Placement3D，"
+            "Location=原点, Axis=(0,0,1), RefDirection=(1,0,0)；否则 EXPRESS validate "
+            "报 Attribute not optional）；STEP 写 "
+            "`IFCGEOMETRICREPRESENTATIONCONTEXT('Body','Model',3,1.E-05,#axis,$)`",
+        "ifc_axis_ref_parallel":
+            "IfcAxis2Placement3D 的 Axis 与 RefDirection 平行 → 两者必须正交"
+            "（`IfcCrossProduct(Axis,RefDirection).Magnitude > 0`；Axis 沿构件长度方向，"
+            "RefDirection 取垂直向量，如 Axis=(1,0,0) 配 RefDirection=(0,1,0)）",
+        "ifc_extruded_dir_perp":
+            "IfcExtrudedAreaSolid.ExtrudedDirection 与 [0,0,1] 垂直（z=0）→ "
+            "IFC4 EXPRESS ValidExtrusionDirection 检查 dot([0,0,1], ExtrudedDirection) != 0；"
+            "ExtrudedDirection 固定用 (0,0,1)，构件朝向放进 Position.Axis/RefDirection"
+            "（如沿 X：Axis=(1,0,0), RefDirection=(0,1,0), ExtrudedDirection=(0,0,1)）",
+    }
+    bits = []
+    for x in schema_pat[:24]:
+      try:
+        ln, kind, detail = int(x[0]), str(x[1]), str(x[2])
+        bits.append(f"第 {ln} 行 [{kind}] {detail} → {_kind_msg.get(kind, '按 IFC4 schema 修正')}")
+      except Exception:  # pylint: disable=broad-except
+        bits.append(str(x))
+    sections.append(
+        ("脚本中 IFC4 schema 静态反模式（call-site 数；循环/分支运行期生成的实例数见 analyze_ifc/C_IFC_SCHEMA；同轮全部改掉）",
+         bits))
   miss_gid = ir.get("bad_ifc_missing_globalid") or []
   if miss_gid:
     bits = []
@@ -5005,7 +5069,102 @@ HC_IFC_EXTRUDED_KW_HINTS = {
 # no output/solution.py.  Sending them the Python m.create_entity() templates
 # and "run python3 output/solution.py" makes the repair cycle waste turns on a
 # non-existent script.  Keep this hint free of Python API templates.
+# P1-41: IFC4 schema hard rules at the very top of BOTH IFC repair hints.
+# Four rules cover the five static lint names:
+#   1 ifc_object_placement_type
+#   2 ifc_userdefined_no_objecttype
+#   3 ifc_context_missing_wcs
+#   4 ifc_axis_ref_parallel + ifc_extruded_dir_perp
+HC_IFC4_SCHEMA_RULES_STEP = (
+    "IFC4 SCHEMA HARD RULES — 4 rules; every one must pass "
+    "`ifcopenshell.validate.validate(model, logger, express_rules=True)` with 0 errors:\n"
+    "  Run this strict check before finishing (replace submission/model.ifc if needed):\n"
+    "    python -c \"import ifcopenshell, ifcopenshell.validate; model = ifcopenshell.open('submission/model.ifc'); logger = ifcopenshell.validate.json_logger(); ifcopenshell.validate.validate(model, logger, express_rules=True); print('errors', len(logger.statements))\"\n"
+    "  1. [ifc_object_placement_type] IfcProduct.ObjectPlacement must be an "
+    "IFCLOCALPLACEMENT (or IFCGRIDPLACEMENT), NEVER an IFCAXIS2PLACEMENT3D directly — "
+    "wrap the axis placement in IfcLocalPlacement and point the product at the wrapper.\n"
+    "     STEP minimal correct snippet:\n"
+    "       #21=IFCAXIS2PLACEMENT3D(#p,#axis,#ref);\n"
+    "       #20=IFCLOCALPLACEMENT(#parent,#21);   /* root: #20=IFCLOCALPLACEMENT($,#21); */\n"
+    "       #12=IFCCOLUMN(guid,$,'C1',$,$,#20,#30,$,.COLUMN.);\n"
+    "  2. [ifc_userdefined_no_objecttype] PredefinedType=.USERDEFINED. requires a "
+    "non-empty 5th attribute ObjectType; either set ObjectType or use a concrete enum.\n"
+    "     STEP minimal correct snippet:\n"
+    "       #12=IFCCOLUMN(guid,$,'C1',$,'Column',#20,#30,$,.USERDEFINED.);\n"
+    "       /* or no ObjectType needed: ... ,$,.COLUMN.); */\n"
+    "  3. [ifc_context_missing_wcs] IfcGeometricRepresentationContext attribute 5 "
+    "WorldCoordinateSystem is MANDATORY — never `$` (Python API may let it pass, "
+    "EXPRESS validate reports Attribute not optional).\n"
+    "     STEP minimal correct snippet (reuse #9=IFCAXIS2PLACEMENT3D(...)):\n"
+    "       #11=IFCGEOMETRICREPRESENTATIONCONTEXT('Body','Model',3,1.E-05,#9,$);\n"
+    "  4. [ifc_axis_ref_parallel + ifc_extruded_dir_perp] IfcAxis2Placement3D Axis and "
+    "RefDirection must be orthogonal (`IfcCrossProduct(Axis,RefDirection).Magnitude > 0`); "
+    "IfcExtrudedAreaSolid.ExtrudedDirection must satisfy "
+    "`dot(IfcDirection([0,0,1]), ExtrudedDirection) != 0` (z component non-zero). "
+    "Use ExtrudedDirection=(0,0,1) and put the member's run direction in Position.Axis.\n"
+    "     STEP minimal correct snippet for a member running along +X:\n"
+    "       #run=IFCDIRECTION((1.,0.,0.)); #ref=IFCDIRECTION((0.,1.,0.));\n"
+    "       #21=IFCAXIS2PLACEMENT3D(#p,#run,#ref);\n"
+    "       #u=IFCDIRECTION((0.,0.,1.));\n"
+    "       #26=IFCEXTRUDEDAREASOLID(#profile,#21,#u,9.0);\n"
+    "       /* run along +Y: #run=(0.,1.,0.), #ref=(1.,0.,0.), #u=(0.,0.,1.) */\n"
+    "     WRONG (batch AE offset: 13 Axis∥Ref + 18 ExtrudedDirection z=0 EXPRESS "
+    "errors): Axis=(0.,1.,0.) with RefDirection=(0.,1.,0.), and "
+    "ExtrudedDirection=(1.,0.,0.) or (0.,1.,0.).\n"
+)
+
+HC_IFC4_SCHEMA_RULES_API = (
+    "IFC4 SCHEMA HARD RULES — 4 rules; every one must pass "
+    "`logger = ifcopenshell.validate.json_logger(); "
+    "ifcopenshell.validate.validate(m, logger, express_rules=True)` with 0 errors:\n"
+    "  1. [ifc_object_placement_type] IfcProduct.ObjectPlacement must be an "
+    "IfcLocalPlacement (or IfcGridPlacement), NEVER an IfcAxis2Placement3D directly:\n"
+    "       axis = m.create_entity('IfcAxis2Placement3D', "
+    "Location=m.create_entity('IfcCartesianPoint', Coordinates=(float(x),float(y),float(z))), "
+    "Axis=m.create_entity('IfcDirection', DirectionRatios=(0.0,0.0,1.0)), "
+    "RefDirection=m.create_entity('IfcDirection', DirectionRatios=(1.0,0.0,0.0)))\n"
+    "       lp = m.create_entity('IfcLocalPlacement', "
+    "PlacementRelTo=parent.ObjectPlacement, RelativePlacement=axis)  # root: None\n"
+    "       prod.ObjectPlacement = lp\n"
+    "     NEVER `prod.ObjectPlacement = axis` (batch AE mep: 128 IfcColumn + 128 "
+    "IfcFurniture + 1 IfcSpace = 257 EXPRESS errors; whole task scored 0).\n"
+    "  2. [ifc_userdefined_no_objecttype] IfcObject with "
+    "PredefinedType/UserDefined must set ObjectType to a non-empty string (or avoid "
+    "USERDEFINED):\n"
+    "       col = ifcopenshell.api.root.create_entity(m, ifc_class='IfcColumn', "
+    "predefined_type='USERDEFINED', name='Column')\n"
+    "       col.ObjectType = 'Column'   # or use predefined_type='COLUMN'\n"
+    "     Batch AE mep had 128 IfcColumn USERDEFINED with empty ObjectType (5th attr `$`).\n"
+    "  3. [ifc_context_missing_wcs] IfcGeometricRepresentationContext must pass the "
+    "mandatory 5th attribute WorldCoordinateSystem (an IfcAxis2Placement3D); the Python "
+    "API may not complain but EXPRESS validate reports Attribute not optional:\n"
+    "       axis0 = m.create_entity('IfcAxis2Placement3D', "
+    "Location=m.create_entity('IfcCartesianPoint', Coordinates=(0.0,0.0,0.0)), "
+    "Axis=m.create_entity('IfcDirection', DirectionRatios=(0.0,0.0,1.0)), "
+    "RefDirection=m.create_entity('IfcDirection', DirectionRatios=(1.0,0.0,0.0)))\n"
+    "       ctx = m.create_entity('IfcGeometricRepresentationContext', "
+    "ContextIdentifier='Body', ContextType='Model', CoordinateSpaceDimension=3, "
+    "Precision=1e-5, WorldCoordinateSystem=axis0)\n"
+    "  4. [ifc_axis_ref_parallel + ifc_extruded_dir_perp] IfcAxis2Placement3D Axis and "
+    "RefDirection must be orthogonal (nonzero cross product, NEVER identical vectors); "
+    "IfcExtrudedAreaSolid.ExtrudedDirection must satisfy "
+    "`dot(IfcDirection([0,0,1]), ExtrudedDirection) != 0`, so use (0.0,0.0,1.0) "
+    "and put the run direction in Position.Axis (IFC4 checks the direction vector's "
+    "global z component, not only local placement):\n"
+    "       pos = m.create_entity('IfcAxis2Placement3D', Location=origin, "
+    "Axis=m.create_entity('IfcDirection', DirectionRatios=(1.0,0.0,0.0)), "
+    "RefDirection=m.create_entity('IfcDirection', DirectionRatios=(0.0,1.0,0.0)))\n"
+    "       solid = m.create_entity('IfcExtrudedAreaSolid', SweptArea=profile, "
+    "Position=pos, ExtrudedDirection=m.create_entity('IfcDirection', "
+    "DirectionRatios=(0.0,0.0,1.0)), Depth=float(length))\n"
+    "     (run along +Y: Axis=(0.0,1.0,0.0), RefDirection=(1.0,0.0,0.0); "
+    "WRONG: Axis=(0.,1.,0.) with RefDirection=(0.,1.,0.), or ExtrudedDirection "
+    "(1.,0.,0.)/(0.,1.,0.) — batch AE offset had 13 + 18 EXPRESS errors.)\n"
+)
+
 HC_IFC_STEP_STANDALONE_HINT = (
+    HC_IFC4_SCHEMA_RULES_STEP
+    + (
     "\nSTANDALONE IFC (STEP) DELIVERABLE — this task has NO Python generator "
     "script:\n"
     "  The deliverable is the .ifc file itself (e.g. submission/model.ifc). "
@@ -5092,6 +5251,7 @@ HC_IFC_STEP_STANDALONE_HINT = (
     "  print('#-comments', [(i,l[:50]) for i,l in enumerate(lines,1) if re.match(r'\\s*#\\s',l)][:4])\n"
     "  PY\n"
     "For each IfcExtrudedAreaSolid verify its Position is IfcAxis2Placement3D or `$` and ExtrudedDirection is IfcDirection.\n"
+    )
 )
 
 
@@ -5148,7 +5308,8 @@ HC_IFC_API_PITFALLS = (
 
 
 HC_IFC_API_HINT = (
-    HC_IFC_API_PITFALLS
+    HC_IFC4_SCHEMA_RULES_API
+    + HC_IFC_API_PITFALLS
     + HC_IFC_COPYABLE_TEMPLATES
     + "\nIFC/ifcopenshell quick facts for this environment (verified against "
     "the installed 0.8.5 runtime): (0) 0.8.5 minimal working skeleton — "
@@ -6248,6 +6409,132 @@ def analyze_ifc(data):
     rec["ifc_spatial_orphans_first"] = spatial_first
     rec["ifc_project_nonspatial_n"] = len(_proj_nonspatial)
     rec["ifc_project_nonspatial_first"] = _proj_nonspatial[:8]
+    # P1-41: IFC4 schema static lint for the five EXPRESS-level failures
+    # reproduced in batch AE (mep 385 = 257 ObjectPlacement + 128 USERDEFINED
+    # columns; offset 32 = 1 missing WCS + 13 Axis parallel RefDirection +
+    # 18 ExtrudedDirection perpendicular to [0,0,1]).  Pure STEP parsing so
+    # it works in containers/CI without ifcopenshell.
+    def _ifc_ref_id(raw):
+        _rm = re.fullmatch(r"#\s*(\d+)", str(raw or "").strip())
+        return int(_rm.group(1)) if _rm else None
+
+    def _ifc_dir3(raw):
+        _did = _ifc_ref_id(raw)
+        if _did is None or _did not in ents:
+            return None
+        _dtyp, _dargs = ents[_did]
+        if _dtyp != "IFCDIRECTION":
+            return None
+        _dp = _ifc_split(_dargs)
+        if not _dp:
+            return None
+        _nums = re.findall(
+            r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][-+]?\d+)?",
+            _dp[0])
+        try:
+            _vals = [float(x) for x in _nums]
+        except Exception:  # pylint: disable=broad-except
+            return None
+        if len(_vals) < 3:
+            return None
+        return _vals[:3]
+
+    op_n = 0
+    op_first = []
+    ud_n = 0
+    ud_first = []
+    ctx_n = 0
+    ctx_first = []
+    axis_n = 0
+    axis_first = []
+    ex_n = 0
+    ex_first = []
+    for _eid, (_typ, _args) in sorted(ents.items()):
+        _parts = _ifc_split(_args)
+        _ln = ent_lines.get(_eid, 0)
+        # (1) ifc_object_placement_type: a product ObjectPlacement (attr 5)
+        # points directly at IfcAxis2Placement3D/2D instead of wrapping it in
+        # IfcLocalPlacement (mep: 128 IfcColumn + 128 IfcFurniture + 1 IfcSpace).
+        if len(_parts) >= 6:
+            _raw5 = _parts[5].strip()
+            if _raw5 not in ("", "$", "*"):
+                _rid5 = _ifc_ref_id(_raw5)
+                _ref5 = ents.get(_rid5) if _rid5 is not None else None
+                if _ref5 and _ref5[0] in (
+                        "IFCAXIS2PLACEMENT3D", "IFCAXIS2PLACEMENT2D"):
+                    op_n += 1
+                    if len(op_first) < 8:
+                        op_first.append(
+                            "第 %d 行 #%d %s.ObjectPlacement->#%d %s（应包 IFCLOCALPLACEMENT）"
+                            % (_ln, _eid, _typ, _rid5, _ref5[0]))
+        # (2) ifc_userdefined_no_objecttype: PredefinedType=.USERDEFINED. with
+        # empty ObjectType (attr 4); Ifc*Type/Ifc*Style use ElementType at a
+        # different slot and are handled by their own schema rules.
+        if (not _typ.endswith("TYPE") and not _typ.endswith("STYLE")
+                and len(_parts) >= 5
+                and _parts[4].strip() in ("", "$", "*", "''")
+                and any(p.strip().upper() == ".USERDEFINED." for p in _parts)):
+            ud_n += 1
+            if len(ud_first) < 8:
+                ud_first.append(
+                    "第 %d 行 #%d %s PredefinedType=USERDEFINED 但 ObjectType 为空"
+                    % (_ln, _eid, _typ))
+        # (3) ifc_context_missing_wcs: IfcGeometricRepresentationContext attr
+        # 4 WorldCoordinateSystem is mandatory (optional in Python API, but
+        # "Attribute not optional" in EXPRESS validation).
+        if _typ == "IFCGEOMETRICREPRESENTATIONCONTEXT":
+            _wcs = _parts[4].strip() if len(_parts) > 4 else ""
+            if _wcs in ("", "$", "*", "''"):
+                ctx_n += 1
+                if len(ctx_first) < 8:
+                    ctx_first.append(
+                        "第 %d 行 #%d %s 缺 WorldCoordinateSystem（第 5 参）"
+                        % (_ln, _eid, _typ))
+        # (4) ifc_axis_ref_parallel: IfcAxis2Placement3D Axis × RefDirection
+        # magnitude must be > 0 (EXPRESS AxisToRefDirPosition).
+        if _typ == "IFCAXIS2PLACEMENT3D" and len(_parts) >= 3:
+            _va = _ifc_dir3(_parts[1])
+            _vr = _ifc_dir3(_parts[2])
+            if _va is not None and _vr is not None:
+                _cx = _va[1] * _vr[2] - _va[2] * _vr[1]
+                _cy = _va[2] * _vr[0] - _va[0] * _vr[2]
+                _cz = _va[0] * _vr[1] - _va[1] * _vr[0]
+                _mag = math.sqrt(_cx * _cx + _cy * _cy + _cz * _cz)
+                if _mag <= 1e-9:
+                    axis_n += 1
+                    if len(axis_first) < 8:
+                        axis_first.append(
+                            "第 %d 行 #%d IfcAxis2Placement3D Axis=%s ∥ RefDirection=%s"
+                            % (_ln, _eid,
+                               "(%g,%g,%g)" % tuple(_va),
+                               "(%g,%g,%g)" % tuple(_vr)))
+        # (5) ifc_extruded_dir_perp: IfcExtrudedAreaSolid.ValidExtrusionDirection
+        # requires dot(IfcDirection([0,0,1]), ExtrudedDirection) != 0; i.e. the
+        # DirectionRatios z component must be non-zero (offset: 18 horizontal
+        # directions (1,0,0)/(0,1,0) failed EXPRESS validation).
+        if _typ == "IFCEXTRUDEDAREASOLID" and len(_parts) >= 3:
+            _exv = _ifc_dir3(_parts[2])
+            if _exv is not None and abs(_exv[2]) <= 1e-9:
+                ex_n += 1
+                if len(ex_first) < 8:
+                    ex_first.append(
+                        "第 %d 行 #%d IfcExtrudedAreaSolid.ExtrudedDirection=%s 与 (0,0,1) 垂直（z=0）"
+                        % (_ln, _eid, "(%g,%g,%g)" % tuple(_exv)))
+    rec["ifc_object_placement_type"] = op_n
+    rec["ifc_object_placement_type_n"] = op_n
+    rec["ifc_object_placement_type_first"] = op_first
+    rec["ifc_userdefined_no_objecttype"] = ud_n
+    rec["ifc_userdefined_no_objecttype_n"] = ud_n
+    rec["ifc_userdefined_no_objecttype_first"] = ud_first
+    rec["ifc_context_missing_wcs"] = ctx_n
+    rec["ifc_context_missing_wcs_n"] = ctx_n
+    rec["ifc_context_missing_wcs_first"] = ctx_first
+    rec["ifc_axis_ref_parallel"] = axis_n
+    rec["ifc_axis_ref_parallel_n"] = axis_n
+    rec["ifc_axis_ref_parallel_first"] = axis_first
+    rec["ifc_extruded_dir_perp"] = ex_n
+    rec["ifc_extruded_dir_perp_n"] = ex_n
+    rec["ifc_extruded_dir_perp_first"] = ex_first
     return rec
 '''.replace("__HC_IFC_ROOT_CLASSES_CSV__", _HC_IFC_ROOT_CLASSES_CSV).replace("__HC_IFC4_CLASSES_CSV__", _HC_IFC4_CLASSES_CSV)
 
@@ -7273,6 +7560,499 @@ def _scan_bad_ifc_missing_globalid(sp):
     return out[:12]
 
 
+def _scan_bad_ifc_schema_patterns(sp):
+    """P1-41: pure-AST static lint for IFC4 schema anti-patterns in solution.py.
+
+    Covers:
+      - ifc_object_placement_type: obj.ObjectPlacement assigned an
+        IfcAxis2Placement3D variable/call instead of IfcLocalPlacement;
+      - ifc_userdefined_no_objecttype: root/m.create_entity(...,
+        predefined_type='USERDEFINED') with no ObjectType keyword and no later
+        var.ObjectType assignment in the same function;
+      - ifc_context_missing_wcs: create_entity('IfcGeometricRepresentationContext')
+        without WorldCoordinateSystem;
+      - ifc_axis_ref_parallel: Axis/RefDirection literal vectors (direct call
+        or helper wrapper parameters) with zero cross product;
+      - ifc_extruded_dir_perp: IfcExtrudedAreaSolid.ExtrudedDirection resolves
+        to an IfcDirection with z == 0 (EXPRESS checks dot with [0,0,1]).
+    It never imports ifcopenshell, so it also runs in the offline CI venv.
+    Returned rows are [line, lint_name, detail].
+    """
+    try:
+        import ast
+        text = open(sp, encoding="utf-8", errors="replace").read()
+        tree = ast.parse(text)
+    except Exception:
+        return []
+
+    parents = {}
+    for _p in ast.walk(tree):
+        for _c in ast.iter_child_nodes(_p):
+            parents[_c] = _p
+
+    def _num(node):
+        if (isinstance(node, ast.Constant)
+                and isinstance(node.value, (int, float))
+                and not isinstance(node.value, bool)):
+            return float(node.value)
+        if isinstance(node, ast.UnaryOp) and isinstance(
+                node.op, (ast.USub, ast.UAdd)):
+            v = _num(node.operand)
+            if v is not None:
+                return -v if isinstance(node.op, ast.USub) else v
+        return None
+
+    def _vec(node):
+        if isinstance(node, (ast.Tuple, ast.List)) and len(node.elts) >= 3:
+            vals = [_num(e) for e in node.elts[:3]]
+            if all(v is not None for v in vals):
+                return vals
+        return None
+
+    def _cross_zero(a, b):
+        cx = a[1] * b[2] - a[2] * b[1]
+        cy = a[2] * b[0] - a[0] * b[2]
+        cz = a[0] * b[1] - a[1] * b[0]
+        return (cx * cx + cy * cy + cz * cz) ** 0.5 <= 1e-9
+
+    def _ifc_class(call):
+        if not isinstance(call, ast.Call):
+            return None
+        fn = call.func
+        is_ce = ((isinstance(fn, ast.Attribute) and fn.attr == "create_entity")
+                 or (isinstance(fn, ast.Name) and fn.id == "create_entity"))
+        if not is_ce:
+            return None
+        for kw in call.keywords:
+            if (kw.arg == "ifc_class" and isinstance(kw.value, ast.Constant)
+                    and isinstance(kw.value.value, str)
+                    and kw.value.value.startswith("Ifc")):
+                return kw.value.value
+        if (call.args and isinstance(call.args[0], ast.Constant)
+                and isinstance(call.args[0].value, str)
+                and call.args[0].value.startswith("Ifc")):
+            return call.args[0].value
+        return None
+
+    def _kw(call, name):
+        for kw in call.keywords:
+            if kw.arg == name:
+                return kw.value
+        return None
+
+    def _direction_vec_from_call(call):
+        if _ifc_class(call) != "IfcDirection":
+            return None
+        ratios = _kw(call, "DirectionRatios")
+        if ratios is None and len(call.args) >= 2:
+            ratios = call.args[1]
+        return _vec(ratios)
+
+    def _direction_vecs_expr(expr, env):
+        if expr is None:
+            return []
+        if isinstance(expr, ast.Call):
+            v = _direction_vec_from_call(expr)
+            return [v] if v is not None else []
+        if isinstance(expr, ast.Name):
+            out_v = []
+            for info in env.get(expr.id, []) or []:
+                out_v.extend(info.get("vecs") or [])
+            return out_v
+        if isinstance(expr, ast.IfExp):
+            return (_direction_vecs_expr(expr.body, env)
+                    + _direction_vecs_expr(expr.orelse, env))
+        return []
+
+    def _expr_classes(expr, env):
+        if expr is None:
+            return []
+        if isinstance(expr, ast.Call):
+            cls = _ifc_class(expr)
+            return [cls] if cls else []
+        if isinstance(expr, ast.Name):
+            return [info.get("cls") for info in (env.get(expr.id, []) or [])
+                    if info.get("cls")]
+        if isinstance(expr, ast.IfExp):
+            return (_expr_classes(expr.body, env)
+                    + _expr_classes(expr.orelse, env))
+        return []
+
+    # Helper wrappers such as offset's mkaabb(m,x,y,z,ax,ay,az,rx,ry,rz)
+    # that return an IfcAxis2Placement3D built from six numeric parameters.
+    helpers = {}
+    for fnode in ast.walk(tree):
+        if not isinstance(fnode, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        pnames = [a.arg for a in fnode.args.args]
+        if not pnames:
+            continue
+        for sub in ast.walk(fnode):
+            if not isinstance(sub, ast.Return) or sub.value is None:
+                continue
+            if _ifc_class(sub.value) != "IfcAxis2Placement3D":
+                continue
+            axis_e = _kw(sub.value, "Axis")
+            ref_e = _kw(sub.value, "RefDirection")
+            if axis_e is None and len(sub.value.args) >= 3:
+                axis_e = sub.value.args[2]
+            if ref_e is None and len(sub.value.args) >= 4:
+                ref_e = sub.value.args[3]
+
+            def _param_names(vexpr):
+                if not isinstance(vexpr, ast.Call) or _ifc_class(vexpr) != "IfcDirection":
+                    return None
+                rr = _kw(vexpr, "DirectionRatios")
+                if rr is None and len(vexpr.args) >= 2:
+                    rr = vexpr.args[1]
+                if not isinstance(rr, (ast.Tuple, ast.List)) or len(rr.elts) < 3:
+                    return None
+                out_p = []
+                for elt in rr.elts[:3]:
+                    if isinstance(elt, ast.Call) and isinstance(elt.func, ast.Name) \
+                            and elt.func.id == "float" and len(elt.args) == 1:
+                        elt = elt.args[0]
+                    if isinstance(elt, ast.Name) and elt.id in pnames:
+                        out_p.append(pnames.index(elt.id))
+                    else:
+                        return None
+                return out_p
+
+            ap = _param_names(axis_e)
+            rp = _param_names(ref_e)
+            if ap and rp:
+                helpers[fnode.name] = {"params": pnames, "axis": ap, "ref": rp}
+                break
+
+    out = []
+    seen = set()
+
+    def _add(line, kind, detail):
+        key = (int(line), kind, detail)
+        if key in seen:
+            return
+        seen.add(key)
+        out.append([int(line), kind, detail])
+
+    def _scope_nodes(stmts):
+        nodes = []
+        stack = list(stmts)
+        while stack:
+            n = stack.pop()
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef,
+                              ast.ClassDef)):
+                continue
+            nodes.append(n)
+            for ch in ast.iter_child_nodes(n):
+                stack.append(ch)
+        nodes.sort(key=lambda n: (getattr(n, "lineno", 0),
+                                  getattr(n, "col_offset", 0)))
+        return nodes
+
+    scopes = [tree.body]
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            scopes.append(node.body)
+
+    def _env_key(info):
+        return (info.get("cls"), tuple(tuple(v) for v in (info.get("vecs") or [])))
+
+    def _merge_envs(a, b):
+        out_env = {}
+        for k in set(a) | set(b):
+            vals = []
+            keys = set()
+            for info in list(a.get(k, []) or []) + list(b.get(k, []) or []):
+                kk = _env_key(info)
+                if kk in keys:
+                    continue
+                keys.add(kk)
+                vals.append(info)
+            out_env[k] = vals
+        return out_env
+
+    def _info_from_val(val, env):
+        """Reaching definition info for the RHS expression at this point."""
+        if isinstance(val, ast.Call):
+            cls = _ifc_class(val)
+            vecs = []
+            if cls == "IfcDirection":
+                dv = _direction_vec_from_call(val)
+                if dv is not None:
+                    vecs = [dv]
+            return [{"cls": cls, "vecs": vecs}]
+        if isinstance(val, ast.Name):
+            prev = env.get(val.id) or []
+            if prev:
+                return [{"cls": x.get("cls"),
+                         "vecs": list(x.get("vecs") or [])} for x in prev]
+        if isinstance(val, ast.IfExp):
+            vals = (_info_from_val(val.body, env)
+                    + _info_from_val(val.orelse, env))
+            out_i = []
+            ks = set()
+            for x in vals:
+                k = _env_key(x)
+                if k not in ks:
+                    ks.add(k)
+                    out_i.append(x)
+            return out_i
+        return [{"cls": None, "vecs": []}]
+
+    def _target_names(tgt):
+        if isinstance(tgt, ast.Name):
+            return [tgt.id]
+        if isinstance(tgt, (ast.Tuple, ast.List)):
+            out_n = []
+            for e in tgt.elts:
+                out_n.extend(_target_names(e))
+            return out_n
+        return []
+
+    def _bind_assign_targets(targets, val, env):
+        new_env = dict(env)
+        infos = _info_from_val(val, env)
+        for tgt in targets:
+            for nm in _target_names(tgt):
+                new_env[nm] = [{"cls": x.get("cls"),
+                                "vecs": list(x.get("vecs") or [])}
+                               for x in infos]
+        return new_env
+
+    def _check_call(call, env):
+        cls = _ifc_class(call)
+        ln = getattr(call, "lineno", 0)
+        # helper wrapper calls with literal numeric axis/ref args
+        if isinstance(call.func, ast.Name) and call.func.id in helpers:
+            hp = helpers[call.func.id]
+            if len(call.args) >= len(hp["params"]):
+                av = [_num(call.args[i]) for i in hp["axis"]]
+                rv = [_num(call.args[i]) for i in hp["ref"]]
+                if all(x is not None for x in av + rv) and _cross_zero(av, rv):
+                    _add(ln, "ifc_axis_ref_parallel",
+                         "%s 调用点 Axis=(%g,%g,%g) ∥ RefDirection=(%g,%g,%g)" % (
+                             call.func.id, av[0], av[1], av[2],
+                             rv[0], rv[1], rv[2]))
+        if not cls:
+            return
+        # ObjectPlacement keyword passed directly as an Axis2Placement3D
+        op_kw = _kw(call, "ObjectPlacement")
+        if op_kw is not None and "IfcAxis2Placement3D" in _expr_classes(
+                op_kw, env):
+            _add(ln, "ifc_object_placement_type",
+                 "ObjectPlacement 关键字直接传 IfcAxis2Placement3D（必须包 IfcLocalPlacement）")
+        # USERDEFINED without ObjectType (Ifc*Type/Ifc*Style use ElementType)
+        pre_e = None
+        for kw in call.keywords:
+            if kw.arg in ("predefined_type", "PredefinedType"):
+                pre_e = kw.value
+        if (isinstance(pre_e, ast.Constant)
+                and isinstance(pre_e.value, str)
+                and pre_e.value.upper() == "USERDEFINED"
+                and not cls.upper().endswith(("TYPE", "STYLE"))):
+            has_kw_obj = False
+            for kw in call.keywords:
+                if kw.arg == "ObjectType":
+                    has_kw_obj = not (
+                        isinstance(kw.value, ast.Constant)
+                        and kw.value.value in (None, "", "$"))
+            var = None
+            p = parents.get(call)
+            if isinstance(p, ast.Assign):
+                for tgt in p.targets:
+                    if isinstance(tgt, ast.Name):
+                        var = tgt.id
+            if var:
+                later_obj = None
+                for sub in nodes:
+                    if getattr(sub, "lineno", 0) <= ln:
+                        continue
+                    if isinstance(sub, (ast.Assign, ast.AnnAssign)):
+                        tgts = sub.targets if isinstance(sub, ast.Assign) \
+                            else [sub.target]
+                        if any(
+                                isinstance(t, ast.Attribute)
+                                and t.attr == "ObjectType"
+                                and isinstance(t.value, ast.Name)
+                                and t.value.id == var
+                                for t in tgts):
+                            val = sub.value
+                            if (isinstance(val, ast.Constant)
+                                    and val.value in (None, "", "$", "*", False)):
+                                later_obj = False
+                            else:
+                                later_obj = True
+                if later_obj is not None:
+                    has_kw_obj = bool(later_obj)
+            if not has_kw_obj:
+                _add(ln, "ifc_userdefined_no_objecttype",
+                     "%s predefined_type/PredefinedType=USERDEFINED 但未设置 ObjectType" % cls)
+        # Context missing WorldCoordinateSystem (attr 5 is n.args[5] when
+        # positional; n.args[0] is the ifc_class string).
+        if cls == "IfcGeometricRepresentationContext":
+            wcs_e = _kw(call, "WorldCoordinateSystem")
+            if wcs_e is not None:
+                wcs_bad = (isinstance(wcs_e, ast.Constant)
+                           and wcs_e.value in (None, "$", "*"))
+            elif len(call.args) >= 6:
+                wcs_bad = (isinstance(call.args[5], ast.Constant)
+                           and call.args[5].value in (None, "$", "*"))
+            else:
+                wcs_bad = True
+            if wcs_bad:
+                _add(ln, "ifc_context_missing_wcs",
+                     "IfcGeometricRepresentationContext 缺第 5 参 WorldCoordinateSystem")
+        # Direct IfcAxis2Placement3D Axis/RefDirection literals parallel
+        if cls == "IfcAxis2Placement3D":
+            axis_e = _kw(call, "Axis")
+            ref_e = _kw(call, "RefDirection")
+            if axis_e is None and len(call.args) >= 3:
+                axis_e = call.args[2]
+            if ref_e is None and len(call.args) >= 4:
+                ref_e = call.args[3]
+            avs = _direction_vecs_expr(axis_e, env)
+            rvs = _direction_vecs_expr(ref_e, env)
+            for av in avs:
+                for rv in rvs:
+                    if _cross_zero(av, rv):
+                        _add(ln, "ifc_axis_ref_parallel",
+                             "IfcAxis2Placement3D Axis=(%g,%g,%g) ∥ RefDirection=(%g,%g,%g)" % (
+                                 av[0], av[1], av[2],
+                                 rv[0], rv[1], rv[2]))
+        # ExtrudedDirection resolved to z == 0
+        if cls == "IfcExtrudedAreaSolid":
+            ex_e = _kw(call, "ExtrudedDirection")
+            if ex_e is None and len(call.args) >= 4:
+                ex_e = call.args[3]
+            for exv in _direction_vecs_expr(ex_e, env):
+                if abs(exv[2]) <= 1e-9:
+                    _add(ln, "ifc_extruded_dir_perp",
+                         "IfcExtrudedAreaSolid.ExtrudedDirection=(%g,%g,%g) z=0（与 [0,0,1] 垂直）" % (
+                             exv[0], exv[1], exv[2]))
+                    break
+
+    def _visit_expr(expr, env):
+        if expr is None:
+            return
+        for sub in ast.walk(expr):
+            if isinstance(sub, ast.Call):
+                _check_call(sub, env)
+
+    def _visit_block(stmts, env):
+        cur = dict(env)
+        for st in stmts:
+            cur, term = _visit_stmt(st, cur)
+            if term:
+                return cur, True
+        return cur, False
+
+    def _visit_stmt(st, env):
+        if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            return env, False
+        if isinstance(st, ast.Assign):
+            _visit_expr(st.value, env)
+            for tgt in st.targets:
+                if (isinstance(tgt, ast.Attribute)
+                        and tgt.attr == "ObjectPlacement"
+                        and "IfcAxis2Placement3D" in _expr_classes(st.value, env)):
+                    _add(st.lineno, "ifc_object_placement_type",
+                         "ObjectPlacement 直接赋 IfcAxis2Placement3D（必须包 IfcLocalPlacement）")
+            return _bind_assign_targets(st.targets, st.value, env), False
+        if isinstance(st, ast.AnnAssign):
+            if st.value is not None:
+                _visit_expr(st.value, env)
+                if (isinstance(st.target, ast.Attribute)
+                        and st.target.attr == "ObjectPlacement"
+                        and "IfcAxis2Placement3D" in _expr_classes(st.value, env)):
+                    _add(st.lineno, "ifc_object_placement_type",
+                         "ObjectPlacement 直接赋 IfcAxis2Placement3D（必须包 IfcLocalPlacement）")
+                return _bind_assign_targets([st.target], st.value, env), False
+            return env, False
+        if isinstance(st, ast.AugAssign):
+            _visit_expr(st.value, env)
+            new_env = dict(env)
+            for nm in _target_names(st.target):
+                new_env[nm] = [{"cls": None, "vecs": []}]
+            return new_env, False
+        if isinstance(st, ast.If):
+            _visit_expr(st.test, env)
+            env_a, term_a = _visit_block(st.body, dict(env))
+            if st.orelse:
+                env_b, term_b = _visit_block(st.orelse, dict(env))
+            else:
+                env_b, term_b = env, False
+            if term_a and term_b:
+                return env_a, True
+            if term_a:
+                return env_b, False
+            if term_b:
+                return env_a, False
+            return _merge_envs(env_a, env_b), False
+        if isinstance(st, (ast.For, ast.AsyncFor)):
+            _visit_expr(st.iter, env)
+            env_body, _ = _visit_block(st.body, dict(env))
+            merged = _merge_envs(env, env_body)
+            if st.orelse:
+                merged, _ = _visit_block(st.orelse, merged)
+            return merged, False
+        if isinstance(st, ast.While):
+            _visit_expr(st.test, env)
+            env_body, _ = _visit_block(st.body, dict(env))
+            merged = _merge_envs(env, env_body)
+            if st.orelse:
+                merged, _ = _visit_block(st.orelse, merged)
+            return merged, False
+        if isinstance(st, (ast.With, ast.AsyncWith)):
+            for item in st.items:
+                _visit_expr(item.context_expr, env)
+            env_body, term = _visit_block(st.body, dict(env))
+            return env_body, term
+        if isinstance(st, ast.Try):
+            env_t, term_t = _visit_block(st.body, dict(env))
+            merged = env_t if not term_t else dict(env)
+            for h in st.handlers:
+                _visit_expr(h.type, env)
+                env_h, _ = _visit_block(h.body, dict(env))
+                merged = _merge_envs(merged, env_h)
+            if st.orelse:
+                merged, _ = _visit_block(st.orelse, merged)
+            if st.finalbody:
+                merged, term_f = _visit_block(st.finalbody, merged)
+                return merged, term_f
+            return merged, False
+        if isinstance(st, ast.Expr):
+            _visit_expr(st.value, env)
+            return env, False
+        if isinstance(st, ast.Return):
+            _visit_expr(st.value, env)
+            return env, True
+        if isinstance(st, ast.Raise):
+            _visit_expr(st.exc, env)
+            _visit_expr(st.cause, env)
+            return env, True
+        if isinstance(st, (ast.Break, ast.Continue)):
+            return env, True
+        if isinstance(st, ast.Assert):
+            _visit_expr(st.test, env)
+            _visit_expr(st.msg, env)
+            return env, False
+        # Fallback for uncommon statements: visit direct child expressions.
+        cur = env
+        for ch in ast.iter_child_nodes(st):
+            if isinstance(ch, ast.expr):
+                _visit_expr(ch, cur)
+            elif isinstance(ch, ast.stmt):
+                cur, _ = _visit_stmt(ch, cur)
+        return cur, False
+
+    for body in scopes:
+        nodes = _scope_nodes(body)
+        _visit_block(body, {})
+
+    out.sort(key=lambda x: (x[0], x[1], x[2]))
+    return out[:24]
+
+
 def main():
     cfg = json.loads(os.environ.get("PLE_HC_IN") or "{}")
     out_path = cfg["out"]
@@ -7313,6 +8093,9 @@ def main():
     bad_gid = _scan_bad_ifc_missing_globalid(sp)
     if bad_gid:
         res["bad_ifc_missing_globalid"] = bad_gid
+    bad_schema = _scan_bad_ifc_schema_patterns(sp)
+    if bad_schema:
+        res["bad_ifc_schema_patterns"] = bad_schema
     tmpd = tempfile.mkdtemp(prefix="ple_ifc_")
     outp = os.path.join(tmpd, "model.ifc")
     t0 = time.time()
