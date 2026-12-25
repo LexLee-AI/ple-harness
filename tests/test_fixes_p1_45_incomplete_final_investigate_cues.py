@@ -41,6 +41,12 @@ B3_COMPLETED_SUMMARIES = (
     "Let me quickly review the final numbers: all 5 zones pass.",
     "The model is complete. Let me read the final report: all constraints "
     "satisfied.",
+    "Saved output/model.ifc (39,312 bytes) and validation passed. Let me "
+    "verify the final digest.",
+    "The deliverable was updated at output/model.ifc. Let me check the final "
+    "schema.",
+    "Validation passed. Let me verify the output.",
+    "The report is ready. Let me review the final numbers.",
 )
 
 
@@ -140,6 +146,10 @@ def test_summary_and_let_me_know_negatives_stay_quiet():
         "让我确认：",
         "让我先总结一下：",
         "让我简单说明：",
+        "Let me please summarize:",
+        "让我简单地总结一下：",
+        "让我总结一下。",
+        "让我解释一下。",
         # R203b B3: completed summaries with investigation-sounding cues.
         *B3_COMPLETED_SUMMARIES,
         "The model is complete. No further action is needed.",
@@ -222,6 +232,10 @@ def test_explicit_limit_and_negatives_and_low_time():
         "让我总结一下：",
         "让我解释：",
         "让我确认：",
+        "Let me please summarize:",
+        "让我简单地总结一下：",
+        "让我总结一下。",
+        "让我解释一下。",
         *B3_COMPLETED_SUMMARIES,
     ):
         assert asyncio.run(b.nudge_incomplete_final(s, 600)) is False, s
@@ -237,6 +251,82 @@ def test_explicit_limit_and_negatives_and_low_time():
     assert getattr(c, "_incomplete_final_investigation_nudges", 0) == 0
 
 
+def test_r203c_colon_variants_and_colon_false_suppression():
+    a = serve.Agent.__new__(serve.Agent)
+    for s in (
+        "I'll check:",
+        "I'll inspect the schema:",
+        "Let's verify:",
+        "I should check:",
+        "让我检查：",
+    ):
+        frag, kind = a._incomplete_final_match(s)
+        assert frag, s
+        assert kind == "investigation", (s, kind)
+        agent = _agent()
+        assert asyncio.run(agent.nudge_incomplete_final(s, 600)) is True
+        assert agent._incomplete_final_investigation_nudges == 1
+        assert getattr(agent, "_incomplete_final_nudges", 0) == 0
+        assert asyncio.run(agent.nudge_incomplete_final(s, 600)) is False
+        assert len(agent.messages) == 1
+    for s in ("I'll rewrite:", "Let me rewrite:"):
+        frag, kind = a._incomplete_final_match(s)
+        assert frag, s
+        assert kind == "edit", (s, kind)
+        agent = _agent()
+        assert asyncio.run(agent.nudge_incomplete_final(s, 600)) is True
+        assert asyncio.run(agent.nudge_incomplete_final(s, 600)) is True
+        assert asyncio.run(agent.nudge_incomplete_final(s, 600)) is False
+        assert agent._incomplete_final_nudges == 2
+    # URL / time / ratio colons must not suppress a legitimate short plan.
+    for s in (
+        "Let me check https://example.com/model.ifc and then continue.",
+        "Let me check the 1:2 ratio before continuing.",
+        "Let me check the schema at 10:30 and continue.",
+    ):
+        frag, kind = a._incomplete_final_match(s)
+        assert frag, s
+        assert kind == "investigation", (s, kind)
+
+
+def test_r203c_deliverable_state_guard():
+    # A deliverable created or modified after the task-start baseline means
+    # the model has delivered work; do not treat its summary as a plan.
+    a = _agent()
+    a._p145_deliverable_baseline = {"/ws/output/model.ifc": (1098, 100.0)}
+
+    async def snap_updated():
+        return {"/ws/output/model.ifc": (39312, 200.0)}
+
+    a._p145_snapshot_deliverables = snap_updated
+    assert asyncio.run(a.nudge_incomplete_final(FINAL_136B, 600)) is False
+    assert not a.messages
+    assert getattr(a, "_incomplete_final_investigation_nudges", 0) == 0
+
+    # Unchanged stale model file (mtime unchanged from baseline): no
+    # deliverable was produced, so the bounded investigation nudge applies.
+    b = _agent()
+    b._p145_deliverable_baseline = {"/ws/output/model.ifc": (1098, 100.0)}
+
+    async def snap_unchanged():
+        return {"/ws/output/model.ifc": (1098, 100.0)}
+
+    b._p145_snapshot_deliverables = snap_unchanged
+    assert asyncio.run(b.nudge_incomplete_final(FINAL_136B, 600)) is True
+    assert b._incomplete_final_investigation_nudges == 1
+    assert asyncio.run(b.nudge_incomplete_final(FINAL_136B, 600)) is False
+
+    # No deliverable at all: no deliverable was produced -> allow nudge.
+    c = _agent()
+
+    async def snap_empty():
+        return {}
+
+    c._p145_snapshot_deliverables = snap_empty
+    assert asyncio.run(c.nudge_incomplete_final(FINAL_136B, 600)) is True
+    assert c._incomplete_final_investigation_nudges == 1
+
+
 def main():
     test_ak_kit1_136b_final_is_incomplete_candidate()
     test_investigate_cues_detected_in_period_terminated_plans()
@@ -245,6 +335,8 @@ def main():
     test_investigation_short_guard_suppresses_long_and_completed_finals()
     test_default_path_investigation_one_nudge_edit_keeps_two()
     test_explicit_limit_and_negatives_and_low_time()
+    test_r203c_colon_variants_and_colon_false_suppression()
+    test_r203c_deliverable_state_guard()
     print("ok")
 
 

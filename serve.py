@@ -9298,6 +9298,11 @@ class Agent:
     self._cap_finish_plan_only = False
     self._cap_finish_hard_cap_active = False
     self._cap_finish_probe: dict[str, Any] = {}
+    # P1-45 R203c: baseline deliverable snapshot at task start, used to
+    # distinguish "no deliverable / mtime unchanged" investigation plans
+    # from completed summaries after a file was written or updated.
+    self._p145_started_at = time.time()
+    self._p145_deliverable_baseline: dict[str, tuple[int, float]] | None = None
 
   def state_line(self) -> str:
     """One-line summary of the bit ledger for harness-injected messages."""
@@ -9351,6 +9356,10 @@ class Agent:
       The final summary message produced by the agent.
     """
     mcp = await self.connect_mcp()
+    # P1-45 R203c: record the pre-work deliverable snapshot so the final
+    # investigation-plan guard can tell whether a deliverable was written or
+    # updated during this task.
+    self._p145_deliverable_baseline = await self._p145_snapshot_deliverables()
     left = self.session.time_left()
     # time kept for the final summary: FINISH_MARGIN_SEC, or a quarter of a
     # short task's time
@@ -10117,6 +10126,60 @@ class Agent:
       pass
     return "nudge"
 
+  async def _p145_snapshot_deliverables(
+      self) -> dict[str, tuple[int, float]] | None:
+    """P1-45 R203c: live (path -> (size, mtime)) snapshot of deliverables."""
+    session = getattr(self, "session", None)
+    if session is None or not callable(getattr(session, "exec", None)):
+      return None
+    lister = getattr(self, "list_deliverable_files", None)
+    if not callable(lister):
+      return None
+    try:
+      files = await lister()
+    except Exception:  # pylint: disable=broad-except
+      return None
+    if not isinstance(files, list):
+      return None
+    snap: dict[str, tuple[int, float]] = {}
+    for f in files:
+      if not isinstance(f, dict):
+        continue
+      path = str(f.get("path") or "")
+      if not path:
+        continue
+      snap[path] = (int(f.get("size") or 0), float(f.get("mtime") or 0.0))
+    return snap
+
+  async def _p145_investigation_deliverable_guard(self) -> bool:
+    """Allow an investigation-only nudge only when no deliverable was updated.
+
+    Baseline is captured at task start in run().  If no deliverable exists,
+    or every deliverable path/size/mtime is unchanged from the baseline,
+    the short plan may receive its bounded nudge.  If any deliverable is new
+    or changed (size or mtime), the model has actually delivered something,
+    so a completion summary must not be treated as an unfinished plan.
+    When no file state is observable (synthetic test agents), allow the
+    text-heuristic path to proceed.
+    """
+    snap = await self._p145_snapshot_deliverables()
+    if snap is None:
+      return True
+    if not snap:
+      return True
+    base = getattr(self, "_p145_deliverable_baseline", None)
+    if isinstance(base, dict):
+      for path, sig in snap.items():
+        if path not in base or base.get(path) != sig:
+          return False
+      return True
+    started = getattr(self, "_p145_started_at", None)
+    if isinstance(started, (int, float)):
+      for _path, (_size, mtime) in snap.items():
+        if mtime >= started - 1.0:
+          return False
+    return True
+
   def _incomplete_final_match(self, text: str) -> tuple[str, str]:
     """P1-31/42/43/45: return (fragment, kind) for a dangling plan sentence.
 
@@ -10128,6 +10191,10 @@ class Agent:
     guarded against completed summaries (short final, no result details
     after a colon, no completion claim before the cue), e.g. "All checks
     passed. Let me verify: 5 zones, 12 spaces, 0 errors.".
+    R203c: unify colon-branch investigation classification across all
+    first-person cues (I'll check:, Let's verify:, I should check:, 让我检查：)
+    and require real whitespace-delimited result details after a colon rather
+    than treating URL/time/ratio colons as completed results.
     """
     t = str(text or "").strip()
     if not t or len(t) > 2000:
@@ -10142,38 +10209,74 @@ class Agent:
         r"revise|replace|regenerate|write|create|move|remove|delete|add|"
         r"insert|change|apply|implement|finish|complete"
     )
+    inv_zh = r"检查|查看|验证|分析|审查|阅读|理解|排查|调查|核对"
+    edit_zh = (
+        r"修复|重写|修改|改正|更新|调整|替换|写入|创建|删除|添加|完成|"
+        r"改好|修正|补上|补齐"
+    )
+    adv_en = (
+        r"(?:also|briefly|quickly|now|just|first|then|finally|simply|again|"
+        r"still|only|well|please|carefully|thoroughly|closely)"
+    )
+    summary_en = (
+        r"(?:know|summari[sz]e|explain|recap|note|mention|outline|describe|"
+        r"provide|answer|confirm)"
+    )
+    summary_en_re = re.compile(
+        r"(?i)^\s*(?:" + adv_en + r"\s+)*" + summary_en + r"\b")
+    summary_zh_re = re.compile(
+        r"^\s*(?:先|也|再|来|请|仔细|认真|简单|简要|快速|详细|概括|一下)*"
+        r"\s*地?\s*(?:总结|解释|确认|说明|概括|回顾|汇报|报告|澄清|复述)"
+    )
+
+    def _is_summary_tail(seg: str) -> bool:
+      return bool(summary_en_re.match(seg) or summary_zh_re.match(seg))
+
+    def _has_result_colon(seg: str) -> bool:
+      """True only for a colon that introduces result details, not URL/time/ratio.
+
+      ASCII ':' must be followed by whitespace and content; a full-width '：'
+      may introduce Chinese result details without whitespace.  A URL
+      ('https://'), ratio ('1:2') or time ('10:30') has no whitespace after
+      its colon and therefore never qualifies.
+      """
+      for m in re.finditer(r"[:：]", seg):
+        rest = seg[m.end():]
+        if m.group() == ":":
+          if re.match(r"\s+\S", rest):
+            return True
+        else:
+          if rest.startswith(" ") or rest.startswith("\t"):
+            if rest.strip():
+              return True
+          elif rest and not rest.startswith("/"):
+            return True
+      return False
+
     lines = [ln.strip() for ln in t.splitlines() if ln.strip()]
     last = lines[-1] if lines else t
     if last.endswith((":", "：")):
-      cue = re.search(
-          r"(?i)\b(let me(?!\s+(?:(?:also|briefly|quickly|now|just|"
-          r"first|then|finally|simply|again|still|only|well)\s+)*"
-          r"(?:know|summari[sz]e|explain|recap|note|mention|outline|"
-          r"describe|provide|answer|confirm))|let's|i'll|i will|"
-          r"i'm going to|i am going to|"
-          r"i need to|i should|i can now|now i understand|i see the issue|"
-          r"i understand now|next,? i|time to|i'm rewriting|i will rewrite|"
-          r"let me rewrite|let me fix)\b|"
-          r"让我(?!\s*(?:(?:先|也|再|来|简单|简要|快速|详细|概括)*"
-          r"(?:总结|解释|确认|说明|概括|回顾|汇报|报告|澄清|复述)))|"
-          r"我来|我将|我需要|现在开始|接下来我",
-          last,
+      cue = re.compile(
+          r"(?i)\b(?:let me|let's|i'll|i will|i'm going to|i am going to|"
+          r"i need to|i should|i must|i have to|i can now|now i understand|"
+          r"i see the issue|i understand now|next,?\s+i|then,?\s+i|"
+          r"first,?\s+i|time to)\b|"
+          r"让我|我来|我将|我需要|现在开始|接下来我"
       )
-      if not cue:
+      chosen = None
+      for m in cue.finditer(last):
+        if _is_summary_tail(last[m.end():]):
+          continue
+        chosen = m
+      if chosen is None:
         return "", ""
-      frag = last[cue.start():cue.start() + 240]
-      tail = last[cue.start():]
-      if (
-          re.match(r"(?i)let me\b", tail)
-          and re.search(
-              r"(?i)\blet me"
-              r"(?:\s+(?:also|briefly|quickly|now|just|first|then|"
-              r"finally|simply|again|still|only|well))*\s+"
-              r"(?:" + inv_verbs + r")\b",
-              tail,
-          )
-          and not re.search(r"(?i)\b(?:" + edit_verbs + r")\b", tail)
-      ):
+      frag = last[chosen.start():chosen.start() + 240]
+      after = last[chosen.end():]
+      if (re.search(r"(?i)\b(?:" + edit_verbs + r")\b", after)
+          or re.search(edit_zh, after)):
+        return frag, "edit"
+      if (re.search(r"(?i)\b(?:" + inv_verbs + r")\b", after)
+          or re.search(inv_zh, after)):
         if len(t) > INVESTIGATION_FINAL_MAX_CHARS:
           return "", ""
         return frag, "investigation"
@@ -10190,35 +10293,47 @@ class Agent:
     cue = re.search(
         r"(?i)\b(let me|let's|i'll|i will|i'm going to|i am going to|"
         r"i'm now going to|now i(?:'ll| will)|i need to|i should|i must|"
-        r"i have to|next,? i|then i|first,? i|time to)\s+"
+        r"i have to|next,?\s+i|then,?\s+i|first,?\s+i|time to)\s+"
         r"(?:(?:just|now|first|also|still|carefully|thoroughly|closely|"
-        r"quickly|again|need to|have to|should|must)\s+)*"
+        r"quickly|again|please|need to|have to|should|must)\s+)*"
         r"(?:" + inv_verbs + r"|" + edit_verbs + r")\b"
-        r"|(?:让我|我来|我这就|现在(?:就)?(?:修复|重写|修正|修好|修改|改正|移动|删除|添加))",
+        r"|(?:让我(?!\s*(?:先|也|再|来|请|仔细|认真|简单|简要|快速|详细|"
+        r"概括|一下)*\s*地?\s*(?:总结|解释|确认|说明|概括|回顾|汇报|报告|"
+        r"澄清|复述))|我来|我这就|现在(?:就)?(?:修复|重写|修正|修好|修改|"
+        r"改正|移动|删除|添加))",
         tail,
     )
     if not cue:
       return "", ""
     frag = tail[cue.start():cue.start() + 240]
     if cue.group(1) is None:
+      clause = tail[cue.start():]
+      if re.search(edit_zh, clause):
+        return frag, "edit"
+      if re.search(inv_zh, clause):
+        if len(t) > INVESTIGATION_FINAL_MAX_CHARS:
+          return "", ""
+        return frag, "investigation"
       return frag, "edit"
     clause = tail[cue.start():]
     if re.search(r"(?i)\b(?:" + edit_verbs + r")\b", clause):
       return frag, "edit"
-    # Investigation-only candidate: P1-45 R203b safety boundary.  Only a
+    # Investigation-only candidate: P1-45 R203b/c safety boundary.  Only a
     # genuinely short plan without delivered result details / completion
     # claims qualifies for the single bounded continuation nudge.
     if len(t) > INVESTIGATION_FINAL_MAX_CHARS:
       return "", ""
     after = tail[cue.end():]
-    if re.search(r"[:：]\s*\S", after):
+    if _has_result_colon(after):
       return "", ""
     before = tail[:cue.start()]
     if re.search(
         r"(?i)\b(?:all\s+checks?\s+passed|checks?\s+passed|"
+        r"validation\s+passed|validated|"
         r"model\s+is\s+complete|task\s+is\s+complete|"
         r"all\s+constraints?\s+(?:are\s+)?satisfied|"
         r"rc\s*=\s*0|completed\s+successfully|"
+        r"saved|written|updated|delivered|submitted|ready|"
         r"all\s+\d+\s+\w+\s+pass(?:es|ed)?)\b",
         before,
     ):
@@ -10263,6 +10378,9 @@ class Agent:
     frag, kind = self._incomplete_final_match(text)
     if not frag:
       return False
+    if kind == "investigation":
+      if not await self._p145_investigation_deliverable_guard():
+        return False
     budget = INCOMPLETE_FINAL_NUDGES if limit is None else limit
     counter_name = counter
     if (
