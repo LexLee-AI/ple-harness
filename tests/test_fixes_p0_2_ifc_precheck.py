@@ -37,8 +37,8 @@ DATA;
 #2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
 #3=IFCUNITASSIGNMENT((#2));
 #4=IFCSITE('0000000000000000000002',$,'site',$,$,$,$,$,$);
-#5=IFCBUILDING('0000000000000000000003',$,'hall1',$,$,$,#10,$,$);
-#6=IFCBUILDING('0000000000000000000004',$,'hall2',$,$,$,#10,$,$);
+#5=IFCBUILDING('0000000000000000000003',$,'hall1',$,$,#14,#10,$,$);
+#6=IFCBUILDING('0000000000000000000004',$,'hall2',$,$,#14,#15,$,$);
 #7=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#8,$);
 #8=IFCAXIS2PLACEMENT3D(#9,$,$);
 #9=IFCCARTESIANPOINT((0.,0.,0.));
@@ -46,6 +46,9 @@ DATA;
 #11=IFCSHAPEREPRESENTATION(#7,'Body','BoundingBox',(#9));
 #12=IFCRELAGGREGATES('0000000000000000000005',$,$,$,#1,(#4));
 #13=IFCRELAGGREGATES('0000000000000000000006',$,$,$,#4,(#5,#6));
+#14=IFCLOCALPLACEMENT($,#8);
+#15=IFCPRODUCTDEFINITIONSHAPE($,$,(#16));
+#16=IFCSHAPEREPRESENTATION(#7,'Body','BoundingBox',(#9));
 ENDSEC;
 END-ISO-10303-21;
 """
@@ -96,11 +99,13 @@ def test_good_ifc_passes():
 
 
 def test_no_building():
-  bad = GOOD_IFC.replace("#5=IFCBUILDING('0000000000000000000003',$,'hall1',$,$,$,#10,$,$);\n", "") \
-                 .replace("#6=IFCBUILDING('0000000000000000000004',$,'hall2',$,$,$,#10,$,$);\n", "") \
+  bad = GOOD_IFC.replace("#5=IFCBUILDING('0000000000000000000003',$,'hall1',$,$,#14,#10,$,$);\n", "") \
+                 .replace("#6=IFCBUILDING('0000000000000000000004',$,'hall2',$,$,#14,#15,$,$);\n", "") \
                  .replace("#13=IFCRELAGGREGATES('0000000000000000000006',$,$,$,#4,(#5,#6));\n", "") \
                  .replace("#10=IFCPRODUCTDEFINITIONSHAPE($,$,(#11));\n", "") \
-                 .replace("#11=IFCSHAPEREPRESENTATION(#7,'Body','BoundingBox',(#9));\n", "")
+                 .replace("#11=IFCSHAPEREPRESENTATION(#7,'Body','BoundingBox',(#9));\n", "") \
+                 .replace("#15=IFCPRODUCTDEFINITIONSHAPE($,$,(#16));\n", "") \
+                 .replace("#16=IFCSHAPEREPRESENTATION(#7,'Body','BoundingBox',(#9));\n", "")
   d = serve.validate_contract(SPEC, _snap_with(bad))
   assert len(d) == 1 and d[0].startswith("C_IFC_NO_BUILDING:"), d
 

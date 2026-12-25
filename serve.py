@@ -3305,6 +3305,7 @@ IFC_SELFSTOP_COUNT_KEYS = (
     "ifc_project_nonspatial_n", "ifc_object_placement_type_n",
     "ifc_userdefined_no_objecttype_n", "ifc_context_missing_wcs_n",
     "ifc_axis_ref_parallel_n", "ifc_extruded_dir_perp_n", "ifs_issues",
+    "ifc_shared_shape_rep_n", "ifc_product_missing_placement_n",
 )
 IFC_SELFSTOP_LINE_KEYS = (
     "ifc_bad_ref_line", "ifc_bad_entity_id_line",
@@ -4255,6 +4256,16 @@ def _hc_ifc_defects(name: str, e: dict[str, Any]) -> list[str]:
     first = "; ".join(str(x) for x in (e.get("ifc_extruded_dir_perp_first") or [])[:4])[:480]
     defects.append(
         f"C_IFC_SCHEMA: `{name}` 有 {int(e.get('ifc_extruded_dir_perp_n'))} 个 IfcExtrudedAreaSolid.ExtrudedDirection 与 (0,0,1) 垂直（即 z 分量为 0，{first}）；IFC4 EXPRESS ValidExtrusionDirection 检查 `dot(IfcDirection([0,0,1]), ExtrudedDirection) != 0`（注意它检查的是方向向量的全局 z 分量，不是只靠 Position 旋转就能规避；batch AE offset 18 条 ExtrudedDirection=(1,0,0)/(0,1,0) 全部失败）。修法：IfcExtrudedAreaSolid.ExtrudedDirection 固定用局部坐标 `(0.0,0.0,1.0)`，把构件朝向放进 Position.Axis/RefDirection（如沿 X 的托盘：Position.Axis=(1,0,0), RefDirection=(0,1,0), ExtrudedDirection=(0,0,1), Depth=长度；沿 Y 则 Axis=(0,1,0), RefDirection=(1,0,0)）；STEP：`#22=IFCDIRECTION((0.,0.,1.)); #21=IFCAXIS2PLACEMENT3D(#p,#axis,#ref); #26=IFCEXTRUDEDAREASOLID(#profile,#21,#22,9.0);`"
+    )
+  if int(e.get("ifc_shared_shape_rep_n") or 0) > 0:
+    first = "; ".join(str(x) for x in (e.get("ifc_shared_shape_rep_first") or [])[:4])[:360]
+    defects.append(
+        f"C_IFC_SCHEMA: `{name}` 有 {int(e.get('ifc_shared_shape_rep_n'))} 个 IfcShapeRepresentation 被多个 IfcProductDefinitionShape 复用（{first}）；违反 IFC4 IfcShapeModel.WR11（一个 ShapeRepresentation 只能属于 1 个 ProductDefinitionShape，除非经 IfcRepresentationMap/IfcMappedItem 使用）。batch AJ mep 仅 5 条 EXPRESS violation（4 条 WR11 + 1 条 Slab 缺 ObjectPlacement）导致 ERR_VALIDATE 0 分。Python 修法：每个产品创建独立的 `IfcProductDefinitionShape(Representations=[m.create_entity('IfcShapeRepresentation', ContextOfItems=ctx, RepresentationIdentifier='Body', RepresentationType='SweptSolid', Items=[几何项])])`，不要复用同一个 rep；或把几何放进 IfcTypeProduct.RepresentationMaps 并用 IfcMappedItem 引用。"
+    )
+  if int(e.get("ifc_product_missing_placement_n") or 0) > 0:
+    first = "; ".join(str(x) for x in (e.get("ifc_product_missing_placement_first") or [])[:4])[:360]
+    defects.append(
+        f"C_IFC_SCHEMA: `{name}` 有 {int(e.get('ifc_product_missing_placement_n'))} 个带 Representation 的 IfcProduct 缺 ObjectPlacement（{first}）；违反 IfcProduct.PlacementForShapeRepresentation（有几何表达的产品必须有 ObjectPlacement）。Python 修法：创建 IfcLocalPlacement(PlacementRelTo=storey.ObjectPlacement, RelativePlacement=IfcAxis2Placement3D(Location=IfcCartesianPoint(Coordinates=(x,y,z)), Axis=(0,0,1), RefDirection=(1,0,0))) 并赋给 `product.ObjectPlacement = lp`。"
     )
   if e.get("ifs_available") and int(e.get("ifs_issues") or 0) > 0:
     first = "; ".join(str(x) for x in (e.get("ifs_first") or [])[:3])[:320]
@@ -5420,10 +5431,18 @@ HC_IFC_API_PITFALLS = (
     "`ifcopenshell.file(...)` raises UnboundLocalError (batch AD offset: line 16 shadowed module import, line 7 crashed). "
     "Delete the in-function import; the top-level `import ifcopenshell.api.aggregate` already makes "
     "`ifcopenshell.api.aggregate.assign_object` available (or `from ifcopenshell.api import aggregate` at top).\n"
-    "  - Shape chain: `rep = m.create_entity('IfcShapeRepresentation', ContextOfItems=body_ctx, "
+    "  - Shape chain: create a NEW rep INSIDE each product's loop: "
+    "`rep = m.create_entity('IfcShapeRepresentation', ContextOfItems=body_ctx, "
     "RepresentationIdentifier='Body', RepresentationType='SweptSolid', Items=[solid]); "
     "prod.Representation = m.create_entity('IfcProductDefinitionShape', Representations=[rep])`. "
-    "NEVER assign `prod.Representation = solid` or `Representations=[solid]` (batch AD: 8/8 PDS wrapped EAS/profile).\n"
+    "NEVER assign `prod.Representation = solid` or `Representations=[solid]` (batch AD: 8/8 PDS wrapped EAS/profile). "
+    "NEVER reuse one `IfcShapeRepresentation` across products or PDSs: IFC4 IfcShapeModel.WR11 requires exactly one "
+    "owning ProductDefinitionShape (batch AJ mep: 128 racks shared 1 rep -> 4 WR11 violations -> 0 score); "
+    "use IfcRepresentationMap/IfcMappedItem for instancing. Every product with Representation must also have "
+    "`prod.ObjectPlacement = m.create_entity('IfcLocalPlacement', PlacementRelTo=parent_placement, "
+    "RelativePlacement=m.create_entity('IfcAxis2Placement3D', Location=IfcCartesianPoint(Coordinates=(x,y,z)), "
+    "Axis=IfcDirection((0.,0.,1.)), RefDirection=IfcDirection((1.,0.,0.))))` "
+    "(IfcProduct.PlacementForShapeRepresentation; batch AJ Slab #53 missing).\n"
     "  - Property sets: `import ifcopenshell.api.pset; ps = ifcopenshell.api.pset.add_pset(model, "
     "product=obj, name='Pset_X'); ifcopenshell.api.pset.edit_pset(model, pset=ps, "
     "properties={'Key': 'Val'})` — first arg model, keywords `pset=` and `properties=`; "
@@ -6361,6 +6380,26 @@ def analyze_ifc(data):
     rec["ifc_pds_bad"] = pds_bad
     rec["ifc_pds_bad_n"] = pds_bad
     rec["ifc_pds_bad_first"] = pds_first
+    # P1-46: WR11 shared ShapeRep + IfcProduct.PlacementForShapeRepresentation.
+    _p146_ro = {}
+    for _e, (_t, _a) in sorted(ents.items()):
+        if _t == "IFCPRODUCTDEFINITIONSHAPE":
+            _pt = _ifc_split(_a)
+            if len(_pt) >= 3:
+                for _rid in set(int(x) for x in re.findall(r"#\s*(\d+)", _pt[2])):
+                    _p146_ro.setdefault(_rid, []).append(_e)
+    _p146_sh = [(_r, _o) for _r, _o in sorted(_p146_ro.items()) if len(_o) > 1]
+    rec["ifc_shared_shape_rep_n"] = len(_p146_sh)
+    rec["ifc_shared_shape_rep_first"] = ["#%d (shared by %d PDS)" % (_r, len(_o)) for _r, _o in _p146_sh[:4]]
+    _p146_mp = []
+    for _e, (_t, _a) in sorted(ents.items()):
+        _ix = _HC_IFC_REP_IDX.get(_t)
+        if _ix is not None:
+            _pt = _ifc_split(_a)
+            if len(_pt) > _ix and _pt[_ix].strip() not in ("$", "*", "") and (len(_pt) <= 5 or _pt[5].strip() in ("$", "*", "")):
+                _p146_mp.append("#%d %s" % (_e, _t))
+    rec["ifc_product_missing_placement_n"] = len(_p146_mp)
+    rec["ifc_product_missing_placement_first"] = _p146_mp[:4]
     # P1-36-2 / follow-up: IFCRELDEFINESBYPROPERTIES.RelatingPropertyDefinition
     # (attr 6, index 5) is a SELECT of IfcPropertySetDefinition or a set of
     # IfcPropertySetDefinition.  Use a POSITIVE whitelist of concrete IFC4
