@@ -4367,6 +4367,21 @@ def _hc_ifc_scan_sections(ir: dict[str, Any]) -> list[tuple[str, list[str]]]:
             "IFC4 EXPRESS ValidExtrusionDirection 检查 dot([0,0,1], ExtrudedDirection) != 0；"
             "ExtrudedDirection 固定用 (0,0,1)，构件朝向放进 Position.Axis/RefDirection"
             "（如沿 X：Axis=(1,0,0), RefDirection=(0,1,0), ExtrudedDirection=(0,0,1)）",
+        "ifc_api_before_project":
+            "IFC API 调用顺序错误 → 必须先 root.create_entity(m, "
+            "ifc_class='IfcProject', name='...') 创建 IfcProject，再调用 "
+            "unit.assign_unit / unit.remove_unit / context.add_context 等依赖 "
+            "IfcProject 的 API（0.8.5 unit.assign_unit 内部执行 "
+            "file.by_type('IfcProject')[0].UnitsInContext，没有 IfcProject 会抛 "
+            "IndexError: list index out of range；batch AI kit0 assign_unit L100 先于 "
+            "project L108 → ERR_EXEC 0.000）",
+        "ifc_placement_parent_unset":
+            "子 PlacementRelTo 使用了尚未赋值的父 ObjectPlacement → 先为父对象赋值 "
+            "`parent.ObjectPlacement = parent_lp`（parent_lp 用 "
+            "m.create_entity('IfcLocalPlacement', PlacementRelTo=None 或"
+            "上级.ObjectPlacement, RelativePlacement=parent_axis) 创建），再创建子 "
+            "IfcLocalPlacement 或设置子 PlacementRelTo；只有根对象才用 PlacementRelTo=None "
+            "（batch AI kit0 L125-126 在 building.ObjectPlacement 从未赋值时就引用它）",
     }
     bits = []
     for x in schema_pat[:24]:
@@ -5166,8 +5181,85 @@ HC_IFC4_SCHEMA_RULES_API = (
     "(1.,0.,0.)/(0.,1.,0.) — batch AE offset had 13 + 18 EXPRESS errors.)\n"
 )
 
+# P1-44: API call order and PlacementRelTo parent hard rules, appended right
+# after the P1-41 four schema rules at the top of BOTH IFC repair hints.
+# STEP variant intentionally avoids the literal "create_entity" so standalone
+# STEP tasks are not pushed toward Python generator templates (P1-36-1).
+HC_IFC4_API_ORDER_RULES_STEP = (
+    "\nIFC API ORDER / PLACEMENT HARD RULES — 2 rules (apply to Python-"
+    "generated and hand-written STEP models; every rule must pass):\n"
+    "  1. [ifc_api_before_project] Create IfcProject FIRST, then call "
+    "unit.assign_unit or any IfcProject-dependent API (context.add_context, "
+    "unit.remove_unit, classification.add_classification, alignment.create, ...). "
+    "In a Python generator, ifcopenshell.api.root must create the IfcProject "
+    "entity (ifc_class='IfcProject') BEFORE `ifcopenshell.api.unit.assign_unit"
+    "(m, ...)`; calling assign_unit first raises `IndexError: list index out of "
+    "range` at `file.by_type('IfcProject')[0].UnitsInContext` (batch AI kit0 "
+    "data-hall-mep-routing: assign_unit L100 before IfcProject L108 -> "
+    "ERR_EXEC 0.000).\n"
+    "     STEP order: #1=IFCPROJECT(guid,$,'P',$,$,$,$,(#ctx),#units); with "
+    "#units=IFCUNITASSIGNMENT((#len,#area,#vol)); must exist before unit/"
+    "context relations reference it.\n"
+    "  2. [ifc_placement_parent_unset] A child IfcLocalPlacement "
+    "PlacementRelTo may be non-null ONLY after the parent product's "
+    "ObjectPlacement has been assigned; PlacementRelTo=parent.ObjectPlacement "
+    "is legal ONLY when parent.ObjectPlacement was already assigned to a "
+    "non-null parent_lp (otherwise use a null/`$` PlacementRelTo for a root "
+    "placement); never read parent.ObjectPlacement while it is still unset "
+    "(batch AI kit0 L125-126 used building.ObjectPlacement before "
+    "building.ObjectPlacement was ever assigned).\n"
+    "     Python order: build parent_lp as IfcLocalPlacement with a null/`$` "
+    "PlacementRelTo for a root or grandparent.ObjectPlacement, "
+    "RelativePlacement=parent_axis; set "
+    "parent.ObjectPlacement = parent_lp; ONLY THEN build child_lp as "
+    "IfcLocalPlacement(PlacementRelTo=parent.ObjectPlacement, "
+    "RelativePlacement=child_axis) and set child.ObjectPlacement = child_lp.\n"
+    "     STEP minimal correct snippet: #10=IFCLOCALPLACEMENT($,#axis_site); "
+    "#11=IFCLOCALPLACEMENT(#10,#axis_bldg); "
+    "#12=IFCLOCALPLACEMENT(#11,#axis_storey); (root placement uses `$`; each "
+    "child references an already existing parent placement; never reference "
+    "a parent product whose ObjectPlacement slot is `$`).\n"
+)
+
+HC_IFC4_API_ORDER_RULES_API = (
+    "\nIFC API ORDER / PLACEMENT HARD RULES — 2 rules (must also pass):\n"
+    "  1. [ifc_api_before_project] Create IfcProject FIRST, then call "
+    "unit.assign_unit or any IfcProject-dependent API (unit.remove_unit, "
+    "context.add_context, classification.add_classification, "
+    "alignment.create, ...):\n"
+    "       proj = ifcopenshell.api.root.create_entity(m, "
+    "ifc_class='IfcProject', name='P')  # MUST be first\n"
+    "       ifcopenshell.api.unit.assign_unit(m, "
+    "length={'is_metric': True, 'raw': 'MILLIMETRE'},\n"
+    "                                         area={'is_metric': True, 'raw': "
+    "'SQUARE_METRE'},\n"
+    "                                         volume={'is_metric': True, "
+    "'raw': 'CUBIC_METRE'})  # only AFTER proj exists\n"
+    "     WRONG (batch AI kit0 data-hall-mep-routing, ERR_EXEC 0.000): "
+    "unit.assign_unit(m, ...) at L100, then root.create_entity(m, "
+    "ifc_class='IfcProject') at L108 -> IndexError: list index out of range "
+    "at file.by_type('IfcProject')[0].UnitsInContext.\n"
+    "  2. [ifc_placement_parent_unset] A child IfcLocalPlacement "
+    "PlacementRelTo may be non-null ONLY after the parent product's "
+    "ObjectPlacement has been assigned; never use parent.ObjectPlacement "
+    "before parent.ObjectPlacement = parent_lp:\n"
+    "       site_lp = m.create_entity('IfcLocalPlacement', "
+    "PlacementRelTo=None, RelativePlacement=site_axis)\n"
+    "       site.ObjectPlacement = site_lp\n"
+    "       building_lp = m.create_entity('IfcLocalPlacement', "
+    "PlacementRelTo=site.ObjectPlacement, RelativePlacement=building_axis)\n"
+    "       building.ObjectPlacement = building_lp\n"
+    "       storey_lp = m.create_entity('IfcLocalPlacement', "
+    "PlacementRelTo=building.ObjectPlacement, RelativePlacement=storey_axis)\n"
+    "     WRONG (batch AI kit0 L125-126): using building.ObjectPlacement as "
+    "PlacementRelTo while building.ObjectPlacement was never assigned (it is "
+    "still None/$) creates a dangling/root placement instead of a child of "
+    "building.\n"
+)
+
 HC_IFC_STEP_STANDALONE_HINT = (
     HC_IFC4_SCHEMA_RULES_STEP
+    + HC_IFC4_API_ORDER_RULES_STEP
     + (
     "\nSTANDALONE IFC (STEP) DELIVERABLE — this task has NO Python generator "
     "script:\n"
@@ -5313,6 +5405,7 @@ HC_IFC_API_PITFALLS = (
 
 HC_IFC_API_HINT = (
     HC_IFC4_SCHEMA_RULES_API
+    + HC_IFC4_API_ORDER_RULES_API
     + HC_IFC_API_PITFALLS
     + HC_IFC_COPYABLE_TEMPLATES
     + "\nIFC/ifcopenshell quick facts for this environment (verified against "
@@ -7564,6 +7657,333 @@ def _scan_bad_ifc_missing_globalid(sp):
     return out[:12]
 
 
+def _scan_bad_ifc_api_order(sp, tree=None):
+  """P1-44: AST IFC API-order + PlacementRelTo parent lint (no ifcopenshell import)."""
+  try:
+    import ast
+    if tree is None:
+      tree = ast.parse(open(sp, encoding="utf-8", errors="replace").read())
+  except Exception:
+    return []
+  DEP = set("""unit.assign_unit unit.remove_unit context.add_context
+georeference.add_georeferencing georeference.edit_georeferencing
+georeference.remove_georeferencing classification.add_classification
+alignment.create alignment.create_as_offset_curve alignment.create_as_polyline
+document.add_information resource.add_resource sequence.add_work_calendar
+sequence.add_work_plan sequence.add_work_schedule sequence.assign_work_plan
+sequence.remove_task sequence.remove_work_calendar sequence.remove_work_plan
+sequence.remove_work_schedule""".split())
+  al = {}
+  for n in ast.walk(tree):
+    if isinstance(n, ast.Import):
+      for a in n.names:
+        if a.name.startswith("ifcopenshell.api") and a.asname:
+          al[a.asname] = a.name
+    elif isinstance(n, ast.ImportFrom):
+      md = n.module or ""
+      if md.startswith("ifcopenshell.api"):
+        for a in n.names:
+          if a.name != "*":
+            al[a.asname or a.name] = md + "." + a.name
+
+  def dname(e):
+    if isinstance(e, ast.Name):
+      return e.id
+    if isinstance(e, ast.Attribute):
+      b = dname(e.value)
+      return b + "." + e.attr if b else None
+    return None
+
+  def canon(e):
+    d = dname(e)
+    if not d:
+      return None
+    p = d.split(".", 1)
+    if p[0] in al:
+      d = al[p[0]] + ("." + p[1] if len(p) > 1 else "")
+    return d[17:] if d.startswith("ifcopenshell.api.") else None
+
+  def api(c):
+    nm = canon(c.func)
+    if nm == "run" and c.args and isinstance(c.args[0], ast.Constant) \
+        and isinstance(c.args[0].value, str):
+      v = c.args[0].value.strip()
+      if v == "root.createIfcProject" or v in DEP:
+        return v
+    return nm
+
+  def ccls(c):
+    f = c.func
+    if not ((isinstance(f, ast.Attribute) and f.attr == "create_entity")
+            or (isinstance(f, ast.Name) and f.id == "create_entity")):
+      return None
+    for k in c.keywords:
+      if k.arg == "ifc_class":
+        v = k.value
+        return v.value.strip() if isinstance(v, ast.Constant) \
+            and isinstance(v.value, str) else None
+    if c.args and isinstance(c.args[0], ast.Constant) \
+        and isinstance(c.args[0].value, str):
+      return c.args[0].value.strip()
+    if api(c) == "root.create_entity" and len(c.args) > 1 \
+        and isinstance(c.args[1], ast.Constant) \
+        and isinstance(c.args[1].value, str):
+      return c.args[1].value.strip()
+    return None
+
+  funcs = {}
+  for n in ast.walk(tree):
+    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+        and n.name not in funcs:
+      funcs[n.name] = n
+  reports, seen, called = [], set(), set()
+
+  def add(ln, k, d):
+    key = (int(ln), k)
+    if key not in seen:
+      seen.add(key)
+      reports.append([int(ln), k, d])
+
+  def cp(st):
+    return {"p": st["p"], "c": set(st["c"]), "l": set(st["l"])}
+
+  def opt(st, a, b):
+    st["p"] = a["p"] or b["p"]
+    st["c"] = a["c"] | b["c"]
+    st["l"] = a["l"] | b["l"]
+
+  def chk(e, ln, st):
+    if isinstance(e, ast.Attribute) and e.attr == "ObjectPlacement" \
+        and isinstance(e.value, ast.Name):
+      v = e.value.id
+      if v in st["c"] and v not in st["l"]:
+        add(ln, "ifc_placement_parent_unset",
+            "%s.ObjectPlacement used as PlacementRelTo before assignment" % v)
+
+  def bind(tgts, val, st):
+    oc, ol = set(st["c"]), set(st["l"])
+    vc = ccls(val) if isinstance(val, ast.Call) else None
+    for t in tgts:
+      if isinstance(t, (ast.Tuple, ast.List)) \
+          and isinstance(val, (ast.Tuple, ast.List)) \
+          and len(t.elts) == len(val.elts):
+        for a, b in zip(t.elts, val.elts):
+          bind([a], b, st)
+      elif isinstance(t, ast.Name):
+        nm = t.id
+        if vc:
+          st["c"].add(nm)
+          st["l"].discard(nm)
+        elif isinstance(val, ast.Name):
+          (st["c"].add if val.id in oc else st["c"].discard)(nm)
+          (st["l"].add if val.id in ol else st["l"].discard)(nm)
+        else:
+          st["c"].discard(nm)
+          st["l"].discard(nm)
+      elif isinstance(t, ast.Attribute) and t.attr == "ObjectPlacement" \
+          and isinstance(t.value, ast.Name):
+        nm = t.value.id
+        if isinstance(val, ast.Constant) and val.value is None:
+          st["l"].discard(nm)
+        else:
+          st["l"].add(nm)
+
+  def visit_fn(nm, st, stack, call=None):
+    fn = funcs.get(nm)
+    if fn is None:
+      return st
+    inn = {"p": st["p"], "c": set(), "l": set()}
+    pns = [a.arg for a in fn.args.args]
+    back = {}
+    if call is not None:
+      for i, pn in enumerate(pns):
+        if i >= len(call.args):
+          break
+        nd = call.args[i]
+        if isinstance(nd, ast.Name) and nd.id in st["c"]:
+          inn["c"].add(pn)
+          if nd.id in st["l"]:
+            inn["l"].add(pn)
+          back[pn] = nd.id
+      for k in call.keywords:
+        if k.arg in pns and isinstance(k.value, ast.Name) \
+            and k.value.id in st["c"]:
+          inn["c"].add(k.arg)
+          if k.value.id in st["l"]:
+            inn["l"].add(k.arg)
+          back[k.arg] = k.value.id
+    vblock(fn.body, inn, stack)
+    for pn, cv in back.items():
+      (st["l"].add if pn in inn["l"] else st["l"].discard)(cv)
+      (st["c"].add if pn in inn["c"] else st["c"].discard)(cv)
+    st["p"] = st["p"] or inn["p"]
+    return st
+
+  def hcall(c, st, stack):
+    ln = getattr(c, "lineno", 0)
+    if ccls(c) == "IfcLocalPlacement":
+      kwpl = False
+      for k in c.keywords:
+        if k.arg == "PlacementRelTo":
+          kwpl = True
+          chk(k.value, ln, st)
+      if not kwpl and api(c) != "root.create_entity" and len(c.args) > 1:
+        chk(c.args[1], ln, st)
+    if ccls(c) == "IfcProject" or api(c) == "root.createIfcProject":
+      st["p"] = True
+      return st
+    an = api(c)
+    if an in DEP:
+      if not st["p"]:
+        ch = " -> ".join(x for x in stack if x and x != "<module>")
+        ch = ("; helper chain: " + ch) if ch else ""
+        if an == "unit.assign_unit":
+          d = ("unit.assign_unit before IfcProject%s; call root.create_entity("
+               "m, ifc_class='IfcProject') first, then unit.assign_unit" % ch)
+        else:
+          d = ("%s before IfcProject%s; call root.create_entity("
+               "m, ifc_class='IfcProject') first" % (an, ch))
+        add(ln, "ifc_api_before_project", d)
+      return st
+    if isinstance(c.func, ast.Name) and c.func.id in funcs:
+      hn = c.func.id
+      called.add(hn)
+      if hn not in stack:
+        return visit_fn(hn, st, stack + [hn], c)
+    return st
+
+  def vexpr(e, st, stack):
+    if e is None:
+      return st
+    if isinstance(e, ast.Call):
+      for a in e.args:
+        st = vexpr(a, st, stack)
+      for k in e.keywords:
+        st = vexpr(k.value, st, stack)
+      return hcall(e, st, stack)
+    if isinstance(e, ast.Lambda):
+      return st
+    if isinstance(e, ast.IfExp):
+      st = vexpr(e.test, st, stack)
+      s1 = cp(st)
+      vexpr(e.body, s1, stack)
+      s2 = cp(st)
+      vexpr(e.orelse, s2, stack)
+      opt(st, s1, s2)
+      return st
+    if isinstance(e, ast.NamedExpr):
+      st = vexpr(e.value, st, stack)
+      bind([e.target], e.value, st)
+      return st
+    for ch in ast.iter_child_nodes(e):
+      if isinstance(ch, ast.expr):
+        st = vexpr(ch, st, stack)
+    return st
+
+  def vblock(sts, st, stack):
+    for s in sts:
+      st = vstmt(s, st, stack)
+    return st
+
+  def vstmt(n, st, stack):
+    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+      return st
+    if isinstance(n, (ast.Assign, ast.AnnAssign)):
+      if n.value is None:
+        return st
+      st = vexpr(n.value, st, stack)
+      tgts = n.targets if isinstance(n, ast.Assign) else [n.target]
+      for t in tgts:
+        if isinstance(t, ast.Attribute) and t.attr == "PlacementRelTo":
+          chk(n.value, n.lineno, st)
+      bind(tgts, n.value, st)
+      return st
+    if isinstance(n, ast.AugAssign):
+      st = vexpr(n.value, st, stack)
+      if isinstance(n.target, ast.Name):
+        st["c"].discard(n.target.id)
+        st["l"].discard(n.target.id)
+      return st
+    if isinstance(n, ast.Expr):
+      return vexpr(n.value, st, stack)
+    if isinstance(n, ast.Return):
+      return vexpr(n.value, st, stack)
+    if isinstance(n, ast.If):
+      st = vexpr(n.test, st, stack)
+      s1 = cp(st)
+      vblock(n.body, s1, stack)
+      s2 = cp(st)
+      vblock(n.orelse, s2, stack)
+      opt(st, s1, s2)
+      return st
+    if isinstance(n, (ast.For, ast.AsyncFor, ast.While)):
+      st = vexpr(n.test if isinstance(n, ast.While) else n.iter, st, stack)
+      s1 = cp(st)
+      vblock(n.body, s1, stack)
+      s2 = cp(st)
+      vblock(n.orelse, s2, stack)
+      opt(st, s1, s2)
+      return st
+    if isinstance(n, (ast.With, ast.AsyncWith)):
+      for it in n.items:
+        st = vexpr(it.context_expr, st, stack)
+      return vblock(n.body, st, stack)
+    if isinstance(n, ast.Try):
+      base = cp(st)
+      s1 = cp(base)
+      vblock(n.body, s1, stack)
+      mg = s1
+      for h in n.handlers:
+        if h.type is not None:
+          vexpr(h.type, base, stack)
+        sh = cp(base)
+        vblock(h.body, sh, stack)
+        o = cp(mg)
+        opt(o, mg, sh)
+        mg = o
+      if n.orelse:
+        vblock(n.orelse, mg, stack)
+      if n.finalbody:
+        vblock(n.finalbody, mg, stack)
+      opt(st, mg, mg)
+      return st
+    if isinstance(n, ast.Match):
+      st = vexpr(n.subject, st, stack)
+      acc = cp(st)
+      for cs in n.cases:
+        sc = cp(st)
+        if cs.guard is not None:
+          vexpr(cs.guard, sc, stack)
+        vblock(cs.body, sc, stack)
+        o = cp(acc)
+        opt(o, acc, sc)
+        acc = o
+      opt(st, acc, acc)
+      return st
+    for ch in ast.iter_child_nodes(n):
+      if isinstance(ch, ast.expr):
+        st = vexpr(ch, st, stack)
+      elif isinstance(ch, ast.stmt):
+        st = vstmt(ch, st, stack)
+    return st
+
+  st = {"p": False, "c": set(), "l": set()}
+  vblock(tree.body, st, ["<module>"])
+  refs = set()
+  for nm, fn in funcs.items():
+    for s in ast.walk(fn):
+      if isinstance(s, ast.Name) and s.id in funcs and s.id != nm:
+        refs.add(s.id)
+  if "main" in funcs and "main" not in called:
+    called.add("main")
+    visit_fn("main", {"p": False, "c": set(), "l": set()}, ["main"], None)
+  for nm in list(funcs):
+    if nm not in called and nm not in refs:
+      called.add(nm)
+      visit_fn(nm, {"p": False, "c": set(), "l": set()}, [nm], None)
+  reports.sort(key=lambda x: (x[0], x[1], x[2]))
+  return reports[:24]
+
 def _scan_bad_ifc_schema_patterns(sp):
     """P1-41: pure-AST static lint for IFC4 schema anti-patterns in solution.py.
 
@@ -8052,6 +8472,10 @@ def _scan_bad_ifc_schema_patterns(sp):
     for body in scopes:
         nodes = _scope_nodes(body)
         _visit_block(body, {})
+
+    # P1-44: API call-order / helper-trace and PlacementRelTo parent lint.
+    for _row in _scan_bad_ifc_api_order(sp, tree):
+        _add(_row[0], _row[1], _row[2])
 
     out.sort(key=lambda x: (x[0], x[1], x[2]))
     return out[:24]
