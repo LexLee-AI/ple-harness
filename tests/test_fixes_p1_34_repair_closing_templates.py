@@ -177,12 +177,18 @@ def test_cap_finish_nudge_integration():
     assert a.messages[1]["content"].startswith("Let me rewrite"), a.messages[1]
     assert a.conv_rounds == 29, a.conv_rounds
     assert any("incomplete final answer nudge #1" in x for x in logs), logs
-    # CAP_FINISH_NUDGES=1: exactly one recovery, then bounded off.
+    # CAP_FINISH_NUDGES=1 and P1-47: a still plan-only reply after nudge #1
+    # gets exactly one extra bounded nudge (total 2), then the cap path stops.
     assert serve.CAP_FINISH_NUDGES == 1, serve.CAP_FINISH_NUDGES
     assert a._cap_finish_nudges == 1, a._cap_finish_nudges
     a.conv_rounds = 30
+    assert asyncio.run(a.finish_cap_with_nudge("cap reached"))[1] is True
+    assert a._cap_finish_nudges == 2 and a.conv_rounds == 29, (
+        a._cap_finish_nudges, a.conv_rounds)
+    a.conv_rounds = 30
     assert asyncio.run(a.finish_cap_with_nudge("cap reached"))[1] is False
-    assert a.conv_rounds == 30 and len(calls) == 2, (a.conv_rounds, calls)
+    assert a.conv_rounds == 30 and len(calls) == 3, (a.conv_rounds, calls)
+    assert any("plan_only_final_accepted=1" in x for x in logs), logs
     # P1-42: hard caps use the same bounded cap-finish nudge path (no skip).
     b, blogs, bcalls = _agent(
         "Let me rewrite the entire solution.py with the fixes:",
