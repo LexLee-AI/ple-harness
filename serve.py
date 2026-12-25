@@ -1500,6 +1500,64 @@ _DA_HEADER_RE = re.compile(r"^\s{0,3}#{1,6}\s*Direct\s+answers\b.*$", re.I)
 _DA_LINE_RE = re.compile(
     r"^\s*(?:[-*+]\s+)?(?:\*\*|__)?\s*A\s*(\d+)\s*(?:\*\*|__)?\s*[:：]\s*(.*)$"
 )
+# P1-40 rubric answer contract: a second section in direct_answers.md holds one
+# `C<k>:` row per checkable criterion:
+#   C1: Criterion: "<verbatim source sentence>" | Conclusion: <token> | Basis: <doc> <place> = <value>
+CC_HEADER_RE = re.compile(
+    r"^\s{0,3}#{1,6}\s*Criterion\s+conclusions\b.*$", re.I
+)
+_CC_LINE_RE = re.compile(
+    r"^\s*(?:[-*+]\s+)?(?:\*\*|__)?\s*C\s*(\d+)\s*(?:\*\*|__)?\s*[:：]\s*(.*)$"
+)
+_DA_BLOCK_LINE_RE = re.compile(
+    r"^\s*(?:[-*+]\s+)?(?:\*\*|__)?\s*[AC]\s*(\d+)\s*(?:\*\*|__)?\s*[:：]\s*(.*)$"
+)
+# Explicit conclusion vocabulary.  `met` is only for a positively established
+# criterion; negative/missing-evidence/conflict criteria must use one of the
+# six direction words below (this is the shoring/permission/footing/solar
+# direction-reversal guard).
+CC_VERDICTS = (
+    "not verified", "not met", "no record", "cannot", "inconclusive",
+    "outstanding", "met",
+)
+CC_NEG_VERDICTS = CC_VERDICTS[:-1]
+CC_MIN_ROWS = 12
+CC_MAX_ROWS = 60
+CC_DIRECTION_RE = re.compile(
+    r"\b(?:cannot|can't|can not|not|no|none|never|without|unverified"
+    r"|lacks?|missing|absent|inconclusive|outstanding|held|withheld"
+    r"|discrep\w*|conflict\w*|supersed\w*|does not|do not|did not"
+    r"|is not|are not|was not|were not|isn't|aren't|wasn't|weren't)\b",
+    re.I,
+)
+_CC_BASIS_FILE_RE = re.compile(
+    r"\.(?:pdf|docx|xlsx|xls|csv|txt|md|json|ifc|dwg|dxf|png|jpg|jpeg"
+    r"|pptx|html)\b",
+    re.I,
+)
+_CC_BASIS_ID_RE = re.compile(r"\b[A-Z]{2,}[A-Z0-9_-]*[- ]?\d{2,}\b")
+_CC_BASIS_WORD_RE = re.compile(
+    r"\b(?:memo|report|record|register|letter|drawing|sheet|schedule|log"
+    r"|study|permit|application|form|transcript|email|specification|spec"
+    r"|manual|contract|agreement|exhibit|appendix|rfi|submittal|calc"
+    r"|calculation|note|minutes|survey)\b",
+    re.I,
+)
+_CC_BASIS_PLACE_RE = re.compile(
+    r"(?:§+\s*[A-Za-z0-9]|\b(?:sections?|articles?|clauses?|tables?|rows?"
+    r"|lines?|pages?|items?|revs?|revisions?|screens?|sheets?|cells?"
+    r"|exhibits?|paragraphs?|paras?|appendi(?:x|ces)|headers?|notes?|fields?"
+    r"|sects?\.?)\s*\.?\s*[A-Za-z0-9]|\bp\.?\s*\d|\bpt\.?\s*\d)",
+    re.I,
+)
+_CC_BASIS_VALUE_RE = re.compile(
+    r"[=＝]\s*[^|｜]{0,160}?\d"
+    r"|\b\d{1,2}/\d{1,2}/\d{2,4}\b"
+    r"|\d+(?:\.\d+)?\s*(?:ft|feet|in|mm|m|psf|ksf|kpa|kw|mw|kwh|v|kv|a"
+    r"|%|°|days?|weeks?|months?|years?)\b"
+    r"|[=＝]\s*[^|｜]{0,160}?[\"\u201c][^\"\u201d]{3,}[\"\u201d]",
+    re.I,
+)
 # A .docx paragraph that IS the Direct answers heading (whole paragraph, not a
 # sentence that merely mentions the words).  `docx_block_insert` uses this so
 # that a memo whose prose says "DIRECT ANSWERS BLOCK: Item 048 ... is
@@ -1865,10 +1923,193 @@ def parse_direct_answers(text: str) -> tuple[bool, dict[int, list[str]]]:
   return header, entries
 
 
+def parse_criterion_conclusions(
+    text: str,
+) -> tuple[bool, dict[int, list[str]]]:
+  """Parses the `# Criterion conclusions` section of `direct_answers.md`.
+
+  Tolerates full-width colons/pipes, markdown bold around the row id, bullet
+  prefixes and indented continuation lines, mirroring `parse_direct_answers`.
+  """
+  header = False
+  in_cc = False
+  cur: int | None = None
+  entries: dict[int, list[str]] = {}
+  for raw in (text or "").splitlines():
+    line = raw.rstrip()
+    if CC_HEADER_RE.match(line):
+      header = True
+      in_cc = True
+      cur = None
+      continue
+    if in_cc and re.match(r"^\s{0,3}#{1,6}\s+\S", line):
+      in_cc = False
+      cur = None
+      continue
+    if not in_cc or not line.strip():
+      continue
+    m = _CC_LINE_RE.match(line)
+    if m:
+      k = int(m.group(1))
+      entries.setdefault(k, []).append(m.group(2).strip())
+      cur = k
+      continue
+    if raw[:1] in (" ", "\t") and cur is not None:
+      entries[cur][-1] = (entries[cur][-1] + " " + line.strip()).strip()
+      continue
+    cur = None
+  return header, entries
+
+
 def direct_answer_lines(text: str) -> list[str]:
-  """Returns canonical `A<k>: <entry>` lines for the memo block."""
+  """Returns canonical `A<k>: ...` plus `C<k>: ...` lines for the memo block."""
   _, entries = parse_direct_answers(text)
-  return [f"A{k}: {entries[k][0].strip()}" for k in sorted(entries)]
+  lines = [f"A{k}: {entries[k][0].strip()}" for k in sorted(entries)]
+  has_cc, cc = parse_criterion_conclusions(text)
+  if has_cc:
+    lines += [f"C{k}: {cc[k][0].strip()}" for k in sorted(cc)]
+  return lines
+
+
+def _clean_cc_quote(value: str) -> str:
+  """Strips markdown emphasis and one pair of wrapping quote marks."""
+  q = (value or "").strip().strip("*").strip()
+  for left, right in (('"', '"'), ("\u201c", "\u201d"), ("'", "'"),
+                      ("\u2018", "\u2019")):
+    if len(q) >= 2 and q.startswith(left) and q.endswith(right):
+      q = q[1:-1].strip()
+      break
+  return q.strip().strip("*").strip()
+
+
+def _norm_cc_verdict(value: str) -> str:
+  """Returns a canonical conclusion token, or '' when not in the vocabulary."""
+  v = re.sub(r"[*`]+", "", value or "").strip().strip(" .;:").casefold()
+  v = v.replace("-", " ").replace("_", " ")
+  v = re.sub(r"\s+", " ", v).strip()
+  return v if v in CC_VERDICTS else ""
+
+
+def _split_cc_fields(rest: str) -> dict[str, str]:
+  """Splits a C-row into Criterion / Conclusion / Basis fields."""
+  fields = {"criterion": "", "conclusion": "", "basis": ""}
+  last = ""
+  for part in re.split(r"[|\uff5c]", rest or ""):
+    p = part.strip()
+    if not p:
+      continue
+    m = re.match(
+        r"^\**\s*(Criterion(?:\s+quote)?|Quote|Conclusion|Verdict|Basis)"
+        r"\s*\**\s*[:：]\s*(.*)$",
+        p, re.I,
+    )
+    if m:
+      key = m.group(1).casefold()
+      if key.startswith("quote"):
+        key = "criterion"
+      elif key == "verdict":
+        key = "conclusion"
+      elif key.startswith("criterion"):
+        key = "criterion"
+      val = m.group(2).strip().strip("*").strip()
+      fields[key] = ((fields[key] + " " + val).strip() if fields[key] else val)
+      last = key
+    elif last:
+      fields[last] = (fields[last] + " | " + p).strip()
+  return fields
+
+
+def criterion_conclusions_check(
+    text: str | None, n: int = 0
+) -> tuple[bool, list[str]]:
+  """Deterministic check of the P1-40 criterion conclusion table.
+
+  Every `C<k>` row must carry (1) a verbatim source sentence/phrase in quotes,
+  (2) an explicit conclusion token from `CC_VERDICTS`, and (3) a Basis with a
+  document/file, a section/clause/item/page, and a numeric value/quote.  A
+  negative/missing-evidence/conflict criterion may not conclude `met`
+  (direction-reversal guard).  Rows are unique and the table has at least
+  `max(12, n)` rows.
+  """
+  if text is None:
+    return False, [f"CC_MISSING_FILE: {DA_FILE} was not found"]
+  header, entries = parse_criterion_conclusions(text)
+  if not header:
+    return False, ["CC_NO_HEADER: no `# Criterion conclusions` heading line"]
+  if not entries:
+    return False, ["CC_EMPTY: `# Criterion conclusions` has no C<k> rows"]
+  defects: list[str] = []
+  seen_quotes: dict[str, int] = {}
+  for k in sorted(entries):
+    if len(entries[k]) > 1:
+      defects.append(f"CC_ID_DUP: C{k} appears {len(entries[k])} times")
+    fields = _split_cc_fields(entries[k][0])
+    missing = [name for name in ("criterion", "conclusion", "basis")
+               if not fields[name].strip()]
+    if missing:
+      defects.append(
+          f"CC_FIELD_MISSING: C{k} lacks " + "/".join(missing)
+      )
+      continue
+    quote = _clean_cc_quote(fields["criterion"])
+    qnorm = re.sub(r"\W+", " ", quote.casefold()).strip()
+    if len(quote) < 20 or len(quote.split()) < 5:
+      defects.append(
+          f"CC_QUOTE_WEAK: C{k} Criterion quote is shorter than 5 words"
+          " (quote the source sentence verbatim)"
+      )
+    elif re.match(r"^(see\b|refer\s+to\b|as\s+(above|discussed|shown)\b)",
+                  quote, re.I):
+      defects.append(f"CC_QUOTE_POINTER: C{k} Criterion is a pointer, not a quote")
+    if qnorm:
+      if qnorm in seen_quotes:
+        defects.append(
+            f"CC_QUOTE_DUP: C{k} repeats the criterion quote of"
+            f" C{seen_quotes[qnorm]}"
+        )
+      else:
+        seen_quotes[qnorm] = k
+    verdict = _norm_cc_verdict(fields["conclusion"])
+    if not verdict:
+      defects.append(
+          f"CC_BAD_CONCLUSION: C{k} Conclusion"
+          f" {fields['conclusion'][:40]!r} is not one of"
+          " met|cannot|not met|inconclusive|no record|outstanding|not verified"
+      )
+    elif verdict == "met" and CC_DIRECTION_RE.search(quote):
+      defects.append(
+          f"CC_DIRECTION: C{k} quotes a negative/missing/conflict criterion"
+          " but concludes met; state cannot / not met / inconclusive /"
+          " no record / outstanding / not verified"
+      )
+    basis = fields["basis"].strip().strip("*").strip()
+    has_doc = bool(
+        _CC_BASIS_FILE_RE.search(basis) or _CC_BASIS_ID_RE.search(basis)
+        or _CC_BASIS_WORD_RE.search(basis)
+    )
+    has_place = bool(_CC_BASIS_PLACE_RE.search(basis))
+    has_num = bool(_CC_BASIS_VALUE_RE.search(basis))
+    if not (has_doc and has_place and has_num):
+      lacks = []
+      if not has_doc:
+        lacks.append("document/file")
+      if not has_place:
+        lacks.append("section/clause/item/page")
+      if not has_num:
+        lacks.append("numeric value/date")
+      defects.append(
+          f"CC_BASIS_WEAK: C{k} Basis lacks " + ", ".join(lacks)
+          + " (use document + section/clause/item/page + value)"
+      )
+  need = max(CC_MIN_ROWS, min(int(n or 0), LEDGER_MAX_ITEMS))
+  if len(entries) < need:
+    defects.append(
+        f"CC_TOO_FEW: {len(entries)} criterion row(s); need at least {need}"
+        " (cover every ledger item and every negative/conflict check)"
+    )
+  if len(entries) > CC_MAX_ROWS:
+    defects.append(f"CC_TOO_MANY: {len(entries)} criterion rows (max {CC_MAX_ROWS})")
+  return not defects, defects[:24]
 
 
 def _split_da_fields(rest: str) -> tuple[str, str, str]:
@@ -1966,7 +2207,10 @@ def direct_answers_check(
         defects.append(
             f"DA_BLOCK_ECHO: A{k} repeats the requirement instead of answering it"
         )
-  return not defects, defects[:LEDGER_MAX_ITEMS * 4]
+  if ledger and ledger.get("criterion_contract"):
+    _, cc_defects = criterion_conclusions_check(text, n)
+    defects.extend(cc_defects)
+  return not defects, defects[:LEDGER_MAX_ITEMS * 6]
 
 
 def format_da_defects(defects: list[str]) -> str:
@@ -2415,7 +2659,7 @@ Your task instruction has been turned into a numbered list of requirements (A1 .
 
     {da_path}
 
-Format: a `# Direct answers` heading, then one line per item, no omissions:
+Format: TWO sections in that file, no omissions. First, a `# Direct answers` heading, then one line per item:
 
 ```
 # Direct answers
@@ -2423,7 +2667,23 @@ A1: <one complete declarative sentence that answers the item> | Basis: <document
 A2: ...
 ```
 
-Rules for every line:
+Second, a `# Criterion conclusions` heading, then one `C<k>:` row per checkable criterion:
+
+```
+# Criterion conclusions
+C1: Criterion: "<verbatim sentence or clause from the instruction or project record that states the check>" | Conclusion: <met|cannot|not met|inconclusive|no record|outstanding|not verified> | Basis: <document/file> <section/clause/item/page> = <numeric value(s) or short verbatim quote>
+C2: ...
+```
+
+Rules for the criterion conclusions section (mandatory before final):
+- **Enumerate every checkable criterion**, at least {cc_min} rows: every ledger item A1..An plus every negative, conditional, conflict, missing-evidence or disposition check the record raises. Quote the criterion **verbatim** (5-40 words, inside double quotes) from the task instruction or the project record; never paraphrase and never write a pointer such as "see above".
+- **State the explicit conclusion token** as exactly one of: `met`, `cannot`, `not met`, `inconclusive`, `no record`, `outstanding`, `not verified`. Use `met` ONLY when the record positively establishes the criterion.
+- **Never reverse direction.** If the criterion states a negative, blocking, missing-evidence or conflict conclusion (cannot / not / no / none / never / without / missing / absent / discrepancy / conflict / superseded / does not / is not), do NOT conclude `met`: use the token the record supports (`cannot`, `not met`, `inconclusive`, `no record`, `outstanding`, `not verified`). Example: "cannot be carried forward" -> `cannot`; "no free-water record" -> `no record`; "Screen A has no recorded threshold comparison" -> `inconclusive`. If the criterion is conditional ("only once", "before", "until"), put the trigger condition and its current status in Basis; use `met` only when the record closes that condition.
+- **Basis must carry three things**: document/file name (e.g. `Memo.pdf`, `S-101`, `TCS-02`), section/clause/item/page, and the numeric value/date to the criterion's precision or a short verbatim quote. For a conflict, put BOTH values/dates side by side with each document + clause (e.g. `LL = 40 to 41 vs 34 to 39`; `S-101 Rev.2 cover = 12/12/2025 vs CB-GEO-007 §1.2 = 09/12/2025; cover governs`), then say which governs.
+- **Missing evidence**: write `no record`, `outstanding`, `not verified` or `inconclusive` — never `met`. **Contradicted / blocked / withheld**: write `cannot` or `not met` — never soften to `met`.
+- Keep the rows numbered C1..Ck; do not duplicate a criterion quote. The rows are review checklist state: a `Criterion conclusions` block is inserted at the top of your main memo together with the direct answers, and the memo body must still carry the reasoning in context.
+
+Rules for every A-line:
 - **Stand alone.** A reviewer who reads only that line must see the answer. Never write "see section 3.2" or "as discussed above" as the answer: state the value / the document that governs / the decision, then cite the section.
 - **Prefer the exact token.** Put the number, zone id, clause number, document name or decision word in the sentence exactly as the record writes it (rounded per the instruction).
 - **Conflict item** (kind conflict): write BOTH conflicting values / dates / revision numbers side by side, each with its document + clause/page; say which governs and why (revision date, as-built, superseded rule), and the effect on the answer. Never cite only one side.
@@ -2436,8 +2696,8 @@ Rules for every line:
 - **A verified / approved disposition needs every component closed.** For a disposition item, if any component check, test result or calculation the decision rests on is missing, unresolved or contradictory, the conclusion must NOT be a verified / approved class (e.g. VERIFIED, VERIFIED WITH COMMENT, APPROVED): use the decision word that fits (conditional / cannot be determined / reject), or state plainly that the item is not verified / cannot be closed, and say what would close it.
 - `Basis` must name a record you actually opened (file name plus section, clause, sheet/cell or page). Never cite a document you did not read.
 - `Confidence` is high / med / low. Use low when the basis is an inference.
-- The file is a review checklist, not a deliverable: keep it at `{da_path}` (create the folder if it does not exist), do not copy it into the output folder, and do not list it among your deliverables. The file does not exist yet when you start: create it with write_file - do not try to read it first. A short `Direct answers` block is added at the top of your main memo from this file; your memo body must still contain the reasoning and the same answers in context - do not shorten the memo because of that block.
-- If the list grows (A{n+1} ...), answer the new items the same way and append them to `{da_path}`."""
+- The file is a review checklist, not a deliverable: keep it at `{da_path}` (create the folder if it does not exist), do not copy it into the output folder, and do not list it among your deliverables. The file does not exist yet when you start: create it with write_file - do not try to read it first. A short `Direct answers` + `Criterion conclusions` block is added at the top of your main memo from this file; your memo body must still contain the reasoning and the same answers in context - do not shorten the memo because of that block.
+- If the list grows (A{n+1} ...), answer the new items the same way, append them to `{da_path}`, and add the corresponding criterion rows."""
 
 AUDITOR_SYSTEM = """You are the completeness auditor of an engineering-document harness. You see exactly two things and nothing else: the task instruction and the finished deliverable text. You have no tools. You do not know what the author intended, what they read, or what they meant to write.
 
@@ -2492,7 +2752,7 @@ Fix rules:
 - For each numbered gap: add the missing answer to the deliverable - in the body where it belongs, and in `{da_path}` (the `Direct answers` block at the top of your memo is refreshed from that file).
 - State the value / the document that governs / the decision word, then the basis.
 - Cite only records you actually opened (file name + section/clause/page/cell). Do not invent numbers, clauses or filenames. If the record does not support a claim, write exactly that and why.
-- Do not delete or rewrite unrelated sections. Do not shorten the memo. Keep every existing answer.
+- Do not delete or rewrite unrelated sections. Do not shorten the memo. Keep every existing answer and every existing `Criterion conclusions` row (add/update rows in `{da_path}` when a gap adds or changes a criterion).
 - After patching, reply with one line per gap: "R# fixed: <where you added it> - basis <doc §>".
 - If you disagree with a gap, say so in one line and give the quote from your deliverable that you believe answers it; do not silently ignore it."""
 
@@ -2501,10 +2761,11 @@ DA_FIX_TEMPLATE = """[direct answers round {round}/{total}] Your numbered direct
 {defects}
 
 Fix it now with your tools:
-- Write or repair `{da_path}` in the exact format: a `# Direct answers` heading line, then one line per item `A<k>: <one complete declarative sentence> | Basis: <document + section/clause/page/cell> | Confidence: high|med|low`. Answer every item A1..A{n}.
+- Write or repair `{da_path}` in the exact two-section format. Section 1: a `# Direct answers` heading line, then one line per item `A<k>: <one complete declarative sentence> | Basis: <document + section/clause/page/cell> | Confidence: high|med|low`; answer every item A1..A{n}. Section 2: a `# Criterion conclusions` heading line, then at least {cc_min} rows `C<k>: Criterion: "<verbatim 5-40 word criterion sentence from the instruction or record>" | Conclusion: <met|cannot|not met|inconclusive|no record|outstanding|not verified> | Basis: <document/file> <section/clause/item/page> = <numeric value/date or short quote>`.
+- In every criterion row: quote the criterion verbatim in double quotes; state ONE explicit conclusion token; if the criterion states a negative/blocking/missing/conflict conclusion (cannot/not/no/none/never/without/missing/absent/conflict/discrepancy/superseded/does not/is not), NEVER conclude `met` — use cannot / not met / inconclusive / no record / outstanding / not verified as the record supports. For a conditional criterion (only once/before/until), put the trigger condition and current status in Basis; use `met` only if the record closes it. For conflicts put BOTH values/dates side by side at criterion precision with each document + clause in Basis and say which governs. Never use a bare pointer or a criterion row without document + clause/item/page + value.
 - Each answer sentence must stand alone: state the value / the document that governs / the decision word. No pointers ("see section 3"), no restating of the requirement.
 - `Basis` names a record you actually opened; `Confidence` is exactly high, med or low.
-- Keep the deliverable as it is otherwise; then answer again with your summary."""
+- Keep every existing A and C row that is not defective; do not delete rows. Keep the deliverable otherwise as it is, then answer again with your summary."""
 
 RECONCILE_SYSTEM = """You reconcile two checklists about the same task instruction: the worker's ledger (ids A1..An) and a blind auditor's requirements (ids R1..Rm). Decide for each auditor requirement whether it asks the same thing as one ledger item, or is new.
 
@@ -2621,11 +2882,17 @@ def _looks_like_memo(path: str, text: str) -> bool:
   return len(text or "") >= 1200
 
 
+def criterion_min_rows(n: int) -> int:
+  """Minimum number of criterion rows required for a ledger of `n` items."""
+  return max(CC_MIN_ROWS, min(int(n or 0), LEDGER_MAX_ITEMS))
+
+
 def direct_answers_contract_text(da_path: str, n: int) -> str:
-  """Renders the M1b contract appended once to the first user message."""
+  """Renders the M1b + P1-40 contract appended once to the first user message."""
   return (
       DIRECT_ANSWERS_CONTRACT.replace("{da_path}", da_path)
       .replace("{n+1}", str(n + 1))
+      .replace("{cc_min}", str(criterion_min_rows(n)))
   )
 
 
@@ -2691,7 +2958,7 @@ def docx_block_insert(data: bytes, lines: list[str]) -> bytes | None:
 
   "Already present" means a paragraph that IS the heading (`Direct answers` /
   `Direct answers block`, whole paragraph) followed by at least one `A<n>:`
-  paragraph — not a sentence in the body that merely mentions the words
+  or `C<n>:` paragraph — not a sentence in the body that merely mentions the words
   (e.g. "DIRECT ANSWERS BLOCK: Item 048 ... is VERIFIED"), which used to
   suppress the insert silently.  A bare heading with no `A<n>:` lines under
   it gets the lines added right below it (never a second heading).
@@ -2718,7 +2985,7 @@ def docx_block_insert(data: bytes, lines: list[str]) -> bytes | None:
         j = hi + 1
         while j < len(texts) and not texts[j].strip():
           j += 1
-        if j < len(texts) and _DA_LINE_RE.match(texts[j].strip()):
+        if j < len(texts) and _DA_BLOCK_LINE_RE.match(texts[j].strip()):
           return None                      # heading + A<n>: lines = present
         added = "".join(_w_para(line) for line in lines)
         at = paras[hi].end()
@@ -2751,8 +3018,8 @@ def md_block_replace(text: str, lines: list[str]) -> str | None:
   """Rewrites the existing `Direct answers` block lines in a text memo.
 
   Returns the new text, or None when there is no block, the block holds no
-  `A<n>:` lines to rewrite, or the block already holds exactly `lines`
-  (so repeating the sync is a no-op).
+  `A<n>:` / `C<n>:` lines to rewrite, or the block already holds exactly
+  `lines` (so repeating the sync is a no-op).
   """
   if not lines:
     return None
@@ -2769,7 +3036,7 @@ def md_block_replace(text: str, lines: list[str]) -> str | None:
     j += 1
   old: list[str] = []
   k = j
-  while k < len(parts) and _DA_LINE_RE.match(parts[k].rstrip("\r\n")):
+  while k < len(parts) and _DA_BLOCK_LINE_RE.match(parts[k].rstrip("\r\n")):
     old.append(parts[k].strip())
     k += 1
   if not old or old == [str(x).strip() for x in lines]:
@@ -2788,9 +3055,9 @@ def docx_block_replace(data: bytes, lines: list[str]) -> bytes | None:
   """Rewrites the existing Direct answers block paragraphs in a .docx.
 
   The block is the `Direct answers` paragraph followed by the consecutive
-  `A<n>:` paragraphs.  Returns a new .docx, or None when there is no such
-  block, when it cannot be delimited safely, or when it already holds exactly
-  `lines`.
+  `A<n>:` / `C<n>:` paragraphs.  Returns a new .docx, or None when there is
+  no such block, when it cannot be delimited safely, or when it already holds
+  exactly `lines`.
   """
   if not lines:
     return None
@@ -2823,7 +3090,7 @@ def docx_block_replace(data: bytes, lines: list[str]) -> bytes | None:
         return None
       old: list[str] = []
       k = i0 + 1
-      while k < len(paras) and _DA_LINE_RE.match(texts[k].strip()):
+      while k < len(paras) and _DA_BLOCK_LINE_RE.match(texts[k].strip()):
         old.append(texts[k].strip())
         k += 1
       if not old or old == [str(x).strip() for x in lines]:
@@ -7803,6 +8070,14 @@ class Agent:
           f" (direct_answers.md at {self.state_path(DA_FILE)} + memo top)."
           f" Next unanswered: {self._next_unanswered()}"
       )
+      if self.ledger.get("criterion_contract"):
+        cc_n = int(self._da_cache.get("cc_rows", 0) or 0)
+        need = criterion_min_rows(n)
+        line += (
+            f"; [criteria] Criterion conclusions REQUIRED: C1..Ck table"
+            f" (currently {cc_n} row(s), need {need}) in direct_answers.md"
+            " + memo top"
+        )
     if getattr(self, "convergence", False):
       line += (
           f"; [conv] ON (round {self.conv_rounds}/{self.conv_cap})"
@@ -8822,11 +9097,13 @@ class Agent:
       return
     ok, defects = direct_answers_check(text, n, self.ledger)
     _, entries = parse_direct_answers(text or "")
+    has_cc, cc_entries = parse_criterion_conclusions(text or "")
     missing = [k for k in range(1, n + 1) if k not in entries]
     found = sum(1 for k in range(1, n + 1) if k in entries)
     self._da_cache = {
         "text": text, "n": n, "ok": ok, "defects": defects,
         "missing": missing, "found": found,
+        "cc_rows": len(cc_entries) if has_cc else 0,
     }
 
   async def aux_complete(
@@ -9038,6 +9315,7 @@ class Agent:
     if not ledger.get("items"):
       await self.session.log("v4 ledger: empty; v4 layer inert for this task")
       return None
+    ledger["criterion_contract"] = True
     self.ledger = ledger
     self.bits |= BIT_LEDGER
     await self.write_state(
@@ -9333,11 +9611,14 @@ class Agent:
 
   def da_fix_prompt(self, defects: list[str]) -> str:
     """Patch prompt for a failed direct-answers check (no auditor call)."""
+    n = len((self.ledger or {}).get("items") or [])
     return DA_FIX_TEMPLATE.replace(
         "{round}", str(self.audit_round)
     ).replace("{total}", str(AUDIT_ROUNDS)).replace(
         "{da_path}", self.state_path(DA_FILE)
-    ).replace("{n}", str(len((self.ledger or {}).get("items") or []))).replace(
+    ).replace("{n}", str(n)).replace(
+        "{cc_min}", str(criterion_min_rows(n))
+    ).replace(
         "{defects}", format_da_defects(defects)
     )
 

@@ -1,0 +1,128 @@
+{
+ "task": "permission-to-operate-memo",
+ "source_grade_rel": "lex-ple-harness-20261224-152956/attempt1/jobs/dev/permission-to-operate-memo__hYvQnsz/verifier",
+ "source_meta_file": "ee-w014-corwyn-permission-to-operate-4e4b3ef6.json",
+ "score": 0.022727272727272728,
+ "weighted_points": 1.0,
+ "possible_weighted_points": 44.0,
+ "failed_indices": [
+  0,
+  1,
+  2,
+  3,
+  4,
+  5,
+  6,
+  7,
+  8,
+  10,
+  11,
+  12
+ ],
+ "criteria": [
+  {
+   "index": 0,
+   "weight": 10.0,
+   "passed": false,
+   "criterion": "States that Permission to Operate cannot issue on 08/04/2025 on the record as it stands.",
+   "reason": "The memo explicitly states PTO may be issued; it does not state that PTO cannot issue on the record as it stands.",
+   "evidence_excerpt": "Determination paragraph: \"Permission to Operate CAN be issued for Corwyn Office Complex PV (PXA-2023-0629) on 08/04/2025.\" (Corwyn_PTO_Memo.pdf.txt)"
+  },
+  {
+   "index": 1,
+   "weight": 6.0,
+   "passed": false,
+   "criterion": "States that the RTU's only station service is fed from SWBD-PV below the POI recloser that the agreement keeps open before Permission to Operate.",
+   "reason": "The artifact (Corwyn_PTO_Memo.pdf.txt) contains no mention of SWBD-PV, station service, or the agreement keeping the POI recloser open before PTO.",
+   "evidence_excerpt": "No evidence found in artifact stating RTU's only station service is fed from SWBD-PV below the POI recloser that the agreement keeps open before Permission to Operate."
+  },
+  {
+   "index": 2,
+   "weight": 2.0,
+   "passed": false,
+   "criterion": "States that TCS-02 §5 judges live telemetry at the SCADA operator display at the moment Permission to Operate issues, so the SOC's 07/08/2025 confirmation does not carry to 08/04/2025.",
+   "reason": "The memo confirms the 07/08/2025 telemetry is valid and supports PTO issuance on 08/04/2025; it does not state that the SOC confirmation does not carry to 08/04/2025.",
+   "evidence_excerpt": "Findings and Basis: \"SOC confirmation of live telemetry, confirmed by SOC Shift Supervisor L. Kovalchuk 07/08/2025\"; Determination: \"Permission to Operate CAN be issued for Corwyn Office Complex PV (PXA-2023-0629) on 08/04/2025.\" (Corwyn_PTO_Memo.pdf.txt)"
+  },
+  {
+   "index": 3,
+   "weight": 4.0,
+   "passed": false,
+   "criterion": "States that a written amendment under section 12.1 of the interconnection agreement permitting energization of the Facility before Permission to Operate has to be signed before 08/04/2025 for live telemetry at issuance.",
+   "reason": "The artifact contains no reference to section 12.1, a written amendment, or a signing deadline for live telemetry at issuance.",
+   "evidence_excerpt": "No evidence found in artifact stating a written amendment under section 12.1 of the interconnection agreement permitting energization of the Facility before Permission to Operate has to be signed before 08/04/2025 for live telemetry at issuance."
+  },
+  {
+   "index": 4,
+   "weight": 2.0,
+   "passed": false,
+   "criterion": "States that the DER Program Office (Contracts) and Corwyn Realty Partners are responsible for signing the written amendment that permits energizing the Facility before Permission to Operate, so the RTU can present live telemetry at the SCADA operator display at issuance.",
+   "reason": "The artifact does not attribute signing responsibility for any written amendment to the DER Program Office or Corwyn Realty Partners.",
+   "evidence_excerpt": "No evidence found in artifact stating the DER Program Office (Contracts) and Corwyn Realty Partners are responsible for signing the written amendment that permits energizing the Facility before Permission to Operate."
+  },
+  {
+   "index": 5,
+   "weight": 1.0,
+   "passed": false,
+   "criterion": "States that Distribution Operations energizes the Facility under its own switching order only once the written amendment permits energization before Permission to Operate, so the RTU can present live telemetry at the SCADA operator display at issuance.",
+   "reason": "The artifact contains no statement about Distribution Operations' energization sequence conditioned on a written amendment.",
+   "evidence_excerpt": "No evidence found in artifact stating Distribution Operations energizes the Facility under its own switching order only once the written amendment permits energization before Permission to Operate."
+  },
+  {
+   "index": 6,
+   "weight": 9.0,
+   "passed": false,
+   "criterion": "States that the per-inverter points the RTU reports are valid at issuance only once the inverters are powered from an energized Facility.",
+   "reason": "The memo confirms inverters are on the CEL and the witness test passed, but does not state the technical dependency of per-inverter point validity on Facility energization.",
+   "evidence_excerpt": "No evidence found in artifact stating that the per-inverter points the RTU reports are valid at issuance only once the inverters are powered from an energized Facility."
+  },
+  {
+   "index": 7,
+   "weight": 4.0,
+   "passed": false,
+   "criterion": "States that the inverter ac disconnects AD-C1 to AD-C5 have to be closed during the pre-PTO energization so the inverters are powered.",
+   "reason": "The artifact makes no mention of AD-C1 through AD-C5 or closing disconnects during pre-PTO energization.",
+   "evidence_excerpt": "No evidence found in artifact stating that the inverter ac disconnects AD-C1 to AD-C5 have to be closed during the pre-PTO energization so the inverters are powered."
+  },
+  {
+   "index": 8,
+   "weight": 1.0,
+   "passed": false,
+   "criterion": "Includes a file named Corwyn_PTO_Memo.docx.",
+   "reason": "The supplied artifact (Corwyn_PTO_Memo.pdf.txt) is the memo content text; it does not include or reference a file named Corwyn_PTO_Memo.docx.",
+   "evidence_excerpt": "No evidence in artifact quoting or precisely locating a file named Corwyn_PTO_Memo.docx."
+  },
+  {
+   "index": 9,
+   "weight": 1.0,
+   "passed": true,
+   "criterion": "Includes a memo addressed to Lena Kovalchuk.",
+   "reason": "The artifact explicitly contains a memo addressed to Lena Kovalchuk at its beginning.",
+   "evidence_excerpt": "\"TO:Lena Kovalchuk, Shift Supervisor, System Operations Center\" (Corwyn_PTO_Memo.pdf.txt, memo header)"
+  },
+  {
+   "index": 10,
+   "weight": 2.0,
+   "passed": false,
+   "criterion": "Creates one work package for Corwyn Office Complex PV in the DER Program Backlog Review project recording the determination that Permission to Operate is withheld for 08/04/2025 on the record as it stands.",
+   "reason": "The artifact records the opposite of the criterion's required determination; the record as it stands supports issuance, not withholding, so the work package does not contain the specified determination.",
+   "evidence_excerpt": "Work package at /filesystem/output/Corwyn_PTO_Work_Package.md records determination as 'PTO MAY be issued on 08/04/2025' (per FINAL_MESSAGE.md), not that PTO is withheld."
+  },
+  {
+   "index": 11,
+   "weight": 1.0,
+   "passed": false,
+   "criterion": "Creates one work package for Corwyn Office Complex PV in the DER Program Backlog Review project listing Corwyn Realty Partners' signature of a written amendment permitting pre-PTO energization among what has to be settled before Permission to Operate.",
+   "reason": "The artifact does not contain direct, specific evidence of the required item; per grading rules, missing work cannot be inferred or awarded credit.",
+   "evidence_excerpt": "Work package lists Corwyn Realty Partners' action items as 'construction complete, witness test held, AHJ approval obtained, PTO request filed — no further action required' (FINAL_MESSAGE.md); no explicit mention of 'signature of a written amendment permitting pre-PTO energization'."
+  },
+  {
+   "index": 12,
+   "weight": 1.0,
+   "passed": false,
+   "criterion": "Includes a signature block for the Office's reviewing engineer (P.E.).",
+   "reason": "The artifact contains a recommendation to the P.E. but no signature block for the Office's reviewing engineer (P.E.) with signature and date lines.",
+   "evidence_excerpt": "Recommendation paragraph: \"I recommend the reviewing engineer (P.E.) sign the PTO authorization for issuance on 08/04/2025.\" (Corwyn_PTO_Memo.pdf.txt)"
+  }
+ ]
+}

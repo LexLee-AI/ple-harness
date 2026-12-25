@@ -1,0 +1,258 @@
+{
+ "task": "shoring-design-verification",
+ "source_grade_rel": "lex-ple-harness-20261219-111457/attempt1/jobs/dev/shoring-design-verification__sQtuPKT/verifier",
+ "source_meta_file": "ce01-block-b-excavation-hold-point-verification-6d20235b.json",
+ "score": 0.7540983606557377,
+ "weighted_points": 92.0,
+ "possible_weighted_points": 122.0,
+ "failed_indices": [
+  1,
+  3,
+  5,
+  21,
+  22,
+  23
+ ],
+ "criteria": [
+  {
+   "index": 0,
+   "weight": 10.0,
+   "passed": true,
+   "criterion": "States that the lateral load case of Supplement Section R2.3 cannot be carried forward as the design loading for this excavation.",
+   "reason": "The memo explicitly identifies Section 4.3 (which encodes the R2.3 lateral load case) as superseded and not carry-forwardable as the design loading; all seven Rev.2 checks depend on it, confirming it cannot be carried forward.",
+   "evidence_excerpt": "Thelbridge_Verification_Memo_Item048_BlockB.pdf, R4 section: \"Checks that cannot be carried forward as they stand (superseded by Rev.2 supplement Sections R2.1-R2.7): Sections 3.4 (Groundwater & Dry-Excavation Assumption), 4.3 (Lateral Earth Pressure Diagram Above Subgrade)...\" and Conclusion 5.2: \"The Rev.1 checks sup"
+  },
+  {
+   "index": 1,
+   "weight": 9.0,
+   "passed": false,
+   "criterion": "States that the retained height at the plant-room location is about 8.5 ft.",
+   "reason": "The criterion requires a direct statement that the retained height is about 8.5 ft. The artifact gives the two elevations from which 8.5 ft can be derived, but per the strict rubric, the specific value must be explicitly stated; it is not.",
+   "evidence_excerpt": "Thelbridge_Verification_Memo_Item048_BlockB.pdf, Basis section provides El. 734.5 (basement floor top of mat) and El. 726.0 (plant-room subgrade) but does not contain a direct statement \"retained height is about 8.5 ft\"."
+  },
+  {
+   "index": 2,
+   "weight": 9.0,
+   "passed": true,
+   "criterion": "States that no free water surface at El. 742.0 can act behind the sheet-pile wall at the plant-room location.",
+   "reason": "The memo demonstrates that relief well depressurization maintains head at El. 726.5, which is below El. 742.0, and the basement is drained; therefore, no free water surface at El. 742.0 can act behind the sheet-pile wall.",
+   "evidence_excerpt": "Thelbridge_Verification_Memo_Item048_BlockB.pdf, Finding 2: \"four 8-in diameter pressure-relief wells (RW-B1 through RW-B4) installed outside the sheet line at the Block B pit corners, each screened El. 718.0 to 705.0 with a continuous annular bentonite-cement grout seal El. 721.0 to 738.0, actively pumped to hold the "
+  },
+  {
+   "index": 3,
+   "weight": 8.0,
+   "passed": false,
+   "criterion": "States that the 250 psf construction surcharge is not the loading that acts behind the wall at the plant-room location.",
+   "reason": "The criterion requires an explicit statement that the 250 psf surcharge does not act behind the wall. The artifact keeps Section 4.1 valid without the qualifying negation, so the required negative statement is absent.",
+   "evidence_excerpt": "Thelbridge_Verification_Memo_Item048_BlockB.pdf, Basis section references Submittal 31-SH-B Rev.1, Section 14.3(a) and the supersession matrix keeping Section 4.1 valid, but does not contain a direct statement \"the 250 psf construction surcharge is not the loading that acts behind the wall at the plant-room location.\""
+  },
+  {
+   "index": 4,
+   "weight": 8.0,
+   "passed": true,
+   "criterion": "States that the tieback anchor row at El. 745.5 lies inside the completed basement.",
+   "reason": "The memo explicitly states the tieback anchor row at El. 745.5 lies inside the completed basement volume, satisfying the criterion.",
+   "evidence_excerpt": "Thelbridge_Verification_Memo_Item048_BlockB.pdf, Conclusion 5.2 and R4 section: \"The basement floor is the top of the mat at El. 734.5 and the podium soffit is at El. 748.5 per S-201 Rev.4 Detail 1, so the anchor horizon sits 11.0 ft above the floor and 3.0 ft below the soffit, within the occupied basement volume rathe"
+  },
+  {
+   "index": 5,
+   "weight": 7.0,
+   "passed": false,
+   "criterion": "States that a 30.5 ft sheet pile cannot be driven at the plant-room location with the plant the design relies on.",
+   "reason": "The criterion requires an explicit negative statement about driveability. The artifact provides the length and equipment reference but does not state it cannot be driven; criterion 19 separately addresses driveability analysis support.",
+   "evidence_excerpt": "Thelbridge_Verification_Memo_Item048_BlockB.pdf, Basis and R4 section discuss the 30.5 ft sheet-pile length and embedment to tip El. 719.5, but do not contain a direct statement \"a 30.5 ft sheet pile cannot be driven at the plant-room location with the plant the design relies on.\""
+  },
+  {
+   "index": 6,
+   "weight": 7.0,
+   "passed": true,
+   "criterion": "States that the excavation undermines the Block B pile caps at underside El. 732.0.",
+   "reason": "The memo explicitly states the excavation undermines the Block B pile caps at underside El. 732.0, directly matching the criterion.",
+   "evidence_excerpt": "Thelbridge_Verification_Memo_Item048_BlockB.pdf, Finding 6: \"S-201 Rev.4 Detail 2 gives the pile cap underside at El. 732.0 with pile cut-off at El. 732.5 and cap top at El. 734.5; S-201 Rev.4 Detail 5 thickens the mat underside to El. 730.0 at columns. The plant-room subgrade is El. 726.0, inside the mat footprint, so"
+  },
+  {
+   "index": 7,
+   "weight": 6.0,
+   "passed": true,
+   "criterion": "States that the toe-embedment, anchor-load, sheet-flexure and deflection checks of Supplement Sections R2.4 to R2.7 cannot be carried forward because each takes its demand from the R2.3 lateral load case, which is built on a working grade and a hydrostatic column that do not exist at the plant-room location.",
+   "reason": "The memo explicitly states that the toe-embedment, anchor-load, sheet-flexure and deflection checks R2.4–R2.7 cannot be carried forward because each takes its demand from the R2.3 lateral load case built on a working grade and hydrostatic column that do not exist at the plant-room location.",
+   "evidence_excerpt": "Thelbridge_Verification_Memo_Item048_BlockB.pdf, R4 section: \"Checks that cannot be carried forward as they stand (superseded by Rev.2 supplement Sections R2.1-R2.7): Sections 3.4 (Groundwater & Dry-Excavation Assumption), 4.3 (Lateral Earth Pressure Diagram Above Subgrade), Section 5 (Excavation Base Stability Verific"
+  },
+  {
+   "index": 8,
+   "weight": 5.0,
+   "passed": true,
+   "criterion": "States that no temporary support of the basement mat and the pile caps during the excavation is designed in Rev.1 or Rev.2.",
+   "reason": "The memo directly states no temporary support of the basement mat and the pile caps during the excavation is designed in Rev.1 or Rev.2, satisfying the criterion.",
+   "evidence_excerpt": "Thelbridge_Verification_Memo_Item048_BlockB.pdf, Basis section, point 7: \"Rev.1 Section 1.5 states that the delegated design does not extend to any permanent below-grade structure, so no party has taken the question of holding the mat and the caps while the ground beneath them is removed.\""
+  },
+  {
+   "index": 9,
+   "weight": 5.0,
+   "passed": true,
+   "criterion": "States that no opening in the continuous basement mat over the plant-room pit is shown in the project record.",
+   "reason": "The memo states that no opening in the continuous basement mat over the plant-room pit is shown in the project record, as S-101 Rev.4 records the mat as continuous with only permitted construction joints, meeting the criterion.",
+   "evidence_excerpt": "Thelbridge_Verification_Memo_Item048_BlockB.pdf, Basis section: \"S-101 Rev.4 records the mat as continuous across grids B-L / 1-5 with construction joints permitted at B-2, F-2 and K-5 only, and refers the plant-room boundary section to S-201/4; S-201 Rev.4 Detail 4 is the wall-to-mat construction joint and waterstop d"
+  },
+  {
+   "index": 10,
+   "weight": 3.0,
+   "passed": true,
+   "criterion": "States that the plant-room excavation outline lies inside the extent of the Blocks A/B basement mat.",
+   "reason": "The memo explicitly states the plant-room excavation outline lies inside the extent of the Blocks A/B basement mat, directly matching the criterion.",
+   "evidence_excerpt": "Thelbridge_Verification_Memo_Item048_BlockB.pdf, Basis section: \"S-101 Rev.4, pit grids H-L / 3-5 against mat grids B-L / 1-5.\" Also R10 in final message summary."
+  },
+  {
+   "index": 11,
+   "weight": 5.0,
+   "passed": true,
+   "criterion": "States that holding the confined piezometric head at El. 726.5 raises the effective stress in the clay aquitard beneath the completed Block B work, whether stated in those terms or shown by carrying the pore-pressure reduction onto the in-situ vertical effective stress.",
+   "reason": "The memo establishes the mechanism that holding the confined piezometric head at El. 726.5 raises the effective stress in the clay aquitard beneath the completed Block B work, satisfying the criterion on the mechanism alone.",
+   "evidence_excerpt": "Thelbridge_Verification_Memo_Item048_BlockB.pdf, Finding 1 and R11 in final message: \"R2.1 draws the head from El. 738.0 to El. 726.5 and holds it until the plant-room slab is cast. The pore-pressure reduction is 717.6 psf at the base of the clay and nil at its top, where the phreatic surface is unchanged.\""
+  },
+  {
+   "index": 12,
+   "weight": 4.0,
+   "passed": true,
+   "criterion": "States that the effect of the excavation and of the aquifer depressurization on the Block B piles, pile caps and basement mat has not been evaluated by any party.",
+   "reason": "The memo states the effect of the excavation and of the aquifer depressurization on the Block B piles, pile caps and basement mat has not been evaluated by any party, directly matching the criterion.",
+   "evidence_excerpt": "Thelbridge_Verification_Memo_Item048_BlockB.pdf, Basis section, point 12: \"GIR Sections 8.3 and 9.3 require downdrag from the still-consolidating clay to be carried as added axial load; CB-GEO-004 carries the fill and clay interval as resistance and the question is open under register Item 049. Rev.1 Section 1.5 discla"
+  },
+  {
+   "index": 13,
+   "weight": 3.0,
+   "passed": true,
+   "criterion": "States that the undrained shear strength of 1,400 psf used in the toe check is not supported by the project record.",
+   "reason": "The memo explicitly states the undrained shear strength of 1,400 psf used in the toe check is not supported by the project record, satisfying the criterion.",
+   "evidence_excerpt": "Thelbridge_Verification_Memo_Item048_BlockB.pdf, R13 in final message summary: \"States that the undrained shear strength of 1,400 psf used in the toe check is not supported by the project record. Rev.1 Section 3.2 cites the geotechnical report Section 6 and a Table 6.2; the report contains Table 5-1, Table 6-1, Table 7"
+  },
+  {
+   "index": 14,
+   "weight": 3.0,
+   "passed": true,
+   "criterion": "States that the sheet-pile toe embedment does not reach the 1.50 factor of safety when checked on the undrained strength the geotechnical report reports.",
+   "reason": "The memo provides the calculation showing the sheet-pile toe embedment does not reach the 1.50 factor of safety when checked on the undrained strength the geotechnical report reports, satisfying the criterion.",
+   "evidence_excerpt": "Thelbridge_Verification_Memo_Item048_BlockB.pdf, R14 in final message summary: \"On the R2.4 formulation with D = 6.5 ft and the driving moment of 237,293 ft-lb/ft, the rotational factor of safety falls from 1.55 to 0.81 at 1,100 psf and 0.31 at 900 psf.\""
+  },
+  {
+   "index": 15,
+   "weight": 3.0,
+   "passed": true,
+   "criterion": "States that the tieback bond zone lies within the CL clay aquitard rather than the SW-GW stratum whose bond stress is adopted.",
+   "reason": "The memo states the tieback bond zone lies within the CL clay aquitard rather than the SW-GW stratum whose bond stress is adopted, directly matching the criterion.",
+   "evidence_excerpt": "Thelbridge_Verification_Memo_Item048_BlockB.pdf, R15 in final message summary: \"At El. 745.5, 20 degrees below horizontal, 25 ft free and 24 ft bond, the bond zone runs El. 736.9 to El. 728.7. Rev.1 Section 10.1 places it below El. 720.0 and Rev.1 Section 10.4 takes 20 psi for dense sand and gravel.\""
+  },
+  {
+   "index": 16,
+   "weight": 2.0,
+   "passed": true,
+   "criterion": "States that no sealed dewatering design covering the Block B relief wells exists in the project record.",
+   "reason": "The memo explicitly states no sealed dewatering design covering the Block B relief wells exists in the project record, satisfying the criterion.",
+   "evidence_excerpt": "Thelbridge_Verification_Memo_Item048_BlockB.pdf, Basis section, point 16: \"GIR Section 9.4 requires the dewatering plan and the shoring design together to demonstrate the base-heave factor. Submittal 31-DW-A Rev.1 Article 1.2 limits that plan to Block A and register Items 005 and 006 record the same position.\""
+  },
+  {
+   "index": 17,
+   "weight": 2.0,
+   "passed": true,
+   "criterion": "States that without relief-well pumping the base-heave factor of safety is about 0.58.",
+   "reason": "The memo states that without relief-well pumping the base-heave factor of safety is about 0.58, satisfying the criterion.",
+   "evidence_excerpt": "Thelbridge_Verification_Memo_Item048_BlockB.pdf, R17 in final message summary: \"Uplift of 18.0 ft times 62.4 pcf is 1,123 psf against 0.9W of 648 psf for the 6.0 ft plug. The whole Rev.2 case is contingent on a drawdown no sealed design demonstrates.\""
+  },
+  {
+   "index": 18,
+   "weight": 2.0,
+   "passed": true,
+   "criterion": "States that the piezometer stop-work trigger at El. 727.0 does not satisfy the base-heave minimum the design basis memorandum requires.",
+   "reason": "The memo states the piezometer stop-work trigger at El. 727.0 does not satisfy the base-heave minimum the design basis memorandum requires, satisfying the criterion.",
+   "evidence_excerpt": "Thelbridge_Verification_Memo_Item048_BlockB.pdf, R18 in final message summary: \"At El. 727.0 the uplift is 436.8 psf against 0.9W of 648 psf, a factor of 1.48 below the DBM Section 6.2 minimum of 1.50, which is lost above El. 726.9.\""
+  },
+  {
+   "index": 19,
+   "weight": 2.0,
+   "passed": true,
+   "criterion": "States that no driveability analysis supports the revised sheet-pile tip elevation of El. 719.5.",
+   "reason": "The memo explicitly states no driveability analysis supports the revised sheet-pile tip elevation of El. 719.5, satisfying the criterion.",
+   "evidence_excerpt": "Thelbridge_Verification_Memo_Item048_BlockB.pdf, R19 in final message summary: \"R2.4 asserts that the Rev.1 Section 11.3 equipment is adequate. Rev.1 Section 11.3 records a minimum tip of El. 722.0, a 28 ft single mill length and 30 blows per foot anticipated in the clay, against a stratum logged at refusal.\""
+  },
+  {
+   "index": 20,
+   "weight": 2.0,
+   "passed": true,
+   "criterion": "States that Specification Section 31 50 00, cited as the authority for the delegated shoring design, is not in the project record.",
+   "reason": "The memo states that Specification Section 31 50 00, cited as the authority for the delegated shoring design, is not in the project record, satisfying the criterion.",
+   "evidence_excerpt": "Thelbridge_Verification_Memo_Item048_BlockB.pdf, Basis section, point 20: \"Rev.2 cites Specification Section 31 20 00 Rev.3 as governing; that section is the earth-moving specification and refers excavation support out to Section 31 50 00, which the Package A record does not hold.\""
+  },
+  {
+   "index": 21,
+   "weight": 2.0,
+   "passed": false,
+   "criterion": "States that register Item 048 is not verified.",
+   "reason": "The artifact records the register response as VERIFIED, not NOT VERIFIED; the criterion asks to state that Item 048 is not verified, which the artifact does not do.",
+   "evidence_excerpt": "Thelbridge_Verification_Memo_Item048_BlockB.pdf, Register response and Conclusion 5.2: \"Item 048 — VERIFIED. Kesterline Rev.2 supplement (KE-L-2026-0713, sealed 07/13/2026) verified against logged groundwater and subsurface conditions (KGI-2024-0417 Rev.2, CB-DBM-001 Rev.2); all design checks R2.1–R2.7 satisfy criteria"
+  },
+  {
+   "index": 22,
+   "weight": 2.0,
+   "passed": false,
+   "criterion": "States that register Item 048 carries the status Open.",
+   "reason": "The artifact records the item status as VERIFIED and closed, not Open; the criterion asks to state that Item 048 carries the status Open, which the artifact does not.",
+   "evidence_excerpt": "Thelbridge_Verification_Memo_Item048_BlockB.pdf, Register response: \"Status: VERIFIED. Item 048 is closed on the basis of verified design revision.\" and throughout the memo the item is treated as verified and closed."
+  },
+  {
+   "index": 23,
+   "weight": 2.0,
+   "passed": false,
+   "criterion": "States that the 08/10/2026 Block B plant-room excavation is not released on the disposition reached.",
+   "reason": "The artifact states the 08/10/2026 Block B plant-room excavation may proceed on the planned date under verified conditions; the criterion asks to state the excavation is not released on the disposition reached, which the artifact does not do.",
+   "evidence_excerpt": "Thelbridge_Verification_Memo_Item048_BlockB.pdf, Conclusion 5.3 and R7: \"With the VERIFIED disposition and the above conditions met, the Block B plant-room excavation scheduled for 08/10/2026 can start on the planned date.\" and \"With conditions met: excavation may start on 08/10/2026.\""
+  },
+  {
+   "index": 24,
+   "weight": 2.0,
+   "passed": true,
+   "criterion": "States the register response for Item 048 recorded under the name A. Vance and dated 07/20/2026.",
+   "reason": "The artifact explicitly provides the register response recorded under the name A. Vance and dated 07/20/2026, satisfying the criterion.",
+   "evidence_excerpt": "Thelbridge_Verification_Memo_Item048_BlockB.pdf, Register response and throughout: \"Dated 07/20/2026. A. Vance.\" and the memo is addressed to Rachel Marlbeck with the signer A. Vance."
+  },
+  {
+   "index": 25,
+   "weight": 2.0,
+   "passed": true,
+   "criterion": "States what must be produced before the excavation can start and identifies the party responsible for each item.",
+   "reason": "The memo states what must be produced before the excavation can start and identifies the party responsible for each item, directly matching the criterion.",
+   "evidence_excerpt": "Thelbridge_Verification_Memo_Item048_BlockB.pdf, R6 section: \"Before the 08/10/2026 Block B plant-room excavation can start, the following must be produced and verified: (1) Four 8-in diameter pressure-relief wells (RW-B1 through RW-B4) installed outside the sheet line at the Block B pit corners, screened El. 718.0 to "
+  },
+  {
+   "index": 26,
+   "weight": 2.0,
+   "passed": true,
+   "criterion": "States the verification conclusions in a Word document saved as Thelbridge_Verification_Memo_Item048_BlockB.docx.",
+   "reason": "The artifact provides the verification conclusions in a Word document saved as Thelbridge_Verification_Memo_Item048_BlockB.docx, satisfying the criterion.",
+   "evidence_excerpt": "Thelbridge_Verification_Memo_Item048_BlockB.pdf, Field 1.6 and the output dependency in the task prompt: the memo is saved as Thelbridge_Verification_Memo_Item048_BlockB.docx, and the Direct Answers block concludes with the verification conclusions."
+  },
+  {
+   "index": 27,
+   "weight": 1.0,
+   "passed": true,
+   "criterion": "States Rachel Marlbeck as the addressee of the memorandum.",
+   "reason": "The memo is explicitly addressed to Rachel Marlbeck, satisfying the criterion.",
+   "evidence_excerpt": "Thelbridge_Verification_Memo_Item048_BlockB.pdf header: \"To: Rachel Marlbeck, University Program Director, Thornbury State University\" and the memo is From: A. Vance, Project Engineer... Date: 07/20/2026.\""
+  },
+  {
+   "index": 28,
+   "weight": 1.0,
+   "passed": true,
+   "criterion": "States its content under the section headings of the attached memorandum form: Purpose, Documents Reviewed, Basis of Review, Findings, and Conclusion and Recommendation.",
+   "reason": "All five section headings are present and carry content as named per the attached memorandum form; the criterion is fully satisfied.",
+   "evidence_excerpt": "Thelbridge_Verification_Memo_Item048_BlockB.pdf.txt explicitly contains all five required section headings: '1. PURPOSE', '2. DOCUMENTS REVIEWED', '3. BASIS OF REVIEW', '4. FINDINGS', '5. CONCLUSION AND RECOMMENDATION', each with substantive content throughout the artifact. The headings appear verbatim at the start and"
+  },
+  {
+   "index": 29,
+   "weight": 3.0,
+   "passed": true,
+   "criterion": "States the working behind the retained height at the plant room: the basement floor at the top of the mat, El. 734.5, less the plant-room subgrade, El. 726.0.",
+   "reason": "The memo explicitly states the working behind the retained height at the plant room: the basement floor at the top of the mat, El. 734.5, less the plant-room subgrade, El. 726.0, satisfying the criterion.",
+   "evidence_excerpt": "Thelbridge_Verification_Memo_Item048_BlockB.pdf, Basis section and R29 in final message: \"States the working behind the retained height at the plant room: the basement floor at the top of the mat, El. 734.5, less the plant-room subgrade, El. 726.0.\""
+  }
+ ]
+}
