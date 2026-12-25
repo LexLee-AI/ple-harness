@@ -201,10 +201,15 @@ def test_good_fixture_has_no_p1_39_false_positives():
     assert serve._hc_ifc_defects("model.ifc", rec) == [], serve._hc_ifc_defects("model.ifc", rec)
 
 
-def _scan_api(src: str):
+def _scan_api(src: str, block_ifc: bool = False):
     td = tempfile.mkdtemp()
     os.makedirs(os.path.join(td, "output"))
     open(os.path.join(td, "output", "solution.py"), "w").write(src)
+    if block_ifc:
+        # Shadow lint is pure AST and must run in the offline CI venv (no
+        # ifcopenshell installed): a raising local module simulates that.
+        open(os.path.join(td, "ifcopenshell.py"), "w").write(
+            "raise ImportError('simulated missing ifcopenshell')\n")
     cfg = {"script": "output/solution.py", "timeout": 30,
            "expect_ifc": False, "out": os.path.join(td, "out.json")}
     r = subprocess.run([sys.executable, "-c", serve.HC_IFC_RUN_PY], cwd=td,
@@ -267,6 +272,17 @@ def test_shadow_lint_importfrom_no_top_and_control_flow():
         "    from ifcopenshell import guid\n"
         "    return guid.new()\n"
     ) == []
+    # 7) no installed ifcopenshell (CI offline venv): shadow lint still works
+    e = _scan_api(
+        "import ifcopenshell\n"
+        "def main():\n"
+        "    m = ifcopenshell.file(schema='IFC4')\n"
+        "    import ifcopenshell.api.aggregate\n"
+        "    return m\n",
+        block_ifc=True,
+    )
+    assert (4, "ifc_local_import_shadow", "ifcopenshell") in \
+        {(x[0], x[1], x[2]) for x in e}, e
 
 
 def test_shadow_crash_section_is_first_and_before_stderr():

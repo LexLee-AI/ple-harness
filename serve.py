@@ -6539,12 +6539,18 @@ def _scan_bad_ifc_api(sp):
     try:
         import ast
         import importlib.util
-        import ifcopenshell.api as _ifc_api
         text = open(sp, encoding="utf-8", errors="replace").read()
         tree = ast.parse(text)
     except Exception:
         return []
-    api_dir = os.path.dirname(getattr(_ifc_api, "__file__", "") or "")
+    # The shadow lint is pure AST and MUST work when ifcopenshell is not
+    # installed (CI offline test venv has no ifcopenshell; the task container
+    # may also lack it).  Only submodule discovery uses the installed package.
+    try:
+        import ifcopenshell.api as _ifc_api
+        api_dir = os.path.dirname(getattr(_ifc_api, "__file__", "") or "")
+    except Exception:  # pylint: disable=broad-except
+        api_dir = ""
     submods = set()
     try:
         for nm in os.listdir(api_dir):
