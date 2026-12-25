@@ -10656,7 +10656,7 @@ class Agent:
         "[harness gate] Your last reply was still a plan sentence, not a "
         f"final summary: {frag[:220]}\n"
         "Time is almost up, but there is still a short window before the "
-        "hard deadline. You have exactly ONE last-chance tool turn: call the "
+        "hard deadline. You have ONE last-chance recovery window: call the "
         "needed tool (write_file / edit_file / exec) NOW to carry out that "
         "edit on disk, then stop. Do not reply with another plan-only "
         "sentence; leave the best complete deliverable on disk."

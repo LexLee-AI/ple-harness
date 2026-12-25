@@ -110,7 +110,7 @@ def test_three_real_run517989_finals_are_plan_only_and_recover_once():
         assert a.messages[0] == {"role": "assistant", "content": text}
         gate = a.messages[1]["content"]
         assert gate.startswith("[harness gate]")
-        assert "plan sentence" in gate and "ONE last-chance tool turn" in gate
+        assert "plan sentence" in gate and "ONE last-chance recovery window" in gate
         assert a._timeup_finish_probe["outcome"] == "nudge_1"
         assert any("timeup-finish probe plan_only=1 outcome=nudge_1" in x
                    for x in a.logs), a.logs
