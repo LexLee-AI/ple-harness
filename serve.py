@@ -3276,6 +3276,39 @@ CAP_FATAL_REPAIR_CLOSING_TURNS = max(
 # extra), never an empty-handed finish.  CAP_FINISH_NUDGES is >= 1.
 CAP_FINISH_NUDGES = max(1, int(os.environ.get("CAP_FINISH_NUDGES", "1")))
 
+# P1-43 (AE data-center 17832680032): a run with 9.06M prompt tokens (below
+# the 12M hard cap) self-stopped with a plan-only final ("Good progress! ...
+# Let me investigate and fix.") while model.ifc still had 6 duplicate IDs,
+# 18 bad GlobalIds, 12 duplicate GUIDs, schema violations and no useful
+# geometry.  When a final arrives and the IFC hard-check probe still reports
+# C_IFC_SCHEMA / C_IFC_NO_BODY / C_IFC_GEOM defects or analyze_ifc error
+# counts > 0, grant a bounded continuation nudge.  Bound: at most
+# IFC_SELFSTOP_NUDGES nudges (default 2); a repeated self-stop with an
+# unchanged deliverable digest ends immediately with an explicit log line.
+IFC_SELFSTOP_NUDGES = max(0, int(os.environ.get("IFC_SELFSTOP_NUDGES", "2")))
+IFC_SELFSTOP_HARD_CODES = ("C_IFC_SCHEMA", "C_IFC_NO_BODY", "C_IFC_GEOM")
+# analyze_ifc() counters that mean the IFC deliverable still has a hard
+# structural/schema/geometry problem (P1-43).  Values > 0 count; the
+# line-number fields count when > 0; boolean flags count when False.
+IFC_SELFSTOP_COUNT_KEYS = (
+    "ifc_bad_entity_class_n", "ifc_paren_bad_n", "ifc_hash_junk_n",
+    "ifc_unknown_class_n", "ifc_missing_comma_n", "ifc_dup_entity_id_n",
+    "ifc_bare_hash_ref_n", "ifc_rep_bad", "ifc_pds_bad_n", "ifc_rel_pset_bad",
+    "ifc_guid_bad", "ifc_missing_globalid_n", "ifc_guid_dup",
+    "ifc_eas_bad_pos", "ifc_abstract", "ifc_spatial_orphans_n",
+    "ifc_project_nonspatial_n", "ifc_object_placement_type_n",
+    "ifc_userdefined_no_objecttype_n", "ifc_context_missing_wcs_n",
+    "ifc_axis_ref_parallel_n", "ifc_extruded_dir_perp_n", "ifs_issues",
+)
+IFC_SELFSTOP_LINE_KEYS = (
+    "ifc_bad_ref_line", "ifc_bad_entity_id_line",
+    "ifc_missing_semicolon_line",
+)
+IFC_SELFSTOP_BOOL_KEYS = (
+    "ifc_header_ok", "ifc_has_endsec", "ifc_has_end_iso",
+    "ifc_project_units_ok", "ifc_length_unit_ok",
+)
+
 
 HC_PROBE_SCRIPT = "hc_probe.py"
 HC_IFC_RUN_SCRIPT = "hc_ifc_run.py"
@@ -8831,6 +8864,15 @@ class Agent:
     self.verify_fails = 0
     self.cum_prompt_tokens = 0
     self.cum_completion_tokens = 0
+# P1-43: IFC self-stop continuation probe (state/log observability).
+    self._ifc_selfstop_nudges = 0
+    self._ifc_selfstop_digest = ""
+    self._ifc_selfstop_digest_prev = ""
+    self._ifc_selfstop_digest_now = ""
+    self._ifc_selfstop_digest_changed = None
+    self._ifc_selfstop_outcome = ""
+    self._ifc_selfstop_issues: list[str] = []
+    self._ifc_selfstop_probe: dict[str, Any] = {}
     # P1-42: cap-finish gate observability (written to hardchecks.json and
     # session.log; the same probe fields are updated on every cap finish,
     # including hard-cap finishes).
@@ -9172,6 +9214,14 @@ class Agent:
             and self._da_cache.get("ok")
         ):
           await self.insert_memo_block(tag="re-inserted")
+        # P1-43: a final while IFC hard issues remain on disk gets a bounded
+        # continuation nudge; unchanged digest or exhausted budget ends it.
+        ifc_gate = await self.gate_ifc_unresolved_final(text, left)
+        if ifc_gate == "nudge":
+          nudges, head = 0, ""
+          continue
+        if ifc_gate == "stop":
+          return text or self.session.final_message
         if await self.nudge_incomplete_final(text, left):
           nudges, head = 0, ""
           continue
@@ -9238,6 +9288,421 @@ class Agent:
             continue
           return text
 
+  def _ifc_selfstop_hard_cap(self) -> tuple[bool, str]:
+    """P1-43: (hard_cap_active, reason) for IFC self-stop continuation."""
+    trig = str(getattr(self, "conv_hard_trigger", "") or "").strip()
+    if trig:
+      return True, f"hard cap trigger {trig}"
+    try:
+      reason = str(self._hc_hard_cap_reason() or "")
+    except Exception:  # pylint: disable=broad-except
+      reason = ""
+    if reason:
+      return True, reason
+    if TOKEN_BUDGET and getattr(self, "total_tokens", 0) >= TOKEN_BUDGET:
+      return True, f"token budget {getattr(self, 'total_tokens', 0)} >= {TOKEN_BUDGET}"
+    return False, ""
+
+  def _ifc_selfstop_hc_codes(self) -> list[str]:
+    """P1-43: unresolved IFC hard-check codes from the last hc_gate."""
+    out: list[str] = []
+    last = getattr(self, "hc_last", None)
+    if isinstance(last, dict):
+      for d in last.get("defects") or []:
+        code = str(d).split(":", 1)[0].strip()
+        if code in IFC_SELFSTOP_HARD_CODES and code not in out:
+          out.append(code)
+      for c in last.get("codes") or []:
+        code = str(c).split(":", 1)[0].strip()
+        if code in IFC_SELFSTOP_HARD_CODES and code not in out:
+          out.append(code)
+    return out
+
+  @staticmethod
+  def _ifc_selfstop_snapshot_issues(
+      snap: dict[str, Any] | None
+  ) -> tuple[bool, bool, list[str]]:
+    """P1-43: (has_ifc_file, has_analyze_fields, issue_labels) for snapshot."""
+    issues: list[str] = []
+    has_ifc = False
+    has_analyze = False
+    files = (snap or {}).get("files") if isinstance(snap, dict) else None
+    if not isinstance(files, dict):
+      return False, False, []
+
+    def _n(v: Any) -> int:
+      try:
+        return int(v or 0)
+      except (TypeError, ValueError):
+        return 0
+
+    for name, rec in files.items():
+      if not isinstance(rec, dict):
+        continue
+      is_ifc = (
+          str(rec.get("ext") or "").lower() == ".ifc"
+          or str(name).lower().endswith(".ifc")
+          or "ifc_header_ok" in rec
+          or "ifc_entities" in rec
+      )
+      if not is_ifc:
+        continue
+      has_ifc = True
+      if any(k in rec for k in (
+          "ifc_header_ok", "ifc_entities", "ifc_paren_bad_n",
+          "ifc_guid_bad", "ifs_issues")):
+        has_analyze = True
+      for key in IFC_SELFSTOP_COUNT_KEYS:
+        n = _n(rec.get(key))
+        if n > 0:
+          issues.append(f"{key}={n}")
+      for key in IFC_SELFSTOP_LINE_KEYS:
+        n = _n(rec.get(key))
+        if n > 0:
+          issues.append(f"{key}={n}")
+      for key in IFC_SELFSTOP_BOOL_KEYS:
+        if rec.get(key) is False:
+          issues.append(f"{key}=false")
+      if (rec.get("ifc_buildings") is not None
+          and _n(rec.get("ifc_buildings")) == 0
+          and rec.get("ifc_step_body", True)):
+        issues.append("ifc_buildings=0")
+      if (_n(rec.get("ifc_buildings")) > 0
+          and rec.get("ifc_building_bodies") is not None
+          and _n(rec.get("ifc_building_bodies")) == 0):
+        issues.append("ifc_building_bodies=0")
+      if (_n(rec.get("ifc_buildings")) > 0
+          and rec.get("ifc_geom_entities") is not None
+          and _n(rec.get("ifc_geom_entities")) == 0):
+        issues.append("ifc_geom_entities=0")
+    # stable order + de-dupe
+    seen: set[str] = set()
+    uniq: list[str] = []
+    for x in issues:
+      if x not in seen:
+        seen.add(x)
+        uniq.append(x)
+    return has_ifc, has_analyze, uniq
+
+  def _ifc_selfstop_possible(self) -> bool:
+    """P1-43: cheap guard so ordinary tasks never trigger an IFC probe."""
+    for p in getattr(self, "deliverables", None) or []:
+      if str(p).lower().endswith(".ifc"):
+        return True
+    snap = getattr(self, "hc_snapshot", None)
+    if isinstance(snap, dict):
+      files = snap.get("files") or {}
+      if isinstance(files, dict):
+        for name, rec in files.items():
+          if str(name).lower().endswith(".ifc"):
+            return True
+          if isinstance(rec, dict) and (
+              str(rec.get("ext") or "").lower() == ".ifc"
+              or "ifc_header_ok" in rec):
+            return True
+    return bool(self._ifc_selfstop_hc_codes())
+
+  async def _ifc_selfstop_probe_state(
+      self,
+  ) -> tuple[dict[str, Any] | None, str, list[str]]:
+    """P1-43: fresh IFC probe snapshot, digest, and unresolved issues.
+
+    A real Agent clears the cached snapshot and calls hc_probe() so edits
+    made after the last hc_gate are seen.  Synthetic test agents without a
+    callable hc_probe use their injected hc_snapshot.  When the fresh probe
+    has analyze_ifc fields and reports no IFC issues, stale hc_last defect
+    codes are ignored (the model may have fixed the file after the gate).
+    """
+    old = getattr(self, "hc_snapshot", None)
+    snap: dict[str, Any] | None = None
+    probe = getattr(self, "hc_probe", None)
+    if callable(probe):
+      try:
+        self.hc_snapshot = None
+        got = await probe()
+        if isinstance(got, dict):
+          snap = got
+      except Exception:  # pylint: disable=broad-except
+        snap = None
+      if isinstance(snap, dict):
+        self.hc_snapshot = snap
+      else:
+        self.hc_snapshot = old if isinstance(old, dict) else None
+    if not isinstance(snap, dict):
+      cur = getattr(self, "hc_snapshot", None)
+      if isinstance(cur, dict):
+        snap = cur
+    digest = ""
+    if isinstance(snap, dict):
+      try:
+        digest = self.hc_snapshot_digest()
+      except Exception:  # pylint: disable=broad-except
+        digest = ""
+    has_ifc, has_analyze, snap_issues = self._ifc_selfstop_snapshot_issues(snap)
+    hc_codes = self._ifc_selfstop_hc_codes()
+    if has_ifc and has_analyze:
+      issues = list(snap_issues)
+      if issues:
+        for c in hc_codes:
+          if c not in issues:
+            issues.append(c)
+    else:
+      issues = list(snap_issues)
+      for c in hc_codes:
+        if c not in issues:
+          issues.append(c)
+    return (snap if isinstance(snap, dict) else None), digest, issues
+
+  @staticmethod
+  def _ifc_selfstop_digest_cmp(prev: str, now: str):
+    """Return (changed_bool_or_None, label) for two digest snapshots."""
+    if not prev or not now:
+      return None, "missing"
+    if prev == now:
+      return False, "unchanged"
+    return True, "changed"
+
+  async def _ifc_selfstop_record(
+      self, *, hard_cap_active: bool, hard_cap_reason: str,
+      plan_only: bool, issues: list[str], outcome: str,
+      digest_prev: str = "", digest_now: str = "",
+      digest_changed=None, digest_label: str = "") -> None:
+    """P1-43: write IFC self-stop probe to state, hc_log and session.log."""
+    n = int(getattr(self, "_ifc_selfstop_nudges", 0) or 0)
+    max_n = int(IFC_SELFSTOP_NUDGES)
+    label = digest_label or "not_checked"
+    prev_s = str(digest_prev or "")
+    now_s = str(digest_now or "")
+    probe = {
+        "hard_cap_active": bool(hard_cap_active),
+        "hard_cap_reason": str(hard_cap_reason or ""),
+        "plan_only": bool(plan_only),
+        "issues": list(issues[:12]),
+        "nudges": n,
+        "max_nudges": max_n,
+        "digest_changed": digest_changed,
+        "digest_changed_label": label,
+        "digest_prev": prev_s[:16],
+        "digest_now": now_s[:16],
+        "outcome": str(outcome or ""),
+    }
+    self._ifc_selfstop_probe = probe
+    self._ifc_selfstop_issues = list(issues[:12])
+    self._ifc_selfstop_outcome = str(outcome or "")
+    self._ifc_selfstop_digest_prev = prev_s
+    self._ifc_selfstop_digest_now = now_s
+    self._ifc_selfstop_digest_changed = digest_changed
+    hc_log = getattr(self, "hc_log", None)
+    if isinstance(hc_log, list):
+      try:
+        hc_log.append({
+            "t": _hc_now(), "event": "ifc_selfstop", "outcome": outcome,
+            "nudges": n, "max": max_n, "issues": list(issues[:8]),
+            "digest_changed": label, "digest_prev": prev_s[:16],
+            "digest_now": now_s[:16],
+        })
+      except Exception:  # pylint: disable=broad-except
+        pass
+    issues_s = ",".join(issues[:8]) or "-"
+    try:
+      log = getattr(getattr(self, "session", None), "log", None)
+      if callable(log):
+        await log(
+            f"v4 hc: ifc self-stop probe hard_cap_active="
+            f"{int(bool(hard_cap_active))} hard_cap={hard_cap_reason or '-'}"
+            f" plan_only={int(bool(plan_only))} issues={issues_s}"
+            f" nudges={n} max={max_n} digest_changed={label}"
+            f" prev={prev_s[:12] or '-'} now={now_s[:12] or '-'}"
+            f" outcome={outcome}"
+        )
+    except Exception:  # pylint: disable=broad-except
+      pass
+    save = getattr(self, "save_hc_state", None)
+    if callable(save):
+      try:
+        await save()
+      except Exception:  # pylint: disable=broad-except
+        pass
+
+  async def _ifc_selfstop_log_stop(self, detail: str) -> None:
+    """P1-43: explicit terminal log when a self-stop loop must end."""
+    try:
+      log = getattr(getattr(self, "session", None), "log", None)
+      if callable(log):
+        await log(
+            f"v4 hc: ifc self-stop stop: {detail}; ending now without "
+            "another nudge"
+        )
+    except Exception:  # pylint: disable=broad-except
+      pass
+
+  async def gate_ifc_unresolved_final(self, text: str, left=None) -> str:
+    """P1-43: bounded continuation nudge for a self-stop with IFC defects open.
+
+    Called immediately before accepting a final no-tool-call reply (and at
+    the convergence cap finish path).  Returns:
+      'nudge' - appended a continuation message; caller should continue the
+                tool loop and give the model another turn;
+      'stop'  - terminal: digest did not change after the previous nudge, or
+                the bounded nudge budget is exhausted; caller must return the
+                final text without nudging again;
+      'none'  - IFC deliverable is clean, or the task is not an IFC task, or
+                time/hard-cap budget forbids further repair turns.
+
+    Bounded by IFC_SELFSTOP_NUDGES (default 2).  Every decision records
+    hard_cap_active, issue labels, nudge count and digest changed/unchanged/
+    missing/baseline to session.log and hardchecks.json (save_hc_state).
+    """
+    if not (HARDCHECK_ENABLED and HC_ROUNDS > 0):
+      return "none"
+    if not self._ifc_selfstop_possible():
+      return "none"
+    hard_active, hard_reason = self._ifc_selfstop_hard_cap()
+    _snap, digest, issues = await self._ifc_selfstop_probe_state()
+    if not issues:
+      n_done = int(getattr(self, "_ifc_selfstop_nudges", 0) or 0)
+      if n_done > 0:
+        prev_done = str(getattr(self, "_ifc_selfstop_digest", "") or "")
+        changed, label = self._ifc_selfstop_digest_cmp(prev_done, digest)
+        await self._ifc_selfstop_record(
+            hard_cap_active=hard_active, hard_cap_reason=hard_reason,
+            plan_only=bool(self.incomplete_final_candidate(text)),
+            issues=[], outcome="accepted_clean",
+            digest_prev=prev_done, digest_now=digest,
+            digest_changed=changed, digest_label=label)
+        try:
+          log = getattr(getattr(self, "session", None), "log", None)
+          if callable(log):
+            await log(
+                f"v4 hc: ifc self-stop resolved after nudge #{n_done} "
+                f"(digest_changed={label} prev={prev_done[:12] or '-'} "
+                f"now={digest[:12] or '-'})"
+            )
+        except Exception:  # pylint: disable=broad-except
+          pass
+      return "none"
+    frag = self.incomplete_final_candidate(text)
+    plan_only = bool(frag)
+    n = int(getattr(self, "_ifc_selfstop_nudges", 0) or 0)
+    max_n = int(IFC_SELFSTOP_NUDGES)
+    prev = str(getattr(self, "_ifc_selfstop_digest", "") or "")
+    issues_s = ",".join(issues[:8]) or "-"
+    margin = getattr(self, "finish_margin", FINISH_MARGIN_SEC)
+    if left is not None and left <= margin:
+      await self._ifc_selfstop_record(
+          hard_cap_active=hard_active, hard_cap_reason=hard_reason,
+          plan_only=plan_only, issues=issues, outcome="skip_low_time",
+          digest_prev=prev, digest_now=digest, digest_label="not_checked")
+      return "none"
+    if hard_active:
+      await self._ifc_selfstop_record(
+          hard_cap_active=hard_active, hard_cap_reason=hard_reason,
+          plan_only=plan_only, issues=issues, outcome="skip_hard_cap",
+          digest_prev=prev, digest_now=digest, digest_label="not_checked")
+      return "none"
+    if max_n <= 0 or n >= max_n:
+      changed, label = self._ifc_selfstop_digest_cmp(prev, digest)
+      await self._ifc_selfstop_record(
+          hard_cap_active=hard_active, hard_cap_reason=hard_reason,
+          plan_only=plan_only, issues=issues,
+          outcome="stop_budget_exhausted", digest_prev=prev,
+          digest_now=digest, digest_changed=changed, digest_label=label)
+      await self._ifc_selfstop_log_stop(
+          f"nudge budget exhausted (nudges={n}, max={max_n}; "
+          f"issues={issues_s})")
+      return "stop"
+    if n == 0:
+      outcome = "nudge_1"
+      digest_prev_out, digest_now_out = digest, digest
+      digest_changed, digest_label = None, "baseline"
+    else:
+      if not prev or not digest:
+        await self._ifc_selfstop_record(
+            hard_cap_active=hard_active, hard_cap_reason=hard_reason,
+            plan_only=plan_only, issues=issues,
+            outcome="stop_digest_missing", digest_prev=prev,
+            digest_now=digest, digest_changed=None,
+            digest_label="missing")
+        await self._ifc_selfstop_log_stop(
+            f"deliverable digest missing after nudge #{n} "
+            f"(nudges={n}, max={max_n})")
+        return "stop"
+      if digest == prev:
+        await self._ifc_selfstop_record(
+            hard_cap_active=hard_active, hard_cap_reason=hard_reason,
+            plan_only=plan_only, issues=issues,
+            outcome="stop_digest_unchanged", digest_prev=prev,
+            digest_now=digest, digest_changed=False,
+            digest_label="unchanged")
+        await self._ifc_selfstop_log_stop(
+            f"deliverable digest unchanged after nudge #{n} "
+            f"(nudges={n}, max={max_n}; issues={issues_s})")
+        return "stop"
+      outcome = f"nudge_{n + 1}"
+      digest_prev_out, digest_now_out = prev, digest
+      digest_changed, digest_label = True, "changed"
+    n += 1
+    self._ifc_selfstop_nudges = n
+    self._ifc_selfstop_digest = digest
+    hc_defs = []
+    last = getattr(self, "hc_last", None)
+    if isinstance(last, dict):
+      for d in last.get("defects") or []:
+        if str(d).split(":", 1)[0].strip() in IFC_SELFSTOP_HARD_CODES:
+          hc_defs.append(str(d))
+    parts = []
+    if frag:
+      parts.append(
+          "Your last reply stopped mid-plan and did not call any tool: "
+          + frag[:200]
+      )
+    else:
+      parts.append(
+          "You answered as if the task were done, but the deliverable on "
+          "disk still has unresolved IFC hard issues."
+      )
+    parts.append("Unresolved IFC checks on disk: " + "; ".join(issues[:8]) + ".")
+    if hc_defs:
+      parts.append(
+          "Latest hard-check defects: "
+          + "; ".join(d[:260] for d in hc_defs[:3]) + "."
+      )
+    parts.append(
+        "A final summary is NOT accepted while these IFC defects remain and "
+        "the budget is not exhausted. Do not stop now: call tools "
+        "(write_file/edit_file/exec) to fix the deliverable on disk, re-run "
+        "the IFC validation/hc_probe, and only after the hard issues are "
+        "cleared answer again with a short final summary."
+    )
+    parts.append(
+        f"This is IFC self-stop continuation nudge #{n}/{max_n} (bounded): "
+        "if the next final arrives with no deliverable digest change, the "
+        "run ends instead of nudging again."
+    )
+    try:
+      state_text = self.state_line()
+    except Exception:  # pylint: disable=broad-except
+      state_text = "[state]"
+    self.messages.append({
+        "role": "user",
+        "content": "[harness gate] " + " ".join(parts) + "\n" + state_text,
+    })
+    await self._ifc_selfstop_record(
+        hard_cap_active=hard_active, hard_cap_reason=hard_reason,
+        plan_only=plan_only, issues=issues, outcome=outcome,
+        digest_prev=digest_prev_out, digest_now=digest_now_out,
+        digest_changed=digest_changed, digest_label=digest_label)
+    try:
+      log = getattr(getattr(self, "session", None), "log", None)
+      if callable(log):
+        await log(
+            f"v4 hc: ifc self-stop continuation nudge #{n}/{max_n} "
+            f"({issues_s}; outcome={outcome})"
+        )
+    except Exception:  # pylint: disable=broad-except
+      pass
+    return "nudge"
+
   def incomplete_final_candidate(self, text: str) -> str:
     """P1-31: return the dangling action sentence if `text` is not final.
 
@@ -9250,10 +9715,13 @@ class Agent:
     ':' AND contains a first-person action cue qualifies; additionally a
     declarative first-person repair promise with a concrete edit verb
     ("Let me fix this.", "I'll rewrite solution.py now.") qualifies even
-    with a sentence-ending period.  P1-42 widens the search window to 600
+with a sentence-ending period.  P1-42 widens the search window to 600
     chars so a 246-byte AE offset plan (cue at the start, followed by a long
-    explanation) is still caught.  Ordinary summaries and "Let me know
-    if..." are left alone.
+    explanation) is still caught.  P1-43 (AE data-center 17832680032)
+    extends the period-terminated branch to investigation/check verbs:
+    "Let me investigate and fix." / "Let me check the remaining errors."
+    without a colon is still a plan sentence, not a final summary.  Ordinary
+    summaries and "Let me know if..." are left alone.
     """
     t = str(text or "").strip()
     if not t or len(t) > 2000:
@@ -9271,7 +9739,9 @@ class Agent:
       return last[cue.start():cue.start() + 240] if cue else ""
     # P1-32: V kit0's final line was a period-terminated promise to fix.
     # P1-33: allow "just"/"first" ("Let me just fix this.") per QA R176.
-    # P1-42: search 600 chars (not 240) so long plan-only replies qualify.
+# P1-42: search 600 chars (not 240) so long plan-only replies qualify.
+    # P1-43: include investigate/check/inspect/... so the AE data-center
+    # final ("... Let me investigate and fix.") is caught without a colon.
     tail = last[-600:]
     cue = re.search(
         r"(?i)\b(let me|let's|i'll|i will|i'm going to|i am going to|"
@@ -9280,10 +9750,13 @@ class Agent:
         r"(?:(?:just|now|first|also|still|need to|have to|should|must)\s+)*"
         r"(fix|rewrite|repair|patch|update|edit|modify|adjust|correct|"
         r"revise|replace|regenerate|write|create|move|remove|delete|add|"
-        r"insert|change|apply|implement|finish|complete)\b"
+        r"insert|change|apply|implement|investigate|check|inspect|"
+        r"diagnose|debug|examine|trace|look(?:\s+(?:at|into))?|"
+        r"finish|complete)\b"
         r"|(?:让我|我来|我这就|现在(?:就)?(?:修复|重写|修正|修好|修改|改正|移动|删除|添加))",
         tail,
     )
+# No first-person action cue -> not a dangling plan sentence.
     return tail[cue.start():cue.start() + 240] if cue else ""
 
   async def nudge_incomplete_final(self, text: str, left, *,
@@ -9476,6 +9949,16 @@ class Agent:
     nudging with a record.  Every cap finish updates the probe/state/log with
     hard_cap_active, nudge count, and digest changed/unchanged/missing."""
     text = await self.finish(why)
+    left = self.session.time_left()
+    # P1-43: at the convergence cap, a summary/final while IFC hard issues
+    # remain on disk gets the same bounded continuation nudge path.
+    ifc_gate = await self.gate_ifc_unresolved_final(text, left)
+    if ifc_gate == "nudge":
+      self.messages.insert(-1, {"role": "assistant", "content": text})
+      self.conv_rounds = max(0, self.conv_cap - 1)
+      return text, True
+    if ifc_gate == "stop":
+      return text, False
     frag = self.incomplete_final_candidate(text)
     hard_active, hard_reason = self._hc_hard_cap_status()
     n0 = int(getattr(self, "_cap_finish_nudges", 0) or 0)
@@ -9499,7 +9982,6 @@ class Agent:
             plan_only=False, outcome="accepted_summary",
             digest_label="not_checked")
       return text, False
-    left = self.session.time_left()
     if left is not None and left <= self.finish_margin:
       await self._cap_finish_probe_and_save(
           hard_cap_active=hard_active, hard_cap_reason=hard_reason,
@@ -11395,6 +11877,21 @@ class Agent:
           "verify_fails": self.verify_fails,
           "cum_prompt_tokens": self.cum_prompt_tokens,
           "cum_completion_tokens": self.cum_completion_tokens,
+          "ifc_selfstop_nudges": int(
+              getattr(self, "_ifc_selfstop_nudges", 0) or 0),
+          "ifc_selfstop_digest_changed": getattr(
+              self, "_ifc_selfstop_digest_changed", None),
+          "ifc_selfstop_digest_prev": str(
+              getattr(self, "_ifc_selfstop_digest_prev", "") or ""),
+          "ifc_selfstop_digest_now": str(
+              getattr(self, "_ifc_selfstop_digest_now", "") or ""),
+          "ifc_selfstop_outcome": str(
+              getattr(self, "_ifc_selfstop_outcome", "") or ""),
+          "ifc_selfstop_hard_cap_active": bool(
+              (getattr(self, "_ifc_selfstop_probe", {}) or {}).get(
+                  "hard_cap_active", False)),
+          "ifc_selfstop": dict(
+              getattr(self, "_ifc_selfstop_probe", {}) or {}),
           "last": self.hc_last,
           "log": self.hc_log[-40:],
           # P1-42: cap-finish nudge observability (probe state + log).
