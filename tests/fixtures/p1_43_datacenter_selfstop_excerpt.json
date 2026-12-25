@@ -1,0 +1,69 @@
+{
+  "source": "AE 51731172787 / data-center 17832680032 / data-center-site-model__TkqL9P3",
+  "task_id": "51731172787",
+  "log_id": "17832680032",
+  "task_slug": "data-center-site-model",
+  "trajectory_steps": 136,
+  "harness_requests": 134,
+  "prompt_tokens": 9060416,
+  "completion_tokens": 286907,
+  "cached_tokens": 8131200,
+  "hard_cap_prompt_tokens": 12000000,
+  "below_hard_cap": true,
+  "convergence_on_line": "harness: v4 hc: convergence ON (prompt tokens 2717027 >= 2500000)",
+  "harness_log_tail": [
+    "harness: v4 hc M6 contract: files=['model.ifc'] archive=None defects=5 ['C_IFC_BAD', 'C_IFC_SCHEMA']",
+    "harness: v4 hc: convergence mode - 5 defect(s) logged (no bounce): C_IFC_BAD, C_IFC_SCHEMA, C_IFC_SCHEMA, C_IFC_SCHEMA, C_IFC_SCHEMA",
+    "harness: verifier: skipped (convergence round cap; wrap-up is log-only)",
+    "done after 134 request(s)",
+    "serve stop condition: done"
+  ],
+  "final_message": "Good progress! The main remaining issues are: (1) 81 lines missing `);` at end, (2) duplicate entity IDs, (3) GlobalIds using a different pattern. Let me investigate and fix.",
+  "final_message_bytes": 174,
+  "trajectory_final_step": {
+    "step_id": 136,
+    "source": "agent",
+    "message": "Good progress! The main remaining issues are: (1) 81 lines missing `);` at end, (2) duplicate entity IDs, (3) GlobalIds using a different pattern. Let me investigate and fix."
+  },
+  "model_ifc": {
+    "bytes": 9431,
+    "lines": 140,
+    "ifc_entities": 125,
+    "ifc_dup_entity_id_n": 6,
+    "ifc_dup_entity_ids": [39, 44, 45, 46, 47, 55],
+    "ifc_guid_bad": 18,
+    "ifc_guid_dup": 12,
+    "ifc_object_placement_type_n": 4,
+    "ifc_rel_pset_bad": 3,
+    "ifc_spatial_orphans_n": 2,
+    "ifc_buildings": 6,
+    "ifc_building_bodies": 6,
+    "ifc_eas": 5,
+    "ifc_geom_entities": 5,
+    "ifs_available": true,
+    "ifs_issues": 52,
+    "entity_counts": {
+      "IFCWALL": 0,
+      "IFCSLAB": 0,
+      "IFCSPACE": 0,
+      "IFCCOLUMN": 0,
+      "IFCEQUIPMENT": 0,
+      "IFCBUILDING": 6,
+      "IFCBUILDINGSTOREY": 2
+    }
+  },
+  "hardcheck_tail": {
+    "codes": ["C_IFC_BAD", "C_IFC_SCHEMA", "C_IFC_SCHEMA", "C_IFC_SCHEMA", "C_IFC_SCHEMA"],
+    "defect_count": 5
+  },
+  "grader_result": "EXTRACTION_FAILED 6x no_body",
+  "observed_ifc_selfstop_nudges": 0,
+  "expected_after_p1_43": {
+    "plan_only_detected": true,
+    "ifc_unresolved": true,
+    "first_selfstop_outcome": "nudge_1",
+    "max_nudges": 2,
+    "unchanged_digest_outcome": "stop_digest_unchanged",
+    "description": "The 174B data-center final must be recognised as plan-only; while IFC hard issues remain below hard cap, final acceptance triggers a bounded continuation nudge (record nudges + digest change); a repeated self-stop with unchanged digest logs and ends."
+  }
+}
