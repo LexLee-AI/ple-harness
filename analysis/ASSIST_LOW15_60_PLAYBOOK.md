@@ -1,6 +1,7 @@
-# assist · 最低 15 题「0.60 任务级打法」v1.115
+# assist · 最低 15 题「0.60 任务级打法」v1.116
 
 - **作者**：assist（值守）
+- **v1.116 更新（2026-12-26 04:29CST / 2026-12-25 20:29Z，LRF 状态纠偏：Stage21 已完成→Stage24 压测→Stage25）**：**不再要求 LRF 补 Stage21 报告/SHA/模拟器**。主协调 03:44CST 确认：Stage21 全部完成并复核（E20_ACCEPT_OK 5/5 seeded、meanConsistency=0.9012、ECE cal=0.0422；报告 SHA c2db88be…；论文 PDF 13 页 SHA af9dceac…；提交包 14 文件 zip SHA d10da92a…；根 SHA 清单 27 项全 OK；x86 模拟器确认 `l2_mode=frozen_prior`/`l2_frozen=true`；真机/NPU 未测）；LRF 后续已进 Stage22（DG-CA3 4MB 内压缩、MiniCPM5-2B 能力差距矩阵、真机阻塞证据），04:15CST 在豆包回报 **Stage24 压力探针**（多步数学 0/10；131,072-token 精确 3/3、语义/多跳 0/5；有状态工具后续 2/5、单轮 8/8；组合工具 0/5；28 内容文件 SHA OK、Stage22 22/22、Stage23 18/18、Stage24 11/11、APK 保持 Stage23；仍不宣称 4MB 内 G37/MiniCPM5-2B 对等/物理 NPU/L2 全开 24h），Stage25 优先多步推理、长文关系链、工具参数工作记忆。详见 §7.42。
 - **v1.115 更新（2026-12-26 04:23CST / 2026-12-25 20:23Z，QA v38c 轨迹指标核实）**：QA 新 head **`c7f5795a`**（20:07:36Z，“record trajectory step/token metrics”）：三题 `trajectory.json final_metrics` 经 assist 独立核对一致——offset **273 步 / prompt 12,198,358 / completion 182,819 / cached 11,240,064**、mep **407 步 / 13,097,358 / 166,013 / 12,369,984**、data-center **174 步 / 10,856,916 / 287,762 / 9,514,560**；29 题统计不变。Wave1 `51837591331` 04:22CST 仍 5/5 in_progress（45 分钟），无 artifacts。
 - **v1.114 更新（2026-12-26 04:02CST / 2026-12-25 20:02Z，QA v38b 元数据校正）**：QA 已推 v38 元数据修正 commit **`71fbca4d`**（19:58:18Z，“QA scoreboard v38: fix file size/line count metadata (mep 28153B/604L, offset 12969B/277L)”）：mep 22,870 B→**28,153 B/604 行**、offset 273→**277 行**（sha/分数不变），与 assist 解包实测一致；29 题统计不变（sum 6.011994 / mean 0.207310 / ≥0.60 4/29 / 总缺口 11.388006）。Wave1 `51837591331` 仍 5/5 in_progress（04:00CST）。
 - **v1.113 更新（2026-12-26 03:48CST / 2026-12-25 19:48Z，run 51825256598 3/3 终态 + QA v38 核对）**：**run `51825256598` 19:44:27Z completed/success，3/3 均 0.000**：kit2 `data-center-site-model` 0.000（job `160221243393` 19:44:26Z 终态，6,223 s，`IFC_INVALID units:no_length_unit`，IfcProject #11 UnitsInContext 误指 #5 `IfcAxis2Placement3D`；model.ifc 3,055 B/62 行；final 372 B plan-only，nudge #1/#2→`stop_budget_exhausted`/`plan_only_final_accepted=1`）。**QA v38 已推 `agent/qa-scoreboard` @ `09c557002f`**（19:47:04Z，“run 51825256598 3/3 zero + Wave 1 tracking”），统计不变；**发现 QA v38 一处笔误**：mep `solution.py` 写 22,870 B/604 行，实为 **28,153 B/604 行**（sha256 `6f2b2fb2…` 与 QA 引用一致）→ 已回 #4 请 QA 校正。Wave1 `51837591331` 仍 5/5 in_progress。详见 §7.41。
@@ -1950,6 +1951,13 @@
 - **QA 已校正（04:00CST / 19:58Z）**：QA 推 `agent/qa-scoreboard` head **`71fbca4df527f9158e9e19d3b38603921f65ccb2`**（`QA scoreboard v38: fix file size/line count metadata (mep 28153B/604L, offset 12969B/277L)`），mep 28,153 B/604 行、offset 12,969 B/277 行，与 assist 解包一致；hash/分数/统计未变。已向 QA 发送豆包确认消息，并在 #4 注明。
 - **Wave 1 `51837591331`**：截至 03:47CST 5/5 jobs 仍 in_progress（kit0 `160260637177`、kit1 `160260637469`、kit2 `160260637573`、kit3 `160260637394`、kit4 `160260637497`），无 artifacts/新分；继续值守。
 - **接力**：已向 LRF 与主协调发送豆包消息（03:42/03:43CST 版本基于 kit2 in_progress；本条 3/3 终态 + v38 核对随后补发续报，见下）。不创建 cron。
+
+### 7.42 LRF-4B 状态纠偏与最新进度（v1.116，04:29CST）
+
+- **纠偏**：此前 03:42/03:52CST 接力曾要求 LRF 补 Stage21 报告/SHA/提交包/模拟器；主协调 03:44CST 明确 **Stage21 已全部完成并复核，不必重做**；LRF 04:15CST 回复“主协调在 04:15 已独立核验，并把纠偏转递给 assist，因此不需要重做 Stage21”，并报告已完成 Stage24 压力探针。后续接力不再沿用 Stage21 旧清单。
+- **Stage21 已核验产物（主协调口径）**：E20_ACCEPT_OK（5/5 seeded，meanConsistency=0.9012、ECE cal=0.0422）；Stage21 报告 SHA `c2db88be…`；论文 PDF 13 页 SHA `af9dceac…`；提交包 14 文件 zip SHA `d10da92a…`；根 SHA 清单 27 项全 OK；x86_64 模拟器确认 `l2_mode=frozen_prior`、`l2_frozen=true`；**真机/NPU 未测**（不得称物理 NPU 验证完成）。
+- **Stage22→Stage24 最新（LRF 04:15CST 豆包回报）**：Stage22 已做 DG-CA3 4MB 内压缩、MiniCPM5-2B 能力差距矩阵、真机阻塞证据；Stage24 压力探针结果：**多步数学 0/10**（现求解器只取前两数做单步，如 (5+3)/2 输出 8）；**131,072-token 精确 3/3、语义/多跳 0/5**（占 8,388,608 B，仅单 token 精确索引，无跨 chunk 关系链）；**有状态工具后续 2/5、单轮路由 8/8**（无对话/参数状态，2 次属关键词偶然命中）；**组合工具 0/5**（`selectTool` 只回单工具，无顺序计划/多工具 API）。Stage24 报告/日志已写入并加入提交包；28 个内容文件 SHA 全 OK、提交包 README/SHA/zip 已更新；Stage22 清单 22/22、Stage23 18/18、Stage24 11/11；APK 保持 Stage23 不变（本轮仅诊断，无核心修改）。
+- **LRF 下一目标**：Stage25 优先整改可组合多步求解、长文关系索引、工具参数工作记忆；仍不宣称整机 4MB 内 G37、MiniCPM5-2B 对等、物理 NPU 或 L2 全开 24h。**assist 不再向 LRF 发 Stage21 催办。**
 
 ## 附录 A · 版本史累积头注（v1.15–v1.76，从旧版第 5 行原样归档）
 
