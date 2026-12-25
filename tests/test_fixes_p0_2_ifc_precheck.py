@@ -44,6 +44,8 @@ DATA;
 #9=IFCCARTESIANPOINT((0.,0.,0.));
 #10=IFCPRODUCTDEFINITIONSHAPE($,$,(#11));
 #11=IFCSHAPEREPRESENTATION(#7,'Body','BoundingBox',(#9));
+#12=IFCRELAGGREGATES('0000000000000000000005',$,$,$,#1,(#4));
+#13=IFCRELAGGREGATES('0000000000000000000006',$,$,$,#4,(#5,#6));
 ENDSEC;
 END-ISO-10303-21;
 """
@@ -96,6 +98,7 @@ def test_good_ifc_passes():
 def test_no_building():
   bad = GOOD_IFC.replace("#5=IFCBUILDING('0000000000000000000003',$,'hall1',$,$,$,#10,$,$);\n", "") \
                  .replace("#6=IFCBUILDING('0000000000000000000004',$,'hall2',$,$,$,#10,$,$);\n", "") \
+                 .replace("#13=IFCRELAGGREGATES('0000000000000000000006',$,$,$,#4,(#5,#6));\n", "") \
                  .replace("#10=IFCPRODUCTDEFINITIONSHAPE($,$,(#11));\n", "") \
                  .replace("#11=IFCSHAPEREPRESENTATION(#7,'Body','BoundingBox',(#9));\n", "")
   d = serve.validate_contract(SPEC, _snap_with(bad))

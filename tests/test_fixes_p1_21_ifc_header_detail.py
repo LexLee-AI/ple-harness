@@ -43,7 +43,9 @@ def main():
         "#1=IFCPROJECT('p',$,'n',$,$,$,$,$,#2);\n"
         "#2=IFCUNITASSIGNMENT((#3));\n"
         "#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n"
-        "#4=IFCBUILDING('g',$,'B',$,$,$,$,$,$);\nENDSEC;\nEND-ISO-10303-21;\n"
+        "#4=IFCBUILDING('g',$,'B',$,$,$,$,$,$);\n"
+        "#5=IFCRELAGGREGATES('r',$,$,$,#1,(#4));\n"
+        "ENDSEC;\nEND-ISO-10303-21;\n"
     ).encode()
     rh = analyze_ifc(goodbody)
     dh = serve._hc_ifc_defects("model.ifc", rh)
