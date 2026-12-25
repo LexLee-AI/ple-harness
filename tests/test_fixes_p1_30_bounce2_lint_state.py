@@ -178,7 +178,7 @@ def test_step_lint():
 
     # missing trailing semicolon
     miss = p02.GOOD_IFC.replace(
-        "#5=IFCBUILDING('0000000000000000000003',$,'hall1',$,$,$,#10,$,$);",
+        "#5=IFCBUILDING('0000000000000000000003',$,'hall1',$,$,#14,#10,$,$);",
         "#5=IFCBUILDING('0000000000000000000003',$,'hall1',$,$,$,#10,$,$)")
     rec = p02.serve_analyze(miss)
     assert rec["ifc_missing_semicolon_line"] > 0, rec
@@ -215,12 +215,14 @@ def test_ifc_run_building_bodies():
         return
     import textwrap
     no_body = p02.GOOD_IFC.replace(
-        "#5=IFCBUILDING('0000000000000000000003',$,'hall1',$,$,$,#10,$,$);",
-        "#5=IFCBUILDING('0000000000000000000003',$,'hall1',$,$,$,$,$,$);").replace(
-        "#6=IFCBUILDING('0000000000000000000004',$,'hall2',$,$,$,#10,$,$);",
-        "#6=IFCBUILDING('0000000000000000000004',$,'hall2',$,$,$,$,$,$);").replace(
+        "#5=IFCBUILDING('0000000000000000000003',$,'hall1',$,$,#14,#10,$,$);",
+        "#5=IFCBUILDING('0000000000000000000003',$,'hall1',$,$,#14,$,$,$);").replace(
+        "#6=IFCBUILDING('0000000000000000000004',$,'hall2',$,$,#14,#15,$,$);",
+        "#6=IFCBUILDING('0000000000000000000004',$,'hall2',$,$,#14,$,$,$);").replace(
         "#10=IFCPRODUCTDEFINITIONSHAPE($,$,(#11));\n", "").replace(
-        "#11=IFCSHAPEREPRESENTATION(#7,'Body','BoundingBox',(#9));\n", "")
+        "#11=IFCSHAPEREPRESENTATION(#7,'Body','BoundingBox',(#9));\n", "").replace(
+        "#15=IFCPRODUCTDEFINITIONSHAPE($,$,(#16));\n", "").replace(
+        "#16=IFCSHAPEREPRESENTATION(#7,'Body','BoundingBox',(#9));\n", "")
     with tempfile.TemporaryDirectory() as td:
         os.makedirs(os.path.join(td, "output"))
         with open(os.path.join(td, "output", "solution.py"), "w") as f:

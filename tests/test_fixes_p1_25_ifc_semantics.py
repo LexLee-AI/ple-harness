@@ -57,7 +57,8 @@ def main():
 
     # Good: Representation -> IfcProductDefinitionShape; no rep defect.
     good = IFC_BAD_REP.replace("#14=IFCBUILDING('0BBBBBBBBBBBBBBBBBBBBB',$,'EX_DH1',$,$,$,#26,$,$,$,$,$);",
-                               "#14=IFCBUILDING('0BBBBBBBBBBBBBBBBBBBBB',$,'EX_DH1',$,$,$,#22,$,$,$,$,$);")
+                               "#14=IFCBUILDING('0BBBBBBBBBBBBBBBBBBBBB',$,'EX_DH1',$,$,#27,#22,$,$,$,$,$);").replace(
+        "ENDSEC;\nEND-ISO-10303-21;", "#27=IFCLOCALPLACEMENT($,#9);\nENDSEC;\nEND-ISO-10303-21;")
     e2 = analyze_ifc(good.encode())
     assert e2["ifc_rep_bad"] == 0, e2
     assert e2["ifc_guid_bad"] == 0, e2
