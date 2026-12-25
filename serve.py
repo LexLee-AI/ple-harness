@@ -4260,7 +4260,7 @@ def _hc_ifc_defects(name: str, e: dict[str, Any]) -> list[str]:
   if int(e.get("ifc_shared_shape_rep_n") or 0) > 0:
     first = "; ".join(str(x) for x in (e.get("ifc_shared_shape_rep_first") or [])[:4])[:360]
     defects.append(
-        f"C_IFC_SCHEMA: `{name}` 有 {int(e.get('ifc_shared_shape_rep_n'))} 个 IfcShapeRepresentation 被多个 IfcProductDefinitionShape 复用（{first}）；违反 IFC4 IfcShapeModel.WR11（一个 ShapeRepresentation 只能属于 1 个 ProductDefinitionShape，除非经 IfcRepresentationMap/IfcMappedItem 使用）。batch AJ mep 仅 5 条 EXPRESS violation（4 条 WR11 + 1 条 Slab 缺 ObjectPlacement）导致 ERR_VALIDATE 0 分。Python 修法：每个产品创建独立的 `IfcProductDefinitionShape(Representations=[m.create_entity('IfcShapeRepresentation', ContextOfItems=ctx, RepresentationIdentifier='Body', RepresentationType='SweptSolid', Items=[几何项])])`，不要复用同一个 rep；或把几何放进 IfcTypeProduct.RepresentationMaps 并用 IfcMappedItem 引用。"
+        f"C_IFC_SCHEMA: `{name}` 有 {int(e.get('ifc_shared_shape_rep_n'))} 个 IfcShapeRepresentation 归属个数不是恰好 1（owners=0 是孤儿 rep，owners>1 是共享 rep；{first}）；违反 IFC4 IfcShapeModel.WR11（一个 ShapeRepresentation 必须恰好属于 1 个 ProductDefinitionShape，或经 IfcRepresentationMap/IfcMappedItem 使用）。batch AJ mep 仅 5 条 EXPRESS violation（4 条 WR11 + 1 条 Slab 缺 ObjectPlacement）导致 ERR_VALIDATE 0 分。Python 修法：每个产品在循环内创建独立的 `rep = m.create_entity('IfcShapeRepresentation', ContextOfItems=ctx, RepresentationIdentifier='Body', RepresentationType='SweptSolid', Items=[几何项])` 和 `prod.Representation = m.create_entity('IfcProductDefinitionShape', Representations=[rep])`；不要复用同一个 rep，也不要在循环外创建未使用的 rep（会成孤儿触发 WR11）。"
     )
   if int(e.get("ifc_product_missing_placement_n") or 0) > 0:
     first = "; ".join(str(x) for x in (e.get("ifc_product_missing_placement_first") or [])[:4])[:360]
@@ -6380,26 +6380,26 @@ def analyze_ifc(data):
     rec["ifc_pds_bad"] = pds_bad
     rec["ifc_pds_bad_n"] = pds_bad
     rec["ifc_pds_bad_first"] = pds_first
-    # P1-46: WR11 shared ShapeRep + IfcProduct.PlacementForShapeRepresentation.
-    _p146_ro = {}
-    for _e, (_t, _a) in sorted(ents.items()):
-        if _t == "IFCPRODUCTDEFINITIONSHAPE":
-            _pt = _ifc_split(_a)
-            if len(_pt) >= 3:
-                for _rid in set(int(x) for x in re.findall(r"#\s*(\d+)", _pt[2])):
-                    _p146_ro.setdefault(_rid, []).append(_e)
-    _p146_sh = [(_r, _o) for _r, _o in sorted(_p146_ro.items()) if len(_o) > 1]
-    rec["ifc_shared_shape_rep_n"] = len(_p146_sh)
-    rec["ifc_shared_shape_rep_first"] = ["#%d (shared by %d PDS)" % (_r, len(_o)) for _r, _o in _p146_sh[:4]]
-    _p146_mp = []
-    for _e, (_t, _a) in sorted(ents.items()):
+    _ro = {}
+    for _e, (_t, _a) in ents.items():
+        if _t == "IFCSHAPEREPRESENTATION": _ro.setdefault(_e, [])
+        elif _t == "IFCPRODUCTDEFINITIONSHAPE":
+            _p = _ifc_split(_a)
+            if len(_p) >= 3:
+                for _r in set(re.findall(r"#\s*(\d+)", _p[2])): _ro.setdefault(int(_r), []).append(_e)
+        elif _t in ("IFCREPRESENTATIONMAP", "IFCSHAPEASPECT"):
+            for _r in set(re.findall(r"#\s*(\d+)", _a)): _ro.setdefault(int(_r), []).append(-1)
+    _sh = [(_r, len(_o), -1 in _o) for _r, _o in _ro.items() if len(_o) != 1 or (-1 in _o and len(_o) > 1)]
+    rec["ifc_shared_shape_rep_n"] = len(_sh)
+    rec["ifc_shared_shape_rep_first"] = ["#%d (n=%d%s)" % (_r, _n - int(_x), " orphan" if _n == 0 else "") for _r, _n, _x in _sh[:4]]
+    _mp = []
+    for _e, (_t, _a) in ents.items():
         _ix = _HC_IFC_REP_IDX.get(_t)
         if _ix is not None:
-            _pt = _ifc_split(_a)
-            if len(_pt) > _ix and _pt[_ix].strip() not in ("$", "*", "") and (len(_pt) <= 5 or _pt[5].strip() in ("$", "*", "")):
-                _p146_mp.append("#%d %s" % (_e, _t))
-    rec["ifc_product_missing_placement_n"] = len(_p146_mp)
-    rec["ifc_product_missing_placement_first"] = _p146_mp[:4]
+            _p = _ifc_split(_a)
+            if len(_p) > _ix and _p[_ix].strip() not in ("$", "*", "") and (len(_p) <= 5 or _p[5].strip() in ("$", "*", "")): _mp.append("#%d %s" % (_e, _t))
+    rec["ifc_product_missing_placement_n"] = len(_mp)
+    rec["ifc_product_missing_placement_first"] = _mp[:4]
     # P1-36-2 / follow-up: IFCRELDEFINESBYPROPERTIES.RelatingPropertyDefinition
     # (attr 6, index 5) is a SELECT of IfcPropertySetDefinition or a set of
     # IfcPropertySetDefinition.  Use a POSITIVE whitelist of concrete IFC4

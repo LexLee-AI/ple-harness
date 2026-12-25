@@ -80,3 +80,15 @@ def test_clean_model_has_zero_counts():
 def test_selfstop_count_keys_include_new_checks():
     assert "ifc_shared_shape_rep_n" in serve.IFC_SELFSTOP_COUNT_KEYS
     assert "ifc_product_missing_placement_n" in serve.IFC_SELFSTOP_COUNT_KEYS
+
+
+def test_orphan_shape_rep_is_wr11():
+    text = _model(shared=False, missing_placement=False).replace(
+        "ENDSEC;\nEND-ISO-10303-21;",
+        "#50=IFCSHAPEREPRESENTATION(#22,'Body','SweptSolid',(#23));\n"
+        "ENDSEC;\nEND-ISO-10303-21;")
+    r = analyze_ifc(text.encode())
+    assert r["ifc_shared_shape_rep_n"] == 1, r
+    assert "orphan" in r["ifc_shared_shape_rep_first"][0]
+    joined = "\n".join(serve._hc_ifc_defects("output/model.ifc", r))
+    assert "WR11" in joined and "orphan" in joined
