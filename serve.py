@@ -6366,27 +6366,33 @@ def analyze_ifc(data):
     rec["ifc_pds_bad"] = pds_bad
     rec["ifc_pds_bad_n"] = pds_bad
     rec["ifc_pds_bad_first"] = pds_first
-    # QA B1: count only real IfcShapeRepresentation targets.  RepMap reads
-    # MappedRepresentation (attr 1); ShapeAspect reads ShapeRepresentations (0).
-    _sr = {e for e, (t, a) in ents.items() if t == "IFCSHAPEREPRESENTATION"}
-    _po = {}; _ru = set(); _rt = ("IFCPRODUCTDEFINITIONSHAPE", "IFCREPRESENTATIONMAP", "IFCSHAPEASPECT")
-    for e, (t, a) in ents.items():
-        if t not in _rt: continue
-        _p = _ifc_split(a)
-        if t == "IFCPRODUCTDEFINITIONSHAPE" and len(_p) > 2:
-            for m in set(re.findall(r"#\s*(\d+)", _p[2])):
-                r = int(m)
-                if r in _sr: _po.setdefault(r, []).append(e)
-        elif t == "IFCREPRESENTATIONMAP" and len(_p) > 1:
-            m = re.match(r"#\s*(\d+)$", _p[1].strip())
-            if m and int(m.group(1)) in _sr: _ru.add(int(m.group(1)))
-        elif _p:
-            for m in set(re.findall(r"#\s*(\d+)", _p[0])):
-                if int(m) in _sr: _ru.add(int(m))
-    _sh = [(r, len(_po.get(r, [])), r in _ru) for r in sorted(_sr)
-           if len(_po.get(r, [])) > 1 or (r not in _po and r not in _ru)]
-    rec["ifc_shared_shape_rep_n"] = len(_sh)
-    rec["ifc_shared_shape_rep_first"] = ["#%d (n=%d%s)" % (_r, _n, " orphan" if _n == 0 else "") for _r, _n, _u in _sh[:4]]
+    # WR11: XOR of PDS/RepMap/ShapeAspect owner counts == 1, shape reps only.
+    _sr={e for e,(t,a) in ents.items() if t=="IFCSHAPEREPRESENTATION"}
+    _po={};_rm={};_sa={}
+    for e,(t,a) in ents.items():
+        if t=="IFCPRODUCTDEFINITIONSHAPE":
+            _p=_ifc_split(a)
+            if len(_p)>2:
+                for m in set(re.findall(r"#\s*(\d+)",_p[2])):
+                    r=int(m)
+                    if r in _sr: _po.setdefault(r,set()).add(e)
+        elif t=="IFCREPRESENTATIONMAP":
+            _p=_ifc_split(a)
+            if len(_p)>1:
+                m=re.match(r"#\s*(\d+)$",_p[1].strip())
+                if m and int(m.group(1)) in _sr: _rm.setdefault(int(m.group(1)),set()).add(e)
+        elif t=="IFCSHAPEASPECT":
+            _p=_ifc_split(a)
+            if _p:
+                for m in set(re.findall(r"#\s*(\d+)",_p[0])):
+                    r=int(m)
+                    if r in _sr: _sa.setdefault(r,set()).add(e)
+    _sh=[]
+    for r in sorted(_sr):
+        _c=tuple(len(x.get(r,())) for x in (_po,_rm,_sa)); p,m,s=_c
+        if not ((p==1) ^ (m==1) ^ (s==1)): _sh.append((r,p,m,s))
+    rec["ifc_shared_shape_rep_n"]=len(_sh)
+    rec["ifc_shared_shape_rep_first"]=["#%d (pds=%d rm=%d sa=%d%s)"%(r,p,m,s," orphan" if p+m+s==0 else "") for r,p,m,s in _sh[:4]]
     _mp = []
     for _e, (_t, _a) in ents.items():
         _ix = _HC_IFC_REP_IDX.get(_t)

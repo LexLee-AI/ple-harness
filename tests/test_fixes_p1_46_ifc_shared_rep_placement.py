@@ -69,6 +69,18 @@ def _append_before_end(text, extra):
     return text.replace("ENDSEC;\nEND-ISO-10303-21;", extra + "\nENDSEC;\nEND-ISO-10303-21;")
 
 
+def _validate_statements(text):
+    try:
+        import ifcopenshell
+        import ifcopenshell.validate
+    except Exception:
+        return None
+    f = ifcopenshell.file.from_string(text)
+    log = ifcopenshell.validate.json_logger()
+    ifcopenshell.validate.validate(f, logger=log, express_rules=True)
+    return [str(x.get("message")) for x in log.statements]
+
+
 def test_bad_model_is_caught():
     r = analyze_ifc(_model(shared=True, missing_placement=True).encode())
     assert r["ifc_shared_shape_rep_n"] == 1, r
@@ -125,6 +137,8 @@ def test_valid_shared_mapping_origin_not_wr11():
     assert r["ifc_rep_bad"] == 0, r
     joined = "\n".join(serve._hc_ifc_defects("output/model.ifc", r))
     assert "WR11" not in joined
+    msgs = _validate_statements(text)
+    assert msgs is None or msgs == [], msgs
 
 
 def test_missing_placement_pipe_segment_is_caught():
@@ -137,6 +151,76 @@ def test_missing_placement_pipe_segment_is_caught():
     r = analyze_ifc(text.encode())
     assert r["ifc_product_missing_placement_n"] == 1, r
     assert "#70 IFCPIPESEGMENT" in r["ifc_product_missing_placement_first"][0], r
+
+
+def test_b4_pds_plus_repmap_is_wr11():
+    text = _append_before_end(
+        _model(shared=False, missing_placement=False),
+        "#60=IFCAXIS2PLACEMENT3D(#7,$,$);\n"
+        "#63=IFCREPRESENTATIONMAP(#60,#21);")
+    r = analyze_ifc(text.encode())
+    assert r["ifc_shared_shape_rep_n"] == 1, r
+    assert "pds=1 rm=1 sa=0" in r["ifc_shared_shape_rep_first"][0], r
+    msgs = _validate_statements(text)
+    assert msgs is None or len(msgs) == 1, msgs
+
+
+def test_b4_two_repmaps_sharing_rep_is_wr11():
+    text = _append_before_end(
+        _model(shared=False, missing_placement=False),
+        "#60=IFCAXIS2PLACEMENT3D(#7,$,$);\n"
+        "#61=IFCSHAPEREPRESENTATION(#22,'Body','SweptSolid',(#23));\n"
+        "#63=IFCREPRESENTATIONMAP(#60,#61);\n"
+        "#64=IFCREPRESENTATIONMAP(#60,#61);")
+    r = analyze_ifc(text.encode())
+    assert r["ifc_shared_shape_rep_n"] == 1, r
+    assert "pds=0 rm=2 sa=0" in r["ifc_shared_shape_rep_first"][0], r
+    msgs = _validate_statements(text)
+    assert msgs is None or len(msgs) == 2, msgs
+
+
+def test_b4_pds_plus_shapeaspect_is_wr11():
+    text = _append_before_end(
+        _model(shared=False, missing_placement=False),
+        "#65=IFCSHAPEASPECT((#21),$,$,.F.,#20);")
+    r = analyze_ifc(text.encode())
+    assert r["ifc_shared_shape_rep_n"] == 1, r
+    assert "pds=1 rm=0 sa=1" in r["ifc_shared_shape_rep_first"][0], r
+    msgs = _validate_statements(text)
+    assert msgs is None or len(msgs) == 1, msgs
+
+
+def test_b4_xor_valid_single_shapeaspect_three_owners_two_pds_one_rm():
+    base = _model(shared=False, missing_placement=False)
+    # Exactly one ShapeAspect owner, no PDS/RepMap owner.
+    t1 = _append_before_end(
+        base,
+        "#66=IFCSHAPEREPRESENTATION(#22,'Body','SweptSolid',(#23));\n"
+        "#65=IFCSHAPEASPECT((#66),$,$,.F.,#20);")
+    r1 = analyze_ifc(t1.encode())
+    assert r1["ifc_shared_shape_rep_n"] == 0, r1
+    assert _validate_statements(t1) in (None, [])
+    # Three valid owners: XOR(true,true,true) is true.
+    t2 = _append_before_end(
+        base,
+        "#60=IFCAXIS2PLACEMENT3D(#7,$,$);\n"
+        "#63=IFCREPRESENTATIONMAP(#60,#21);\n"
+        "#65=IFCSHAPEASPECT((#21),$,$,.F.,#20);")
+    r2 = analyze_ifc(t2.encode())
+    assert r2["ifc_shared_shape_rep_n"] == 0, r2
+    assert _validate_statements(t2) in (None, [])
+    # Counterintuitive XOR case: 2 PDS + 1 RepMap => (F ^ T ^ F)=true, schema-valid.
+    t3_base = base.replace(
+        "#33=IFCPRODUCTDEFINITIONSHAPE($,$,(#34));\n"
+        "#34=IFCSHAPEREPRESENTATION(#22,'Body','SweptSolid',(#23));",
+        "#33=IFCPRODUCTDEFINITIONSHAPE($,$,(#21));")
+    t3 = _append_before_end(
+        t3_base,
+        "#60=IFCAXIS2PLACEMENT3D(#7,$,$);\n"
+        "#63=IFCREPRESENTATIONMAP(#60,#21);")
+    r3 = analyze_ifc(t3.encode())
+    assert r3["ifc_shared_shape_rep_n"] == 0, r3
+    assert _validate_statements(t3) in (None, [])
 
 
 def test_rep_idx_covers_all_concrete_ifcproduct_subtypes():
@@ -174,6 +258,10 @@ def main():
     test_orphan_shape_rep_is_wr11()
     test_valid_shared_mapping_origin_not_wr11()
     test_missing_placement_pipe_segment_is_caught()
+    test_b4_pds_plus_repmap_is_wr11()
+    test_b4_two_repmaps_sharing_rep_is_wr11()
+    test_b4_pds_plus_shapeaspect_is_wr11()
+    test_b4_xor_valid_single_shapeaspect_three_owners_two_pds_one_rm()
     test_rep_idx_covers_all_concrete_ifcproduct_subtypes()
     print("ok")
 
