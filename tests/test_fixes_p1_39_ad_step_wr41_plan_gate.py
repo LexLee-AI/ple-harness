@@ -310,6 +310,17 @@ def test_prompt_templates_cover_ad_fixes():
 
 def test_offset_plan_sentence_and_negative_summary():
     a = serve.Agent.__new__(serve.Agent)
+    # Exact batch AD final_message.md texts (s0/s1 colon cue, s2 period cue).
+    ad_s0 = "Let me take a different approach - fix the existing file with targeted edits:"
+    ad_s1 = ("Now I need to add the building representation. Let me find where "
+             "to insert it in the script:")
+    ad_s2 = ("The issue is the `import ifcopenshell.api.aggregate` inside the "
+             "`main()` function. Python treats any `import` of a module inside a "
+             "function as making that module name a local variable for the entire "
+             "function scope. I need to move it to the module level.")
+    assert a.incomplete_final_candidate(ad_s0), ad_s0
+    assert a.incomplete_final_candidate(ad_s1), ad_s1
+    assert a.incomplete_final_candidate(ad_s2), ad_s2
     offset_last = ("The issue is the local import of ifcopenshell.api.aggregate "
                    "inside main(). I need to move it to the module level.")
     assert a.incomplete_final_candidate(offset_last), offset_last
