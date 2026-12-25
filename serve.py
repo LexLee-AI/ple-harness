@@ -5998,25 +5998,11 @@ _HC_IFC_CLASS_TYPO_MAP = {
     "IFCRELDECOMPOSES": "IFCRELAGGREGATES",
 }
 
-# IFC4 IfcProduct subtypes share Representation at attribute index 6
-# (IfcContext/IFCPROJECT has it at index 7 because of LongName/Phase).
-_HC_IFC_REP_IDX = {
-    "IFCBUILDING": 6, "IFCSITE": 6, "IFCSPACE": 6, "IFCSPATIALZONE": 6,
-    "IFCSTOREY": 6, "IFCBUILDINGSTOREY": 6, "IFCWALL": 6,
-    "IFCWALLSTANDARDCASE": 6, "IFCSLAB": 6, "IFCROOF": 6, "IFCBEAM": 6,
-    "IFCCOLUMN": 6, "IFCDOOR": 6, "IFCWINDOW": 6, "IFCFOOTING": 6,
-    "IFCPILE": 6, "IFCSTAIR": 6, "IFCSTAIRFLIGHT": 6, "IFCRAMP": 6,
-    "IFCRAMPFLIGHT": 6, "IFCCURTAINWALL": 6, "IFCCOVERING": 6,
-    "IFCPLATE": 6, "IFCMEMBER": 6, "IFCOPENINGELEMENT": 6,
-    "IFCELEMENTASSEMBLY": 6, "IFCBUILDINGELEMENTPROXY": 6, "IFCPROXY": 6,
-    "IFCFURNISHINGELEMENT": 6, "IFCFURNITURE": 6, "IFCFLOWTERMINAL": 6,
-    "IFCFLOWSEGMENT": 6, "IFCFLOWFITTING": 6, "IFCENERGYDEVICE": 6,
-    "IFCDISTRIBUTIONELEMENT": 6, "IFCDISTRIBUTIONFLOWELEMENT": 6,
-    # NOTE: IFCPROJECT is NOT an IfcProduct and has no Representation attr.
-    # Its attribute 7 is RepresentationContexts (IfcRepresentationContext),
-    # so treating it as IfcProduct.Representation falsely flags every valid
-    # IFC4 project that links a geometric context (P1-37).
-}
+# All 155 concrete IFC4 IfcProduct subtypes = bitmask over sorted(_HC_IFC4_NAMES)
+# (schema-generated). Every concrete IfcProduct has Representation at attr 6.
+_HC_IFC_PRODUCT_MASK = 0x4af50450414000018109000200f9e0005f01a2064e80a04400000000000000044001a0198000100000001815000418021a8000000008420402840aaaaaa940500100154045550a84855281004040a200000a02c210a002aa950000461002a608
+_HC_IFC_PRODUCT_TYPES = frozenset(n for i, n in enumerate(sorted(_HC_IFC4_NAMES)) if _HC_IFC_PRODUCT_MASK & (1 << i))
+_HC_IFC_REP_IDX = {name: 6 for name in _HC_IFC_PRODUCT_TYPES}
 
 def analyze_ifc(data):
     """P0-2: static IFC structure flags (no ifcopenshell needed)."""
@@ -6380,18 +6366,27 @@ def analyze_ifc(data):
     rec["ifc_pds_bad"] = pds_bad
     rec["ifc_pds_bad_n"] = pds_bad
     rec["ifc_pds_bad_first"] = pds_first
-    _ro = {}
-    for _e, (_t, _a) in ents.items():
-        if _t == "IFCSHAPEREPRESENTATION": _ro.setdefault(_e, [])
-        elif _t == "IFCPRODUCTDEFINITIONSHAPE":
-            _p = _ifc_split(_a)
-            if len(_p) >= 3:
-                for _r in set(re.findall(r"#\s*(\d+)", _p[2])): _ro.setdefault(int(_r), []).append(_e)
-        elif _t in ("IFCREPRESENTATIONMAP", "IFCSHAPEASPECT"):
-            for _r in set(re.findall(r"#\s*(\d+)", _a)): _ro.setdefault(int(_r), []).append(-1)
-    _sh = [(_r, len(_o), -1 in _o) for _r, _o in _ro.items() if len(_o) != 1 or (-1 in _o and len(_o) > 1)]
+    # QA B1: count only real IfcShapeRepresentation targets.  RepMap reads
+    # MappedRepresentation (attr 1); ShapeAspect reads ShapeRepresentations (0).
+    _sr = {e for e, (t, a) in ents.items() if t == "IFCSHAPEREPRESENTATION"}
+    _po = {}; _ru = set(); _rt = ("IFCPRODUCTDEFINITIONSHAPE", "IFCREPRESENTATIONMAP", "IFCSHAPEASPECT")
+    for e, (t, a) in ents.items():
+        if t not in _rt: continue
+        _p = _ifc_split(a)
+        if t == "IFCPRODUCTDEFINITIONSHAPE" and len(_p) > 2:
+            for m in set(re.findall(r"#\s*(\d+)", _p[2])):
+                r = int(m)
+                if r in _sr: _po.setdefault(r, []).append(e)
+        elif t == "IFCREPRESENTATIONMAP" and len(_p) > 1:
+            m = re.match(r"#\s*(\d+)$", _p[1].strip())
+            if m and int(m.group(1)) in _sr: _ru.add(int(m.group(1)))
+        elif _p:
+            for m in set(re.findall(r"#\s*(\d+)", _p[0])):
+                if int(m) in _sr: _ru.add(int(m))
+    _sh = [(r, len(_po.get(r, [])), r in _ru) for r in sorted(_sr)
+           if len(_po.get(r, [])) > 1 or (r not in _po and r not in _ru)]
     rec["ifc_shared_shape_rep_n"] = len(_sh)
-    rec["ifc_shared_shape_rep_first"] = ["#%d (n=%d%s)" % (_r, _n - int(_x), " orphan" if _n == 0 else "") for _r, _n, _x in _sh[:4]]
+    rec["ifc_shared_shape_rep_first"] = ["#%d (n=%d%s)" % (_r, _n, " orphan" if _n == 0 else "") for _r, _n, _u in _sh[:4]]
     _mp = []
     for _e, (_t, _a) in ents.items():
         _ix = _HC_IFC_REP_IDX.get(_t)

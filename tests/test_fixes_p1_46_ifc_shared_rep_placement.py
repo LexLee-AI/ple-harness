@@ -1,8 +1,9 @@
 """P1-46: IFC WR11 shared ShapeRepresentation + missing ObjectPlacement lint.
 
-Batch AJ mep had only 5 EXPRESS violations (4 WR11 shared reps + 1 IfcSlab
-without ObjectPlacement) yet scored 0.  These counters make analyze_ifc /
-_hc_ifc_defects catch them before a plan-only self-stop.
+Post-merge QA (R204, Issue #4 comment 8071326854) found three blockers:
+B1 valid shared MappingOrigin falsely flagged WR11; B2 only 34/155 concrete
+IfcProduct subtypes were covered; B3 the clean fixture itself had a PDS->PDS
+reference.  This file locks the corrected behavior.
 """
 import os
 import sys
@@ -22,9 +23,16 @@ analyze_ifc = NS["analyze_ifc"]
 
 def _model(shared=True, missing_placement=True):
     slab_place = "$" if missing_placement else "#5"
-    wall_rep = "#21" if shared else "#34"
-    slab_rep = "#21" if shared else "#33"
-    wall_extra = "" if shared else "\n#34=IFCSHAPEREPRESENTATION(#22,'Body','SweptSolid',(#23));"
+    if shared:
+        wall_rep = "#21"
+        slab_rep = "#21"
+        wall_extra = ""
+        slab_extra = ""
+    else:
+        wall_rep = "#34"
+        slab_rep = "#35"
+        wall_extra = "\n#34=IFCSHAPEREPRESENTATION(#22,'Body','SweptSolid',(#23));"
+        slab_extra = "\n#35=IFCSHAPEREPRESENTATION(#22,'Body','SweptSolid',(#23));"
     return f"""ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
@@ -45,14 +53,20 @@ DATA;
 #24=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.,1.);
 #25=IFCDIRECTION((0.,0.,1.));
 #30=IFCSLAB('0000000000000000000004',$,'F',$,$,{slab_place},#31,$,$);
-#31=IFCPRODUCTDEFINITIONSHAPE($,$,({slab_rep}));
+#31=IFCPRODUCTDEFINITIONSHAPE($,$,({slab_rep}));{slab_extra}
 #32=IFCWALL('0000000000000000000005',$,'W',$,$,#5,#33,$,$);
 #33=IFCPRODUCTDEFINITIONSHAPE($,$,({wall_rep}));{wall_extra}
 #40=IFCUNITASSIGNMENT((#41));
 #41=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#80=IFCRELAGGREGATES('0000000000000000000080',$,$,$,#1,(#2));
+#81=IFCRELAGGREGATES('0000000000000000000081',$,$,$,#2,(#3));
 ENDSEC;
 END-ISO-10303-21;
 """
+
+
+def _append_before_end(text, extra):
+    return text.replace("ENDSEC;\nEND-ISO-10303-21;", extra + "\nENDSEC;\nEND-ISO-10303-21;")
 
 
 def test_bad_model_is_caught():
@@ -69,6 +83,8 @@ def test_bad_model_is_caught():
 
 def test_clean_model_has_zero_counts():
     r = analyze_ifc(_model(shared=False, missing_placement=False).encode())
+    assert r["ifc_pds_bad"] == 0, r
+    assert r["ifc_rep_bad"] == 0, r
     assert r["ifc_shared_shape_rep_n"] == 0, r
     assert r["ifc_product_missing_placement_n"] == 0, r
     ds = serve._hc_ifc_defects("output/model.ifc", r)
@@ -83,12 +99,84 @@ def test_selfstop_count_keys_include_new_checks():
 
 
 def test_orphan_shape_rep_is_wr11():
-    text = _model(shared=False, missing_placement=False).replace(
-        "ENDSEC;\nEND-ISO-10303-21;",
-        "#50=IFCSHAPEREPRESENTATION(#22,'Body','SweptSolid',(#23));\n"
-        "ENDSEC;\nEND-ISO-10303-21;")
+    text = _append_before_end(
+        _model(shared=False, missing_placement=False),
+        "#50=IFCSHAPEREPRESENTATION(#22,'Body','SweptSolid',(#23));")
     r = analyze_ifc(text.encode())
     assert r["ifc_shared_shape_rep_n"] == 1, r
     assert "orphan" in r["ifc_shared_shape_rep_first"][0]
     joined = "\n".join(serve._hc_ifc_defects("output/model.ifc", r))
     assert "WR11" in joined and "orphan" in joined
+
+
+def test_valid_shared_mapping_origin_not_wr11():
+    """QA B1: two IfcRepresentationMap may share MappingOrigin; only their
+    MappedRepresentation refs are relevant and each rep is legitimately used."""
+    text = _append_before_end(
+        _model(shared=False, missing_placement=False),
+        "#60=IFCAXIS2PLACEMENT3D(#7,$,$);\n"
+        "#61=IFCSHAPEREPRESENTATION(#22,'Body','SweptSolid',(#23));\n"
+        "#62=IFCSHAPEREPRESENTATION(#22,'Body','SweptSolid',(#23));\n"
+        "#63=IFCREPRESENTATIONMAP(#60,#61);\n"
+        "#64=IFCREPRESENTATIONMAP(#60,#62);")
+    r = analyze_ifc(text.encode())
+    assert r["ifc_shared_shape_rep_n"] == 0, r
+    assert r["ifc_pds_bad"] == 0, r
+    assert r["ifc_rep_bad"] == 0, r
+    joined = "\n".join(serve._hc_ifc_defects("output/model.ifc", r))
+    assert "WR11" not in joined
+
+
+def test_missing_placement_pipe_segment_is_caught():
+    """QA B2: IfcPipeSegment is a concrete IfcProduct subtype (previously absent)."""
+    text = _append_before_end(
+        _model(shared=False, missing_placement=False),
+        "#70=IFCPIPESEGMENT('0000000000000000000070',$,'Pipe',$,$,$,#71,$,$);\n"
+        "#71=IFCPRODUCTDEFINITIONSHAPE($,$,(#72));\n"
+        "#72=IFCSHAPEREPRESENTATION(#22,'Body','SweptSolid',(#23));")
+    r = analyze_ifc(text.encode())
+    assert r["ifc_product_missing_placement_n"] == 1, r
+    assert "#70 IFCPIPESEGMENT" in r["ifc_product_missing_placement_first"][0], r
+
+
+def test_rep_idx_covers_all_concrete_ifcproduct_subtypes():
+    """QA B2: schema-generated coverage, no non-product typo keys."""
+    idx = NS["_HC_IFC_REP_IDX"]
+    assert len(idx) == 155, len(idx)
+    assert set(idx.values()) == {6}
+    assert "IFCSTOREY" not in idx and "IFCENERGYDEVICE" not in idx
+    for name in ("IFCPIPESEGMENT", "IFCPIPEFITTING", "IFCAIRTERMINAL", "IFCVALVE",
+                 "IFCPUMP", "IFCDUCTSEGMENT", "IFCBEAMSTANDARDCASE",
+                 "IFCCOLUMNSTANDARDCASE", "IFCCHIMNEY", "IFCWALL"):
+        assert name in idx, name
+    try:
+        from ifcopenshell import ifcopenshell_wrapper as _w
+    except Exception:
+        return
+    sch = _w.schema_by_name("IFC4")
+    prod = sch.declaration_by_name("IfcProduct")
+    got = set()
+
+    def _walk(d):
+        for sub in d.subtypes() or []:
+            _walk(sub)
+            if not sub.is_abstract():
+                got.add(sub.name().upper())
+
+    _walk(prod)
+    assert set(idx) == got, (set(idx) ^ got)
+
+
+def main():
+    test_bad_model_is_caught()
+    test_clean_model_has_zero_counts()
+    test_selfstop_count_keys_include_new_checks()
+    test_orphan_shape_rep_is_wr11()
+    test_valid_shared_mapping_origin_not_wr11()
+    test_missing_placement_pipe_segment_is_caught()
+    test_rep_idx_covers_all_concrete_ifcproduct_subtypes()
+    print("ok")
+
+
+if __name__ == "__main__":
+    main()
