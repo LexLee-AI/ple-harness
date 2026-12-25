@@ -615,12 +615,43 @@ V4_MEMO = (
     "The governing benchmark elevation is the 2026-03 as-built survey (R-204 cover sheet).\n"
     "D* equals 3.74 m using H = 12.6 m and Q = 8.5 m3/s per NFPA 92 Eq. 5.5.1.\n"
 )
+V4_CC = (
+    "# Criterion conclusions\n"
+    "C1: Criterion: \"State which benchmark elevation governs.\" |"
+    " Conclusion: met | Basis: R-204.pdf \u00a71.2 = 2026-03 as-built\n"
+    "C2: Criterion: \"Recompute D* from the design fire.\" |"
+    " Conclusion: met | Basis: calc.xlsx Table 2 = 3.74 m\n"
+    "C3: Criterion: \"The governing benchmark elevation is the 2026-03"
+    " as-built survey.\" | Conclusion: met |"
+    " Basis: R-204.pdf \u00a71.2 = 2026-03 as-built\n"
+    "C4: Criterion: \"D* equals 3.74 m using H = 12.6 m and Q = 8.5"
+    " m3/s.\" | Conclusion: met | Basis: NFPA-92.pdf Section 5.5.1 = 3.74 m\n"
+    "C5: Criterion: \"The later signed revision governs the benchmark"
+    " elevation.\" | Conclusion: met |"
+    " Basis: R-204.pdf page 1 = signed 2026-03\n"
+    "C6: Criterion: \"The design fire gives H = 12.6 m and Q = 8.5"
+    " m3/s.\" | Conclusion: met | Basis: design.xlsx Table 4 = H 12.6 m\n"
+    "C7: Criterion: \"Reports the review date stated in the header.\" |"
+    " Conclusion: met | Basis: R-204.pdf Header 1 = 2026-03\n"
+    "C8: Criterion: \"Names the requested capacity for this review.\" |"
+    " Conclusion: met | Basis: Application.pdf Section 1 = 1800 kW\n"
+    "C9: Criterion: \"Lists the record documents opened for the review.\" |"
+    " Conclusion: met | Basis: Register.pdf Item 12 = 4 documents\n"
+    "C10: Criterion: \"States the disposition reached for the review.\" |"
+    " Conclusion: met | Basis: R-204.pdf Section 9 = verified 2026-03\n"
+    "C11: Criterion: \"Identifies the responsible reviewer for the"
+    " verification.\" | Conclusion: met |"
+    " Basis: R-204.pdf page 1 = Geotechnical Reviewer 2026-03\n"
+    "C12: Criterion: \"Gives the revision date of the governing drawing.\""
+    " | Conclusion: met | Basis: R-204.pdf page 1 = 2026-03\n"
+)
 V4_DA = (
     "# Direct answers\n"
     "A1: The 2026-03 as-built survey governs because it is the later signed"
     " revision. | Basis: R-204 cover sheet \u00a71.2 | Confidence: high\n"
     "A2: D* equals 3.74 m using H 12.6 m and Q 8.5 m3/s. | Basis: NFPA 92"
     " Eq. 5.5.1 | Confidence: med\n"
+    + V4_CC
 )
 V4_QUOTE1 = "The governing benchmark elevation is the 2026-03 as-built survey (R-204 cover sheet)."
 V4_QUOTE2 = "D* equals 3.74 m using H = 12.6 m and Q = 8.5 m3/s per NFPA 92 Eq. 5.5.1."
@@ -1611,6 +1642,7 @@ V4_DA_ONLY_A1 = (
     "# Direct answers\n"
     "A1: The 2026-03 as-built survey governs because it is the later signed"
     " revision. | Basis: R-204 cover sheet \u00a71.2 | Confidence: high\n"
+    + V4_CC
 )
 
 

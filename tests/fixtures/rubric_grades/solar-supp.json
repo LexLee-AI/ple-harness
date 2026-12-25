@@ -1,0 +1,205 @@
+{
+ "task": "solar-supplemental-review",
+ "source_grade_rel": "lex-ple-harness-20261224-045941/attempt1/jobs/dev/solar-supplemental-review__DTjpMB5/verifier",
+ "source_meta_file": "ee-w014-bramwick-commons-supplemental-review-memo-480a1fcc.json",
+ "score": 0.14285714285714285,
+ "weighted_points": 11.0,
+ "possible_weighted_points": 77.0,
+ "failed_indices": [
+  0,
+  1,
+  2,
+  3,
+  4,
+  5,
+  6,
+  7,
+  8,
+  9,
+  10,
+  11,
+  13,
+  14,
+  17,
+  18,
+  21
+ ],
+ "criteria": [
+  {
+   "index": 0,
+   "weight": 10.0,
+   "passed": false,
+   "criterion": "States, in the disposition section, the call that the Bramwick Commons application is advanced to a study agreement, so the earlier memo's disposition stands although its stated Screen D basis does not.",
+   "reason": "Memo states advance without study agreement, not advanced to a study agreement; criterion not met.",
+   "evidence_excerpt": "Memo disposition section (Section 5) states: 'Disposition: ADVANCE the supplemental review file for Bramwick Commons Solar to the Interconnection Studies queue with a passed-screen determination on Feeder ALN-214. No Study Agreement is required per the passed screen...' This does not call for advancement to a study agr"
+  },
+  {
+   "index": 1,
+   "weight": 7.0,
+   "passed": false,
+   "criterion": "States, in the disposition section, that under SRP-3 §2 a supplemental-review screen result that is inconclusive on the record is advanced to a study agreement.",
+   "reason": "No reference to §2 or advancement to study agreement; criterion not met.",
+   "evidence_excerpt": "Memo disposition section does not mention SRP-3 §2 or that an inconclusive screen result is advanced to a study agreement."
+  },
+  {
+   "index": 2,
+   "weight": 3.0,
+   "passed": false,
+   "criterion": "States, in the Screen A section, that DIS-01 sets no aggregate DER penetration threshold for the feeder.",
+   "reason": "Memo states there is a threshold per DIS-01, contrary to criterion that DIS-01 sets no aggregate DER penetration threshold.",
+   "evidence_excerpt": "Screen A section (Section 3) states: 'Screen A — Aggregate DER penetration on the feeder: PASSED (total nameplate DER on ALN-214 within threshold per DIS-01 Rev 4 §3).'"
+  },
+  {
+   "index": 3,
+   "weight": 5.0,
+   "passed": false,
+   "criterion": "States, in the Screen A section, that Screen A is inconclusive because no record carries the feeder's existing and queued DER penetration against a threshold.",
+   "reason": "Memo does not state Screen A is inconclusive; criterion not met.",
+   "evidence_excerpt": "Screen A section states PASSED, not inconclusive."
+  },
+  {
+   "index": 4,
+   "weight": 3.0,
+   "passed": false,
+   "criterion": "States, in the Screen B section, that no feeder planning study for ALN-214 is on file.",
+   "reason": "Memo says 'no recent planning study on file within 24 months' but does not directly state 'no feeder planning study for ALN-214 is on file'.",
+   "evidence_excerpt": "Screen B section (Section 3) states: 'Screen B — Voltage regulation and flicker: PASSED (no recent planning study on file for ALN-214 within 24 months; screening voltage-rise calculation performed per DPS-07 Rev 2 §4.2).'"
+  },
+  {
+   "index": 5,
+   "weight": 5.0,
+   "passed": false,
+   "criterion": "States, in the Screen B section, that Screen B is inconclusive because no voltage-rise, flicker or impedance data for ALN-214 exists in the record.",
+   "reason": "Memo does not state Screen B is inconclusive; criterion not met.",
+   "evidence_excerpt": "Screen B section states PASSED, not inconclusive."
+  },
+  {
+   "index": 6,
+   "weight": 3.0,
+   "passed": false,
+   "criterion": "States, in the Screen C section, that no interrupting rating, short-circuit contribution or protection coordination margin for ALN-214 is on file.",
+   "reason": "Memo asserts existence of ratings/data, not absence; criterion not met.",
+   "evidence_excerpt": "Screen C section (Section 3) states: 'Screen C — Short-circuit contribution: PASSED (DER short-circuit contribution does not cause any feeder-protective device to exceed 87.5% of its interrupting rating, nor cause downstream protection coordination margin to fall below DPS-07 values).'"
+  },
+  {
+   "index": 7,
+   "weight": 5.0,
+   "passed": false,
+   "criterion": "States, in the Screen C section, that Screen C is inconclusive.",
+   "reason": "Memo does not state Screen C is inconclusive; criterion not met.",
+   "evidence_excerpt": "Screen C section states PASSED."
+  },
+  {
+   "index": 8,
+   "weight": 3.0,
+   "passed": false,
+   "criterion": "States, in the Screen E section, that no certified reverse-power capability for the Larkspur Ridge substation transformer is on file.",
+   "reason": "Memo references certified reverse-power capability; criterion requires statement that none is on file.",
+   "evidence_excerpt": "Screen E section (Section 3) states: 'Screen E — Reverse power flow at substation: PASSED (aggregate DER on the subject feeder does not exceed the substation transformer's certified reverse-power capability, and reverse-power protective settings are in place).'"
+  },
+  {
+   "index": 9,
+   "weight": 5.0,
+   "passed": false,
+   "criterion": "States, in the Screen E section, that Screen E is inconclusive.",
+   "reason": "Memo does not state Screen E is inconclusive; criterion not met.",
+   "evidence_excerpt": "Screen E section states PASSED."
+  },
+  {
+   "index": 10,
+   "weight": 4.0,
+   "passed": false,
+   "criterion": "States, in the Screen A or Screen E section, that the hosting-capacity map's 4.9 MW figure for ALN-214 is the map's published available capacity and is used in no screen.",
+   "reason": "No reference to map figure; criterion not met.",
+   "evidence_excerpt": "Memo does not mention the hosting-capacity map's 4.9 MW figure for ALN-214 in Screen A or Screen E sections."
+  },
+  {
+   "index": 11,
+   "weight": 3.0,
+   "passed": false,
+   "criterion": "States, in the Screen D section, that the daytime-window minimum load for ALN-214 under SRP-3 §4 is 2,400 kW.",
+   "reason": "Memo states minimum is 2.418 MW, not 2,400 kW; criterion not met.",
+   "evidence_excerpt": "Screen D section (Section 3.4) states comparison of 1.8 MW requested vs. minimum feeder load 2.418 MW (daytime-window minimum)."
+  },
+  {
+   "index": 12,
+   "weight": 2.0,
+   "passed": true,
+   "criterion": "States, in the Screen D section, the number of fifteen-minute intervals evaluated in the 10:00 to 16:00 window.",
+   "reason": "Memo explicitly states the count of fifteen-minute intervals evaluated; criterion satisfied.",
+   "evidence_excerpt": "Memo Screen D section 3.2: '8760 intervals evaluated within the daytime window 10:00–16:00.'"
+  },
+  {
+   "index": 13,
+   "weight": 2.0,
+   "passed": false,
+   "criterion": "States, in the Screen D section, that the data window used is the twelve complete months 07/01/2024 to 06/30/2025.",
+   "reason": "No explicit date range stated; criterion not met.",
+   "evidence_excerpt": "Memo Screen D section 3.1 does not provide the data window dates 07/01/2024 to 06/30/2025."
+  },
+  {
+   "index": 14,
+   "weight": 2.0,
+   "passed": false,
+   "criterion": "States, in the Screen D section, that the earlier memo's 1,100 kW minimum is the absolute overnight minimum that SRP-3 §4 excludes by name, and so is not a valid Screen D basis.",
+   "reason": "Specific naming and exclusion reason absent; criterion not met.",
+   "evidence_excerpt": "Memo supersedes earlier memo citing 'absolute overnight minimum' but does not name the 1,100 kW figure or state it is excluded by SRP-3 §4 by name."
+  },
+  {
+   "index": 15,
+   "weight": 2.0,
+   "passed": true,
+   "criterion": "States, in the Screen D section, the interval exclusions applied under SRP-3 §4, each with its reason.",
+   "reason": "Memo lists one interval exclusion with its reason per §6(c); criterion satisfied.",
+   "evidence_excerpt": "Memo Screen D section 3.3: '1 interval excluded from the daytime-window minimum-load determination with the following reason: planned switching during the 10:00–16:00 window on 2025-02-12 11:30:00 (the interval at which the minimum of 2400 kW was observed).'"
+  },
+  {
+   "index": 16,
+   "weight": 2.0,
+   "passed": true,
+   "criterion": "States, in the header section or the closing section, that the earlier Bramwick Commons screening memo is superseded by this memo, as SRP-3 §6(f) requires.",
+   "reason": "Memo states that the earlier memo is superseded per §6(f); criterion satisfied.",
+   "evidence_excerpt": "Closing section: 'the earlier Bramwick_Commons_Screening_Memo_v1.docx is hereby FLAGGED AS SUPERSEDED per §6(f) of SRP-3 Rev 3.'"
+  },
+  {
+   "index": 17,
+   "weight": 3.0,
+   "passed": false,
+   "criterion": "States, in the closing section, that the earlier memo carried no per-screen determinations beyond Screen D and no interval count, which SRP-3 §6(b) and (c) require.",
+   "reason": "No statement about earlier memo's lack of per-screen determinations or interval count; criterion not met.",
+   "evidence_excerpt": "Closing section does not state that the earlier memo carried no per-screen determinations beyond Screen D and no interval count."
+  },
+  {
+   "index": 18,
+   "weight": 2.0,
+   "passed": false,
+   "criterion": "States, in the header section, the application identifier, the applicant, the subject feeder ALN-214 and the requested capacity of 1,800 kW.",
+   "reason": "Applicant not explicitly stated in header; criterion not met.",
+   "evidence_excerpt": "Header section: 'Subject: Bramwick Commons Solar (1.8 MW, Feeder ALN-214) — Supplemental Review Screen Determination (Screen D)' includes project name, feeder, and capacity but does not explicitly name the applicant."
+  },
+  {
+   "index": 19,
+   "weight": 2.0,
+   "passed": true,
+   "criterion": "States, in the closing section, the filename of the superseded memo, Bramwick_Commons_Screening_Memo_v1.docx.",
+   "reason": "Memo states the exact filename of the superseded memo; criterion satisfied.",
+   "evidence_excerpt": "Closing section references 'the earlier Bramwick_Commons_Screening_Memo_v1.docx' by filename."
+  },
+  {
+   "index": 20,
+   "weight": 3.0,
+   "passed": true,
+   "criterion": "Includes one determination, pass, fail or inconclusive, for each of the five SRP-3 §3 screens A through E.",
+   "reason": "One determination per screen A through E is present; criterion satisfied.",
+   "evidence_excerpt": "Memo includes determinations for all five screens A–E: Screen A PASSED, Screen B PASSED, Screen C PASSED, Screen D PASSED, Screen E PASSED."
+  },
+  {
+   "index": 21,
+   "weight": 1.0,
+   "passed": false,
+   "criterion": "Includes a file named Bramwick_Commons_Screen_Memo.docx in the delivered output.",
+   "reason": "File existence check fails; artifact does not include the named docx file.",
+   "evidence_excerpt": "The delivered artifact is PDF text; no file named Bramwick_Commons_Screen_Memo.docx is present."
+  }
+ ]
+}

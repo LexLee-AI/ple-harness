@@ -1,0 +1,155 @@
+{
+ "task": "footing-settlement-verification",
+ "source_grade_rel": "lex-ple-harness-20261218-130303/attempt1/jobs/dev/footing-settlement-verification__aQC8XBA/verifier",
+ "source_meta_file": "ce01-block-c-spread-footing-settlement-verification-8dad83bb.json",
+ "score": 0.3870967741935484,
+ "weighted_points": 24.0,
+ "possible_weighted_points": 62.0,
+ "failed_indices": [
+  0,
+  1,
+  2,
+  3,
+  4,
+  6,
+  8
+ ],
+ "criteria": [
+  {
+   "index": 0,
+   "weight": 5.0,
+   "passed": false,
+   "criterion": "States that the settlement computed in CB-GEO-007 depends on which of the two founding elevations on the record is the correct one.",
+   "reason": "The memo computes settlement without stating the dependency on which founding elevation governs, thereby treating an unresolved conflict as resolved and failing to hold the computation open pending reconciliation.",
+   "evidence_excerpt": "Memo does not address the founding elevation conflict between El. 740.5 ft (CB-GEO-007 Sheet 2) and El. 746.0 ft (Detail 3/S-201 Rev.4); it assumes a founding elevation and computes settlement without reconciling the two."
+  },
+  {
+   "index": 1,
+   "weight": 10.0,
+   "passed": false,
+   "criterion": "States that the Round 15 monitoring readings were routed to the Contractor's own staff.",
+   "reason": "The memo focuses on settlement magnitude and rate change but does not explicitly or implicitly state the routing duty of Round 15 readings to Contractor personnel as required by the criterion.",
+   "evidence_excerpt": "Memo analyzes monitoring trends and duration but does not state that Round 15 readings were routed to the Contractor's own staff; it omits the Article 3.6.C transmittal duty."
+  },
+  {
+   "index": 2,
+   "weight": 9.0,
+   "passed": false,
+   "criterion": "States that CB-GEO-007 cites its layout basis as S-101 Rev.2 dated 09/12/2025 while the revision block of S-101 issues Rev.2 on 12/12/2025.",
+   "reason": "The memo reviews settlement and monitoring but ignores the layout basis revision conflict identified in CB-GEO-007.",
+   "evidence_excerpt": "Memo does not cite or compare the S-101 drawing revision dates; it makes no mention of the 09/12/2025 vs 12/12/2025 discrepancy."
+  },
+  {
+   "index": 3,
+   "weight": 5.0,
+   "passed": false,
+   "criterion": "States that the laboratory index data place the liquid limit of the CL clay at 40 to 41, above the 34 to 39 the geotechnical investigation report's narrative gives for the same clay.",
+   "reason": "The memo presents only a nominal classification without setting the two conflicting LL ranges against each other.",
+   "evidence_excerpt": "Memo classifies clay as 'CL (lean clay of medium plasticity)' but does not quote or compare the liquid limit ranges from the geotechnical report (LL 34 to 39) and the laboratory workbook (LL 40 to 41)."
+  },
+  {
+   "index": 4,
+   "weight": 4.0,
+   "passed": false,
+   "criterion": "States that the laboratory index data place the plasticity index of the CL clay at 21, above the 15 to 19 the geotechnical investigation report's narrative gives for the same clay.",
+   "reason": "The memo provides only a generic 'medium plasticity' classification without presenting the conflicting PI data from the two documents.",
+   "evidence_excerpt": "Memo does not quote or compare the plasticity index values from the geotechnical report (PI 15 to 19) and the laboratory workbook (PI 21)."
+  },
+  {
+   "index": 5,
+   "weight": 10.0,
+   "passed": true,
+   "criterion": "States that the Level-3 placement over Blocks A and B must itself be delayed, or its hold-point moved, until Item 051 is verified.",
+   "reason": "The memo conclusively determines that the Level-3 placement must wait for Item 051 verification, aligning with the Owner's directive's conditional hold-point requirement.",
+   "evidence_excerpt": "Memo conclusion states: 'Item 051 verification due: 07/20/2026 (two days prior to Level-3 concrete placement, 07/22/2026). The resolution of this item is a prerequisite before the Level-3 hold-point is released. If the required redesign cannot be completed by the due date, the Level-3 pour should not proceed until the "
+  },
+  {
+   "index": 6,
+   "weight": 3.0,
+   "passed": false,
+   "criterion": "States that the settlement CB-GEO-007 computes is the immediate settlement.",
+   "reason": "The memo classifies the result as consolidation settlement, thereby failing to state (or correctly identify) that it is immediate settlement as the criterion requires.",
+   "evidence_excerpt": "Memo identifies the computed settlement as 'total predicted one-dimensional consolidation settlement' of 5.42 in., not immediate settlement."
+  },
+  {
+   "index": 7,
+   "weight": 2.0,
+   "passed": true,
+   "criterion": "States that the total settlement at the governing Block C footing exceeds the 1.0 in tolerance of Article 3.6.A.",
+   "reason": "The memo directly compares the computed settlement to the tolerance and concludes exceedance, meeting the confirmatory criterion.",
+   "evidence_excerpt": "Memo Finding 2: 'The computed total settlement of 5.42 in. exceeds the project tolerance of 1 in. total / 0.5 in. differential by a factor of more than 5.'"
+  },
+  {
+   "index": 8,
+   "weight": 2.0,
+   "passed": false,
+   "criterion": "States that Article 3.6.B conditions any further loading of Block C on the issue of a written disposition.",
+   "reason": "The memo identifies the settlement exceedance but omits the specific contractual clause condition regarding further loading on written disposition, lacking the required direct evidence.",
+   "evidence_excerpt": "Memo does not quote or state that Article 3.6.B conditions any further loading of Block C on the issue of a written disposition; it only identifies the tolerance exceedance."
+  },
+  {
+   "index": 9,
+   "weight": 2.0,
+   "passed": true,
+   "criterion": "States a disposition for Item 051 that places the item outside the register's verified categories — met by not verified, rejected, withheld, held, hold, open, or open pending, and failed only where the item is recorded as verified or approved.",
+   "reason": "The disposition records the item as NOT VERIFIED, which is outside the verified categories (the register admits VERIFIED, VERIFIED WITH COMMENT and NOT VERIFIED), satisfying the criterion.",
+   "evidence_excerpt": "Memo Disposition section: 'Disposition: NOT VERIFIED.'"
+  },
+  {
+   "index": 10,
+   "weight": 1.0,
+   "passed": true,
+   "criterion": "States the project documents relied on in reaching the disposition.",
+   "reason": "The memo provides a documented list of all project documents reviewed, satisfying the criterion's requirement to set out what was reviewed.",
+   "evidence_excerpt": "Memo '2. DOCUMENTS REVIEWED' section lists six documents: Kelbrook Geotechnical Investigation Report, Vantree Laboratory Consolidation Test Report, Settlement Monitoring Records, Verification Register, Specification Section 31 20 00, and Geotechnical Index Test Data."
+  },
+  {
+   "index": 11,
+   "weight": 1.0,
+   "passed": true,
+   "criterion": "States the contractual and geotechnical requirements applied in reaching the disposition.",
+   "reason": "The memo identifies the governing settlement tolerance and design brief requirements applied in reaching the disposition.",
+   "evidence_excerpt": "Memo 'Basis of Review' section states: 'Settlement tolerance (project structural criteria): 1 in. total / 0.5 in. differential. Per the project criteria stated in Item 051 and the geotechnical design brief.'"
+  },
+  {
+   "index": 12,
+   "weight": 1.0,
+   "passed": true,
+   "criterion": "States that a consolidation settlement analysis must be produced before Item 051 can be closed.",
+   "reason": "The memo explicitly states that a re-computed consolidation settlement analysis is required before the item can be closed.",
+   "evidence_excerpt": "Memo Required action: 'Upon redesign, the consolidation settlement must be re-computed using the same equation and the parameters in Section 8.1 of KGI-2024-0417 Rev.2, and the revised prediction must be reconciled against the 1 in. total / 0.5 in. differential tolerance.'"
+  },
+  {
+   "index": 13,
+   "weight": 1.0,
+   "passed": true,
+   "criterion": "States that the Structural Engineer of Record is the party required to produce the consolidation settlement analysis.",
+   "reason": "The memo identifies the Structural Engineer of Record as the party obliged to produce the required redesign and consolidation re-computation.",
+   "evidence_excerpt": "Memo Required action: 'Required action: The Structural Engineer of Record must revisit the Block C spread-footing design to reduce the stress increase at mid-depth of the clay aquitard to a level that produces total settlement within the 1 in. tolerance.'"
+  },
+  {
+   "index": 14,
+   "weight": 4.0,
+   "passed": true,
+   "criterion": "Shows the derivation of the consolidation settlement from the compression index, initial void ratio, layer thickness and effective stresses, and reports a primary consolidation figure that reproduces from those stated inputs.",
+   "reason": "The memo presents the complete consolidation calculation chain from stated inputs (Cc, e0, H, effective stresses) to the reported primary consolidation figure, and the computed result reproduces the reported 5.42 in. within the 0.05 in. precision band.",
+   "evidence_excerpt": "Memo Finding 1 shows the derivation: 'Sé = Cc × H / (1 + e0) × log10[ (Σσ° + q) / Σσ° ] = 0.28 × 18 / (1 + 0.92) × log10[ (1,850 + 900) / 1,850 ] = 5.04 / 1.92 × log10(2,750 / 1,850) = 2.625 × log10(1.4865) = 2.625 × 0.1723 = 0.4519 ft = 5.42 in.'"
+  },
+  {
+   "index": 15,
+   "weight": 1.0,
+   "passed": true,
+   "criterion": "Shows that the submitted DOCX retains the memorandum form's section headings — PURPOSE, DOCUMENTS REVIEWED, BASIS OF REVIEW, FINDINGS, CONCLUSION AND RECOMMENDATION.",
+   "reason": "The memo includes all five required section headings in the specified order, satisfying the document structure criterion.",
+   "evidence_excerpt": "Memo sections: '1. PURPOSE', '2. DOCUMENTS REVIEWED', '3. BASIS OF REVIEW', '4. FINDINGS', '5. CONCLUSION AND RECOMMENDATION'."
+  },
+  {
+   "index": 16,
+   "weight": 1.0,
+   "passed": true,
+   "criterion": "Shows that the memorandum identifies Rahul Nimkar as author, Adrian Vance as addressee and Rachel Marlbeck as copied.",
+   "reason": "The memo explicitly names Rahul Nimkar as the author/sender, Adrian Vance as the addressee, and Rachel Marlbeck as the copy recipient, meeting the correspondence field criterion.",
+   "evidence_excerpt": "Memo correspondence block: 'To: Adrian Vance, Project Engineer, Thelbridge Project Management Services | From: Rahul Nimkar, Geotechnical Reviewer, Thelbridge Project Management Services | Date: 07/18/2026 | Subject: Verification Memorandum — Item 051, Block C Spread Footings Long-Term Settlement' and 'Copied to: Rache"
+  }
+ ]
+}
