@@ -116,7 +116,8 @@ def test_ad_s0_lint_counts_and_messages():
     assert rec["ifc_unknown_class_n"] == 16, rec.get("ifc_unknown_class_n")
     assert rec["ifc_missing_comma_n"] == 8, rec.get("ifc_missing_comma_n")
     assert rec["ifc_rep_bad"] == 7, rec.get("ifc_rep_bad")
-    assert rec["ifc_pds_bad"] == 8, rec.get("ifc_pds_bad")
+    assert rec["ifc_pds_bad"] == 8 and rec["ifc_pds_bad_n"] == 8, (
+        rec.get("ifc_pds_bad"), rec.get("ifc_pds_bad_n"))
     assert rec["ifc_spatial_orphans_n"] == 9, rec.get("ifc_spatial_orphans_n")
     assert rec["ifc_paren_bad_n"] == 2, rec.get("ifc_paren_bad_n")
     assert rec["ifc_guid_bad"] == 0, rec.get("ifc_guid_bad_first")
@@ -195,7 +196,7 @@ def test_good_fixture_has_no_p1_39_false_positives():
     assert rec["ifc_unknown_class_n"] == 0, rec.get("ifc_unknown_class_first")
     assert rec["ifc_missing_comma_n"] == 0, rec.get("ifc_missing_comma_first")
     assert rec["ifc_rep_bad"] == 0, rec.get("ifc_rep_bad_first")
-    assert rec["ifc_pds_bad"] == 0, rec.get("ifc_pds_bad_first")
+    assert rec["ifc_pds_bad"] == 0 and rec["ifc_pds_bad_n"] == 0, rec.get("ifc_pds_bad_first")
     assert rec["ifc_spatial_orphans_n"] == 0, rec.get("ifc_spatial_orphans_first")
     assert serve._hc_ifc_defects("model.ifc", rec) == [], serve._hc_ifc_defects("model.ifc", rec)
 

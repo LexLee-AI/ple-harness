@@ -5744,6 +5744,7 @@ def analyze_ifc(data):
                     "第 %d 行 #%d %s.Representations->%s（应为 IFCSHAPEREPRESENTATION）" % (
                         ent_lines.get(eid, 0), eid, typ, ", ".join(parts_lbl)))
     rec["ifc_pds_bad"] = pds_bad
+    rec["ifc_pds_bad_n"] = pds_bad
     rec["ifc_pds_bad_first"] = pds_first
     # P1-36-2 / follow-up: IFCRELDEFINESBYPROPERTIES.RelatingPropertyDefinition
     # (attr 6, index 5) is a SELECT of IfcPropertySetDefinition or a set of
