@@ -9670,7 +9670,9 @@ class Agent:
     last = lines[-1] if lines else t
     if last.endswith((":", "：")):
       cue = re.search(
-          r"(?i)\b(let me|let's|i'll|i will|i'm going to|i am going to|"
+          r"(?i)\b(let me(?!\s+(?:know|summari[sz]e|explain|recap|note|"
+          r"mention|outline|describe|provide|answer))|let's|i'll|i will|"
+          r"i'm going to|i am going to|"
           r"i need to|i should|i can now|now i understand|i see the issue|"
           r"i understand now|next,? i|time to|i'm rewriting|i will rewrite|"
           r"let me rewrite|let me fix)\b|让我|我来|我将|我需要|现在开始|接下来我",
@@ -9680,15 +9682,22 @@ class Agent:
     # P1-32: V kit0's final line was a period-terminated promise to fix.
     # P1-33: allow "just"/"first" ("Let me just fix this.") per QA R176.
     # P1-42: search 600 chars (not 240) so long plan-only replies qualify.
+    # P1-45: AK kit1 data-center stopped with a 136B investigation plan
+    # ("Now let me read ... Let me also check ..."); accept investigate/read/
+    # check/examine/inspect/verify/analyze/review/look at/understand cues.
     tail = last[-600:]
     cue = re.search(
         r"(?i)\b(let me|let's|i'll|i will|i'm going to|i am going to|"
         r"i'm now going to|now i(?:'ll| will)|i need to|i should|i must|"
         r"i have to|next,? i|then i|first,? i|time to)\s+"
-        r"(?:(?:just|now|first|also|still|need to|have to|should|must)\s+)*"
+        r"(?:(?:just|now|first|also|still|carefully|thoroughly|closely|"
+        r"quickly|again|need to|have to|should|must)\s+)*"
         r"(fix|rewrite|repair|patch|update|edit|modify|adjust|correct|"
         r"revise|replace|regenerate|write|create|move|remove|delete|add|"
-        r"insert|change|apply|implement|finish|complete)\b"
+        r"insert|change|apply|implement|finish|complete|read|check|"
+        r"examine|inspect|verify|analyse|analyze|review|understand|"
+        r"investigate|explore|search|locate|probe|validate|diagnose|"
+        r"audit|look\s+(?:at|into))\b"
         r"|(?:让我|我来|我这就|现在(?:就)?(?:修复|重写|修正|修好|修改|改正|移动|删除|添加))",
         tail,
     )
