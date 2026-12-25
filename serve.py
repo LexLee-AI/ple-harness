@@ -7658,331 +7658,315 @@ def _scan_bad_ifc_missing_globalid(sp):
 
 
 def _scan_bad_ifc_api_order(sp, tree=None):
-  """P1-44: AST IFC API-order + PlacementRelTo parent lint (no ifcopenshell import)."""
+  """P1-44: AST IFC API-order/helper + PlacementRelTo parent lint (no ifcopenshell import)."""
   try:
-    import ast
+    import ast as A
     if tree is None:
-      tree = ast.parse(open(sp, encoding="utf-8", errors="replace").read())
+      tree = A.parse(open(sp, encoding="utf-8", errors="replace").read())
   except Exception:
     return []
-  DEP = set("""unit.assign_unit unit.remove_unit context.add_context
-georeference.add_georeferencing georeference.edit_georeferencing
-georeference.remove_georeferencing classification.add_classification
-alignment.create alignment.create_as_offset_curve alignment.create_as_polyline
-document.add_information resource.add_resource sequence.add_work_calendar
-sequence.add_work_plan sequence.add_work_schedule sequence.assign_work_plan
-sequence.remove_task sequence.remove_work_calendar sequence.remove_work_plan
-sequence.remove_work_schedule""".split())
-  al = {}
-  for n in ast.walk(tree):
-    if isinstance(n, ast.Import):
+  N=A.Name; At=A.Attribute; Ca=A.Call; Co=A.Constant; T=(A.Tuple,A.List)
+  Ex=A.expr; Sm=A.stmt
+  DEP=set("unit.assign_unit unit.remove_unit context.add_context georeference.add_georeferencing georeference.edit_georeferencing georeference.remove_georeferencing classification.add_classification alignment.create alignment.create_as_offset_curve alignment.create_as_polyline document.add_information resource.add_resource".split())
+  DEP|={"sequence."+x for x in "add_work_calendar add_work_plan add_work_schedule assign_work_plan remove_task remove_work_calendar remove_work_plan remove_work_schedule".split()}
+  al={}
+  for n in A.walk(tree):
+    if isinstance(n,A.Import):
       for a in n.names:
-        if a.name.startswith("ifcopenshell.api") and a.asname:
-          al[a.asname] = a.name
-    elif isinstance(n, ast.ImportFrom):
-      md = n.module or ""
-      if md.startswith("ifcopenshell.api"):
+        if a.name.startswith("ifcopenshell") and a.asname:
+          al[a.asname]=a.name
+    elif isinstance(n,A.ImportFrom):
+      md=n.module or ""
+      if md.startswith("ifcopenshell"):
         for a in n.names:
-          if a.name != "*":
-            al[a.asname or a.name] = md + "." + a.name
+          if a.name!="*":
+            al[a.asname or a.name]=md+"."+a.name
 
-  def dname(e):
-    if isinstance(e, ast.Name):
+  def dn(e):
+    if isinstance(e,N):
       return e.id
-    if isinstance(e, ast.Attribute):
-      b = dname(e.value)
-      return b + "." + e.attr if b else None
+    if isinstance(e,At):
+      b=dn(e.value)
+      return b+"."+e.attr if b else None
     return None
 
-  def canon(e):
-    d = dname(e)
+  def cn(e):
+    d=dn(e)
     if not d:
       return None
-    p = d.split(".", 1)
+    p=d.split(".",1)
     if p[0] in al:
-      d = al[p[0]] + ("." + p[1] if len(p) > 1 else "")
+      d=al[p[0]]+("."+p[1] if len(p)>1 else "")
     return d[17:] if d.startswith("ifcopenshell.api.") else None
 
-  def api(c):
-    nm = canon(c.func)
-    if nm == "run" and c.args and isinstance(c.args[0], ast.Constant) \
-        and isinstance(c.args[0].value, str):
-      v = c.args[0].value.strip()
-      if v == "root.createIfcProject" or v in DEP:
-        return v
-    return nm
+  def sv(e):
+    return e.value.strip() if isinstance(e,Co) and isinstance(e.value,str) else None
 
-  def ccls(c):
-    f = c.func
-    if not ((isinstance(f, ast.Attribute) and f.attr == "create_entity")
-            or (isinstance(f, ast.Name) and f.id == "create_entity")):
-      return None
-    for k in c.keywords:
-      if k.arg == "ifc_class":
-        v = k.value
-        return v.value.strip() if isinstance(v, ast.Constant) \
-            and isinstance(v.value, str) else None
-    if c.args and isinstance(c.args[0], ast.Constant) \
-        and isinstance(c.args[0].value, str):
-      return c.args[0].value.strip()
-    if api(c) == "root.create_entity" and len(c.args) > 1 \
-        and isinstance(c.args[1], ast.Constant) \
-        and isinstance(c.args[1].value, str):
-      return c.args[1].value.strip()
+  def rn(c):
+    if cn(c.func)=="run" and c.args:
+      return sv(c.args[0])
     return None
 
-  funcs = {}
-  for n in ast.walk(tree):
-    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) \
-        and n.name not in funcs:
-      funcs[n.name] = n
-  reports, seen, called = [], set(), set()
+  def api(c):
+    r=rn(c)
+    return r if r is not None else cn(c.func)
 
-  def add(ln, k, d):
-    key = (int(ln), k)
-    if key not in seen:
-      seen.add(key)
-      reports.append([int(ln), k, d])
+  def ccls(c):
+    an=api(c)
+    f=c.func
+    if an!="root.create_entity" and not ((isinstance(f,At) and f.attr=="create_entity") or (isinstance(f,N) and f.id=="create_entity")):
+      return None
+    for k in c.keywords:
+      if k.arg=="ifc_class":
+        v=sv(k.value)
+        return v.lower() if v else None
+    if an=="root.create_entity":
+      i=2 if rn(c) else 1
+      if len(c.args)>i:
+        v=sv(c.args[i])
+        return v.lower() if v else None
+      return None
+    if c.args:
+      v=sv(c.args[0])
+      return v.lower() if v else None
+    return None
 
-  def cp(st):
-    return {"p": st["p"], "c": set(st["c"]), "l": set(st["l"])}
+  funcs={}
+  for n in A.walk(tree):
+    if isinstance(n,(A.FunctionDef,A.AsyncFunctionDef)) and n.name not in funcs:
+      funcs[n.name]=n
+  R={}; called=set()
 
-  def opt(st, a, b):
-    st["p"] = a["p"] or b["p"]
-    st["c"] = a["c"] | b["c"]
-    st["l"] = a["l"] | b["l"]
+  def add(ln,k,d):
+    ln=int(ln)
+    if (ln,k) not in R:
+      R[ln,k]=[ln,k,d]
 
-  def chk(e, ln, st):
-    if isinstance(e, ast.Attribute) and e.attr == "ObjectPlacement" \
-        and isinstance(e.value, ast.Name):
-      v = e.value.id
-      if v in st["c"] and v not in st["l"]:
-        add(ln, "ifc_placement_parent_unset",
-            "%s.ObjectPlacement used as PlacementRelTo before assignment" % v)
+  def cp(s):
+    return {"p":s["p"],"c":set(s["c"]),"l":set(s["l"])}
 
-  def bind(tgts, val, st):
-    oc, ol = set(st["c"]), set(st["l"])
-    vc = ccls(val) if isinstance(val, ast.Call) else None
-    for t in tgts:
-      if isinstance(t, (ast.Tuple, ast.List)) \
-          and isinstance(val, (ast.Tuple, ast.List)) \
-          and len(t.elts) == len(val.elts):
-        for a, b in zip(t.elts, val.elts):
-          bind([a], b, st)
-      elif isinstance(t, ast.Name):
-        nm = t.id
+  def opt(s,a,b):
+    s["p"]=a["p"] or b["p"]
+    s["c"]=a["c"]|b["c"]
+    s["l"]=a["l"]|b["l"]
+
+  def chk(e,ln,s):
+    if isinstance(e,At) and e.attr=="ObjectPlacement" and isinstance(e.value,N):
+      v=e.value.id
+      if v in s["c"] and v not in s["l"]:
+        add(ln,"ifc_placement_parent_unset","%s.ObjectPlacement used as PlacementRelTo before assignment" % v)
+
+  def bind(ts,val,s):
+    oc,ol=set(s["c"]),set(s["l"])
+    vc=ccls(val) if isinstance(val,Ca) else None
+    for t in ts:
+      if isinstance(t,T) and isinstance(val,T) and len(t.elts)==len(val.elts):
+        for a,b in zip(t.elts,val.elts):
+          bind([a],b,s)
+      elif isinstance(t,N):
+        nm=t.id
         if vc:
-          st["c"].add(nm)
-          st["l"].discard(nm)
-        elif isinstance(val, ast.Name):
-          (st["c"].add if val.id in oc else st["c"].discard)(nm)
-          (st["l"].add if val.id in ol else st["l"].discard)(nm)
+          s["c"].add(nm); s["l"].discard(nm)
+        elif isinstance(val,N):
+          (s["c"].add if val.id in oc else s["c"].discard)(nm)
+          (s["l"].add if val.id in ol else s["l"].discard)(nm)
         else:
-          st["c"].discard(nm)
-          st["l"].discard(nm)
-      elif isinstance(t, ast.Attribute) and t.attr == "ObjectPlacement" \
-          and isinstance(t.value, ast.Name):
-        nm = t.value.id
-        if isinstance(val, ast.Constant) and val.value is None:
-          st["l"].discard(nm)
+          s["c"].discard(nm); s["l"].discard(nm)
+        if isinstance(val,Ca):
+          op=next((k.value for k in val.keywords if k.arg=="ObjectPlacement"),None)
+          if op is None:
+            if vc: s["l"].discard(nm)
+          elif isinstance(op,Co) and op.value is None:
+            s["l"].discard(nm)
+          else:
+            s["l"].add(nm)
+      elif isinstance(t,At) and t.attr=="ObjectPlacement" and isinstance(t.value,N):
+        nm=t.value.id
+        if isinstance(val,Co) and val.value is None:
+          s["l"].discard(nm)
         else:
-          st["l"].add(nm)
+          s["l"].add(nm)
 
-  def visit_fn(nm, st, stack, call=None):
-    fn = funcs.get(nm)
+  def vf(nm,s,stack,call=None):
+    fn=funcs.get(nm)
     if fn is None:
-      return st
-    inn = {"p": st["p"], "c": set(), "l": set()}
-    pns = [a.arg for a in fn.args.args]
-    back = {}
+      return s
+    inn={"p":s["p"],"c":set(),"l":set()}
+    pns=[a.arg for a in fn.args.args]
+    back={}
     if call is not None:
-      for i, pn in enumerate(pns):
-        if i >= len(call.args):
+      for i,pn in enumerate(pns):
+        if i>=len(call.args):
           break
-        nd = call.args[i]
-        if isinstance(nd, ast.Name) and nd.id in st["c"]:
+        nd=call.args[i]
+        if isinstance(nd,N) and nd.id in s["c"]:
           inn["c"].add(pn)
-          if nd.id in st["l"]:
+          if nd.id in s["l"]:
             inn["l"].add(pn)
-          back[pn] = nd.id
+          back[pn]=nd.id
       for k in call.keywords:
-        if k.arg in pns and isinstance(k.value, ast.Name) \
-            and k.value.id in st["c"]:
+        if k.arg in pns and isinstance(k.value,N) and k.value.id in s["c"]:
           inn["c"].add(k.arg)
-          if k.value.id in st["l"]:
+          if k.value.id in s["l"]:
             inn["l"].add(k.arg)
-          back[k.arg] = k.value.id
-    vblock(fn.body, inn, stack)
-    for pn, cv in back.items():
-      (st["l"].add if pn in inn["l"] else st["l"].discard)(cv)
-      (st["c"].add if pn in inn["c"] else st["c"].discard)(cv)
-    st["p"] = st["p"] or inn["p"]
-    return st
+          back[k.arg]=k.value.id
+    vb(fn.body,inn,stack)
+    for pn,cv in back.items():
+      (s["l"].add if pn in inn["l"] else s["l"].discard)(cv)
+      (s["c"].add if pn in inn["c"] else s["c"].discard)(cv)
+    s["p"]=s["p"] or inn["p"]
+    return s
 
-  def hcall(c, st, stack):
-    ln = getattr(c, "lineno", 0)
-    if ccls(c) == "IfcLocalPlacement":
-      kwpl = False
+  def hcall(c,s,stack):
+    ln=getattr(c,"lineno",0)
+    cl=ccls(c)
+    if cl=="ifclocalplacement":
+      kw=False
       for k in c.keywords:
-        if k.arg == "PlacementRelTo":
-          kwpl = True
-          chk(k.value, ln, st)
-      if not kwpl and api(c) != "root.create_entity" and len(c.args) > 1:
-        chk(c.args[1], ln, st)
-    if ccls(c) == "IfcProject" or api(c) == "root.createIfcProject":
-      st["p"] = True
-      return st
-    an = api(c)
+        if k.arg=="PlacementRelTo":
+          kw=True; chk(k.value,ln,s)
+      if not kw and not rn(c) and api(c)!="root.create_entity" and len(c.args)>1:
+        chk(c.args[1],ln,s)
+    if cl=="ifcproject":
+      s["p"]=True
+      return s
+    an=api(c)
+    if an=="geometry.edit_object_placement":
+      i=2 if rn(c) else 1
+      pe=next((k.value for k in c.keywords if k.arg=="product"),c.args[i] if len(c.args)>i else None)
+      if isinstance(pe,N) and pe.id in s["c"]:
+        s["l"].add(pe.id)
     if an in DEP:
-      if not st["p"]:
-        ch = " -> ".join(x for x in stack if x and x != "<module>")
-        ch = ("; helper chain: " + ch) if ch else ""
-        if an == "unit.assign_unit":
-          d = ("unit.assign_unit before IfcProject%s; call root.create_entity("
-               "m, ifc_class='IfcProject') first, then unit.assign_unit" % ch)
+      if not s["p"]:
+        ch=" -> ".join(x for x in stack if x and x!="<module>")
+        ch=("; helper chain: "+ch) if ch else ""
+        if an=="unit.assign_unit":
+          d="unit.assign_unit before IfcProject%s; call root.create_entity(m, ifc_class='IfcProject') first, then unit.assign_unit" % ch
         else:
-          d = ("%s before IfcProject%s; call root.create_entity("
-               "m, ifc_class='IfcProject') first" % (an, ch))
-        add(ln, "ifc_api_before_project", d)
-      return st
-    if isinstance(c.func, ast.Name) and c.func.id in funcs:
-      hn = c.func.id
+          d="%s before IfcProject%s; call root.create_entity(m, ifc_class='IfcProject') first" % (an,ch)
+        add(ln,"ifc_api_before_project",d)
+      return s
+    if isinstance(c.func,N) and c.func.id in funcs:
+      hn=c.func.id
       called.add(hn)
+      for a in list(c.args)+[k.value for k in c.keywords]:
+        chk(a,ln,s)
       if hn not in stack:
-        return visit_fn(hn, st, stack + [hn], c)
-    return st
+        return vf(hn,s,stack+[hn],c)
+    return s
 
-  def vexpr(e, st, stack):
+  def vx(e,s,stack):
     if e is None:
-      return st
-    if isinstance(e, ast.Call):
+      return s
+    if isinstance(e,Ca):
       for a in e.args:
-        st = vexpr(a, st, stack)
+        s=vx(a,s,stack)
       for k in e.keywords:
-        st = vexpr(k.value, st, stack)
-      return hcall(e, st, stack)
-    if isinstance(e, ast.Lambda):
-      return st
-    if isinstance(e, ast.IfExp):
-      st = vexpr(e.test, st, stack)
-      s1 = cp(st)
-      vexpr(e.body, s1, stack)
-      s2 = cp(st)
-      vexpr(e.orelse, s2, stack)
-      opt(st, s1, s2)
-      return st
-    if isinstance(e, ast.NamedExpr):
-      st = vexpr(e.value, st, stack)
-      bind([e.target], e.value, st)
-      return st
-    for ch in ast.iter_child_nodes(e):
-      if isinstance(ch, ast.expr):
-        st = vexpr(ch, st, stack)
-    return st
+        s=vx(k.value,s,stack)
+      return hcall(e,s,stack)
+    if isinstance(e,A.Lambda):
+      return s
+    if isinstance(e,A.IfExp):
+      s=vx(e.test,s,stack)
+      a=cp(s); vx(e.body,a,stack)
+      b=cp(s); vx(e.orelse,b,stack)
+      opt(s,a,b)
+      return s
+    if isinstance(e,A.NamedExpr):
+      s=vx(e.value,s,stack); bind([e.target],e.value,s)
+      return s
+    for ch in A.iter_child_nodes(e):
+      if isinstance(ch,Ex):
+        s=vx(ch,s,stack)
+    return s
 
-  def vblock(sts, st, stack):
-    for s in sts:
-      st = vstmt(s, st, stack)
-    return st
+  def vb(body,s,stack):
+    for x in body:
+      s=vs(x,s,stack)
+    return s
 
-  def vstmt(n, st, stack):
-    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-      return st
-    if isinstance(n, (ast.Assign, ast.AnnAssign)):
+  def vs(n,s,stack):
+    if isinstance(n,(A.FunctionDef,A.AsyncFunctionDef,A.ClassDef)):
+      return s
+    if isinstance(n,(A.Assign,A.AnnAssign)):
       if n.value is None:
-        return st
-      st = vexpr(n.value, st, stack)
-      tgts = n.targets if isinstance(n, ast.Assign) else [n.target]
-      for t in tgts:
-        if isinstance(t, ast.Attribute) and t.attr == "PlacementRelTo":
-          chk(n.value, n.lineno, st)
-      bind(tgts, n.value, st)
-      return st
-    if isinstance(n, ast.AugAssign):
-      st = vexpr(n.value, st, stack)
-      if isinstance(n.target, ast.Name):
-        st["c"].discard(n.target.id)
-        st["l"].discard(n.target.id)
-      return st
-    if isinstance(n, ast.Expr):
-      return vexpr(n.value, st, stack)
-    if isinstance(n, ast.Return):
-      return vexpr(n.value, st, stack)
-    if isinstance(n, ast.If):
-      st = vexpr(n.test, st, stack)
-      s1 = cp(st)
-      vblock(n.body, s1, stack)
-      s2 = cp(st)
-      vblock(n.orelse, s2, stack)
-      opt(st, s1, s2)
-      return st
-    if isinstance(n, (ast.For, ast.AsyncFor, ast.While)):
-      st = vexpr(n.test if isinstance(n, ast.While) else n.iter, st, stack)
-      s1 = cp(st)
-      vblock(n.body, s1, stack)
-      s2 = cp(st)
-      vblock(n.orelse, s2, stack)
-      opt(st, s1, s2)
-      return st
-    if isinstance(n, (ast.With, ast.AsyncWith)):
+        return s
+      s=vx(n.value,s,stack)
+      ts=n.targets if isinstance(n,A.Assign) else [n.target]
+      for t in ts:
+        if isinstance(t,At) and t.attr=="PlacementRelTo":
+          chk(n.value,n.lineno,s)
+      bind(ts,n.value,s)
+      return s
+    if isinstance(n,A.AugAssign):
+      s=vx(n.value,s,stack)
+      if isinstance(n.target,N):
+        s["c"].discard(n.target.id); s["l"].discard(n.target.id)
+      return s
+    if isinstance(n,A.Expr):
+      return vx(n.value,s,stack)
+    if isinstance(n,A.Return):
+      return vx(n.value,s,stack)
+    if isinstance(n,A.If):
+      s=vx(n.test,s,stack)
+      a=cp(s); vb(n.body,a,stack)
+      b=cp(s); vb(n.orelse,b,stack)
+      opt(s,a,b)
+      return s
+    if isinstance(n,(A.For,A.AsyncFor,A.While)):
+      s=vx(n.test if isinstance(n,A.While) else n.iter,s,stack)
+      a=cp(s); vb(n.body,a,stack)
+      b=cp(s); vb(n.orelse,b,stack)
+      opt(s,a,b)
+      return s
+    if isinstance(n,(A.With,A.AsyncWith)):
       for it in n.items:
-        st = vexpr(it.context_expr, st, stack)
-      return vblock(n.body, st, stack)
-    if isinstance(n, ast.Try):
-      base = cp(st)
-      s1 = cp(base)
-      vblock(n.body, s1, stack)
-      mg = s1
+        s=vx(it.context_expr,s,stack)
+      return vb(n.body,s,stack)
+    if isinstance(n,A.Try):
+      base=cp(s); a=cp(base); vb(n.body,a,stack); mg=a
       for h in n.handlers:
         if h.type is not None:
-          vexpr(h.type, base, stack)
-        sh = cp(base)
-        vblock(h.body, sh, stack)
-        o = cp(mg)
-        opt(o, mg, sh)
-        mg = o
+          vx(h.type,base,stack)
+        sh=cp(base); vb(h.body,sh,stack)
+        o=cp(mg); opt(o,mg,sh); mg=o
       if n.orelse:
-        vblock(n.orelse, mg, stack)
+        vb(n.orelse,mg,stack)
       if n.finalbody:
-        vblock(n.finalbody, mg, stack)
-      opt(st, mg, mg)
-      return st
-    if isinstance(n, ast.Match):
-      st = vexpr(n.subject, st, stack)
-      acc = cp(st)
+        vb(n.finalbody,mg,stack)
+      opt(s,mg,mg)
+      return s
+    if isinstance(n,A.Match):
+      s=vx(n.subject,s,stack); acc=cp(s)
       for cs in n.cases:
-        sc = cp(st)
+        sc=cp(s)
         if cs.guard is not None:
-          vexpr(cs.guard, sc, stack)
-        vblock(cs.body, sc, stack)
-        o = cp(acc)
-        opt(o, acc, sc)
-        acc = o
-      opt(st, acc, acc)
-      return st
-    for ch in ast.iter_child_nodes(n):
-      if isinstance(ch, ast.expr):
-        st = vexpr(ch, st, stack)
-      elif isinstance(ch, ast.stmt):
-        st = vstmt(ch, st, stack)
-    return st
+          vx(cs.guard,sc,stack)
+        vb(cs.body,sc,stack)
+        o=cp(acc); opt(o,acc,sc); acc=o
+      opt(s,acc,acc)
+      return s
+    for ch in A.iter_child_nodes(n):
+      if isinstance(ch,Ex):
+        s=vx(ch,s,stack)
+      elif isinstance(ch,Sm):
+        s=vs(ch,s,stack)
+    return s
 
-  st = {"p": False, "c": set(), "l": set()}
-  vblock(tree.body, st, ["<module>"])
-  refs = set()
-  for nm, fn in funcs.items():
-    for s in ast.walk(fn):
-      if isinstance(s, ast.Name) and s.id in funcs and s.id != nm:
-        refs.add(s.id)
+  s={"p":False,"c":set(),"l":set()}
+  vb(tree.body,s,["<module>"])
+  refs=set()
+  for nm,fn in funcs.items():
+    for x in A.walk(fn):
+      if isinstance(x,N) and x.id in funcs and x.id!=nm:
+        refs.add(x.id)
   if "main" in funcs and "main" not in called:
-    called.add("main")
-    visit_fn("main", {"p": False, "c": set(), "l": set()}, ["main"], None)
+    called.add("main"); vf("main",{"p":False,"c":set(),"l":set()},["main"],None)
   for nm in list(funcs):
     if nm not in called and nm not in refs:
-      called.add(nm)
-      visit_fn(nm, {"p": False, "c": set(), "l": set()}, [nm], None)
-  reports.sort(key=lambda x: (x[0], x[1], x[2]))
-  return reports[:24]
+      called.add(nm); vf(nm,{"p":False,"c":set(),"l":set()},[nm],None)
+  return sorted(R.values(),key=lambda x:(x[0],x[1]))[:24]
+
 
 def _scan_bad_ifc_schema_patterns(sp):
     """P1-41: pure-AST static lint for IFC4 schema anti-patterns in solution.py.

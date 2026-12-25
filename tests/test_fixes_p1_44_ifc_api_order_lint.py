@@ -118,7 +118,7 @@ def test_direct_order_and_ifcproject_aliases():
         "import ifcopenshell, ifcopenshell.api\n"
         "m = ifcopenshell.file(schema='IFC4')\n"
         "ifcopenshell.api.run('unit.assign_unit', m)\n"
-        "ifcopenshell.api.run('root.createIfcProject', m)\n"
+        "ifcopenshell.api.run('root.create_entity', m, ifc_class='IfcProject')\n"
     )
     rows = _scan_code(run_dep)
     assert [(r[0], r[1]) for r in rows] == [(3, K_API)], rows
@@ -353,6 +353,187 @@ def test_placement_parent_unset_cases():
     assert _scan_code(root_only) == [], _scan_code(root_only)
 
 
+def test_qa_r202_run_root_create_entity_and_aliases():
+    legal_run = (
+        "import ifcopenshell, ifcopenshell.api\n"
+        "m = ifcopenshell.file(schema='IFC4')\n"
+        "ifcopenshell.api.run('root.create_entity', m, ifc_class='IfcProject')\n"
+        "ifcopenshell.api.run('unit.assign_unit', m)\n"
+    )
+    assert _scan_code(legal_run) == [], _scan_code(legal_run)
+
+    legal_run_pos = (
+        "import ifcopenshell, ifcopenshell.api, ifcopenshell.api.unit\n"
+        "m = ifcopenshell.file(schema='IFC4')\n"
+        "ifcopenshell.api.run('root.create_entity', m, 'IfcProject')\n"
+        "ifcopenshell.api.unit.assign_unit(m)\n"
+    )
+    assert _scan_code(legal_run_pos) == [], _scan_code(legal_run_pos)
+
+    bad_run = (
+        "import ifcopenshell, ifcopenshell.api\n"
+        "m = ifcopenshell.file(schema='IFC4')\n"
+        "ifcopenshell.api.run('unit.assign_unit', m)\n"
+        "ifcopenshell.api.run('root.create_entity', m, ifc_class='IfcProject')\n"
+    )
+    rows = _scan_code(bad_run)
+    assert [(r[0], r[1]) for r in rows] == [(3, K_API)], rows
+
+    # root.createIfcProject does not exist in ifcopenshell; must not satisfy lint
+    legacy = (
+        "import ifcopenshell, ifcopenshell.api\n"
+        "m = ifcopenshell.file(schema='IFC4')\n"
+        "ifcopenshell.api.run('root.createIfcProject', m)\n"
+        "ifcopenshell.api.run('unit.assign_unit', m)\n"
+    )
+    rows = _scan_code(legacy)
+    assert [(r[0], r[1]) for r in rows] == [(4, K_API)], rows
+
+    run_building = (
+        "import ifcopenshell, ifcopenshell.api\n"
+        "m = ifcopenshell.file(schema='IFC4')\n"
+        "b = ifcopenshell.api.run('root.create_entity', m, ifc_class='IfcBuilding')\n"
+        "lp = m.create_entity('IfcLocalPlacement', PlacementRelTo=b.ObjectPlacement, RelativePlacement=ax0)\n"
+    )
+    rows = _scan_code(run_building)
+    assert [(r[0], r[1]) for r in rows] == [(4, K_PLACE)], rows
+    assert "b.ObjectPlacement" in rows[0][2]
+
+    alias_from = (
+        "import ifcopenshell\n"
+        "from ifcopenshell import api as ifcapi\n"
+        "m = ifcopenshell.file(schema='IFC4')\n"
+        "ifcapi.unit.assign_unit(m)\n"
+        "ifcapi.root.create_entity(m, ifc_class='IfcProject')\n"
+    )
+    rows = _scan_code(alias_from)
+    assert [(r[0], r[1]) for r in rows] == [(4, K_API)], rows
+
+    alias_from_ok = (
+        "import ifcopenshell\n"
+        "from ifcopenshell import api as ifcapi\n"
+        "m = ifcopenshell.file(schema='IFC4')\n"
+        "ifcapi.root.create_entity(m, ifc_class='IfcProject')\n"
+        "ifcapi.unit.assign_unit(m)\n"
+    )
+    assert _scan_code(alias_from_ok) == [], _scan_code(alias_from_ok)
+
+    alias_ifc = (
+        "import ifcopenshell as ifc\n"
+        "m = ifc.file(schema='IFC4')\n"
+        "ifc.api.unit.assign_unit(m)\n"
+        "ifc.api.root.create_entity(m, ifc_class='IfcProject')\n"
+    )
+    rows = _scan_code(alias_ifc)
+    assert [(r[0], r[1]) for r in rows] == [(3, K_API)], rows
+
+
+def test_qa_r202_edit_object_placement_and_constructor_placement():
+    prefix = (
+        "import ifcopenshell, ifcopenshell.api.root, ifcopenshell.api.geometry\n"
+        "m = ifcopenshell.file(schema='IFC4')\n"
+        "site = ifcopenshell.api.root.create_entity(m, ifc_class='IfcSite')\n"
+    )
+    tail = (
+        "lp = m.create_entity('IfcLocalPlacement', "
+        "PlacementRelTo=site.ObjectPlacement, RelativePlacement=ax0)\n"
+    )
+    for call in (
+        "ifcopenshell.api.geometry.edit_object_placement("
+        "m, product=site, matrix=M, is_si=False)\n",
+        "ifcopenshell.api.geometry.edit_object_placement(m, site, matrix=M)\n",
+        "ifcopenshell.api.run('geometry.edit_object_placement', "
+        "m, product=site, matrix=M)\n",
+        "ifcopenshell.api.run('geometry.edit_object_placement', m, site, matrix=M)\n",
+    ):
+        src = prefix + call + tail
+        assert _scan_code(src) == [], (call, _scan_code(src))
+
+    alias = (
+        "import ifcopenshell, ifcopenshell.api.root\n"
+        "import ifcopenshell.api.geometry as g\n"
+        "m = ifcopenshell.file(schema='IFC4')\n"
+        "site = ifcopenshell.api.root.create_entity(m, ifc_class='IfcSite')\n"
+        "g.edit_object_placement(m, product=site, matrix=M)\n"
+        + tail
+    )
+    assert _scan_code(alias) == [], _scan_code(alias)
+
+    rows = _scan_code(prefix + tail)
+    assert [(r[0], r[1]) for r in rows] == [(4, K_PLACE)], rows
+
+    ctor_ok = (
+        "import ifcopenshell\n"
+        "m = ifcopenshell.file(schema='IFC4')\n"
+        "site_lp = m.create_entity('IfcLocalPlacement', "
+        "PlacementRelTo=None, RelativePlacement=ax0)\n"
+        "site = m.create_entity('IfcSite', ObjectPlacement=site_lp)\n"
+        "lp = m.create_entity('IfcLocalPlacement', "
+        "PlacementRelTo=site.ObjectPlacement, RelativePlacement=ax1)\n"
+    )
+    assert _scan_code(ctor_ok) == [], _scan_code(ctor_ok)
+
+    ctor_none = (
+        "import ifcopenshell\n"
+        "m = ifcopenshell.file(schema='IFC4')\n"
+        "site = m.create_entity('IfcSite', ObjectPlacement=None)\n"
+        "lp = m.create_entity('IfcLocalPlacement', "
+        "PlacementRelTo=site.ObjectPlacement, RelativePlacement=ax0)\n"
+    )
+    rows = _scan_code(ctor_none)
+    assert [(r[0], r[1]) for r in rows] == [(4, K_PLACE)], rows
+
+
+def test_qa_r202_nonblocking_helper_attr_and_case_normalization():
+    helper_bad = (
+        "import ifcopenshell, ifcopenshell.api.root\n"
+        "m = ifcopenshell.file(schema='IFC4')\n"
+        "def make_local_placement(m, placement_rel_to, axis):\n"
+        "    return m.create_entity('IfcLocalPlacement', "
+        "PlacementRelTo=placement_rel_to, RelativePlacement=axis)\n"
+        "def main(m):\n"
+        "    building = ifcopenshell.api.root.create_entity("
+        "m, ifc_class='IfcBuilding')\n"
+        "    return make_local_placement(m, building.ObjectPlacement, ax)\n"
+    )
+    rows = _scan_code(helper_bad)
+    assert [(r[0], r[1]) for r in rows] == [(7, K_PLACE)], rows
+    assert "building.ObjectPlacement" in rows[0][2]
+
+    helper_ok = (
+        "import ifcopenshell, ifcopenshell.api.root\n"
+        "m = ifcopenshell.file(schema='IFC4')\n"
+        "def make_local_placement(m, placement_rel_to, axis):\n"
+        "    return m.create_entity('IfcLocalPlacement', "
+        "PlacementRelTo=placement_rel_to, RelativePlacement=axis)\n"
+        "def main(m):\n"
+        "    building = ifcopenshell.api.root.create_entity("
+        "m, ifc_class='IfcBuilding')\n"
+        "    building.ObjectPlacement = m.create_entity('IfcLocalPlacement', "
+        "PlacementRelTo=None, RelativePlacement=ax0)\n"
+        "    return make_local_placement(m, building.ObjectPlacement, ax1)\n"
+    )
+    assert _scan_code(helper_ok) == [], _scan_code(helper_ok)
+
+    upper_project_ok = (
+        "import ifcopenshell, ifcopenshell.api.unit\n"
+        "m = ifcopenshell.file(schema='IFC4')\n"
+        "p = m.create_entity('IFCPROJECT')\n"
+        "ifcopenshell.api.unit.assign_unit(m)\n"
+    )
+    assert _scan_code(upper_project_ok) == [], _scan_code(upper_project_ok)
+
+    upper_building_bad = (
+        "import ifcopenshell, ifcopenshell.api.root\n"
+        "m = ifcopenshell.file(schema='IFC4')\n"
+        "b = ifcopenshell.api.root.create_entity(m, ifc_class='IFCBUILDING')\n"
+        "lp = m.create_entity('IFCLOCALPLACEMENT', "
+        "PlacementRelTo=b.ObjectPlacement, RelativePlacement=ax0)\n"
+    )
+    rows = _scan_code(upper_building_bad)
+    assert [(r[0], r[1]) for r in rows] == [(4, K_PLACE)], rows
+
+
 def test_scanner_runs_without_ifcopenshell_and_wiring_to_hard_defects():
     """CI has no ifcopenshell: prove the pure-AST scanner imports nothing."""
     code = (
@@ -472,6 +653,9 @@ def main():
     test_direct_order_and_ifcproject_aliases()
     test_helper_call_order_tracking_and_uncertain_conservatism()
     test_placement_parent_unset_cases()
+    test_qa_r202_run_root_create_entity_and_aliases()
+    test_qa_r202_edit_object_placement_and_constructor_placement()
+    test_qa_r202_nonblocking_helper_attr_and_case_normalization()
     test_scanner_runs_without_ifcopenshell_and_wiring_to_hard_defects()
     test_hints_add_api_order_and_parent_placement_rules()
     test_ifc_run_probe_script_fits_linux_single_arg_limit()
