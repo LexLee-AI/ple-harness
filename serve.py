@@ -3247,6 +3247,12 @@ FINAL_SELFCHECK_PROMPT = (
 INCOMPLETE_FINAL_NUDGES = max(
     0, int(os.environ.get("INCOMPLETE_FINAL_NUDGES", "2"))
 )
+# P1-45 R203b: pure investigation-plan finals ("Now let me read ...") get a
+# single bounded nudge by default (separate counter), and only a genuinely
+# short final qualifies; edit plans keep the P1-31 2-nudge budget.
+INVESTIGATION_FINAL_MAX_CHARS = max(
+    80, int(os.environ.get("INVESTIGATION_FINAL_MAX_CHARS", "400"))
+)
 # P1-33 (batch W, 2026-12-23 21:23Z): P1-32 granted 3 cap-repair rounds but
 # each was only ONE model request: the worker could edit once and run
 # hc_ifc_run in the same request, but could not see the result and apply the
@@ -10111,42 +10117,67 @@ class Agent:
       pass
     return "nudge"
 
-  def incomplete_final_candidate(self, text: str) -> str:
-    """P1-31: return the dangling action sentence if `text` is not final.
+  def _incomplete_final_match(self, text: str) -> tuple[str, str]:
+    """P1-31/42/43/45: return (fragment, kind) for a dangling plan sentence.
 
-    A no-tool-call reply is normally the final answer, but models sometimes
-    stop mid-plan with an action sentence ("Let me rewrite:", or, as in
-    batch V kit0, "Now I understand the issue. ... Let me fix this.").  In
-    batch U2 mep/offset that happened after the convergence fatal bounces
-    were spent, so serve accepted a promise to rewrite while solution.py
-    still crashed.  Only a short reply whose last non-empty line ends with
-    ':' AND contains a first-person action cue qualifies; additionally a
-    declarative first-person repair promise with a concrete edit verb
-    ("Let me fix this.", "I'll rewrite solution.py now.") qualifies even
-with a sentence-ending period.  P1-42 widens the search window to 600
-    chars so a 246-byte AE offset plan (cue at the start, followed by a long
-    explanation) is still caught.  P1-43 (AE data-center 17832680032)
-    extends the period-terminated branch to investigation/check verbs:
-    "Let me investigate and fix." / "Let me check the remaining errors."
-    without a colon is still a plan sentence, not a final summary.  Ordinary
-    summaries and "Let me know if..." are left alone.
+    kind is "edit" for a P1-31 repair/edit promise (2-nudge budget) or
+    "investigation" for a P1-45 read/check/verify/... plan (bounded to ONE
+    default nudge).  Ordinary summaries and "Let me know if..." are left
+    alone.  R203b: colon headings skip summary adverbs ("Let me also
+    summarize:", "让我总结一下："); investigation-only candidates are also
+    guarded against completed summaries (short final, no result details
+    after a colon, no completion claim before the cue), e.g. "All checks
+    passed. Let me verify: 5 zones, 12 spaces, 0 errors.".
     """
     t = str(text or "").strip()
     if not t or len(t) > 2000:
-      return ""
+      return "", ""
+    inv_verbs = (
+        r"read|check|examine|inspect|verify|analyse|analyze|review|"
+        r"understand|investigate|explore|search|locate|probe|validate|"
+        r"diagnose|debug|audit|trace|look(?:\s+(?:at|into))?"
+    )
+    edit_verbs = (
+        r"fix|rewrite|repair|patch|update|edit|modify|adjust|correct|"
+        r"revise|replace|regenerate|write|create|move|remove|delete|add|"
+        r"insert|change|apply|implement|finish|complete"
+    )
     lines = [ln.strip() for ln in t.splitlines() if ln.strip()]
     last = lines[-1] if lines else t
     if last.endswith((":", "：")):
       cue = re.search(
-          r"(?i)\b(let me(?!\s+(?:know|summari[sz]e|explain|recap|note|"
-          r"mention|outline|describe|provide|answer))|let's|i'll|i will|"
+          r"(?i)\b(let me(?!\s+(?:(?:also|briefly|quickly|now|just|"
+          r"first|then|finally|simply|again|still|only|well)\s+)*"
+          r"(?:know|summari[sz]e|explain|recap|note|mention|outline|"
+          r"describe|provide|answer|confirm))|let's|i'll|i will|"
           r"i'm going to|i am going to|"
           r"i need to|i should|i can now|now i understand|i see the issue|"
           r"i understand now|next,? i|time to|i'm rewriting|i will rewrite|"
-          r"let me rewrite|let me fix)\b|让我|我来|我将|我需要|现在开始|接下来我",
+          r"let me rewrite|let me fix)\b|"
+          r"让我(?!\s*(?:(?:先|也|再|来|简单|简要|快速|详细|概括)*"
+          r"(?:总结|解释|确认|说明|概括|回顾|汇报|报告|澄清|复述)))|"
+          r"我来|我将|我需要|现在开始|接下来我",
           last,
       )
-      return last[cue.start():cue.start() + 240] if cue else ""
+      if not cue:
+        return "", ""
+      frag = last[cue.start():cue.start() + 240]
+      tail = last[cue.start():]
+      if (
+          re.match(r"(?i)let me\b", tail)
+          and re.search(
+              r"(?i)\blet me"
+              r"(?:\s+(?:also|briefly|quickly|now|just|first|then|"
+              r"finally|simply|again|still|only|well))*\s+"
+              r"(?:" + inv_verbs + r")\b",
+              tail,
+          )
+          and not re.search(r"(?i)\b(?:" + edit_verbs + r")\b", tail)
+      ):
+        if len(t) > INVESTIGATION_FINAL_MAX_CHARS:
+          return "", ""
+        return frag, "investigation"
+      return frag, "edit"
     # P1-32: V kit0's final line was a period-terminated promise to fix.
     # P1-33: allow "just"/"first" ("Let me just fix this.") per QA R176.
     # P1-42: search 600 chars (not 240) so long plan-only replies qualify.
@@ -10162,35 +10193,93 @@ with a sentence-ending period.  P1-42 widens the search window to 600
         r"i have to|next,? i|then i|first,? i|time to)\s+"
         r"(?:(?:just|now|first|also|still|carefully|thoroughly|closely|"
         r"quickly|again|need to|have to|should|must)\s+)*"
-        r"(fix|rewrite|repair|patch|update|edit|modify|adjust|correct|"
-        r"revise|replace|regenerate|write|create|move|remove|delete|add|"
-        r"insert|change|apply|implement|finish|complete|read|check|"
-        r"examine|inspect|verify|analyse|analyze|review|understand|"
-        r"investigate|explore|search|locate|probe|validate|diagnose|"
-        r"debug|audit|trace|look(?:\s+(?:at|into))?)\b"
+        r"(?:" + inv_verbs + r"|" + edit_verbs + r")\b"
         r"|(?:让我|我来|我这就|现在(?:就)?(?:修复|重写|修正|修好|修改|改正|移动|删除|添加))",
         tail,
     )
-    # No first-person action cue -> not a dangling plan sentence.
-    return tail[cue.start():cue.start() + 240] if cue else ""
+    if not cue:
+      return "", ""
+    frag = tail[cue.start():cue.start() + 240]
+    if cue.group(1) is None:
+      return frag, "edit"
+    clause = tail[cue.start():]
+    if re.search(r"(?i)\b(?:" + edit_verbs + r")\b", clause):
+      return frag, "edit"
+    # Investigation-only candidate: P1-45 R203b safety boundary.  Only a
+    # genuinely short plan without delivered result details / completion
+    # claims qualifies for the single bounded continuation nudge.
+    if len(t) > INVESTIGATION_FINAL_MAX_CHARS:
+      return "", ""
+    after = tail[cue.end():]
+    if re.search(r"[:：]\s*\S", after):
+      return "", ""
+    before = tail[:cue.start()]
+    if re.search(
+        r"(?i)\b(?:all\s+checks?\s+passed|checks?\s+passed|"
+        r"model\s+is\s+complete|task\s+is\s+complete|"
+        r"all\s+constraints?\s+(?:are\s+)?satisfied|"
+        r"rc\s*=\s*0|completed\s+successfully|"
+        r"all\s+\d+\s+\w+\s+pass(?:es|ed)?)\b",
+        before,
+    ):
+      return "", ""
+    return frag, "investigation"
+
+  def incomplete_final_candidate(self, text: str) -> str:
+    """P1-31: return the dangling action sentence if `text` is not final.
+
+    A no-tool-call reply is normally the final answer, but models sometimes
+    stop mid-plan with an action sentence ("Let me rewrite:", or, as in
+    batch V kit0, "Now I understand the issue. ... Let me fix this.").  In
+    batch U2 mep/offset that happened after the convergence fatal bounces
+    were spent, so serve accepted a promise to rewrite while solution.py
+    still crashed.  Only a short reply whose last non-empty line ends with
+    ':' AND contains a first-person action cue qualifies; additionally a
+    declarative first-person repair promise with a concrete edit verb
+    ("Let me fix this.", "I'll rewrite solution.py now.") qualifies even
+    with a sentence-ending period.  P1-42 widens the search window to 600
+    chars so a 246-byte AE offset plan (cue at the start, followed by a long
+    explanation) is still caught.  P1-43 (AE data-center 17832680032)
+    extends the period-terminated branch to investigation/check verbs:
+    "Let me investigate and fix." / "Let me check the remaining errors."
+    without a colon is still a plan sentence, not a final summary.  P1-45
+    adds read/verify/analyze/review/understand/look at and bounds those
+    pure investigation plans to one default nudge (see _incomplete_final_match).
+    """
+    frag, _kind = self._incomplete_final_match(text)
+    return frag
 
   async def nudge_incomplete_final(self, text: str, left, *,
                                    limit: int | None = None,
                                    counter: str = "_incomplete_final_nudges",
                                    cap_attempt: int = 0) -> bool:
-    """P1-31: reject a dangling 'Let me rewrite:' as a final answer."""
+    """P1-31: reject a dangling 'Let me rewrite:' as a final answer.
+
+    P1-45 R203b: pure investigation plans ("Now let me read ...") use an
+    independent counter and are bounded to ONE default nudge, while P1-31
+    edit plans keep the original two-nudge budget.  Explicit limit/counter
+    callers (cap finish) keep their own bounded contract.
+    """
+    frag, kind = self._incomplete_final_match(text)
+    if not frag:
+      return False
     budget = INCOMPLETE_FINAL_NUDGES if limit is None else limit
+    counter_name = counter
+    if (
+        limit is None
+        and counter == "_incomplete_final_nudges"
+        and kind == "investigation"
+    ):
+      budget = min(budget, 1)
+      counter_name = "_incomplete_final_investigation_nudges"
     if budget <= 0:
       return False
-    n = getattr(self, counter, 0)
+    n = int(getattr(self, counter_name, 0) or 0)
     if n >= budget:
       return False
     if left is not None and left <= self.finish_margin:
       return False
-    frag = self.incomplete_final_candidate(text)
-    if not frag:
-      return False
-    setattr(self, counter, n + 1)
+    setattr(self, counter_name, n + 1)
     if cap_attempt == 2:
       content = (
           "[harness gate] 这是额外恢复回合：你的第一个工具调用必须直接 edit/write "
