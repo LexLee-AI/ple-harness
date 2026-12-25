@@ -544,11 +544,13 @@ def test_cap_nudge_digest_second_recovery_and_bounds():
                and "changed_or_missing_digest" in x for x in blogs), blogs
     assert sum("[harness gate]" in m["content"] for m in b.messages) == 1, b.messages
 
-    # 3) hard cap trigger skips nudge and logs the hard trigger name.
-    c, clogs, _ = _cap_agent(plan, snap=dict(snap_a), trigger="prompt", cap=0)
-    assert asyncio.run(c.finish_cap_with_nudge("hard cap"))[1] is False
-    assert not any("[harness gate]" in m["content"] for m in c.messages), c.messages
-    assert any("hard cap trigger prompt" in x for x in clogs), clogs
+    # 3) P1-42: hard cap trigger uses the same bounded cap-finish nudge path.
+    c, clogs, ccalls = _cap_agent(plan, snap=dict(snap_a), trigger="prompt", cap=0)
+    assert asyncio.run(c.finish_cap_with_nudge("hard cap"))[1] is True
+    assert c._cap_finish_nudges == 1 and ccalls == ["none"], (c._cap_finish_nudges, ccalls)
+    assert any("[harness gate]" in m["content"] for m in c.messages), c.messages
+    assert any("hard_cap_active=1" in x and "nudges=1" in x for x in clogs), clogs
+    assert c.conv_rounds == 0, c.conv_rounds
 
     # 4) low time margin skips nudge too.
     d, dlogs, _ = _cap_agent(plan, snap=dict(snap_a), left=50)
