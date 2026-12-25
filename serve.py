@@ -3253,6 +3253,28 @@ INCOMPLETE_FINAL_NUDGES = max(
 INVESTIGATION_FINAL_MAX_CHARS = max(
     80, int(os.environ.get("INVESTIGATION_FINAL_MAX_CHARS", "400"))
 )
+# P1-47: at the task deadline run() called finish("Time is almost up.") directly,
+# bypassing P1-31/42/43/45.  Three run-517989 tasks (data-center/mep/offset)
+# all returned a 79/160/140-byte plan-only summary from that low-time finish()
+# and were accepted as final.  When a time-up finish() reply is a plan sentence
+# and there is still a small window before the hard deadline, grant ONE bounded
+# last-chance tool-enabled recovery turn: shrink finish_margin to a small
+# reserve (not zero) so the loop can execute the edit it just described, then
+# finish again at the real deadline.  The recovery is strictly bounded (one
+# flag, never repeated); low-time summary after that is accepted as-is.
+TIMEUP_FINISH_RECOVERY = (
+    os.environ.get("TIMEUP_FINISH_RECOVERY", "1").strip().lower()
+    not in ("0", "false", "no", "off")
+)
+TIMEUP_FINISH_RECOVERY_TURNS = max(
+    0, int(os.environ.get("TIMEUP_FINISH_RECOVERY_TURNS", "1"))
+)
+TIMEUP_FINISH_RECOVERY_RESERVE_SEC = max(
+    5.0, float(os.environ.get("TIMEUP_FINISH_RECOVERY_RESERVE_SEC", "15"))
+)
+TIMEUP_FINISH_RECOVERY_MIN_SEC = max(
+    10.0, float(os.environ.get("TIMEUP_FINISH_RECOVERY_MIN_SEC", "40"))
+)
 # P1-33 (batch W, 2026-12-23 21:23Z): P1-32 granted 3 cap-repair rounds but
 # each was only ONE model request: the worker could edit once and run
 # hc_ifc_run in the same request, but could not see the result and apply the
@@ -9337,6 +9359,9 @@ class Agent:
     self._cap_finish_plan_only = False
     self._cap_finish_hard_cap_active = False
     self._cap_finish_probe: dict[str, Any] = {}
+    # P1-47: low-time finish() plan-only last-chance recovery observability.
+    self._timeup_finish_recoveries = 0
+    self._timeup_finish_probe: dict[str, Any] = {}
     # P1-45 R203c: baseline deliverable snapshot at task start, used to
     # distinguish "no deliverable / mtime unchanged" investigation plans
     # from completed summaries after a file was written or updated.
@@ -9511,16 +9536,30 @@ class Agent:
           return text
       left = self.session.time_left()
       if left is not None and left < self.finish_margin:
-        return await self.finish("Time is almost up.")
+        text, nudged = await self.finish_timeup_with_recovery(
+            "Time is almost up.")
+        if nudged:
+          nudges, head = 0, ""
+          continue
+        return text
       try:
         reply = await self.complete(head=head)
       except OutOfTime:
-        return await self.finish(
+        text, nudged = await self.finish_timeup_with_recovery(
             "Time is almost up, and the model is not answering."
         )
+        if nudged:
+          nudges, head = 0, ""
+          continue
+        return text
       # what it streamed is the answer if the summary call fails too
       except CutOff:
-        return await self.finish("Time is almost up.")
+        text, nudged = await self.finish_timeup_with_recovery(
+            "Time is almost up.")
+        if nudged:
+          nudges, head = 0, ""
+          continue
+        return text
       left = self.session.time_left()  # a long completion can use up minutes
       if TOKEN_BUDGET and self.total_tokens >= TOKEN_BUDGET:
         return await self.finish("The token budget for this task is used up.")
@@ -10521,6 +10560,112 @@ class Agent:
     if trig:
       return True, f"hard cap trigger {trig}"
     return False, ""
+
+  async def _timeup_finish_probe_and_save(
+      self, *, plan_only: bool, outcome: str, frag: str = "",
+      kind: str = "", left: float | None = None, margin_before: float = 0,
+      margin_after: float = 0) -> None:
+    """P1-47: record a low-time finish() plan-only check in state + log."""
+    n = int(getattr(self, "_timeup_finish_recoveries", 0) or 0)
+    probe = {
+        "plan_only": bool(plan_only),
+        "outcome": str(outcome or ""),
+        "frag": str(frag or "")[:240],
+        "kind": str(kind or ""),
+        "left_sec": None if left is None else round(float(left), 1),
+        "margin_before": round(float(margin_before or 0), 1),
+        "margin_after": round(float(margin_after or 0), 1),
+        "recoveries": n,
+        "max_recoveries": int(TIMEUP_FINISH_RECOVERY_TURNS),
+    }
+    self._timeup_finish_probe = probe
+    try:
+      await self.session.log(
+          f"timeup-finish probe plan_only={int(bool(plan_only))} "
+          f"outcome={outcome} recoveries={n}/{TIMEUP_FINISH_RECOVERY_TURNS} "
+          f"left={probe['left_sec']} margin={probe['margin_before']}->"
+          f"{probe['margin_after']} kind={kind or '-'} frag={frag[:120]!r}"
+      )
+    except Exception:  # pylint: disable=broad-except
+      pass
+    save = getattr(self, "save_hc_state", None)
+    if callable(save):
+      try:
+        await save()
+      except Exception:  # pylint: disable=broad-except
+        pass
+
+  async def finish_timeup_with_recovery(self, why: str) -> tuple[str, bool]:
+    """P1-47: do not let a time-up finish() silently accept a dangling plan.
+
+    finish() asks the model for a final summary with tool_choice='none'.
+    When the deadline is near, the model can answer with a plan sentence
+    ("Let me fix them:" / "I need to pass ... directly:"), which used to be
+    returned directly and bypassed P1-31/42/43/45.  If that happens and there
+    is still more than TIMEUP_FINISH_RECOVERY_MIN_SEC before the hard
+    deadline, grant exactly ONE last-chance tool-enabled recovery turn: append
+    the plan text + a harness gate user message, shrink finish_margin to a
+    small reserve so the loop can execute a tool turn instead of immediately
+    finishing again, and return (text, True) so run() continues.  A second
+    plan-only time-up summary is accepted (return (text, False)): the flag is
+    never reset, so this cannot loop forever.
+    """
+    text = await self.finish(why)
+    left = self.session.time_left()
+    try:
+      frag, kind = self._incomplete_final_match(text)
+    except Exception:  # pylint: disable=broad-except
+      frag, kind = "", ""
+    frag = frag or ""
+    margin_before = float(getattr(self, "finish_margin", FINISH_MARGIN_SEC) or 0)
+    margin_after = margin_before
+    if not frag:
+      if int(getattr(self, "_timeup_finish_recoveries", 0) or 0) > 0:
+        await self._timeup_finish_probe_and_save(
+            plan_only=False, outcome="accepted_summary", left=left,
+            margin_before=margin_before, margin_after=margin_before)
+      return text, False
+    used = int(getattr(self, "_timeup_finish_recoveries", 0) or 0)
+    if (
+        not TIMEUP_FINISH_RECOVERY
+        or TIMEUP_FINISH_RECOVERY_TURNS <= 0
+        or used >= TIMEUP_FINISH_RECOVERY_TURNS
+    ):
+      await self._timeup_finish_probe_and_save(
+          plan_only=True, outcome="stop_budget_exhausted", frag=frag,
+          kind=kind, left=left, margin_before=margin_before,
+          margin_after=margin_before)
+      return text, False
+    if left is not None and left <= TIMEUP_FINISH_RECOVERY_MIN_SEC:
+      await self._timeup_finish_probe_and_save(
+          plan_only=True, outcome="stop_low_time", frag=frag, kind=kind,
+          left=left, margin_before=margin_before, margin_after=margin_before)
+      return text, False
+    if left is None:
+      margin_after = min(margin_before or FINISH_MARGIN_SEC,
+                         TIMEUP_FINISH_RECOVERY_RESERVE_SEC)
+    else:
+      margin_after = min(
+          margin_before or FINISH_MARGIN_SEC,
+          max(5.0, min(TIMEUP_FINISH_RECOVERY_RESERVE_SEC, left / 4.0)),
+      )
+    self._timeup_finish_recoveries = used + 1
+    self.finish_margin = margin_after
+    self.messages.append({"role": "assistant", "content": text})
+    gate = (
+        "[harness gate] Your last reply was still a plan sentence, not a "
+        f"final summary: {frag[:220]}\n"
+        "Time is almost up, but there is still a short window before the "
+        "hard deadline. You have exactly ONE last-chance tool turn: call the "
+        "needed tool (write_file / edit_file / exec) NOW to carry out that "
+        "edit on disk, then stop. Do not reply with another plan-only "
+        "sentence; leave the best complete deliverable on disk."
+    )
+    self.messages.append({"role": "user", "content": gate})
+    await self._timeup_finish_probe_and_save(
+        plan_only=True, outcome="nudge_1", frag=frag, kind=kind, left=left,
+        margin_before=margin_before, margin_after=margin_after)
+    return text, True
 
   @staticmethod
   def _cap_digest_label(prev_digest: str, now_digest: str):
@@ -12567,6 +12712,11 @@ class Agent:
           "cap_finish_digest_now": str(
               getattr(self, "_cap_finish_digest_now", "") or ""),
           "cap_finish": dict(getattr(self, "_cap_finish_probe", {}) or {}),
+          # P1-47: low-time finish plan-only recovery observability.
+          "timeup_finish_recoveries": int(
+              getattr(self, "_timeup_finish_recoveries", 0) or 0),
+          "timeup_finish_recovery": dict(
+              getattr(self, "_timeup_finish_probe", {}) or {}),
       }
       await self.write_state(HC_STATE_FILE, json.dumps(data, ensure_ascii=False))
     except Exception:  # pylint: disable=broad-except
