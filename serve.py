@@ -3797,9 +3797,30 @@ def _hc_ifc_defects(name: str, e: dict[str, Any]) -> list[str]:
     struct.append(
         f"有 {int(e.get('ifc_unknown_class_n'))} 行使用不存在的 IFC4 实体类名（类名必须全大写且拼写属于 IFC4 schema；如 `IFCCARTIANPOINTLIST2D`→`IFCCARTESIANPOINTLIST2D`、`IFCCARBONINDEXEDPOLYCURVE`→`IFCINDEXEDPOLYCURVE`）：{_first}")
   if int(e.get("ifc_missing_comma_n") or 0) > 0:
-    _first = "; ".join(str(x) for x in (e.get("ifc_missing_comma_first") or [])[:6])[:360]
+    _crow = [str(x) for x in (e.get("ifc_missing_comma_first") or [])]
+    _clns = []
+    for _cx in _crow:
+      _cm = re.search(r"第 (\d+) 行", _cx)
+      if _cm and _cm.group(1) not in _clns:
+        _clns.append(_cm.group(1))
+    _clnote = ("牵涉行号: " + ", ".join(_clns[:16]) + "；") if _clns else ""
+    _csrc = _crow[:4]
+    _ctypes = set()
+    for _cx in _csrc:
+      _ctm = re.search(r"行 #\d+ ([A-Z0-9]+)", _cx)
+      if _ctm:
+        _ctypes.add(_ctm.group(1))
+    for _cx in _crow:
+      _ctm = re.search(r"行 #\d+ ([A-Z0-9]+)", _cx)
+      _ct = _ctm.group(1) if _ctm else ""
+      if _ct and _ct not in _ctypes and _cx not in _csrc:
+        _ctypes.add(_ct)
+        _csrc.append(_cx)
+      if len(_csrc) >= 8:
+        break
+    _first = "; ".join(_csrc[:8])[:720]
     struct.append(
-        f"有 {int(e.get('ifc_missing_comma_n'))} 行实体参数缺逗号（字符串、实体引用或 `)` 后直接接 `(`；IFCPROPERTYSET 五参必须写成 `IFCPROPERTYSET(guid,$,'Name',$,(#p1,#p2));`，`'Name'(#p1...)` 缺 `,` 非法）：{_first}")
+        f"有 {int(e.get('ifc_missing_comma_n'))} 行实体参数缺逗号（字符串、实体引用或 `)` 后直接接 `(`；`$` 后直接接数字/小数如 `$0.`/`$5.` 必须写成 `$,0.0`/`$,5.0`；IFCPROPERTYSET 五参必须写成 `IFCPROPERTYSET(guid,$,'Name',$,(#p1,#p2));`，`'Name'(#p1...)` 缺 `,` 非法）：{_clnote}{_first}")
   if int(e.get("ifc_paren_bad_n") or 0) > 0:
     _first = "; ".join(str(x) for x in (e.get("ifc_paren_bad_first") or [])[:6])[:360]
     struct.append(
@@ -4745,6 +4766,9 @@ HC_IFC_STEP_STANDALONE_HINT = (
     "check every entity line's `(` / `)` count and fix ALL unbalanced lines.\n"
     "  - NEVER put a space after `#` in a reference: `# 27` is NOT an entity id (batch AD had 78 such refs on 46 lines); "
     "write `#27`. Every `#<digits>` you reference MUST exist as an entity line `#<same digits>=...`.\n"
+    "  - Missing comma AFTER `$` is also a syntax error (batch AD had 6 IFCBUILDINGSTOREY lines `$0.` / `$5.`): "
+    "`$` (omitted optional attribute) directly followed by a number must be written `$,0.0` / `$,5.0` with a comma; "
+    "likewise `$(` and `$#12` need a comma after `$`.\n"
     "  - Missing comma between arguments is a syntax error: `IFCPROPERTYSET('guid',$,'DCD_Layout'(#27,...))` is wrong; "
     "IFCPROPERTYSET has 5 args `(GlobalId, OwnerHistory, Name, Description, HasProperties)` — correct: "
     "`#40=IFCPROPERTYSET('0123456789012345678901',$,'DCD_Layout',$,(#27,#28));` "
@@ -5579,11 +5603,18 @@ def analyze_ifc(data):
     comma_n = 0; comma_first = []
     for _eid, (_typ, _args) in sorted(ents.items()):
         _masked = _mask_step_strings(_args)
-        _m = re.search(r"'\s*\(|\)\s*\(|#\s*\d+\s*\(", _masked)
+        # P1-39: ',', missing after ')' / entity ref / string / '$' / '$'+number.
+        # '$0.' / '$5.' (batch AD s0 6 IFCBUILDINGSTOREY lines L30/31/47/48/64/65)
+        # means '$' (omitted optional) directly followed by a number with no
+        # comma; valid forms are '$,0.0' / '$,5.0'.  '$' + '(' is also missing
+        # a comma; '$' + '#12' is a missing comma before a reference.
+        _m = re.search(
+            r"'\s*\(|\)\s*\(|#\s*\d+\s*\(|\$\s*\(|\$\s*#\s*\d+|\$\s*[-+0-9.]",
+            _masked)
         if not _m:
             continue
         comma_n += 1
-        if len(comma_first) < 8:
+        if len(comma_first) < 16:
             _ln = ent_lines.get(_eid, 0)
             _snip = lines[_ln - 1].strip()[:110] if 0 < _ln <= len(lines) else ""
             _tok = _m.group(0).strip()
@@ -5591,6 +5622,13 @@ def analyze_ifc(data):
                 _why = "字符串后直接接 `(`，缺 `,`"
             elif _tok.startswith(")"):
                 _why = "`)` 后直接接 `(`，缺 `,`"
+            elif _tok.startswith("$"):
+                if "(" in _tok:
+                    _why = "`$` 后直接接 `(`，缺 `,`"
+                elif "#" in _tok:
+                    _why = "`$` 后直接接实体引用，缺 `,`"
+                else:
+                    _why = "`$` 后直接接数字/小数（如 `$0.`/`$5.`），缺 `,`；应写 `$,0.0`/`$,5.0`"
             else:
                 _why = "实体引用后直接接 `(`，缺 `,`"
             comma_first.append(
@@ -8184,6 +8222,13 @@ class Agent:
           return self.hc_snapshot_digest()
       except Exception:  # pylint: disable=broad-except
         pass
+      # QA R197 non-blocking 3: a real Agent must not treat a failed fresh
+      # probe as "digest unchanged" using a stale cached snapshot; return ""
+      # (conservative: no extra nudge) whenever the probe path exists and
+      # fails.  Synthetic unit-test agents set hc_probe=None to use the
+      # injected/cached snapshot instead.
+      self.hc_snapshot = None
+      return ""
     if getattr(self, "hc_snapshot", None) is None and isinstance(prev, dict):
       self.hc_snapshot = prev
     snap = getattr(self, "hc_snapshot", None)

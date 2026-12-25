@@ -18,6 +18,7 @@ Real batch AD evidence (2026-12-25, @94fb72d):
 """
 import asyncio
 import json
+import re
 import os
 import subprocess
 import sys
@@ -79,6 +80,19 @@ def _ad_like_ifc() -> str:
         lines.append(
             "#%d=IFCBUILDING('%s',$,'B%d',$,$,$,%s,$,$,$,$,$);"
             % (bid, _guid(bid), i + 1, rep_ref))
+    # 6 IFCBUILDINGSTOREY lines with `$0.`/`$5.` missing comma (AD s0
+    # L30/31/47/48/64/65) aggregated under buildings #101..#106 so they are
+    # not counted as spatial orphans (site + 8 buildings remains 9).
+    for i in range(6):
+        sid = 601 + i
+        val = "$0." if i % 2 == 0 else "$5."
+        lines.append(
+            "#%d=IFCBUILDINGSTOREY('%s',$,'S%d',$,$,$,$,$,$%s);"
+            % (sid, _guid(sid), i + 1, val))
+    for i in range(6):
+        lines.append(
+            "#%d=IFCRELAGGREGATES('%s',$,$,$,#%d,(#%d));"
+            % (611 + i, _guid(611 + i), 101 + i, 601 + i))
     # 8 missing-comma IFCPROPERTYSET lines: 'DCD_Layout'(#201,...)
     lines.append("#301=IFCPROPERTYSINGLEVALUE('K',$,IFCLABEL('V'),$);")
     for i in range(8):
@@ -114,7 +128,10 @@ def test_ad_s0_lint_counts_and_messages():
     assert rec["ifc_bare_hash_ref_n"] == 78, rec.get("ifc_bare_hash_ref_n")
     assert rec["ifc_bare_hash_lines"] == 46, rec.get("ifc_bare_hash_lines")
     assert rec["ifc_unknown_class_n"] == 16, rec.get("ifc_unknown_class_n")
-    assert rec["ifc_missing_comma_n"] == 8, rec.get("ifc_missing_comma_n")
+    assert rec["ifc_missing_comma_n"] == 14, rec.get("ifc_missing_comma_n")
+    _cfirst = rec["ifc_missing_comma_first"]
+    assert sum("IFCBUILDINGSTOREY" in x for x in _cfirst) == 6, _cfirst
+    assert sum("IFCPROPERTYSET" in x for x in _cfirst) == 8, _cfirst
     assert rec["ifc_rep_bad"] == 7, rec.get("ifc_rep_bad")
     assert rec["ifc_pds_bad"] == 8 and rec["ifc_pds_bad_n"] == 8, (
         rec.get("ifc_pds_bad"), rec.get("ifc_pds_bad_n"))
@@ -127,7 +144,16 @@ def test_ad_s0_lint_counts_and_messages():
     assert "16 行使用不存在的 IFC4 实体类名" in blob, blob
     assert "IFCCARTIANPOINTLIST2D`→`IFCCARTESIANPOINTLIST2D" in blob, blob
     assert "IFCCARBONINDEXEDPOLYCURVE`→`IFCINDEXEDPOLYCURVE" in blob, blob
-    assert "8 行实体参数缺逗号" in blob, blob
+    assert "14 行实体参数缺逗号" in blob, blob
+    assert "牵涉行号:" in blob, blob
+    _m = re.search(r"牵涉行号: ([^；]+)", blob)
+    _nums = {int(x) for x in _m.group(1).split(", ")} if _m else set()
+    _storey_lns = [i for i, ln in enumerate(_ad_like_ifc().splitlines(), 1)
+                   if "IFCBUILDINGSTOREY" in ln]
+    assert len(_storey_lns) == 6 and all(i in _nums for i in _storey_lns), (
+        _storey_lns, _nums)
+    assert "$0." in blob and "$5." in blob and "$,0.0" in blob and "$,5.0" in blob, blob
+    assert "IFCBUILDINGSTOREY" in blob, blob
     assert "IFCPROPERTYSET(guid,$,'Name',$,(#p1,#p2));" in blob, blob
     assert "共 78 处 / 46 行均要改" in blob, blob
     assert "#` 与数字之间不得有空格" in blob, blob
@@ -178,7 +204,7 @@ def test_good_fixture_has_no_p1_39_false_positives():
         "#10=IFCSHAPEREPRESENTATION(#5,'Body','SweptSolid',(#9));\n"
         "#11=IFCPRODUCTDEFINITIONSHAPE($,$,(#10));\n"
         "#12=IFCBUILDING('0%s',$,'B',$,$,$,#11,$,$,$,$,$);\n"
-        "#13=IFCBUILDINGSTOREY('0%s',$,'S',$,$,$,#11,$,$,$);\n"
+        "#13=IFCBUILDINGSTOREY('0%s',$,'S',$,$,$,#11,$,$,0.0);\n"
         "#14=IFCRELAGGREGATES('0%s',$,$,$,#1,(#2));\n"
         "#15=IFCRELAGGREGATES('0%s',$,$,$,#2,(#12));\n"
         "#16=IFCRELAGGREGATES('0%s',$,$,$,#12,(#13));\n"
@@ -312,6 +338,7 @@ def test_prompt_templates_cover_ad_fixes():
     assert "IFCCARTIANPOINTLIST2D" in s and "IFCCARTESIANPOINTLIST2D" in s, s
     assert "IFCCARBONINDEXEDPOLYCURVE" in s and "IFCINDEXEDPOLYCURVE" in s, s
     assert "IFCPROPERTYSET('0123456789012345678901',$,'DCD_Layout',$,(#27,#28));" in s, s
+    assert "Missing comma AFTER `$`" in s and "$0." in s and "$5." in s and "$,0.0" in s and "$,5.0" in s, s
     assert "IFCSHAPEREPRESENTATION(#11,'Body','SweptSolid',(#26))" in s, s
     assert "IFCPRODUCTDEFINITIONSHAPE($,$,(#50))" in s and "NEVER write `IFCPRODUCTDEFINITIONSHAPE($,$,(#26))`" in s, s
     assert "IFCRELAGGREGATES('guid',$,$,$,#1,(#2));" in s, s
@@ -362,6 +389,7 @@ def _cap_agent(summary, snap=None, left=600, trigger="", cap=30):
     a.ledger = None
     a._da_cache = {}
     a.hc_snapshot = snap
+    a.hc_probe = None  # synthetic agent: use the injected snapshot digest
     logs, calls = [], []
 
     async def log(msg):
@@ -461,6 +489,22 @@ def test_cap_nudge_digest_second_recovery_and_bounds():
     g.conv_rounds = 30
     assert asyncio.run(g.finish_cap_with_nudge("cap"))[1] is True  # probe still snap_a -> unchanged
     assert g._cap_finish_nudges == 2, g._cap_finish_nudges
+
+    # 8) real Agent fresh probe failure with a cached snapshot is NOT treated
+    # as "unchanged" (QA R197 non-blocking 3): no extra nudge, digest empty.
+    h, hlogs, hcalls = _cap_agent(plan, snap=dict(snap_a))
+    h.hc_run_script = lambda *a, **k: None  # marker: real-Agent probe path
+
+    async def _fail_probe():
+        raise RuntimeError("probe unavailable")
+
+    h.hc_probe = _fail_probe
+    assert asyncio.run(h.finish_cap_with_nudge("cap"))[1] is True
+    assert h._cap_finish_digest == "", h._cap_finish_digest
+    h.conv_rounds = 30
+    assert asyncio.run(h.finish_cap_with_nudge("cap"))[1] is False
+    assert h._cap_finish_nudges == 1, h._cap_finish_nudges
+    assert any("changed_or_missing_digest" in x for x in hlogs), hlogs
 
 
 def main():
