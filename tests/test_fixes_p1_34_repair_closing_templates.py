@@ -183,12 +183,14 @@ def test_cap_finish_nudge_integration():
     a.conv_rounds = 30
     assert asyncio.run(a.finish_cap_with_nudge("cap reached"))[1] is False
     assert a.conv_rounds == 30 and len(calls) == 2, (a.conv_rounds, calls)
-    # hard cap never nudges
-    b, blogs, _bcalls = _agent(
+    # P1-42: hard caps use the same bounded cap-finish nudge path (no skip).
+    b, blogs, bcalls = _agent(
         "Let me rewrite the entire solution.py with the fixes:",
         trigger="prompt", cap=0)
-    assert asyncio.run(b.finish_cap_with_nudge("hard cap"))[1] is False
-    assert not any("[harness gate]" in m["content"] for m in b.messages), b.messages
+    assert asyncio.run(b.finish_cap_with_nudge("hard cap"))[1] is True
+    assert b._cap_finish_nudges == 1 and bcalls == ["none"], (b._cap_finish_nudges, bcalls)
+    assert any("[harness gate]" in m["content"] for m in b.messages), b.messages
+    assert any("hard_cap_active=1" in x and "nudges=1" in x for x in blogs), blogs
     # normal final summary passes through
     c, _clogs, ccalls = _agent("Delivered solution.py; all checks rc=0.")
     text, nudged = asyncio.run(c.finish_cap_with_nudge("cap"))

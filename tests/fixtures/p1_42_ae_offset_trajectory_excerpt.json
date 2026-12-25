@@ -1,0 +1,37 @@
+{
+  "source": "AE 51731172787 / offset 17829146598 / data-hall-mep-routing-offset__Cnx5BAK",
+  "task_id": "51731172787",
+  "log_id": "17829146598",
+  "task_slug": "data-hall-mep-routing-offset",
+  "requests": 371,
+  "hard_cap_prompt_tokens": 12000000,
+  "convergence_on_prompt_tokens": 12009243,
+  "convergence_on_lines": [
+    "harness: v4 hc: convergence ON (hard cap prompt tokens 12009243 >= 12000000)"
+  ],
+  "fatal_bounce_skipped_prompt_tokens": [
+    12536267,
+    13084465,
+    13637677,
+    13822937
+  ],
+  "fatal_bounce_skipped_lines": [
+    "harness: v4 hc: convergence fatal bounce skipped - hard cap active (hard cap prompt tokens 12536267 >= 12000000)",
+    "harness: v4 hc: convergence fatal bounce skipped - hard cap active (hard cap prompt tokens 13084465 >= 12000000)",
+    "harness: v4 hc: convergence fatal bounce skipped - hard cap active (hard cap prompt tokens 13637677 >= 12000000)",
+    "harness: v4 hc: convergence fatal bounce skipped - hard cap active (hard cap prompt tokens 13822937 >= 12000000)"
+  ],
+  "verifier_skipped_lines": [
+    "harness: verifier: skipped (convergence round cap; wrap-up is log-only)"
+  ],
+  "observed_cap_finish_nudge_count": 0,
+  "final_message": "I need to fix the GlobalId assignment. `ifcopenshell.api.root.create_entity` doesn't accept `GlobalId` as a keyword. I'll use `m.create_entity` with `GlobalId=ifcopenshell.guid.new()` for all elements, and handle the project hierarchy separately.",
+  "final_message_bytes": 246,
+  "expected_after_p1_42": {
+    "plan_only_detected": true,
+    "hard_cap_active": true,
+    "first_cap_finish_nudges": 1,
+    "max_nudges": 2,
+    "description": "hard-cap finish must call finish_cap_with_nudge, nudge at least once, log hard_cap_active=1 / nudges / digest_changed; never accept this 246B plan-only text with 0 nudges"
+  }
+}

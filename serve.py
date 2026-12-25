@@ -3203,8 +3203,10 @@ HC_CONV_EARLY_CHECK_EVERY = max(
 )
 # Hard-cap-triggered convergence is tighter than the soft budget's 30 rounds:
 # prompt hard cap -> at most 10 more tool rounds (worst-case ~14.7M prompt);
-# cost hard cap -> 0 extra rounds (wrap up immediately).  Set to 0 to wrap up
-# immediately on the prompt hard cap too.  Cost always wins if both are hit.
+# cost hard cap -> 0 extra convergence rounds (wrap up immediately; P1-42's
+# bounded cap-finish nudge still grants at most CAP_FINISH_NUDGES (+ one
+# digest-unchanged extra) recovery turns).  Set to 0 to wrap up immediately on
+# the prompt hard cap too.  Cost always wins if both are hit.
 HC_HARD_CONVERGE_MAX_ROUNDS = max(
     0, int(os.environ.get("HC_HARD_CONVERGE_MAX_ROUNDS") or "10")
 )
@@ -3269,8 +3271,10 @@ CAP_FATAL_REPAIR_CLOSING_TURNS = max(
 # P1-34 (QA R177): at the soft convergence cap finish() calls
 # complete(tool_choice="none"); if that summary is still a dangling plan
 # sentence ("Let me rewrite:"), nudge once and grant ONE restricted
-# tool-enabled turn (conv_rounds = conv_cap - 1).  Hard caps never enter.
-CAP_FINISH_NUDGES = max(0, int(os.environ.get("CAP_FINISH_NUDGES", "1")))
+# tool-enabled turn (conv_rounds = conv_cap - 1).  P1-42: hard caps use the
+# SAME bounded nudge path (at least one nudge, at most 1 + one digest-unchanged
+# extra), never an empty-handed finish.  CAP_FINISH_NUDGES is >= 1.
+CAP_FINISH_NUDGES = max(1, int(os.environ.get("CAP_FINISH_NUDGES", "1")))
 
 # P1-43 (AE data-center 17832680032): a run with 9.06M prompt tokens (below
 # the 12M hard cap) self-stopped with a plan-only final ("Good progress! ...
@@ -8860,7 +8864,7 @@ class Agent:
     self.verify_fails = 0
     self.cum_prompt_tokens = 0
     self.cum_completion_tokens = 0
-    # P1-43: IFC self-stop continuation probe (state/log observability).
+# P1-43: IFC self-stop continuation probe (state/log observability).
     self._ifc_selfstop_nudges = 0
     self._ifc_selfstop_digest = ""
     self._ifc_selfstop_digest_prev = ""
@@ -8869,6 +8873,17 @@ class Agent:
     self._ifc_selfstop_outcome = ""
     self._ifc_selfstop_issues: list[str] = []
     self._ifc_selfstop_probe: dict[str, Any] = {}
+    # P1-42: cap-finish gate observability (written to hardchecks.json and
+    # session.log; the same probe fields are updated on every cap finish,
+    # including hard-cap finishes).
+    self._cap_finish_nudges = 0
+    self._cap_finish_digest = ""
+    self._cap_finish_digest_prev = ""
+    self._cap_finish_digest_now = ""
+    self._cap_finish_digest_changed = None
+    self._cap_finish_plan_only = False
+    self._cap_finish_hard_cap_active = False
+    self._cap_finish_probe: dict[str, Any] = {}
 
   def state_line(self) -> str:
     """One-line summary of the bit ledger for harness-injected messages."""
@@ -8990,7 +9005,14 @@ class Agent:
                 if self.conv_hard_trigger == "cost"
                 else "Hard cap reached; delivering the current state."
             )
-            return await self.finish(msg)
+            # P1-42: hard-cap finish uses the same bounded cap-finish nudge
+            # gate as soft convergence; a plan-only summary must not be
+            # accepted while the nudge budget is unused.
+            text, nudged = await self.finish_cap_with_nudge(msg)
+            if nudged:
+              nudges, head = 0, ""
+              continue
+            return text
         elif not self._budget_defer_logged:
           deferred = self.hc_budget_deferred_reason()
           if deferred:
@@ -9017,9 +9039,14 @@ class Agent:
           )
           await self.wrap_up_gates()
           await self.save_hc_state()
-          return await self.finish(
+          # P1-42: same bounded cap-finish nudge path under hard caps.
+          text, nudged = await self.finish_cap_with_nudge(
               "Hard cap reached during convergence; delivering the current state."
           )
+          if nudged:
+            nudges, head = 0, ""
+            continue
+          return text
       left = self.session.time_left()
       if left is not None and left < self.finish_margin:
         return await self.finish("Time is almost up.")
@@ -9688,7 +9715,9 @@ class Agent:
     ':' AND contains a first-person action cue qualifies; additionally a
     declarative first-person repair promise with a concrete edit verb
     ("Let me fix this.", "I'll rewrite solution.py now.") qualifies even
-    with a sentence-ending period.  P1-43 (AE data-center 17832680032)
+with a sentence-ending period.  P1-42 widens the search window to 600
+    chars so a 246-byte AE offset plan (cue at the start, followed by a long
+    explanation) is still caught.  P1-43 (AE data-center 17832680032)
     extends the period-terminated branch to investigation/check verbs:
     "Let me investigate and fix." / "Let me check the remaining errors."
     without a colon is still a plan sentence, not a final summary.  Ordinary
@@ -9707,12 +9736,13 @@ class Agent:
           r"let me rewrite|let me fix)\b|让我|我来|我将|我需要|现在开始|接下来我",
           last,
       )
-      return last[-240:] if cue else ""
+      return last[cue.start():cue.start() + 240] if cue else ""
     # P1-32: V kit0's final line was a period-terminated promise to fix.
     # P1-33: allow "just"/"first" ("Let me just fix this.") per QA R176.
+# P1-42: search 600 chars (not 240) so long plan-only replies qualify.
     # P1-43: include investigate/check/inspect/... so the AE data-center
     # final ("... Let me investigate and fix.") is caught without a colon.
-    tail = last[-240:]
+    tail = last[-600:]
     cue = re.search(
         r"(?i)\b(let me|let's|i'll|i will|i'm going to|i am going to|"
         r"i'm now going to|now i(?:'ll| will)|i need to|i should|i must|"
@@ -9726,10 +9756,8 @@ class Agent:
         r"|(?:让我|我来|我这就|现在(?:就)?(?:修复|重写|修正|修好|修改|改正|移动|删除|添加))",
         tail,
     )
-    if not cue:
-      # No first-person action cue -> not a dangling plan sentence.
-      return ""
-    return tail
+# No first-person action cue -> not a dangling plan sentence.
+    return tail[cue.start():cue.start() + 240] if cue else ""
 
   async def nudge_incomplete_final(self, text: str, left, *,
                                    limit: int | None = None,
@@ -9819,9 +9847,96 @@ class Agent:
     except Exception:  # pylint: disable=broad-except
       return ""
 
+  def _hc_hard_cap_status(self) -> tuple[bool, str]:
+    """P1-42: (hard_cap_active, reason) for cap-finish probes and logs."""
+    trig = str(getattr(self, "conv_hard_trigger", "") or "").strip()
+    reason = ""
+    try:
+      reason = str(self._hc_hard_cap_reason() or "")
+    except Exception:  # pylint: disable=broad-except
+      reason = ""
+    if reason:
+      return True, reason
+    if trig:
+      return True, f"hard cap trigger {trig}"
+    return False, ""
+
+  @staticmethod
+  def _cap_digest_label(prev_digest: str, now_digest: str):
+    """Return (changed_bool_or_None, label) for two digest snapshots."""
+    if not prev_digest or not now_digest:
+      return None, "missing"
+    if prev_digest == now_digest:
+      return False, "unchanged"
+    return True, "changed"
+
+  async def _cap_finish_probe_and_save(
+      self, *, hard_cap_active: bool, hard_cap_reason: str,
+      plan_only: bool, outcome: str, digest_prev: str = "",
+      digest_now: str = "", digest_changed=None,
+      digest_label: str = "") -> None:
+    """P1-42: record the cap-finish probe in state + session log.
+
+    Fields mirror the lead contract: hard_cap_active, nudge count, and
+    whether the deliverable digest changed between the nudge baseline and the
+    next cap finish.  Saved into hardchecks.json (save_hc_state) and logged
+    as one parseable `v4 hc: cap-finish probe ...` line.
+    """
+    n = int(getattr(self, "_cap_finish_nudges", 0) or 0)
+    prev_s = str(digest_prev or "")
+    now_s = str(digest_now or "")
+    if digest_label == "baseline":
+      changed = None
+      label = "baseline"
+    else:
+      changed = digest_changed
+      if changed is None and prev_s and now_s:
+        changed = prev_s != now_s
+      if digest_label:
+        label = digest_label
+      elif not plan_only:
+        label = "not_checked"
+      elif not prev_s or not now_s:
+        label = "missing"
+      else:
+        label = "unchanged" if changed is False else "changed"
+    probe = {
+        "hard_cap_active": bool(hard_cap_active),
+        "hard_cap_reason": str(hard_cap_reason or ""),
+        "plan_only": bool(plan_only),
+        "nudges": n,
+        "digest_changed": changed,
+        "digest_changed_label": label,
+        "digest_prev": prev_s[:16],
+        "digest_now": now_s[:16],
+        "outcome": str(outcome or ""),
+    }
+    self._cap_finish_probe = probe
+    self._cap_finish_plan_only = bool(plan_only)
+    self._cap_finish_hard_cap_active = bool(hard_cap_active)
+    self._cap_finish_digest_prev = prev_s
+    self._cap_finish_digest_now = now_s
+    self._cap_finish_digest_changed = changed
+    try:
+      await self.session.log(
+          f"v4 hc: cap-finish probe hard_cap_active="
+          f"{int(bool(hard_cap_active))} hard_cap={hard_cap_reason or '-'}"
+          f" plan_only={int(bool(plan_only))} nudges={n}"
+          f" digest_changed={label} prev={prev_s[:12] or '-'}"
+          f" now={now_s[:12] or '-'} outcome={outcome}"
+      )
+    except Exception:  # pylint: disable=broad-except
+      pass
+    save = getattr(self, "save_hc_state", None)
+    if callable(save):
+      try:
+        await save()
+      except Exception:  # pylint: disable=broad-except
+        pass
+
   async def finish_cap_with_nudge(self, why: str) -> tuple[str, bool]:
-    """P1-34/P1-39: do not let the convergence-cap finish() bypass the
-    dangling-plan gate.
+    """P1-34/P1-39/P1-42: do not let a cap finish() bypass the dangling-plan
+    gate; hard caps use the same bounded path as soft convergence.
 
     finish() calls complete(tool_choice='none'), so a model that answers
     'Let me rewrite the script:' there used to be returned verbatim.  If the
@@ -9830,7 +9945,9 @@ class Agent:
     the default budget; if the nudge #1 recovery turn left the deliverable
     content digest unchanged (read-only probes only), exactly ONE extra nudge
     is allowed (total upper bound 2).  If the digest changed, no extra nudge.
-    Hard caps and low-time margin skip nudging with a log line."""
+    P1-42: hard caps no longer skip this gate; low-time margin still skips
+    nudging with a record.  Every cap finish updates the probe/state/log with
+    hard_cap_active, nudge count, and digest changed/unchanged/missing."""
     text = await self.finish(why)
     left = self.session.time_left()
     # P1-43: at the convergence cap, a summary/final while IFC hard issues
@@ -9843,44 +9960,92 @@ class Agent:
     if ifc_gate == "stop":
       return text, False
     frag = self.incomplete_final_candidate(text)
-    if getattr(self, "conv_hard_trigger", ""):
-      if frag:
-        await self.session.log(
-            "plan-only final accepted after cap nudge budget exhausted "
-            f"(hard cap trigger {self.conv_hard_trigger}; nudge skipped)")
-      return text, False
+    hard_active, hard_reason = self._hc_hard_cap_status()
+    n0 = int(getattr(self, "_cap_finish_nudges", 0) or 0)
     if not frag:
+      # If a nudge already ran, compare the current deliverable digest with
+      # the baseline so the final state still records whether the recovery
+      # turn actually changed the deliverable (P1-42 observability).
+      if n0 > 0:
+        digest_prev = str(getattr(self, "_cap_finish_digest", "") or "")
+        digest_now = await self._cap_finish_live_digest()
+        digest_changed, digest_label = self._cap_digest_label(
+            digest_prev, digest_now)
+        await self._cap_finish_probe_and_save(
+            hard_cap_active=hard_active, hard_cap_reason=hard_reason,
+            plan_only=False, outcome="accepted_summary",
+            digest_prev=digest_prev, digest_now=digest_now,
+            digest_changed=digest_changed, digest_label=digest_label)
+      else:
+        await self._cap_finish_probe_and_save(
+            hard_cap_active=hard_active, hard_cap_reason=hard_reason,
+            plan_only=False, outcome="accepted_summary",
+            digest_label="not_checked")
       return text, False
     if left is not None and left <= self.finish_margin:
+      await self._cap_finish_probe_and_save(
+          hard_cap_active=hard_active, hard_cap_reason=hard_reason,
+          plan_only=True, outcome="accepted_low_time")
       await self.session.log(
           "plan-only final accepted after cap nudge budget exhausted "
-          f"(time left {left:.0f}s <= finish_margin {self.finish_margin}s; nudge skipped)")
+          f"(time left {left:.0f}s <= finish_margin {self.finish_margin}s;"
+          f" nudge skipped; hard_cap_active={int(hard_active)} nudges={n0})")
       return text, False
-    n = getattr(self, "_cap_finish_nudges", 0)
     now_digest = await self._cap_finish_live_digest()
-    if n == 0:
+    digest_prev = ""
+    digest_changed = None
+    digest_label = ""
+    if n0 == 0:
       prev_digest = now_digest
+      digest_prev = now_digest
+      digest_label = "baseline"
       limit = CAP_FINISH_NUDGES
       attempt = 1
-    elif n == 1:
+      nudge_outcome = "nudge_1"
+    elif n0 == 1:
       prev_digest = str(getattr(self, "_cap_finish_digest", "") or "")
-      if prev_digest and now_digest and prev_digest == now_digest:
+      digest_prev = prev_digest
+      digest_changed, digest_label = self._cap_digest_label(
+          prev_digest, now_digest)
+      if digest_changed is False:
         limit = CAP_FINISH_NUDGES + 1
         attempt = 2
+        nudge_outcome = "nudge_2_digest_unchanged"
       else:
+        await self._cap_finish_probe_and_save(
+            hard_cap_active=hard_active, hard_cap_reason=hard_reason,
+            plan_only=True, outcome="stop_" + digest_label,
+            digest_prev=prev_digest, digest_now=now_digest,
+            digest_changed=digest_changed, digest_label=digest_label)
         await self.session.log(
             "plan-only final accepted after cap nudge budget exhausted "
-            f"(nudge #1 recovery changed_or_missing_digest; "
-            f"prev={prev_digest[:12] or '-'} now={now_digest[:12] or '-'})")
+            f"(nudge #1 recovery changed_or_missing_digest;"
+            f" hard_cap_active={int(hard_active)} nudges={n0};"
+            f" prev={prev_digest[:12] or '-'} now={now_digest[:12] or '-'})")
         return text, False
     else:
+      prev_digest = str(getattr(self, "_cap_finish_digest", "") or "")
+      digest_prev = prev_digest
+      digest_changed, digest_label = self._cap_digest_label(
+          prev_digest, now_digest)
+      await self._cap_finish_probe_and_save(
+          hard_cap_active=hard_active, hard_cap_reason=hard_reason,
+          plan_only=True, outcome="stop_budget_exhausted",
+          digest_prev=prev_digest, digest_now=now_digest,
+          digest_changed=digest_changed, digest_label=digest_label)
       await self.session.log(
           "plan-only final accepted after cap nudge budget exhausted "
-          f"(nudges={n}, max={CAP_FINISH_NUDGES + 1})")
+          f"(nudges={n0}, max={CAP_FINISH_NUDGES + 1}) "
+          f"hard_cap_active={int(hard_active)}")
       return text, False
     if not await self.nudge_incomplete_final(
         text, left, limit=limit, counter="_cap_finish_nudges",
         cap_attempt=attempt):
+      await self._cap_finish_probe_and_save(
+          hard_cap_active=hard_active, hard_cap_reason=hard_reason,
+          plan_only=True, outcome="nudge_rejected",
+          digest_prev=digest_prev, digest_now=now_digest,
+          digest_changed=digest_changed, digest_label=digest_label)
       return text, False
     if attempt == 1:
       self._cap_finish_digest = prev_digest
@@ -9889,6 +10054,11 @@ class Agent:
     # alternating user -> assistant -> user recovery exchange.
     self.messages.insert(-1, {"role": "assistant", "content": text})
     self.conv_rounds = max(0, self.conv_cap - 1)
+    await self._cap_finish_probe_and_save(
+        hard_cap_active=hard_active, hard_cap_reason=hard_reason,
+        plan_only=True, outcome=nudge_outcome,
+        digest_prev=digest_prev, digest_now=now_digest,
+        digest_changed=digest_changed, digest_label=digest_label)
     return text, True
 
   async def cap_fatal_repair(self) -> bool:
@@ -11681,6 +11851,12 @@ class Agent:
   async def save_hc_state(self) -> None:
     """Writes the hard-check ledger (hardchecks.json) to the state dir."""
     try:
+      try:
+        hard_active, hard_reason = self._hc_hard_cap_status()
+      except Exception:  # pylint: disable=broad-except
+        trig = str(getattr(self, "conv_hard_trigger", "") or "")
+        hard_active = bool(trig)
+        hard_reason = f"hard cap trigger {trig}" if trig else ""
       data = {
           "enabled": bool(HARDCHECK_ENABLED),
           "rounds": HC_ROUNDS,
@@ -11690,6 +11866,10 @@ class Agent:
           "conv_rounds": self.conv_rounds,
           "conv_cap": self.conv_cap,
           "conv_trigger": self.conv_trigger,
+          "conv_hard_trigger": str(
+              getattr(self, "conv_hard_trigger", "") or ""),
+          "hard_cap_active": bool(hard_active),
+          "hard_cap_reason": str(hard_reason or ""),
           "hc_defer_repair": bool(getattr(self, "hc_defer_repair", False)),
           "hc_defer_digest": str(getattr(self, "hc_defer_digest", "") or ""),
           "hc_defer_waiting_model": bool(
@@ -11714,6 +11894,18 @@ class Agent:
               getattr(self, "_ifc_selfstop_probe", {}) or {}),
           "last": self.hc_last,
           "log": self.hc_log[-40:],
+          # P1-42: cap-finish nudge observability (probe state + log).
+          "cap_finish_nudges": int(
+              getattr(self, "_cap_finish_nudges", 0) or 0),
+          "cap_finish_plan_only": bool(
+              getattr(self, "_cap_finish_plan_only", False)),
+          "cap_finish_digest_changed": getattr(
+              self, "_cap_finish_digest_changed", None),
+          "cap_finish_digest_prev": str(
+              getattr(self, "_cap_finish_digest_prev", "") or ""),
+          "cap_finish_digest_now": str(
+              getattr(self, "_cap_finish_digest_now", "") or ""),
+          "cap_finish": dict(getattr(self, "_cap_finish_probe", {}) or {}),
       }
       await self.write_state(HC_STATE_FILE, json.dumps(data, ensure_ascii=False))
     except Exception:  # pylint: disable=broad-except
