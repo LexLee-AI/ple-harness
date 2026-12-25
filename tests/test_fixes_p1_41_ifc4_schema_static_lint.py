@@ -355,6 +355,10 @@ def test_hints_cover_four_rules_and_minimal_snippets():
     assert "DirectionRatios=(0.0,0.0,1.0)" in api
     assert "IFCLOCALPLACEMENT(#parent,#21)" in step
     assert "IFCCOLUMN(guid,$,'C1',$,'Column',#20,#30,$,.USERDEFINED.);" in step
+    assert "IFCCOLUMN(guid,$,'C1',$,$,#20,#30,$,.COLUMN.);" in step
+    assert "'COLUMN'" not in step, "STEP enum must be .COLUMN., not Python/string 'COLUMN'"
+    assert "json_logger" in step and "express_rules=True" in step
+    assert "python -c" in step and "ifcopenshell.open" in step
     assert "IFCGEOMETRICREPRESENTATIONCONTEXT('Body','Model',3,1.E-05,#9,$);" in step
     assert "IFCEXTRUDEDAREASOLID(#profile,#21,#u,9.0);" in step
 
@@ -363,6 +367,138 @@ def test_hints_cover_four_rules_and_minimal_snippets():
     assert p_api.find("IFC4 SCHEMA HARD RULES") < p_api.find("IFC 0.8.5 API pitfalls")
     assert p_step.find("IFC4 SCHEMA HARD RULES") < p_step.find("STANDALONE IFC (STEP)")
     assert "ifc_object_placement_type" in p_api and "ifc_object_placement_type" in p_step
+
+
+def test_qa_r199_regressions():
+    """QA R199 blockers B1/B3 + WCS/ObjectType non-blocking fixes."""
+    def scan_code(code):
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "solution.py")
+            open(path, "w", encoding="utf-8").write(code)
+            return scan_schema(path)
+
+    def kinds(rows):
+        return {r[1]: r for r in rows}
+
+    # B1: Ifc*Type / Ifc*Style use ElementType, never ObjectType; must not hit.
+    type_src = (
+        "import ifcopenshell, ifcopenshell.api.root\n"
+        "m = ifcopenshell.file(schema='IFC4')\n"
+        "t = ifcopenshell.api.root.create_entity(m, ifc_class='IfcColumnType', "
+        "predefined_type='USERDEFINED', name='CT')\n"
+        "t.ElementType = 'Column'\n"
+    )
+    assert scan_code(type_src) == [], scan_code(type_src)
+    style_src = (
+        "import ifcopenshell, ifcopenshell.api.root\n"
+        "m = ifcopenshell.file(schema='IFC4')\n"
+        "s = ifcopenshell.api.root.create_entity(m, ifc_class='IfcDoorStyle', "
+        "predefined_type='USERDEFINED', name='DS')\n"
+        "s.ElementType = 'Door'\n"
+    )
+    assert scan_code(style_src) == [], scan_code(style_src)
+    # Real IfcColumn still flags.
+    col_bad = (
+        "import ifcopenshell, ifcopenshell.api.root\n"
+        "m = ifcopenshell.file(schema='IFC4')\n"
+        "c = ifcopenshell.api.root.create_entity(m, ifc_class='IfcColumn', "
+        "predefined_type='USERDEFINED', name='C')\n"
+    )
+    assert {r[1] for r in scan_code(col_bad)} == {"ifc_userdefined_no_objecttype"}
+
+    # B3: sequential reassignments must use the latest reaching assignment.
+    reassign_extruded = (
+        "import ifcopenshell\n"
+        "m = ifcopenshell.file(schema='IFC4')\n"
+        "p = m.create_entity('IfcRectangleProfileDef', ProfileType='AREA', XDim=1., YDim=1.)\n"
+        "pos = m.create_entity('IfcAxis2Placement3D', Location=m.create_entity("
+        "'IfcCartesianPoint', Coordinates=(0.,0.,0.)))\n"
+        "d = m.create_entity('IfcDirection', DirectionRatios=(1.,0.,0.))\n"
+        "d = m.create_entity('IfcDirection', DirectionRatios=(0.,0.,1.))\n"
+        "s = m.create_entity('IfcExtrudedAreaSolid', SweptArea=p, Position=pos, "
+        "ExtrudedDirection=d, Depth=3.)\n"
+    )
+    assert scan_code(reassign_extruded) == [], scan_code(reassign_extruded)
+    reassign_axis = (
+        "import ifcopenshell\n"
+        "m = ifcopenshell.file(schema='IFC4')\n"
+        "a = m.create_entity('IfcDirection', DirectionRatios=(0.,1.,0.))\n"
+        "r = m.create_entity('IfcDirection', DirectionRatios=(0.,1.,0.))\n"
+        "a = m.create_entity('IfcDirection', DirectionRatios=(0.,0.,1.))\n"
+        "r = m.create_entity('IfcDirection', DirectionRatios=(1.,0.,0.))\n"
+        "ap = m.create_entity('IfcAxis2Placement3D', Location=m.create_entity("
+        "'IfcCartesianPoint', Coordinates=(0.,0.,0.)), Axis=a, RefDirection=r)\n"
+    )
+    assert scan_code(reassign_axis) == [], scan_code(reassign_axis)
+
+    # B3: if/else branch merge must keep a bad branch's value (both branches
+    # are possible at the join), so offset-style branch defects stay flagged.
+    if_else_bad = (
+        "import ifcopenshell\n"
+        "def probe(m, prof, cond):\n"
+        "    if cond:\n"
+        "        d = m.create_entity('IfcDirection', DirectionRatios=(1.,0.,0.))\n"
+        "    else:\n"
+        "        d = m.create_entity('IfcDirection', DirectionRatios=(0.,0.,1.))\n"
+        "    return m.create_entity('IfcExtrudedAreaSolid', SweptArea=prof, "
+        "ExtrudedDirection=d, Depth=3.)\n"
+    )
+    rows = scan_code(if_else_bad)
+    assert {r[1] for r in rows} == {"ifc_extruded_dir_perp"}, rows
+    if_else_axis = (
+        "import ifcopenshell\n"
+        "def probe(m, pt, cond):\n"
+        "    if cond:\n"
+        "        a = m.create_entity('IfcDirection', DirectionRatios=(0.,1.,0.))\n"
+        "        r = m.create_entity('IfcDirection', DirectionRatios=(0.,1.,0.))\n"
+        "    else:\n"
+        "        a = m.create_entity('IfcDirection', DirectionRatios=(1.,0.,0.))\n"
+        "        r = m.create_entity('IfcDirection', DirectionRatios=(0.,1.,0.))\n"
+        "    return m.create_entity('IfcAxis2Placement3D', Location=pt, Axis=a, RefDirection=r)\n"
+    )
+    rows = scan_code(if_else_axis)
+    assert {r[1] for r in rows} == {"ifc_axis_ref_parallel"}, rows
+
+    # Non-blocking 1: explicit positional None / '$' as attribute 5 is a
+    # missing WCS and must be flagged; a real positional axis is valid.
+    for bad_wcs in ("None", "'$'"):
+        src = (
+            "import ifcopenshell\n"
+            "m = ifcopenshell.file(schema='IFC4')\n"
+            "ctx = m.create_entity('IfcGeometricRepresentationContext', "
+            "'Body', 'Model', 3, 1e-5, %s)\n" % bad_wcs
+        )
+        rows = scan_code(src)
+        assert "ifc_context_missing_wcs" in kinds(rows), (bad_wcs, rows)
+    wcs_ok = (
+        "import ifcopenshell\n"
+        "m = ifcopenshell.file(schema='IFC4')\n"
+        "ax = m.create_entity('IfcAxis2Placement3D')\n"
+        "ctx = m.create_entity('IfcGeometricRepresentationContext', "
+        "'Body', 'Model', 3, 1e-5, ax)\n"
+    )
+    assert scan_code(wcs_ok) == [], scan_code(wcs_ok)
+
+    # Non-blocking 2: a later empty/None ObjectType assignment is not set.
+    for val in ("''", "None"):
+        src = (
+            "import ifcopenshell, ifcopenshell.api.root\n"
+            "m = ifcopenshell.file(schema='IFC4')\n"
+            "c = ifcopenshell.api.root.create_entity(m, ifc_class='IfcColumn', "
+            "predefined_type='USERDEFINED')\n"
+            "c.ObjectType = %s\n" % val
+        )
+        rows = scan_code(src)
+        assert "ifc_userdefined_no_objecttype" in kinds(rows), (val, rows)
+    fixed_later = (
+        "import ifcopenshell, ifcopenshell.api.root\n"
+        "m = ifcopenshell.file(schema='IFC4')\n"
+        "c = ifcopenshell.api.root.create_entity(m, ifc_class='IfcColumn', "
+        "predefined_type='USERDEFINED')\n"
+        "c.ObjectType = ''\n"
+        "c.ObjectType = 'Column'\n"
+    )
+    assert scan_code(fixed_later) == [], scan_code(fixed_later)
 
 
 def test_probe_schema_section_and_crash_wiring():
@@ -404,6 +540,7 @@ def main():
     test_ast_scan_negative_and_direct_patterns()
     test_ast_scanner_runs_without_ifcopenshell()
     test_hints_cover_four_rules_and_minimal_snippets()
+    test_qa_r199_regressions()
     test_probe_schema_section_and_crash_wiring()
     print("ok")
 

@@ -4811,13 +4811,15 @@ HC_IFC_EXTRUDED_KW_HINTS = {
 HC_IFC4_SCHEMA_RULES_STEP = (
     "IFC4 SCHEMA HARD RULES — 4 rules; every one must pass "
     "`ifcopenshell.validate.validate(model, logger, express_rules=True)` with 0 errors:\n"
+    "  Run this strict check before finishing (replace submission/model.ifc if needed):\n"
+    "    python -c \"import ifcopenshell, ifcopenshell.validate; model = ifcopenshell.open('submission/model.ifc'); logger = ifcopenshell.validate.json_logger(); ifcopenshell.validate.validate(model, logger, express_rules=True); print('errors', len(logger.statements))\"\n"
     "  1. [ifc_object_placement_type] IfcProduct.ObjectPlacement must be an "
     "IFCLOCALPLACEMENT (or IFCGRIDPLACEMENT), NEVER an IFCAXIS2PLACEMENT3D directly — "
     "wrap the axis placement in IfcLocalPlacement and point the product at the wrapper.\n"
     "     STEP minimal correct snippet:\n"
     "       #21=IFCAXIS2PLACEMENT3D(#p,#axis,#ref);\n"
     "       #20=IFCLOCALPLACEMENT(#parent,#21);   /* root: #20=IFCLOCALPLACEMENT($,#21); */\n"
-    "       #12=IFCCOLUMN(guid,$,'C1',$,$,#20,#30,$,'COLUMN');\n"
+    "       #12=IFCCOLUMN(guid,$,'C1',$,$,#20,#30,$,.COLUMN.);\n"
     "  2. [ifc_userdefined_no_objecttype] PredefinedType=.USERDEFINED. requires a "
     "non-empty 5th attribute ObjectType; either set ObjectType or use a concrete enum.\n"
     "     STEP minimal correct snippet:\n"
@@ -7379,7 +7381,7 @@ def _scan_bad_ifc_schema_patterns(sp):
             ratios = call.args[1]
         return _vec(ratios)
 
-    def _direction_vecs_expr(expr, line, records):
+    def _direction_vecs_expr(expr, env):
         if expr is None:
             return []
         if isinstance(expr, ast.Call):
@@ -7387,22 +7389,27 @@ def _scan_bad_ifc_schema_patterns(sp):
             return [v] if v is not None else []
         if isinstance(expr, ast.Name):
             out_v = []
-            for (rline, _rcol, info) in records.get(expr.id, []):
-                if rline <= line:
-                    out_v.extend(info.get("vecs") or [])
+            for info in env.get(expr.id, []) or []:
+                out_v.extend(info.get("vecs") or [])
             return out_v
+        if isinstance(expr, ast.IfExp):
+            return (_direction_vecs_expr(expr.body, env)
+                    + _direction_vecs_expr(expr.orelse, env))
         return []
 
-    def _class_expr(expr, line, records):
+    def _expr_classes(expr, env):
         if expr is None:
-            return None
+            return []
         if isinstance(expr, ast.Call):
-            return _ifc_class(expr)
+            cls = _ifc_class(expr)
+            return [cls] if cls else []
         if isinstance(expr, ast.Name):
-            recs = [r for r in records.get(expr.id, []) if r[0] <= line]
-            if recs:
-                return recs[-1][2].get("cls")
-        return None
+            return [info.get("cls") for info in (env.get(expr.id, []) or [])
+                    if info.get("cls")]
+        if isinstance(expr, ast.IfExp):
+            return (_expr_classes(expr.body, env)
+                    + _expr_classes(expr.orelse, env))
+        return []
 
     # Helper wrappers such as offset's mkaabb(m,x,y,z,ax,ay,az,rx,ry,rz)
     # that return an IfcAxis2Placement3D built from six numeric parameters.
@@ -7480,139 +7487,301 @@ def _scan_bad_ifc_schema_patterns(sp):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             scopes.append(node.body)
 
-    for body in scopes:
-        nodes = _scope_nodes(body)
-        records = {}
-        # Build env per scope in source order; nested functions are excluded.
-        for n in nodes:
-            if not isinstance(n, ast.Assign):
-                continue
-            val = n.value
-            cls = _ifc_class(val) if isinstance(val, ast.Call) else None
+    def _env_key(info):
+        return (info.get("cls"), tuple(tuple(v) for v in (info.get("vecs") or [])))
+
+    def _merge_envs(a, b):
+        out_env = {}
+        for k in set(a) | set(b):
+            vals = []
+            keys = set()
+            for info in list(a.get(k, []) or []) + list(b.get(k, []) or []):
+                kk = _env_key(info)
+                if kk in keys:
+                    continue
+                keys.add(kk)
+                vals.append(info)
+            out_env[k] = vals
+        return out_env
+
+    def _info_from_val(val, env):
+        """Reaching definition info for the RHS expression at this point."""
+        if isinstance(val, ast.Call):
+            cls = _ifc_class(val)
             vecs = []
             if cls == "IfcDirection":
                 dv = _direction_vec_from_call(val)
                 if dv is not None:
                     vecs = [dv]
-            elif cls is None and isinstance(val, ast.Name):
-                prev = [r for r in records.get(val.id, [])
-                        if r[0] <= n.lineno]
-                if prev:
-                    cls = prev[-1][2].get("cls")
-                    vecs = list(prev[-1][2].get("vecs") or [])
-            info = {"cls": cls, "vecs": vecs}
-            for tgt in n.targets:
-                if isinstance(tgt, ast.Name):
-                    records.setdefault(tgt.id, []).append(
-                        (n.lineno, n.col_offset, info))
+            return [{"cls": cls, "vecs": vecs}]
+        if isinstance(val, ast.Name):
+            prev = env.get(val.id) or []
+            if prev:
+                return [{"cls": x.get("cls"),
+                         "vecs": list(x.get("vecs") or [])} for x in prev]
+        if isinstance(val, ast.IfExp):
+            vals = (_info_from_val(val.body, env)
+                    + _info_from_val(val.orelse, env))
+            out_i = []
+            ks = set()
+            for x in vals:
+                k = _env_key(x)
+                if k not in ks:
+                    ks.add(k)
+                    out_i.append(x)
+            return out_i
+        return [{"cls": None, "vecs": []}]
 
-        for n in nodes:
-            if isinstance(n, ast.Assign):
-                for tgt in n.targets:
-                    if (isinstance(tgt, ast.Attribute)
-                            and tgt.attr == "ObjectPlacement"):
-                        if _class_expr(n.value, n.lineno, records) == "IfcAxis2Placement3D":
-                            _add(n.lineno, "ifc_object_placement_type",
-                                 "ObjectPlacement 直接赋 IfcAxis2Placement3D（必须包 IfcLocalPlacement）")
-            if isinstance(n, ast.Call):
-                cls = _ifc_class(n)
-                ln = getattr(n, "lineno", 0)
-                # helper wrapper calls with literal numeric axis/ref args
-                if isinstance(n.func, ast.Name) and n.func.id in helpers:
-                    hp = helpers[n.func.id]
-                    if len(n.args) >= len(hp["params"]):
-                        av = [_num(n.args[i]) for i in hp["axis"]]
-                        rv = [_num(n.args[i]) for i in hp["ref"]]
-                        if all(x is not None for x in av + rv) and _cross_zero(av, rv):
-                            _add(ln, "ifc_axis_ref_parallel",
-                                 "%s 调用点 Axis=(%g,%g,%g) ∥ RefDirection=(%g,%g,%g)" % (
-                                     n.func.id, av[0], av[1], av[2],
-                                     rv[0], rv[1], rv[2]))
-                if not cls:
-                    continue
-                # ObjectPlacement keyword passed directly as an Axis2Placement3D
-                op_kw = _kw(n, "ObjectPlacement")
-                if op_kw is not None and _class_expr(
-                        op_kw, ln, records) == "IfcAxis2Placement3D":
-                    _add(ln, "ifc_object_placement_type",
-                         "ObjectPlacement 关键字直接传 IfcAxis2Placement3D（必须包 IfcLocalPlacement）")
-                # USERDEFINED without ObjectType
-                pre_e = None
-                for kw in n.keywords:
-                    if kw.arg in ("predefined_type", "PredefinedType"):
-                        pre_e = kw.value
-                if (isinstance(pre_e, ast.Constant)
-                        and isinstance(pre_e.value, str)
-                        and pre_e.value.upper() == "USERDEFINED"):
-                    has_kw_obj = False
-                    for kw in n.keywords:
-                        if kw.arg == "ObjectType":
-                            has_kw_obj = not (
-                                isinstance(kw.value, ast.Constant)
-                                and kw.value.value in (None, "", "$"))
-                    var = None
-                    p = parents.get(n)
-                    if isinstance(p, ast.Assign):
-                        for tgt in p.targets:
-                            if isinstance(tgt, ast.Name):
-                                var = tgt.id
-                    if var:
-                        for sub in nodes:
-                            if getattr(sub, "lineno", 0) <= ln:
-                                continue
-                            if isinstance(sub, (ast.Assign, ast.AnnAssign)):
-                                tgts = sub.targets if isinstance(sub, ast.Assign) \
-                                    else [sub.target]
-                                if any(
-                                        isinstance(t, ast.Attribute)
-                                        and t.attr == "ObjectType"
-                                        and isinstance(t.value, ast.Name)
-                                        and t.value.id == var
-                                        for t in tgts):
-                                    has_kw_obj = True
-                                    break
-                    if not has_kw_obj:
-                        _add(ln, "ifc_userdefined_no_objecttype",
-                             "%s predefined_type/PredefinedType=USERDEFINED 但未设置 ObjectType" % cls)
-                # Context missing WorldCoordinateSystem
-                if cls == "IfcGeometricRepresentationContext":
-                    wcs_e = _kw(n, "WorldCoordinateSystem")
-                    wcs_bad = wcs_e is None and len(n.args) < 6
-                    if wcs_e is not None:
-                        if (isinstance(wcs_e, ast.Constant)
-                                and wcs_e.value in (None, "$", "*")):
-                            wcs_bad = True
-                    if wcs_bad:
-                        _add(ln, "ifc_context_missing_wcs",
-                             "IfcGeometricRepresentationContext 缺第 5 参 WorldCoordinateSystem")
-                # Direct IfcAxis2Placement3D Axis/RefDirection literals parallel
-                if cls == "IfcAxis2Placement3D":
-                    axis_e = _kw(n, "Axis")
-                    ref_e = _kw(n, "RefDirection")
-                    if axis_e is None and len(n.args) >= 3:
-                        axis_e = n.args[2]
-                    if ref_e is None and len(n.args) >= 4:
-                        ref_e = n.args[3]
-                    avs = _direction_vecs_expr(axis_e, ln, records)
-                    rvs = _direction_vecs_expr(ref_e, ln, records)
-                    for av in avs:
-                        for rv in rvs:
-                            if _cross_zero(av, rv):
-                                _add(ln, "ifc_axis_ref_parallel",
-                                     "IfcAxis2Placement3D Axis=(%g,%g,%g) ∥ RefDirection=(%g,%g,%g)" % (
-                                         av[0], av[1], av[2],
-                                         rv[0], rv[1], rv[2]))
-                # ExtrudedDirection resolved to z == 0
-                if cls == "IfcExtrudedAreaSolid":
-                    ex_e = _kw(n, "ExtrudedDirection")
-                    if ex_e is None and len(n.args) >= 4:
-                        ex_e = n.args[3]
-                    for exv in _direction_vecs_expr(ex_e, ln, records):
-                        if abs(exv[2]) <= 1e-9:
-                            _add(ln, "ifc_extruded_dir_perp",
-                                 "IfcExtrudedAreaSolid.ExtrudedDirection=(%g,%g,%g) z=0（与 [0,0,1] 垂直）" % (
-                                     exv[0], exv[1], exv[2]))
-                            break
+    def _target_names(tgt):
+        if isinstance(tgt, ast.Name):
+            return [tgt.id]
+        if isinstance(tgt, (ast.Tuple, ast.List)):
+            out_n = []
+            for e in tgt.elts:
+                out_n.extend(_target_names(e))
+            return out_n
+        return []
+
+    def _bind_assign_targets(targets, val, env):
+        new_env = dict(env)
+        infos = _info_from_val(val, env)
+        for tgt in targets:
+            for nm in _target_names(tgt):
+                new_env[nm] = [{"cls": x.get("cls"),
+                                "vecs": list(x.get("vecs") or [])}
+                               for x in infos]
+        return new_env
+
+    def _check_call(call, env):
+        cls = _ifc_class(call)
+        ln = getattr(call, "lineno", 0)
+        # helper wrapper calls with literal numeric axis/ref args
+        if isinstance(call.func, ast.Name) and call.func.id in helpers:
+            hp = helpers[call.func.id]
+            if len(call.args) >= len(hp["params"]):
+                av = [_num(call.args[i]) for i in hp["axis"]]
+                rv = [_num(call.args[i]) for i in hp["ref"]]
+                if all(x is not None for x in av + rv) and _cross_zero(av, rv):
+                    _add(ln, "ifc_axis_ref_parallel",
+                         "%s 调用点 Axis=(%g,%g,%g) ∥ RefDirection=(%g,%g,%g)" % (
+                             call.func.id, av[0], av[1], av[2],
+                             rv[0], rv[1], rv[2]))
+        if not cls:
+            return
+        # ObjectPlacement keyword passed directly as an Axis2Placement3D
+        op_kw = _kw(call, "ObjectPlacement")
+        if op_kw is not None and "IfcAxis2Placement3D" in _expr_classes(
+                op_kw, env):
+            _add(ln, "ifc_object_placement_type",
+                 "ObjectPlacement 关键字直接传 IfcAxis2Placement3D（必须包 IfcLocalPlacement）")
+        # USERDEFINED without ObjectType (Ifc*Type/Ifc*Style use ElementType)
+        pre_e = None
+        for kw in call.keywords:
+            if kw.arg in ("predefined_type", "PredefinedType"):
+                pre_e = kw.value
+        if (isinstance(pre_e, ast.Constant)
+                and isinstance(pre_e.value, str)
+                and pre_e.value.upper() == "USERDEFINED"
+                and not cls.upper().endswith(("TYPE", "STYLE"))):
+            has_kw_obj = False
+            for kw in call.keywords:
+                if kw.arg == "ObjectType":
+                    has_kw_obj = not (
+                        isinstance(kw.value, ast.Constant)
+                        and kw.value.value in (None, "", "$"))
+            var = None
+            p = parents.get(call)
+            if isinstance(p, ast.Assign):
+                for tgt in p.targets:
+                    if isinstance(tgt, ast.Name):
+                        var = tgt.id
+            if var:
+                later_obj = None
+                for sub in nodes:
+                    if getattr(sub, "lineno", 0) <= ln:
+                        continue
+                    if isinstance(sub, (ast.Assign, ast.AnnAssign)):
+                        tgts = sub.targets if isinstance(sub, ast.Assign) \
+                            else [sub.target]
+                        if any(
+                                isinstance(t, ast.Attribute)
+                                and t.attr == "ObjectType"
+                                and isinstance(t.value, ast.Name)
+                                and t.value.id == var
+                                for t in tgts):
+                            val = sub.value
+                            if (isinstance(val, ast.Constant)
+                                    and val.value in (None, "", "$", "*", False)):
+                                later_obj = False
+                            else:
+                                later_obj = True
+                if later_obj is not None:
+                    has_kw_obj = bool(later_obj)
+            if not has_kw_obj:
+                _add(ln, "ifc_userdefined_no_objecttype",
+                     "%s predefined_type/PredefinedType=USERDEFINED 但未设置 ObjectType" % cls)
+        # Context missing WorldCoordinateSystem (attr 5 is n.args[5] when
+        # positional; n.args[0] is the ifc_class string).
+        if cls == "IfcGeometricRepresentationContext":
+            wcs_e = _kw(call, "WorldCoordinateSystem")
+            if wcs_e is not None:
+                wcs_bad = (isinstance(wcs_e, ast.Constant)
+                           and wcs_e.value in (None, "$", "*"))
+            elif len(call.args) >= 6:
+                wcs_bad = (isinstance(call.args[5], ast.Constant)
+                           and call.args[5].value in (None, "$", "*"))
+            else:
+                wcs_bad = True
+            if wcs_bad:
+                _add(ln, "ifc_context_missing_wcs",
+                     "IfcGeometricRepresentationContext 缺第 5 参 WorldCoordinateSystem")
+        # Direct IfcAxis2Placement3D Axis/RefDirection literals parallel
+        if cls == "IfcAxis2Placement3D":
+            axis_e = _kw(call, "Axis")
+            ref_e = _kw(call, "RefDirection")
+            if axis_e is None and len(call.args) >= 3:
+                axis_e = call.args[2]
+            if ref_e is None and len(call.args) >= 4:
+                ref_e = call.args[3]
+            avs = _direction_vecs_expr(axis_e, env)
+            rvs = _direction_vecs_expr(ref_e, env)
+            for av in avs:
+                for rv in rvs:
+                    if _cross_zero(av, rv):
+                        _add(ln, "ifc_axis_ref_parallel",
+                             "IfcAxis2Placement3D Axis=(%g,%g,%g) ∥ RefDirection=(%g,%g,%g)" % (
+                                 av[0], av[1], av[2],
+                                 rv[0], rv[1], rv[2]))
+        # ExtrudedDirection resolved to z == 0
+        if cls == "IfcExtrudedAreaSolid":
+            ex_e = _kw(call, "ExtrudedDirection")
+            if ex_e is None and len(call.args) >= 4:
+                ex_e = call.args[3]
+            for exv in _direction_vecs_expr(ex_e, env):
+                if abs(exv[2]) <= 1e-9:
+                    _add(ln, "ifc_extruded_dir_perp",
+                         "IfcExtrudedAreaSolid.ExtrudedDirection=(%g,%g,%g) z=0（与 [0,0,1] 垂直）" % (
+                             exv[0], exv[1], exv[2]))
+                    break
+
+    def _visit_expr(expr, env):
+        if expr is None:
+            return
+        for sub in ast.walk(expr):
+            if isinstance(sub, ast.Call):
+                _check_call(sub, env)
+
+    def _visit_block(stmts, env):
+        cur = dict(env)
+        for st in stmts:
+            cur, term = _visit_stmt(st, cur)
+            if term:
+                return cur, True
+        return cur, False
+
+    def _visit_stmt(st, env):
+        if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            return env, False
+        if isinstance(st, ast.Assign):
+            _visit_expr(st.value, env)
+            for tgt in st.targets:
+                if (isinstance(tgt, ast.Attribute)
+                        and tgt.attr == "ObjectPlacement"
+                        and "IfcAxis2Placement3D" in _expr_classes(st.value, env)):
+                    _add(st.lineno, "ifc_object_placement_type",
+                         "ObjectPlacement 直接赋 IfcAxis2Placement3D（必须包 IfcLocalPlacement）")
+            return _bind_assign_targets(st.targets, st.value, env), False
+        if isinstance(st, ast.AnnAssign):
+            if st.value is not None:
+                _visit_expr(st.value, env)
+                if (isinstance(st.target, ast.Attribute)
+                        and st.target.attr == "ObjectPlacement"
+                        and "IfcAxis2Placement3D" in _expr_classes(st.value, env)):
+                    _add(st.lineno, "ifc_object_placement_type",
+                         "ObjectPlacement 直接赋 IfcAxis2Placement3D（必须包 IfcLocalPlacement）")
+                return _bind_assign_targets([st.target], st.value, env), False
+            return env, False
+        if isinstance(st, ast.AugAssign):
+            _visit_expr(st.value, env)
+            new_env = dict(env)
+            for nm in _target_names(st.target):
+                new_env[nm] = [{"cls": None, "vecs": []}]
+            return new_env, False
+        if isinstance(st, ast.If):
+            _visit_expr(st.test, env)
+            env_a, term_a = _visit_block(st.body, dict(env))
+            if st.orelse:
+                env_b, term_b = _visit_block(st.orelse, dict(env))
+            else:
+                env_b, term_b = env, False
+            if term_a and term_b:
+                return env_a, True
+            if term_a:
+                return env_b, False
+            if term_b:
+                return env_a, False
+            return _merge_envs(env_a, env_b), False
+        if isinstance(st, (ast.For, ast.AsyncFor)):
+            _visit_expr(st.iter, env)
+            env_body, _ = _visit_block(st.body, dict(env))
+            merged = _merge_envs(env, env_body)
+            if st.orelse:
+                merged, _ = _visit_block(st.orelse, merged)
+            return merged, False
+        if isinstance(st, ast.While):
+            _visit_expr(st.test, env)
+            env_body, _ = _visit_block(st.body, dict(env))
+            merged = _merge_envs(env, env_body)
+            if st.orelse:
+                merged, _ = _visit_block(st.orelse, merged)
+            return merged, False
+        if isinstance(st, (ast.With, ast.AsyncWith)):
+            for item in st.items:
+                _visit_expr(item.context_expr, env)
+            env_body, term = _visit_block(st.body, dict(env))
+            return env_body, term
+        if isinstance(st, ast.Try):
+            env_t, term_t = _visit_block(st.body, dict(env))
+            merged = env_t if not term_t else dict(env)
+            for h in st.handlers:
+                _visit_expr(h.type, env)
+                env_h, _ = _visit_block(h.body, dict(env))
+                merged = _merge_envs(merged, env_h)
+            if st.orelse:
+                merged, _ = _visit_block(st.orelse, merged)
+            if st.finalbody:
+                merged, term_f = _visit_block(st.finalbody, merged)
+                return merged, term_f
+            return merged, False
+        if isinstance(st, ast.Expr):
+            _visit_expr(st.value, env)
+            return env, False
+        if isinstance(st, ast.Return):
+            _visit_expr(st.value, env)
+            return env, True
+        if isinstance(st, ast.Raise):
+            _visit_expr(st.exc, env)
+            _visit_expr(st.cause, env)
+            return env, True
+        if isinstance(st, (ast.Break, ast.Continue)):
+            return env, True
+        if isinstance(st, ast.Assert):
+            _visit_expr(st.test, env)
+            _visit_expr(st.msg, env)
+            return env, False
+        # Fallback for uncommon statements: visit direct child expressions.
+        cur = env
+        for ch in ast.iter_child_nodes(st):
+            if isinstance(ch, ast.expr):
+                _visit_expr(ch, cur)
+            elif isinstance(ch, ast.stmt):
+                cur, _ = _visit_stmt(ch, cur)
+        return cur, False
+
+    for body in scopes:
+        nodes = _scope_nodes(body)
+        _visit_block(body, {})
+
     out.sort(key=lambda x: (x[0], x[1], x[2]))
     return out[:24]
 
