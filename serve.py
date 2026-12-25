@@ -9338,6 +9338,9 @@ class Agent:
     self._cap_finish_plan_only = False
     self._cap_finish_hard_cap_active = False
     self._cap_finish_probe: dict[str, Any] = {}
+    # P1-47: explicit audit marker when a plan-only final is accepted.
+    self._plan_only_final_accepted = False
+    self._plan_only_final_accepted_probe: dict[str, Any] = {}
     # P1-45 R203c: baseline deliverable snapshot at task start, used to
     # distinguish "no deliverable / mtime unchanged" investigation plans
     # from completed summaries after a file was written or updated.
@@ -9512,19 +9515,23 @@ class Agent:
           return text
       left = self.session.time_left()
       if left is not None and left < self.finish_margin:
-        return await self.finish("Time is almost up.")
+        return await self.finish_with_plan_only_marker(
+            "Time is almost up.", "run_finish_time_low")
       try:
         reply = await self.complete(head=head)
       except OutOfTime:
-        return await self.finish(
-            "Time is almost up, and the model is not answering."
-        )
+        return await self.finish_with_plan_only_marker(
+            "Time is almost up, and the model is not answering.",
+            "run_finish_out_of_time")
       # what it streamed is the answer if the summary call fails too
       except CutOff:
-        return await self.finish("Time is almost up.")
+        return await self.finish_with_plan_only_marker(
+            "Time is almost up.", "run_finish_cutoff")
       left = self.session.time_left()  # a long completion can use up minutes
       if TOKEN_BUDGET and self.total_tokens >= TOKEN_BUDGET:
-        return await self.finish("The token budget for this task is used up.")
+        return await self.finish_with_plan_only_marker(
+            "The token budget for this task is used up.",
+            "run_finish_token_budget")
       arguments = [parse_arguments(call) for call in reply.calls.values()]
       if reply.text or reply.calls:
         # A turn with neither (its output went to hidden reasoning, or a content
@@ -9684,7 +9691,11 @@ class Agent:
           nudges, head = 0, ""
           continue
         if ifc_gate == "stop":
-          return text or self.session.final_message
+          final_text = text or self.session.final_message
+          if not getattr(self, "_plan_only_final_accepted", False):
+            await self._mark_plan_only_final_if_any(
+                final_text, "ifc_stop_fallback", "accepted_fallback")
+          return final_text
         if await self.nudge_incomplete_final(text, left):
           nudges, head = 0, ""
           continue
@@ -9695,6 +9706,12 @@ class Agent:
           nudges, head = 0, ""
           continue
         if visible(reply.text) or nudges >= 2:
+          # P1-47 R204 B2: mark whichever text will actually be returned,
+          # including the `session.final_message` fallback when this turn's
+          # reply text is empty.
+          final_text = text or self.session.final_message
+          await self._mark_plan_only_final_if_any(
+              final_text, "final_gate", "accepted_final")
           return text or self.session.final_message
         nudges += 1  # only consecutive empty turns end the run
         self.messages.append({
@@ -9948,6 +9965,8 @@ class Agent:
         "digest_prev": prev_s[:16],
         "digest_now": now_s[:16],
         "outcome": str(outcome or ""),
+        "plan_only_final_accepted": bool(
+            plan_only and outcome == "stop_budget_exhausted"),
     }
     self._ifc_selfstop_probe = probe
     self._ifc_selfstop_issues = list(issues[:12])
@@ -9998,6 +10017,91 @@ class Agent:
         )
     except Exception:  # pylint: disable=broad-except
       pass
+
+  async def _mark_plan_only_final_accepted(
+      self, source: str, frag: str, outcome: str = "") -> None:
+    """P1-47: explicit audit marker when a plan-only final is accepted.
+
+    The old cap/IFC stop paths could end on a dangling plan sentence after a
+    bounded nudge budget was spent or the deliverable digest did not change,
+    silently.  Digest change must never be used to accept a still-plan-only
+    final; while budget remains we keep nudging.  When no turn can be granted
+    any more (budget exhausted, low time, or nudge rejected) the run still
+    ends, but records `plan_only_final_accepted=1` in session.log,
+    hardchecks.json and hc_log so it is never silent.
+    """
+    self._plan_only_final_accepted = True
+    probe = {
+        "source": str(source or ""),
+        "outcome": str(outcome or ""),
+        "frag": str(frag or "")[:240],
+    }
+    self._plan_only_final_accepted_probe = probe
+    hc_log = getattr(self, "hc_log", None)
+    if isinstance(hc_log, list):
+      try:
+        hc_log.append({
+            "t": _hc_now(), "event": "plan_only_final_accepted",
+            "source": probe["source"], "outcome": probe["outcome"],
+            "frag": probe["frag"][:160],
+        })
+      except Exception:  # pylint: disable=broad-except
+        pass
+    try:
+      log = getattr(getattr(self, "session", None), "log", None)
+      if callable(log):
+        await log(
+            f"plan_only_final_accepted=1 source={source} "
+            f"outcome={outcome or '-'} frag={str(frag or '')[:160]!r}"
+        )
+    except Exception:  # pylint: disable=broad-except
+      pass
+    save = getattr(self, "save_hc_state", None)
+    if callable(save):
+      try:
+        await save()
+      except Exception:  # pylint: disable=broad-except
+        pass
+
+  async def _mark_plan_only_final_if_any(
+      self, text: str, source: str, outcome: str) -> str:
+    """P1-47 R204: mark a plan-only text that is about to be returned.
+
+    Checks the supplied text and, when it is empty, the session's prior
+    `final_message` fallback (`text or session.final_message`).  Avoids
+    recording the same marker twice when a path (e.g. IFC gate stop) already
+    recorded it for the same final text.
+    """
+    final_text = text or getattr(
+        getattr(self, "session", None), "final_message", "") or ""
+    if not final_text:
+      return ""
+    frag = self.incomplete_final_candidate(final_text)
+    if not frag:
+      return ""
+    probe = getattr(self, "_plan_only_final_accepted_probe", {}) or {}
+    if (getattr(self, "_plan_only_final_accepted", False)
+        and probe.get("source") == source
+        and probe.get("outcome") == outcome
+        and probe.get("frag") == str(frag)[:240]):
+      return frag
+    await self._mark_plan_only_final_accepted(source, frag, outcome)
+    return frag
+
+  async def finish_with_plan_only_marker(
+      self, why: str, source: str, outcome: str = "accepted_finish") -> str:
+    """P1-47 R204 B1: wrap every direct finish() early-return path.
+
+    Time-low / OutOfTime / CutOff / token-budget-exhausted paths call
+    `finish()` and return its text without going through the normal final
+    gate.  If the summary (or its `session.final_message` fallback) is still
+    a plan-only sentence, record `plan_only_final_accepted=1` explicitly.
+    """
+    text = await self.finish(why)
+    final_text = text or getattr(
+        getattr(self, "session", None), "final_message", "") or ""
+    await self._mark_plan_only_final_if_any(final_text, source, outcome)
+    return final_text
 
   async def gate_ifc_unresolved_final(self, text: str, left=None) -> str:
     """P1-43: bounded continuation nudge for a self-stop with IFC defects open.
@@ -10073,6 +10177,10 @@ class Agent:
       await self._ifc_selfstop_log_stop(
           f"nudge budget exhausted (nudges={n}, max={max_n}; "
           f"issues={issues_s})")
+      if plan_only:
+        await self._mark_plan_only_final_accepted(
+            "ifc_selfstop_budget_exhausted", frag,
+            "stop_budget_exhausted")
       return "stop"
     if n == 0:
       outcome = "nudge_1"
@@ -10080,30 +10188,41 @@ class Agent:
       digest_changed, digest_label = None, "baseline"
     else:
       if not prev or not digest:
-        await self._ifc_selfstop_record(
-            hard_cap_active=hard_active, hard_cap_reason=hard_reason,
-            plan_only=plan_only, issues=issues,
-            outcome="stop_digest_missing", digest_prev=prev,
-            digest_now=digest, digest_changed=None,
-            digest_label="missing")
-        await self._ifc_selfstop_log_stop(
-            f"deliverable digest missing after nudge #{n} "
-            f"(nudges={n}, max={max_n})")
-        return "stop"
-      if digest == prev:
-        await self._ifc_selfstop_record(
-            hard_cap_active=hard_active, hard_cap_reason=hard_reason,
-            plan_only=plan_only, issues=issues,
-            outcome="stop_digest_unchanged", digest_prev=prev,
-            digest_now=digest, digest_changed=False,
-            digest_label="unchanged")
-        await self._ifc_selfstop_log_stop(
-            f"deliverable digest unchanged after nudge #{n} "
-            f"(nudges={n}, max={max_n}; issues={issues_s})")
-        return "stop"
-      outcome = f"nudge_{n + 1}"
-      digest_prev_out, digest_now_out = prev, digest
-      digest_changed, digest_label = True, "changed"
+        if not plan_only:
+          await self._ifc_selfstop_record(
+              hard_cap_active=hard_active, hard_cap_reason=hard_reason,
+              plan_only=plan_only, issues=issues,
+              outcome="stop_digest_missing", digest_prev=prev,
+              digest_now=digest, digest_changed=None,
+              digest_label="missing")
+          await self._ifc_selfstop_log_stop(
+              f"deliverable digest missing after nudge #{n} "
+              f"(nudges={n}, max={max_n})")
+          return "stop"
+        # P1-47: a plan-only final is never accepted just because the digest
+        # is unchanged/missing/changed; while budget remains, nudge again.
+        outcome = f"nudge_{n + 1}_digest_missing"
+        digest_prev_out, digest_now_out = prev, digest
+        digest_changed, digest_label = None, "missing"
+      elif digest == prev:
+        if not plan_only:
+          await self._ifc_selfstop_record(
+              hard_cap_active=hard_active, hard_cap_reason=hard_reason,
+              plan_only=plan_only, issues=issues,
+              outcome="stop_digest_unchanged", digest_prev=prev,
+              digest_now=digest, digest_changed=False,
+              digest_label="unchanged")
+          await self._ifc_selfstop_log_stop(
+              f"deliverable digest unchanged after nudge #{n} "
+              f"(nudges={n}, max={max_n}; issues={issues_s})")
+          return "stop"
+        outcome = f"nudge_{n + 1}_digest_unchanged"
+        digest_prev_out, digest_now_out = prev, digest
+        digest_changed, digest_label = False, "unchanged"
+      else:
+        outcome = f"nudge_{n + 1}"
+        digest_prev_out, digest_now_out = prev, digest
+        digest_changed, digest_label = True, "changed"
     n += 1
     self._ifc_selfstop_nudges = n
     self._ifc_selfstop_digest = digest
@@ -10137,10 +10256,19 @@ class Agent:
         "the IFC validation/hc_probe, and only after the hard issues are "
         "cleared answer again with a short final summary."
     )
+    if frag and (n > 1 or digest_label in ("unchanged", "missing")):
+      parts.append(
+          "Your previous reply was still only a plan sentence. In THIS "
+          "recovery turn your FIRST tool call MUST directly edit/write the "
+          "deliverable on disk (edit_file / write_file / exec rewriting the "
+          "failing lines); do NOT spend this turn only reading files or "
+          "re-running checks, and do NOT reply with another plan sentence."
+      )
     parts.append(
         f"This is IFC self-stop continuation nudge #{n}/{max_n} (bounded): "
-        "if the next final arrives with no deliverable digest change, the "
-        "run ends instead of nudging again."
+        "a plan-only reply is not accepted while nudge budget remains; when "
+        "the budget is exhausted the run ends and records "
+        "plan_only_final_accepted=1."
     )
     try:
       state_text = self.state_line()
@@ -10442,23 +10570,24 @@ class Agent:
       content = (
           "[harness gate] 这是额外恢复回合：你的第一个工具调用必须直接 edit/write "
           "修改 deliverable 文件内容，禁止只 read_file/hc_probe/重跑校验；改完再验证。\n"
-          "Extra recovery turn: deliverable digest was unchanged after nudge #1. "
-          "Your FIRST tool call MUST directly edit/write the deliverable file "
-          "content (edit_file / write_file / exec rewriting the failing lines); "
-          "read_file, hc_probe, hc_ifc_run or re-running checks without an edit "
-          "is NOT acceptable. Fix the numbered defects on disk, verify after the "
-          "edit, then give a short final summary. " + frag[:200] + "\n"
-          + self.state_line()
+          "Extra recovery turn: your reply after nudge #1 was STILL a "
+          "plan-only sentence (deliverable digest changed/unchanged/missing "
+          "does not make a plan final). Your FIRST tool call MUST directly "
+          "edit/write the deliverable file content (edit_file / write_file / "
+          "exec rewriting the failing lines); read_file, hc_probe, hc_ifc_run "
+          "or re-running checks without an edit is NOT acceptable. Fix the "
+          "numbered defects on disk, verify after the edit, then give a short "
+          "final summary. " + frag[:200] + "\n" + self.state_line()
       )
     else:
       extra = ""
       if cap_attempt == 1:
         extra = (
-            " This is your ONLY tool-enabled cap recovery turn: your FIRST tool "
-            "call MUST directly modify the deliverable on disk (edit_file/"
-            "write_file/exec rewriting the failing lines) — do NOT spend this "
-            "turn only reading files, re-running hc_probe/hc_ifc_run or "
-            "checking deliverables without editing.\n"
+            " This is the first of at most two tool-enabled cap recovery turns: "
+            "your FIRST tool call MUST directly modify the deliverable on disk "
+            "(edit_file/write_file/exec rewriting the failing lines) — do NOT "
+            "spend this turn only reading files, re-running hc_probe/hc_ifc_run "
+            "or checking deliverables without editing.\n"
         )
       content = (
           "[harness gate] Your last reply stopped mid-plan and did not "
@@ -10566,6 +10695,11 @@ class Agent:
         "hard_cap_active": bool(hard_cap_active),
         "hard_cap_reason": str(hard_cap_reason or ""),
         "plan_only": bool(plan_only),
+        "plan_only_final_accepted": bool(
+            plan_only and outcome in (
+                "accepted_low_time", "stop_changed", "stop_missing",
+                "stop_budget_exhausted", "nudge_rejected")
+        ),
         "nudges": n,
         "digest_changed": changed,
         "digest_changed_label": label,
@@ -10586,6 +10720,7 @@ class Agent:
           f" plan_only={int(bool(plan_only))} nudges={n}"
           f" digest_changed={label} prev={prev_s[:12] or '-'}"
           f" now={now_s[:12] or '-'} outcome={outcome}"
+          f" plan_only_final_accepted={int(probe['plan_only_final_accepted'])}"
       )
     except Exception:  # pylint: disable=broad-except
       pass
@@ -10604,12 +10739,15 @@ class Agent:
     'Let me rewrite the script:' there used to be returned verbatim.  If the
     summary text is such a plan, nudge it and hand back one bounded
     tool-enabled recovery turn (conv_rounds=cap-1).  CAP_FINISH_NUDGES=1 is
-    the default budget; if the nudge #1 recovery turn left the deliverable
-    content digest unchanged (read-only probes only), exactly ONE extra nudge
-    is allowed (total upper bound 2).  If the digest changed, no extra nudge.
-    P1-42: hard caps no longer skip this gate; low-time margin still skips
-    nudging with a record.  Every cap finish updates the probe/state/log with
-    hard_cap_active, nudge count, and digest changed/unchanged/missing."""
+    the default budget; exactly ONE extra nudge is allowed (total upper bound
+    2) while the returned final is still a plan-only sentence, regardless of
+    whether the deliverable digest changed, stayed unchanged or is missing
+    (P1-47: digest change must not accept a still-plan final).  When the two
+    nudges are spent the final is accepted with an explicit
+    `plan_only_final_accepted=1` audit marker.  P1-42: hard caps no longer
+    skip this gate; low-time margin still skips nudging with a record.  Every
+    cap finish updates the probe/state/log with hard_cap_active, nudge count,
+    digest changed/unchanged/missing and plan_only_final_accepted."""
     text = await self.finish(why)
     left = self.session.time_left()
     # P1-43: at the convergence cap, a summary/final while IFC hard issues
@@ -10651,7 +10789,10 @@ class Agent:
       await self.session.log(
           "plan-only final accepted after cap nudge budget exhausted "
           f"(time left {left:.0f}s <= finish_margin {self.finish_margin}s;"
-          f" nudge skipped; hard_cap_active={int(hard_active)} nudges={n0})")
+          f" nudge skipped; hard_cap_active={int(hard_active)} nudges={n0};"
+          " plan_only_final_accepted=1)")
+      await self._mark_plan_only_final_accepted(
+          "cap_finish_low_time", frag, "accepted_low_time")
       return text, False
     now_digest = await self._cap_finish_live_digest()
     digest_prev = ""
@@ -10669,22 +10810,12 @@ class Agent:
       digest_prev = prev_digest
       digest_changed, digest_label = self._cap_digest_label(
           prev_digest, now_digest)
-      if digest_changed is False:
-        limit = CAP_FINISH_NUDGES + 1
-        attempt = 2
-        nudge_outcome = "nudge_2_digest_unchanged"
-      else:
-        await self._cap_finish_probe_and_save(
-            hard_cap_active=hard_active, hard_cap_reason=hard_reason,
-            plan_only=True, outcome="stop_" + digest_label,
-            digest_prev=prev_digest, digest_now=now_digest,
-            digest_changed=digest_changed, digest_label=digest_label)
-        await self.session.log(
-            "plan-only final accepted after cap nudge budget exhausted "
-            f"(nudge #1 recovery changed_or_missing_digest;"
-            f" hard_cap_active={int(hard_active)} nudges={n0};"
-            f" prev={prev_digest[:12] or '-'} now={now_digest[:12] or '-'})")
-        return text, False
+      # P1-47: the reply is still a plan-only sentence.  Unchanged digest is
+      # NOT special; changed/missing digest must not excuse accepting it.
+      # Always grant the bounded second (final) nudge.
+      limit = CAP_FINISH_NUDGES + 1
+      attempt = 2
+      nudge_outcome = "nudge_2_digest_" + digest_label
     else:
       prev_digest = str(getattr(self, "_cap_finish_digest", "") or "")
       digest_prev = prev_digest
@@ -10698,7 +10829,9 @@ class Agent:
       await self.session.log(
           "plan-only final accepted after cap nudge budget exhausted "
           f"(nudges={n0}, max={CAP_FINISH_NUDGES + 1}) "
-          f"hard_cap_active={int(hard_active)}")
+          f"hard_cap_active={int(hard_active)} plan_only_final_accepted=1")
+      await self._mark_plan_only_final_accepted(
+          "cap_finish_budget_exhausted", frag, "stop_budget_exhausted")
       return text, False
     if not await self.nudge_incomplete_final(
         text, left, limit=limit, counter="_cap_finish_nudges",
@@ -10708,6 +10841,8 @@ class Agent:
           plan_only=True, outcome="nudge_rejected",
           digest_prev=digest_prev, digest_now=now_digest,
           digest_changed=digest_changed, digest_label=digest_label)
+      await self._mark_plan_only_final_accepted(
+          "cap_finish_nudge_rejected", frag, "nudge_rejected")
       return text, False
     if attempt == 1:
       self._cap_finish_digest = prev_digest
@@ -12568,6 +12703,14 @@ class Agent:
           "cap_finish_digest_now": str(
               getattr(self, "_cap_finish_digest_now", "") or ""),
           "cap_finish": dict(getattr(self, "_cap_finish_probe", {}) or {}),
+          "cap_finish_plan_only_accepted": bool(
+              (getattr(self, "_cap_finish_probe", {}) or {}).get(
+                  "plan_only_final_accepted", False)),
+          # P1-47: explicit audit marker when a plan-only final is accepted.
+          "plan_only_final_accepted": bool(
+              getattr(self, "_plan_only_final_accepted", False)),
+          "plan_only_final_accepted_probe": dict(
+              getattr(self, "_plan_only_final_accepted_probe", {}) or {}),
       }
       await self.write_state(HC_STATE_FILE, json.dumps(data, ensure_ascii=False))
     except Exception:  # pylint: disable=broad-except

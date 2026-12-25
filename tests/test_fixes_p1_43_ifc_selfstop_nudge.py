@@ -289,13 +289,16 @@ def test_ifc_unresolved_final_nudges_and_records_probe_state():
 
 
 def test_ifc_selfstop_digest_unchanged_logs_and_stops():
-    fx = _fixture()
+    # Non-plan final ("answered as if done") with unchanged deliverable digest
+    # and IFC defects still open: unchanged digest stops as before.  Plan-only
+    # finals are covered by P1-47 (they keep their bounded next nudge).
+    summary = "Delivered submission/model.ifc; all checks passed."
     a = _agent(_snap_unresolved(), defects=["C_IFC_SCHEMA: bad"])
     assert asyncio.run(
-        a.gate_ifc_unresolved_final(fx["final_message"], 600)) == "nudge"
+        a.gate_ifc_unresolved_final(summary, 600)) == "nudge"
     assert len(a.messages) == 1
     status = asyncio.run(
-        a.gate_ifc_unresolved_final(fx["final_message"], 600))
+        a.gate_ifc_unresolved_final(summary, 600))
     assert status == "stop"
     assert len(a.messages) == 1, "unchanged digest must not add another nudge"
     assert a._ifc_selfstop_nudges == 1

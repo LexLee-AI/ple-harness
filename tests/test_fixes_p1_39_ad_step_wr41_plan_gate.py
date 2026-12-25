@@ -536,16 +536,26 @@ def test_cap_nudge_digest_second_recovery_and_bounds():
     assert any("plan-only final accepted after cap nudge budget exhausted (nudges=2, max=2)" in x for x in logs), logs
     assert len(calls) == 3 and a.messages[-1]["role"] == "user", (calls, a.messages)
 
-    # 2) recovery turn edited deliverable (digest changed) -> no extra nudge.
+    # 2) P1-47: recovery turn edited the deliverable (digest changed) but the
+    # reply is STILL plan-only -> one extra bounded nudge, then explicit stop.
     b, blogs, bcalls = _cap_agent(plan, snap=dict(snap_a))
     assert asyncio.run(b.finish_cap_with_nudge("cap"))[1] is True
     b.conv_rounds = 30
     b.hc_snapshot = dict(snap_b)  # edited file
+    assert asyncio.run(b.finish_cap_with_nudge("cap"))[1] is True
+    assert b._cap_finish_nudges == 2 and len(bcalls) == 2, (
+        b._cap_finish_nudges, bcalls)
+    assert b._cap_finish_probe["outcome"] == "nudge_2_digest_changed"
+    assert b._cap_finish_probe["plan_only_final_accepted"] is False
+    assert any("outcome=nudge_2_digest_changed" in x for x in blogs), blogs
+    b.conv_rounds = 30
     assert asyncio.run(b.finish_cap_with_nudge("cap"))[1] is False
-    assert b._cap_finish_nudges == 1 and len(bcalls) == 2, (b._cap_finish_nudges, bcalls)
-    assert any("plan-only final accepted after cap nudge budget exhausted" in x
-               and "changed_or_missing_digest" in x for x in blogs), blogs
-    assert sum("[harness gate]" in m["content"] for m in b.messages) == 1, b.messages
+    assert b._cap_finish_nudges == 2 and len(bcalls) == 3, (
+        b._cap_finish_nudges, bcalls)
+    assert b._cap_finish_probe["plan_only_final_accepted"] is True
+    assert any("plan_only_final_accepted=1" in x
+               and "cap_finish_budget_exhausted" in x for x in blogs), blogs
+    assert sum("[harness gate]" in m["content"] for m in b.messages) == 2, b.messages
 
     # 3) P1-42: hard cap trigger uses the same bounded cap-finish nudge path.
     c, clogs, ccalls = _cap_agent(plan, snap=dict(snap_a), trigger="prompt", cap=0)
@@ -560,12 +570,17 @@ def test_cap_nudge_digest_second_recovery_and_bounds():
     assert asyncio.run(d.finish_cap_with_nudge("cap"))[1] is False
     assert any("finish_margin 60s" in x for x in dlogs), dlogs
 
-    # 5) no snapshot attribute (legacy P1-34 style) -> no extra nudge and no crash.
+    # 5) no snapshot attribute (legacy P1-34 style): missing digest still gets
+    # the bounded second nudge for a plan-only final, then stops (no crash).
     e, elogs, ecalls = _cap_agent(plan, snap=None)
     assert asyncio.run(e.finish_cap_with_nudge("cap"))[1] is True
     e.conv_rounds = 30
+    assert asyncio.run(e.finish_cap_with_nudge("cap"))[1] is True
+    assert e._cap_finish_probe["outcome"] == "nudge_2_digest_missing"
+    e.conv_rounds = 30
     assert asyncio.run(e.finish_cap_with_nudge("cap"))[1] is False
-    assert e._cap_finish_nudges == 1 and len(ecalls) == 2, (e._cap_finish_nudges, ecalls)
+    assert e._cap_finish_nudges == 2 and len(ecalls) == 3, (
+        e._cap_finish_nudges, ecalls)
 
     # 6) ordinary summary passes through with no nudge.
     f, flogs, fcalls = _cap_agent("Delivered solution.py; all checks rc=0.",
@@ -601,9 +616,18 @@ def test_cap_nudge_digest_second_recovery_and_bounds():
     assert asyncio.run(h.finish_cap_with_nudge("cap"))[1] is True
     assert h._cap_finish_digest == "", h._cap_finish_digest
     h.conv_rounds = 30
+    # Missing digest must not accept a still plan-only final either: bounded
+    # second nudge, then explicit plan_only_final_accepted stop.
+    assert asyncio.run(h.finish_cap_with_nudge("cap"))[1] is True
+    assert h._cap_finish_nudges == 2, h._cap_finish_nudges
+    assert h._cap_finish_probe["outcome"] == "nudge_2_digest_missing"
+    assert h._cap_finish_probe["digest_changed_label"] == "missing"
+    h.conv_rounds = 30
     assert asyncio.run(h.finish_cap_with_nudge("cap"))[1] is False
-    assert h._cap_finish_nudges == 1, h._cap_finish_nudges
-    assert any("changed_or_missing_digest" in x for x in hlogs), hlogs
+    assert h._cap_finish_nudges == 2, h._cap_finish_nudges
+    assert h._cap_finish_probe["plan_only_final_accepted"] is True
+    assert any("outcome=nudge_2_digest_missing" in x for x in hlogs), hlogs
+    assert any("plan_only_final_accepted=1" in x for x in hlogs), hlogs
 
 
 def main():

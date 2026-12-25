@@ -245,21 +245,36 @@ def test_hardcap_bounded_second_nudge_digest_gate_and_edit_record():
     assert asyncio.run(a.finish_cap_with_nudge("hard cap"))[1] is False
     assert a._cap_finish_nudges == 2 and calls == ["none", "none", "none"]
     assert a._cap_finish_probe["outcome"] == "stop_budget_exhausted"
+    assert a._cap_finish_probe["plan_only_final_accepted"] is True, a._cap_finish_probe
     assert any("nudges=2, max=2" in x and "hard_cap_active=1" in x
-               for x in logs), logs
+               and "plan_only_final_accepted=1" in x for x in logs), logs
 
-    # changed digest after nudge #1 -> NO extra nudge; recorded as changed.
-    b, blogs, bcalls, _bstate = _agent(
+    # P1-47: changed digest after nudge #1 must NOT accept a still plan-only
+    # final; exactly one extra bounded nudge is given, then acceptance is
+    # explicit (never silent).
+    b, blogs, bcalls, bstate = _agent(
         plan, snap=dict(SNAP_A), trigger="prompt", cap=0)
     assert asyncio.run(b.finish_cap_with_nudge("hard cap"))[1] is True
     b.hc_snapshot = dict(SNAP_B)
-    assert asyncio.run(b.finish_cap_with_nudge("hard cap"))[1] is False
-    assert b._cap_finish_nudges == 1 and bcalls == ["none", "none"]
+    assert asyncio.run(b.finish_cap_with_nudge("hard cap"))[1] is True
+    assert b._cap_finish_nudges == 2 and bcalls == ["none", "none"]
     assert b._cap_finish_probe["digest_changed"] is True, b._cap_finish_probe
     assert b._cap_finish_probe["digest_changed_label"] == "changed"
-    assert b._cap_finish_probe["outcome"] == "stop_changed"
-    assert any("hard_cap_active=1" in x and "changed_or_missing_digest" in x
-               for x in blogs), blogs
+    assert b._cap_finish_probe["outcome"] == "nudge_2_digest_changed"
+    assert b._cap_finish_probe["plan_only_final_accepted"] is False
+    assert any("hard_cap_active=1" in x and "nudges=2" in x
+               and "digest_changed=changed" in x
+               and "outcome=nudge_2_digest_changed" in x for x in blogs), blogs
+    assert asyncio.run(b.finish_cap_with_nudge("hard cap"))[1] is False
+    assert b._cap_finish_nudges == 2 and bcalls == ["none", "none", "none"]
+    assert b._cap_finish_probe["outcome"] == "stop_budget_exhausted"
+    assert b._cap_finish_probe["plan_only_final_accepted"] is True
+    assert bstate["hardchecks.json"]["cap_finish_plan_only_accepted"] is True
+    assert bstate["hardchecks.json"]["plan_only_final_accepted"] is True
+    assert bstate["hardchecks.json"]["plan_only_final_accepted_probe"]["source"] == (
+        "cap_finish_budget_exhausted")
+    assert any("plan_only_final_accepted=1 source=cap_finish_budget_exhausted"
+               in x for x in blogs), blogs
 
     # real summary after recovery edit still records digest changed=true.
     c, clogs, _ccalls, cstate = _agent(
@@ -388,6 +403,13 @@ def test_run_loop_hardcap_plan_only_bounded_to_two_nudges():
                for x in logs), logs
     assert state["cap_finish_nudges"] == 2, state
     assert state["cap_finish"]["outcome"] == "stop_budget_exhausted", state["cap_finish"]
+    # P1-47: accepting the still-plan-only final is explicitly audited.
+    assert state["cap_finish"]["plan_only_final_accepted"] is True, state["cap_finish"]
+    assert state["cap_finish_plan_only_accepted"] is True, state
+    assert state["plan_only_final_accepted"] is True, state
+    assert state["plan_only_final_accepted_probe"]["source"] == (
+        "cap_finish_budget_exhausted"), state["plan_only_final_accepted_probe"]
+    assert any("plan_only_final_accepted=1" in x for x in logs), logs
 
 
 def main():
