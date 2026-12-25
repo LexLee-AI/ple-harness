@@ -464,13 +464,13 @@ to run it.
 {catalog}
 """ + MCP_USE
 
-MCP_FIRST_HINT_COMMON = """MCP-first task rule - use the task's own MCP tools to read the actual records and to perform the requested actions (do not rely on local files alone):
-- Read first through MCP: before drafting the output, call the MCP tools for the commissioning wiki, case tracking, work_packages, document store or equivalent records. Real MCP records take precedence over any local checklist or snapshot, which may be stale.
-- Act through MCP: perform every requested write action with MCP tools - archive/file the deliverable in the Nextcloud/Document store target folder, update the OpenProject work package (status, comment, journal), and record scheduling items or close the case in case tracking, as applicable. Writing only to /filesystem or a local output folder does not count as filed, logged, recorded or closed.
-- Before the final answer, map each task action (read / filed / logged / record / close) one by one to the MCP tool call you actually made and check its returned result; do not claim an action succeeded without a successful MCP result.
+MCP_FIRST_HINT_COMMON = """MCP-first task rule - use the task's own connected MCP tools to read the actual records and to perform the requested actions (do not rely on local files alone):
+- Read first through MCP: before drafting the output, call the task's MCP read tools to inspect the real records, documents, logs, comments or equivalent data the task refers to. MCP results take precedence over any local checklist or snapshot, which may be stale.
+- Act through MCP: perform every requested write, filing, logging, recording, status-update or closure action with the matching MCP write tools provided by the task's connected server, as applicable. Writing only to the local filesystem or an output folder does not count as completing an action that must be performed through an MCP service.
+- Before the final answer, map each required action (read / write / file / log / record / update / close) one by one to the MCP tool call you actually made and check its returned result; do not claim an action succeeded without a successful MCP result.
 - Never hard-code expected values, answers or placeholders: use the real names, ids, folders and values returned by the MCP records and tools."""
 
-MCP_FIRST_HINT_DIRECT = """Calling convention (direct MCP tools): the task tools are functions named <server>__<tool> (for example apps__...). Call the <server>__<tool> function directly with its parameters; never write a tool name, function signature, schema, example value or placeholder into a deliverable."""
+MCP_FIRST_HINT_DIRECT = """Calling convention (direct MCP tools): the task tools are functions named <server>__<tool>. Call the <server>__<tool> function directly with its parameters; never write a tool name, function signature, schema, example value or placeholder into a deliverable."""
 
 MCP_FIRST_HINT_CATALOG = """Calling convention (MCP catalog): call mcp_find with a short query to see the exact tool name and parameters, then call mcp_call with {"tool": "<server>__<tool>", "arguments": {...}} to run it. Never write a tool name, function signature, schema, example value or placeholder into a deliverable."""
 
@@ -7506,7 +7506,8 @@ class Agent:
         # P1-38 / R194 A.2: once hc has PASSED, a soft token/time threshold
         # must not drag the normal completion path (e.g. the final-answer
         # self-check loop) into convergence / fatal bounce.
-        reason = "" if self.hc_pass else self.hc_budget_reason()
+        _r = self.hc_budget_reason()
+        reason = "" if (self.hc_pass and self._hc_convergence_deferrable(_r)) else _r
         if reason:
           # Pre-convergence hard check: never enter convergence with zero hc
           # rounds — run one M6/M4/M5/M3 gate first so an IFC script-run /

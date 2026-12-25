@@ -727,6 +727,93 @@ def test_p1_37_convergence_defer_run_loop():
        serve.VERIFY_ROUNDS, serve.LEDGER_ENABLED,
        serve.AUDIT_ROUNDS) = old
 
+def test_p1_38_hc_pass_does_not_swallow_hard_caps():
+    """R195 blocker A: hc_pass=True must suppress only a soft (deferrable)
+    budget reason; a hard prompt/cost cap at the loop top must still enter
+    convergence immediately (never be cleared by hc_pass)."""
+    sys.path.insert(0, os.path.join(ROOT, "tests"))
+    from test_v4_hardchecks import SMALL_INST, build_small_zip, _hc_env  # noqa: E402
+    from test_v4_rubric import FakeSession, make_reply  # noqa: E402
+
+    old = (serve.HC_ROUNDS, serve.HC_MIN_SECONDS, serve.STATE_DIR,
+           serve.HARDCHECK_ENABLED, serve.HC_CONVERGE_MAX_ROUNDS,
+           serve.HC_HARD_CONVERGE_MAX_ROUNDS, serve.HC_HARD_PROMPT_TOKENS,
+           serve.HC_HARD_COST_USD, serve.VERIFY_ROUNDS,
+           serve.LEDGER_ENABLED, serve.AUDIT_ROUNDS,
+           serve.FINAL_SELFCHECK_ENABLED)
+    try:
+      serve.HARDCHECK_ENABLED = True
+      serve.HC_ROUNDS = 1
+      serve.HC_MIN_SECONDS = 0
+      serve.AUDIT_ROUNDS = 0
+      serve.VERIFY_ROUNDS = 1
+      serve.LEDGER_ENABLED = False
+      serve.FINAL_SELFCHECK_ENABLED = False
+      serve.HC_CONVERGE_MAX_ROUNDS = 5
+      serve.HC_HARD_CONVERGE_MAX_ROUNDS = 0
+      serve.HC_HARD_PROMPT_TOKENS = 12_000_000
+      serve.HC_HARD_COST_USD = 45.0
+
+      def run_case(kind):
+        tmp = _hc_env(tempfile.mkdtemp(prefix="ple_hc_hardcap_"))
+        serve.STATE_DIR = os.path.join(tmp, "ple_state")
+        zpath = os.path.join(tmp, "output", "submission.zip")
+        build_small_zip(zpath, good=True)
+        sess = FakeSession(tmp, SMALL_INST, seconds=3600)
+        ag = serve.Agent(sess)
+        # Sanity: this deliverable passes hc before the verifier FAIL.
+        state = {"n": 0, "hc_pass_before_verify": False}
+
+        async def fake_complete(self, tool_choice="auto", reserve=None, head=None):
+          state["n"] += 1
+          self.prompt_tokens = 100
+          self.total_tokens += 100
+          if state["n"] == 1:
+            if kind == "prompt":
+              self.cum_prompt_tokens = serve.HC_HARD_PROMPT_TOKENS + 1
+            else:
+              self.cum_prompt_tokens = 0
+              self.cum_completion_tokens = 3_000_100  # $45.00+ at $15/Mtok
+            return make_reply("Wrote the package to output/submission.zip.")
+          return make_reply("Final summary.")
+
+        async def fake_verify(self):
+          state["hc_pass_before_verify"] = self.hc_pass
+          return False, ["verifier mock issue"], "mock detail"
+
+        orig_complete, orig_verify = serve.Agent.complete, serve.Agent.verify
+        serve.Agent.complete = fake_complete
+        serve.Agent.verify = fake_verify
+        try:
+          out = asyncio.run(ag.run())
+        finally:
+          serve.Agent.complete = orig_complete
+          serve.Agent.verify = orig_verify
+
+        assert state["hc_pass_before_verify"] is True, (kind, ag.logs)
+        assert ag.hc_pass is True, (kind, ag.logs)
+        assert ag.convergence is True, (kind, ag.logs)
+        assert ag.conv_hard_trigger == kind, (kind, ag.conv_hard_trigger, ag.logs)
+        conv = [x for x in sess.logs if "v4 hc: convergence ON" in x]
+        assert conv, (kind, sess.logs)
+        if kind == "prompt":
+          assert any("hard cap prompt tokens" in x for x in conv), (kind, conv)
+        else:
+          assert any("hard cap cost $" in x for x in conv), (kind, conv)
+        assert out == "Final summary.", (kind, out)
+        return ag
+
+      run_case("prompt")
+      run_case("cost")
+    finally:
+      (serve.HC_ROUNDS, serve.HC_MIN_SECONDS, serve.STATE_DIR,
+       serve.HARDCHECK_ENABLED, serve.HC_CONVERGE_MAX_ROUNDS,
+       serve.HC_HARD_CONVERGE_MAX_ROUNDS, serve.HC_HARD_PROMPT_TOKENS,
+       serve.HC_HARD_COST_USD, serve.VERIFY_ROUNDS,
+       serve.LEDGER_ENABLED, serve.AUDIT_ROUNDS,
+       serve.FINAL_SELFCHECK_ENABLED) = old
+
+
 if __name__ == "__main__":
     test_ifcproject_context_is_not_flagged_as_representation()
     test_step_line_paren_balance_and_stray_hash_lines_aggregated()
@@ -740,4 +827,5 @@ if __name__ == "__main__":
     test_p1_37_convergence_timeline()
     test_p1_37_convergence_defers_one_repair_round()
     test_p1_37_convergence_defer_run_loop()
+    test_p1_38_hc_pass_does_not_swallow_hard_caps()
     print("ok")
