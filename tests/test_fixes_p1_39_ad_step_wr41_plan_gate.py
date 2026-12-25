@@ -117,6 +117,10 @@ def _ad_like_ifc() -> str:
             lines.append(
                 "#%d=IFCPROPERTYSINGLEVALUE('K%d',$,IFCLABEL(# %d),$);"
                 % (eid, i, 301))
+    # AD s0 L20 `#13=IFCRELAGGREGATES(...,#1,(#11))`: IfcProject aggregates
+    # its geometric context (non-spatial) -> ifc_project_nonspatial_n=1.
+    lines.append(
+        "#903=IFCRELAGGREGATES('%s',$,$,$,#1,(#11));" % _guid(903))
     # AD also had entity-line ENDSEC/END-ISO markers -> paren_bad_n=2.
     lines.append("#901=ENDSEC;")
     lines.append("#902=END-ISO-10303-21;")
@@ -136,6 +140,9 @@ def test_ad_s0_lint_counts_and_messages():
     assert rec["ifc_pds_bad"] == 8 and rec["ifc_pds_bad_n"] == 8, (
         rec.get("ifc_pds_bad"), rec.get("ifc_pds_bad_n"))
     assert rec["ifc_spatial_orphans_n"] == 9, rec.get("ifc_spatial_orphans_n")
+    assert rec["ifc_project_nonspatial_n"] == 1, rec.get("ifc_project_nonspatial_first")
+    _pn0 = rec["ifc_project_nonspatial_first"][0]
+    assert "#1 IFCPROJECT" in _pn0 and "#11 IFCGEOMETRICREPRESENTATIONSUBCONTEXT" in _pn0, _pn0
     assert rec["ifc_paren_bad_n"] == 2, rec.get("ifc_paren_bad_n")
     assert rec["ifc_guid_bad"] == 0, rec.get("ifc_guid_bad_first")
     assert rec["ifc_guid_dup"] == 0, rec.get("ifc_guid_dup_first")
@@ -163,6 +170,10 @@ def test_ad_s0_lint_counts_and_messages():
     assert "空间层级违反 EXPRESS WR41（9 处）" in blob, blob
     assert "第" in blob and "IFCSITE 未出现在任何 IFCRELAGGREGATES.RelatedObjects（Decomposes 为空）" in blob, blob
     assert "EXPRESS WR41" in blob and "9 处" in blob, blob
+    assert "IfcSpace" in blob and "恰好出现 1 次" in blob, blob
+    assert "有 1 处 IFCRELAGGREGATES 空间聚合错误" in blob, blob
+    assert "#11 IFCGEOMETRICREPRESENTATIONSUBCONTEXT" in blob, blob
+    assert "不能聚合几何上下文" in blob, blob
 
 
 def test_spatial_wr41_site_orphan_message():
@@ -187,6 +198,80 @@ def test_spatial_wr41_site_orphan_message():
     assert "第" in blob and "#2 IFCSITE" in blob, blob
     assert "ifcopenshell.api.aggregate.assign_object(model, products=[site], relating_object=project)" in blob, blob
     assert "#rel=IFCRELAGGREGATES(guid,$,$,$,#project,(#site));" in blob, blob
+    assert rec["ifc_project_nonspatial_n"] == 0, rec.get("ifc_project_nonspatial_first")
+
+
+def _minimal_spatial_ifc(extra_lines=(), space_agg=False):
+    """Project #1 -> Site #2 -> Building #3 -> Storey #4 -> (Space #5)."""
+    lines = [
+        "ISO-10303-21;", "HEADER;", "FILE_SCHEMA(('IFC4'));", "ENDSEC;", "DATA;",
+        "#1=IFCPROJECT('0%s',$,'p',$,$,$,$,$,$);" % _guid(1)[1:],
+        "#2=IFCSITE('0%s',$,'s',$,$,$,$,$,$,$,$,$,$,$,$,$);" % _guid(2)[1:],
+        "#3=IFCBUILDING('0%s',$,'b',$,$,$,$,$,$,$,$,$);" % _guid(3)[1:],
+        "#4=IFCBUILDINGSTOREY('0%s',$,'st',$,$,$,$,$,$,$);" % _guid(4)[1:],
+        "#5=IFCSPACE('0%s',$,'sp',$,$,$,$,$,$,$);" % _guid(5)[1:],
+        "#6=IFCRELAGGREGATES('0%s',$,$,$,#1,(#2));" % _guid(6)[1:],
+        "#7=IFCRELAGGREGATES('0%s',$,$,$,#2,(#3));" % _guid(7)[1:],
+        "#8=IFCRELAGGREGATES('0%s',$,$,$,#3,(#4));" % _guid(8)[1:],
+    ]
+    if space_agg:
+        lines.append("#9=IFCRELAGGREGATES('0%s',$,$,$,#4,(#5));" % _guid(9)[1:])
+    lines.extend(extra_lines)
+    lines += ["ENDSEC;", "END-ISO-10303-21;"]
+    return "\n".join(lines) + "\n"
+
+
+def test_spatial_wr41_multiple_parents_detected():
+    # Two IfcProject both aggregate the same IfcSite (WR41 requires exactly
+    # one parent / hiindex(Decomposes)==1).  Old setdefault kept only the
+    # first parent and reported 0 orphans.
+    rec = analyze_ifc(_minimal_spatial_ifc(space_agg=True, extra_lines=[
+        "#10=IFCPROJECT('0%s',$,'p2',$,$,$,$,$,$);" % _guid(10)[1:],
+        "#11=IFCRELAGGREGATES('0%s',$,$,$,#10,(#2));" % _guid(11)[1:],
+    ]).encode("latin1"))
+    assert rec["ifc_spatial_orphans_n"] == 1, rec.get("ifc_spatial_orphans_first")
+    first = rec["ifc_spatial_orphans_first"][0]
+    assert "#2 IFCSITE 出现在 2 个 IFCRELAGGREGATES.RelatedObjects" in first, first
+    assert "#1 IFCPROJECT" in first and "#10 IFCPROJECT" in first, first
+    assert rec["ifc_project_nonspatial_n"] == 0, rec.get("ifc_project_nonspatial_first")
+    blob = "\n".join(serve._hc_ifc_defects("model.ifc", rec))
+    assert "空间层级违反 EXPRESS WR41（1 处）" in blob, blob
+    assert "多父级/重复聚合也违反 WR41" in blob, blob
+
+
+def test_spatial_wr41_orphan_ifcspace_and_legal_space_chain():
+    # Space #5 is not aggregated -> orphan IfcSpace must be reported (old
+    # code never traversed IFCSPACE and returned 0).
+    rec = analyze_ifc(_minimal_spatial_ifc().encode("latin1"))
+    assert rec["ifc_spatial_orphans_n"] == 1, rec.get("ifc_spatial_orphans_first")
+    first = rec["ifc_spatial_orphans_first"][0]
+    assert "#5 IFCSPACE 未出现在任何 IFCRELAGGREGATES.RelatedObjects（Decomposes 为空）" in first, first
+    blob = "\n".join(serve._hc_ifc_defects("model.ifc", rec))
+    assert "#5 IFCSPACE" in blob and "IfcSpace" in blob, blob
+    # Adding Space -> Storey aggregate makes the whole chain legal: 0 orphans,
+    # no WR41/project-nonspatial defect.
+    rec2 = analyze_ifc(_minimal_spatial_ifc(space_agg=True).encode("latin1"))
+    assert rec2["ifc_spatial_orphans_n"] == 0, rec2.get("ifc_spatial_orphans_first")
+    assert rec2["ifc_project_nonspatial_n"] == 0, rec2.get("ifc_project_nonspatial_first")
+    blob2 = "\n".join(serve._hc_ifc_defects("model.ifc", rec2))
+    assert "WR41" not in blob2 and "非空间" not in blob2, blob2
+
+
+def test_spatial_wr41_project_aggregates_nonspatial_context_and_project_child():
+    # AD data-center #13: IfcProject #1 aggregates #11 geometric subcontext.
+    rec = analyze_ifc(_minimal_spatial_ifc(space_agg=True, extra_lines=[
+        "#11=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,$,$,.MODEL_VIEW.,$);",
+        "#12=IFCRELAGGREGATES('0%s',$,$,$,#1,(#11));" % _guid(12)[1:],
+        "#13=IFCRELAGGREGATES('0%s',$,$,$,#2,(#1));" % _guid(13)[1:],
+    ]).encode("latin1"))
+    assert rec["ifc_spatial_orphans_n"] == 0, rec.get("ifc_spatial_orphans_first")
+    assert rec["ifc_project_nonspatial_n"] == 2, rec.get("ifc_project_nonspatial_first")
+    pf = " | ".join(rec["ifc_project_nonspatial_first"])
+    assert "#1 IFCPROJECT" in pf and "#11 IFCGEOMETRICREPRESENTATIONSUBCONTEXT" in pf, pf
+    assert "IfcProject 不能作任何聚合的子级" in pf, pf
+    blob = "\n".join(serve._hc_ifc_defects("model.ifc", rec))
+    assert "有 2 处 IFCRELAGGREGATES 空间聚合错误" in blob, blob
+    assert "不能聚合几何上下文" in blob and "RepresentationContexts" in blob, blob
 
 
 def test_good_fixture_has_no_p1_39_false_positives():
@@ -343,6 +428,15 @@ def test_prompt_templates_cover_ad_fixes():
     assert "IFCPRODUCTDEFINITIONSHAPE($,$,(#50))" in s and "NEVER write `IFCPRODUCTDEFINITIONSHAPE($,$,(#26))`" in s, s
     assert "IFCRELAGGREGATES('guid',$,$,$,#1,(#2));" in s, s
     assert "IfcSite Decomposes=0" in s and "WR41" in s, s
+    # B2: IfcBuilding 12 attributes: ObjectPlacement is arg 6, Representation
+    # arg 7.  The old template put IFCLOCALPLACEMENT inline at arg 9 and #51
+    # at arg 10 (CompositionType/ElevationOfRefHeight) -> no_body / schema error.
+    _bld = "#12=IFCBUILDING('guid',$,'B1',$,$,#place,#51,$,$,$,$,$);  (ObjectPlacement=#place 如 IFCLOCALPLACEMENT(...), Product Representation=#51 PDS id)"
+    assert _bld in s, s
+    assert "#12=IFCBUILDING('guid',$,'B1',$,$,$,$,$,IFCLOCALPLACEMENT(...),#51,$,$);" not in s, s
+    assert "IfcSpace" in s and "EXACTLY ONCE" in s, s
+    assert "NEVER aggregate a geometric context" in s and "#11" in s, s
+    assert "IfcProject can never be a RelatedObject" in s, s
     assert "ENDSEC;" in s and "no `#133=` prefix" in s, s
     api = serve.HC_IFC_API_HINT
     assert "products=[site], relating_object=proj" in api, "site->project aggregate"
@@ -510,6 +604,9 @@ def test_cap_nudge_digest_second_recovery_and_bounds():
 def main():
     test_ad_s0_lint_counts_and_messages()
     test_spatial_wr41_site_orphan_message()
+    test_spatial_wr41_multiple_parents_detected()
+    test_spatial_wr41_orphan_ifcspace_and_legal_space_chain()
+    test_spatial_wr41_project_aggregates_nonspatial_context_and_project_child()
     test_good_fixture_has_no_p1_39_false_positives()
     test_shadow_lint_importfrom_no_top_and_control_flow()
     test_shadow_crash_section_is_first_and_before_stderr()

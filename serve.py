@@ -3912,9 +3912,14 @@ def _hc_ifc_defects(name: str, e: dict[str, Any]) -> list[str]:
         f"C_IFC_SCHEMA: `{name}` 有 {int(e.get('ifc_rel_pset_bad') or 0)} 处 IFCRELDEFINESBYPROPERTIES.RelatingPropertyDefinition 指向非属性集（{first}；第 6 参必须指向 IfcPropertySetDefinition 正向白名单实体：IFCPROPERTYSET、IFCELEMENTQUANTITY、IFCDOORLININGPROPERTIES、IFCDOORPANELPROPERTIES、IFCPERMEABLECOVERINGPROPERTIES、IFCREINFORCEMENTDEFINITIONPROPERTIES、IFCWINDOWLININGPROPERTIES、IFCWINDOWPANELPROPERTIES，不得指向 IFCSPACE/IFCRELAGGREGATES 等非属性集实体）"
     )
   if int(e.get("ifc_spatial_orphans_n") or 0) > 0:
-    first = "; ".join(str(x) for x in (e.get("ifc_spatial_orphans_first") or [])[:4])[:360]
+    first = "; ".join(str(x) for x in (e.get("ifc_spatial_orphans_first") or [])[:8])[:520]
     defects.append(
-        f"C_IFC_SCHEMA: `{name}` 空间层级违反 EXPRESS WR41（{int(e.get('ifc_spatial_orphans_n'))} 处）：{first}；IfcSite 必须经 IFCRELAGGREGATES 聚合到 IfcProject（Decomposes 非空），IfcBuilding 聚合到 IfcSite/IfcProject，IfcBuildingStorey 聚合到 IfcBuilding；Python 修法 `ifcopenshell.api.aggregate.assign_object(model, products=[site], relating_object=project)`，STEP 修法 `#rel=IFCRELAGGREGATES(guid,$,$,$,#project,(#site));`；否则 grader validate(express_rules=True) 报 ERR_VALIDATE（batch AD mep 仅 1 条 WR41 即 0 分）"
+        f"C_IFC_SCHEMA: `{name}` 空间层级违反 EXPRESS WR41（{int(e.get('ifc_spatial_orphans_n'))} 处）：{first}；每个 IfcSite/IfcBuilding/IfcBuildingStorey/IfcSpace 必须在 IFCRELAGGREGATES.RelatedObjects 中恰好出现 1 次且父级为 IfcProject 或空间结构（多父级/重复聚合也违反 WR41，hiindex(Decomposes)==1）；IfcSite 必须聚合到 IfcProject（Decomposes 非空），IfcBuilding 聚合到 IfcSite/IfcProject，IfcBuildingStorey 聚合到 IfcBuilding/IfcSite/IfcProject，IfcSpace 聚合到 IfcBuildingStorey；Python 修法 `ifcopenshell.api.aggregate.assign_object(model, products=[site], relating_object=project)`，STEP 修法 `#rel=IFCRELAGGREGATES(guid,$,$,$,#project,(#site));`；否则 grader validate(express_rules=True) 报 ERR_VALIDATE（batch AD mep 仅 1 条 WR41 即 0 分）"
+    )
+  if int(e.get("ifc_project_nonspatial_n") or 0) > 0:
+    first = "; ".join(str(x) for x in (e.get("ifc_project_nonspatial_first") or [])[:4])[:480]
+    defects.append(
+        f"C_IFC_SCHEMA: `{name}` 有 {int(e.get('ifc_project_nonspatial_n'))} 处 IFCRELAGGREGATES 空间聚合错误（IfcProject 的 RelatedObjects 只能指向 IfcSite/IfcBuilding/IfcBuildingStorey/IfcSpace 空间实体，不能聚合几何上下文等非空间实体；IfcProject 也不能作为任何聚合的 RelatedObject）：{first}；请删除/改写该 IFCRELAGGREGATES，几何上下文应通过 IfcProject.RepresentationContexts（IFCPROJECT 第 8 参）或 IfcShapeRepresentation.ContextOfItems 引用，不要用 IFCRELAGGREGATES 聚合"
     )
   if e.get("ifs_available") and int(e.get("ifs_issues") or 0) > 0:
     first = "; ".join(str(x) for x in (e.get("ifs_first") or [])[:3])[:320]
@@ -4780,14 +4785,19 @@ HC_IFC_STEP_STANDALONE_HINT = (
     "  - BODY REPRESENTATION CHAIN (exact, batch AD: 8/8 ProductDefinitionShape wrapped EAS/profile directly -> no_body):\n"
     "  #   #50=IFCSHAPEREPRESENTATION(#11,'Body','SweptSolid',(#26));   (4 args: ContextOfItems=existing geometric context/subcontext id such as #11, RepresentationIdentifier, RepresentationType, Items)\n"
     "  #   #51=IFCPRODUCTDEFINITIONSHAPE($,$,(#50));\n"
-    "  #   #12=IFCBUILDING('guid',$,'B1',$,$,$,$,$,IFCLOCALPLACEMENT(...),#51,$,$);  (Product Representation = PDS id)\n"
+    "  #   #12=IFCBUILDING('guid',$,'B1',$,$,#place,#51,$,$,$,$,$);  (ObjectPlacement=#place 如 IFCLOCALPLACEMENT(...), Product Representation=#51 PDS id)\n"
     "  # NEVER write `IFCPRODUCTDEFINITIONSHAPE($,$,(#26))` where #26 is IFCEXTRUDEDAREASOLID or a profile, "
     "and NEVER point Building.Representation directly at an EAS/profile. PDS.Representations MUST contain IFCSHAPEREPRESENTATION ids; "
     "ShapeRepresentation.Items MUST contain the EAS/solid ids.\n"
     "  - SPATIAL HIERARCHY (batch AD mep: EXPRESS WR41 `#2 IfcSite Decomposes=0`): the project must aggregate the site via "
     "`#60=IFCRELAGGREGATES('guid',$,$,$,#1,(#2));` (RelatingObject=IfcProject #1, RelatedObjects=(IfcSite #2)); "
-    "likewise site contains building(s) and building contains storey(s). A site/building/storey with no parent in any "
-    "IFCRELAGGREGATES makes the grader's EXPRESS validation fail even when the file parses.\n"
+    "likewise site contains building(s), building contains storey(s), and storey contains space(s). "
+    "Every IfcSite/IfcBuilding/IfcBuildingStorey/IfcSpace MUST appear in IFCRELAGGREGATES.RelatedObjects EXACTLY ONCE "
+    "(no missing parent, no duplicate/multiple parents). IfcProject.RelatedObjects may ONLY be spatial entities "
+    "(IFCSITE/IFCBUILDING/IFCBUILDINGSTOREY/IFCSPACE) — NEVER aggregate a geometric context/representation via IFCRELAGGREGATES "
+    "(batch AD data-center `#13=IFCRELAGGREGATES(...,#1,(#11))` aggregated an IFCGEOMETRICREPRESENTATIONSUBCONTEXT; "
+    "contexts belong in IfcProject.RepresentationContexts and IfcShapeRepresentation.ContextOfItems), and IfcProject can never "
+    "be a RelatedObject. A missing/multiple/non-spatial aggregation makes the grader's EXPRESS validation fail even when the file parses.\n"
     "  - ONLY `#<digits>=` starts an entity: lines beginning with `#DH_P1`, `#GEN`, `# ---`, `# comment` are NOT comments "
     "and make the STEP file unparsable (batch AC had 9 such lines and the grader reported no_body); delete them or wrap in `/* ... */`.\n"
     "  - ENDSEC; and END-ISO-10303-21; are keywords, NOT entities: write `ENDSEC;` (no `#133=` prefix) and `END-ISO-10303-21;`.\n"
@@ -4834,7 +4844,10 @@ HC_IFC_API_PITFALLS = (
     "(site into project — batch AD mep missed this and the grader failed EXPRESS WR41 "
     "`IfcSite Decomposes=0`), then "
     "`ifcopenshell.api.aggregate.assign_object(model, products=[building], relating_object=site)`, "
-    "`ifcopenshell.api.aggregate.assign_object(model, products=[storey], relating_object=building)`. "
+    "`ifcopenshell.api.aggregate.assign_object(model, products=[storey], relating_object=building)`, "
+    "then `assign_object(model, products=[space], relating_object=storey)` for IfcSpace. "
+    "Each spatial entity must have exactly ONE aggregate parent; never assign a geometric context to the project "
+    "(IfcProject.RelatedObjects are spatial entities only; use IfcProject.RepresentationContexts / ShapeRep.ContextOfItems). "
     "Or direct entity: `model.create_entity('IfcRelAggregates', GlobalId=ifcopenshell.guid.new(), "
     "Name='...', RelatingObject=proj, RelatedObjects=[site])` (exact schema attribute names). "
     "Containment: `import ifcopenshell.api.spatial; "
@@ -5894,7 +5907,18 @@ def analyze_ifc(data):
     # spatial element.  Batch AD mep built building->site and storey->building
     # but never site->project, so IfcSite.Decomposes was empty and the grader
     # validate express_rules=True returned ERR_VALIDATE.
-    _agg_parent = {}
+    # P1-39 B3: dict child -> list of parents (occurrences) so multiple
+    # aggregations are detected (WR41 requires exactly one Decomposes /
+    # hiindex(Decomposes)==1).  Allowed parents per §7.20.3 A are IfcProject
+    # or any spatial structure element; IfcSpace is included, IfcProject can
+    # never be a RelatedObject, and IfcProject's RelatedObjects may only be
+    # spatial entities (never geometry contexts / non-spatial objects).
+    _SPATIAL_TYPES = {"IFCSITE", "IFCBUILDING", "IFCBUILDINGSTOREY", "IFCSPACE"}
+    _ALLOWED_PARENTS = {"IFCPROJECT", "IFCSITE", "IFCBUILDING",
+                        "IFCBUILDINGSTOREY", "IFCSPACE"}
+    _agg_parents = {}
+    _proj_nonspatial = []
+    _seen_proj_ns = set()
     for _eid, (_typ, _args) in sorted(ents.items()):
         if _typ != "IFCRELAGGREGATES":
             continue
@@ -5905,27 +5929,48 @@ def analyze_ifc(data):
         if not _pm:
             continue
         _par = int(_pm.group(1))
-        for _rid_s in re.findall(r"#\s*(\d+)", _parts[5]):
-            _agg_parent.setdefault(int(_rid_s), _par)
-    _allowed_parent = {
-        "IFCSITE": {"IFCPROJECT"},
-        "IFCBUILDING": {"IFCPROJECT", "IFCSITE", "IFCBUILDING"},
-        "IFCBUILDINGSTOREY": {"IFCPROJECT", "IFCSITE", "IFCBUILDING",
-                              "IFCBUILDINGSTOREY"},
-    }
+        _pt = ents.get(_par, ("?",))[0]
+        _rids = [int(x) for x in re.findall(r"#\s*(\d+)", _parts[5])]
+        _rline = ent_lines.get(_eid, 0)
+        for _rid in _rids:
+            _agg_parents.setdefault(_rid, []).append(_par)
+            _ct = ents.get(_rid, ("?",))[0]
+            if _ct == "IFCPROJECT":
+                _key = ("project_as_child", _eid, _rid)
+                if _key not in _seen_proj_ns:
+                    _seen_proj_ns.add(_key)
+                    _proj_nonspatial.append(
+                        "第 %d 行 #%d IFCRELAGGREGATES 的 RelatedObjects 含 #%d IFCPROJECT"
+                        "（IfcProject 不能作任何聚合的子级；项目必须是 RelatingObject）" % (
+                            _rline, _eid, _rid))
+            elif _pt == "IFCPROJECT" and _ct not in _SPATIAL_TYPES:
+                _key = ("child_nonspatial", _eid, _rid)
+                if _key not in _seen_proj_ns:
+                    _seen_proj_ns.add(_key)
+                    _proj_nonspatial.append(
+                        "第 %d 行 #%d IFCRELAGGREGATES 的 RelatingObject 是 #%d IFCPROJECT，"
+                        "RelatedObjects 含 #%d %s（非空间实体；IfcProject.RelatedObjects 只能是 "
+                        "IFCSITE/IFCBUILDING/IFCBUILDINGSTOREY/IFCSPACE，不能聚合几何上下文/非空间实体）" % (
+                            _rline, _eid, _par, _rid, _ct))
     spatial_n = 0; spatial_first = []
     for _eid, (_typ, _args) in sorted(ents.items()):
-        if _typ not in _allowed_parent:
+        if _typ not in _SPATIAL_TYPES:
             continue
-        _par = _agg_parent.get(_eid)
+        _pars = _agg_parents.get(_eid, [])
         _why = ""
-        if _par is None:
+        if not _pars:
             _why = "未出现在任何 IFCRELAGGREGATES.RelatedObjects（Decomposes 为空）"
+        elif len(_pars) > 1:
+            _plist = "/".join(
+                "#%d %s" % (_p, ents.get(_p, ("?",))[0]) for _p in _pars[:6])
+            _why = ("出现在 %d 个 IFCRELAGGREGATES.RelatedObjects（WR41 要求恰好 1 个父级；"
+                    "实际父级 %s）" % (len(_pars), _plist))
         else:
+            _par = _pars[0]
             _pt = ents.get(_par, ("?",))[0]
-            if _pt not in _allowed_parent[_typ]:
-                _why = "父级 #%d 是 %s，WR41 要求聚合到 %s" % (
-                    _par, _pt, "/".join(sorted(_allowed_parent[_typ])))
+            if _pt not in _ALLOWED_PARENTS:
+                _why = "父级 #%d 是 %s，WR41 要求聚合到 IFCProject 或空间结构（%s）" % (
+                    _par, _pt, "/".join(sorted(_ALLOWED_PARENTS)))
         if _why:
             spatial_n += 1
             if len(spatial_first) < 8:
@@ -5934,6 +5979,8 @@ def analyze_ifc(data):
                         ent_lines.get(_eid, 0), _eid, _typ, _why))
     rec["ifc_spatial_orphans_n"] = spatial_n
     rec["ifc_spatial_orphans_first"] = spatial_first
+    rec["ifc_project_nonspatial_n"] = len(_proj_nonspatial)
+    rec["ifc_project_nonspatial_first"] = _proj_nonspatial[:8]
     return rec
 '''.replace("__HC_IFC_ROOT_CLASSES_CSV__", _HC_IFC_ROOT_CLASSES_CSV).replace("__HC_IFC4_CLASSES_CSV__", _HC_IFC4_CLASSES_CSV)
 
