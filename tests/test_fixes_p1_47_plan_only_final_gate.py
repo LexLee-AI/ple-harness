@@ -624,6 +624,89 @@ def test_finish_wrapper_fallback_session_final_message_marked():
         "run_finish_out_of_time")
 
 
+FINAL_OFFSET_518105 = (
+    "The syntax error is from unbalanced parentheses from earlier edits. "
+    "Let me do a clean full rewrite:"
+)
+
+
+def _syntax_error_solution_text():
+    """Offset run 51810581644 kit1 solution.py: SyntaxError at line 420."""
+    lines = ["x = %d" % i for i in range(1, 420)]
+    lines.append(
+        "chw_supply_lp = m.create_entity('IfcLocalPlacement', "
+        "PlacementRelTo=storey.ObjectPlacement,"
+    )
+    return "\n".join(lines) + "\n"
+
+
+def _attach_py_file(a, text):
+    a.deliverables = ["output/solution.py", "output/model.ifc"]
+    a.session.workdir = "/tmp/p147_fake_workdir"
+    a.session.read_file = lambda path: _as_bytes(text)
+
+
+async def _as_bytes(text):
+    return text.encode("utf-8")
+
+
+def test_offset_518105_syntax_error_line_fed_back_by_ifc_gate():
+    a = _agent(_snap_clean(), defects=[])
+    _attach_py_file(a, _syntax_error_solution_text())
+    assert a.incomplete_final_candidate(FINAL_OFFSET_518105)
+    # Snapshot is clean; the SyntaxError alone must still trigger a nudge and
+    # carry the exact line/error back to the model.
+    assert asyncio.run(
+        a.gate_ifc_unresolved_final(FINAL_OFFSET_518105, 600)) == "nudge"
+    msg = a.messages[-1]["content"]
+    assert "SYNTAX ERROR FIRST" in msg, msg
+    assert "line 420" in msg, msg
+    assert "SyntaxError: '(' was never closed" in msg, msg
+    assert "Do NOT write hardchecks.json" in msg, msg
+    assert "FIRST tool call MUST directly edit/write" in msg, msg
+    assert "python3 -m py_compile" in msg, msg
+    assert "solution_syntax_error=line 420" in a._ifc_selfstop_probe["issues"]
+    assert a._ifc_selfstop_probe["outcome"] == "nudge_1"
+    assert a._ifc_selfstop_probe["plan_only_final_accepted"] is False
+    assert any("solution_syntax_error=line 420" in x for x in a.logs), a.logs
+
+
+def test_offset_syntax_error_in_generic_and_cap_nudges():
+    for cap_attempt in (1, 2):
+        a = _agent(_snap_unresolved(), defects=[])
+        _attach_py_file(a, _syntax_error_solution_text())
+        assert asyncio.run(a.nudge_incomplete_final(
+            FINAL_OFFSET_518105, 600, cap_attempt=cap_attempt)) is True
+        msg = a.messages[-1]["content"]
+        assert "SYNTAX ERROR FIRST" in msg, (cap_attempt, msg)
+        assert "line 420" in msg, (cap_attempt, msg)
+        assert "SyntaxError: '(' was never closed" in msg, (cap_attempt, msg)
+        assert "python3 -m py_compile" in msg, (cap_attempt, msg)
+        assert any(
+            "[syntax_error SyntaxError: '(' was never closed at "
+            "output/solution.py:420]" in x for x in a.logs), (cap_attempt, a.logs)
+
+
+def test_clean_python_deliverable_no_syntax_block_and_hc_last_fallback():
+    b = _agent(_snap_clean(), defects=[])
+    _attach_py_file(b, "print('ok')\n")
+    assert asyncio.run(
+        b.gate_ifc_unresolved_final(FINAL_OFFSET_518105, 600)) == "none"
+    assert not b.messages
+    c = _agent(_snap_clean(), defects=[])
+    c.hc_last = {"defects": [
+        "C_SOLUTION_CRASH: `solution.py` 运行失败 rc=1（0.0s）；stderr 末尾:\n"
+        "  File \"/app/files/x/output/solution.py\", line 420\n"
+        "    chw_supply_lp = m.create_entity('IfcLocalPlacement',\n"
+        "SyntaxError: '(' was never closed\n"
+    ]}
+    info = asyncio.run(c._latest_python_syntax_error())
+    assert info and info["line"] == "420", info
+    assert info["error"] == "SyntaxError: '(' was never closed", info
+    block = c._syntax_error_nudge_block(info)
+    assert "line 420" in block and "SYNTAX ERROR FIRST" in block, block
+
+
 def main():
     test_run_517989_three_real_plan_only_finals_detected()
     test_ifc_plan_only_unchanged_digest_gets_second_nudge_then_explicit_accept()
@@ -639,6 +722,9 @@ def main():
     test_run_empty_reply_fallback_to_plan_final_message_marked()
     test_final_gate_direct_plan_text_still_marked_and_real_not()
     test_finish_wrapper_fallback_session_final_message_marked()
+    test_offset_518105_syntax_error_line_fed_back_by_ifc_gate()
+    test_offset_syntax_error_in_generic_and_cap_nudges()
+    test_clean_python_deliverable_no_syntax_block_and_hc_last_fallback()
     print("ok")
 
 

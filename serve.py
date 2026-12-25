@@ -10102,6 +10102,135 @@ class Agent:
     await self._mark_plan_only_final_if_any(final_text, source, outcome)
     return final_text
 
+  def _syntax_crash_from_hc_last(self) -> dict[str, str] | None:
+    """Fallback: parse a `C_SOLUTION_CRASH` defect with a Python SyntaxError."""
+    last = getattr(self, "hc_last", None)
+    if not isinstance(last, dict):
+      return None
+    for d in last.get("defects") or []:
+      s = str(d or "")
+      if not s.startswith("C_SOLUTION_CRASH"):
+        continue
+      m = re.search(
+          r"(SyntaxError|IndentationError|TabError):\s*([^\n\r]+)", s)
+      if not m:
+        continue
+      lm = re.search(r'File\s+"([^"]+)",\s*line\s+(\d+)', s)
+      path = lm.group(1) if lm else "solution.py"
+      line = lm.group(2) if lm else "?"
+      return {
+          "path": path,
+          "line": str(line),
+          "error": f"{m.group(1)}: {m.group(2).strip()}",
+          "text": "",
+      }
+    return None
+
+  async def _latest_python_syntax_error(self) -> dict[str, str] | None:
+    """P1-47 R204c: compile-check Python deliverables for a SyntaxError.
+
+    Offset run 51810581644 kit1: hc_ifc_run reported solution.py line 420
+    `SyntaxError: '(' was never closed`, but the continuation nudge only
+    listed generic IFC issue labels; the model went off writing hardchecks/
+    contract metadata and self-stopped with "Let me do a clean full rewrite:".
+    Feed the exact SyntaxError and line back into every plan/IFC nudge and
+    require fixing syntax FIRST.  Best effort: falls back to an
+    hc_last C_SOLUTION_CRASH defect, returns None when unreadable.
+    """
+    candidates: list[tuple[str, str]] = []
+
+    def _add(display: str, read_path: str) -> None:
+      if not display or not read_path:
+        return
+      if (display, read_path) not in candidates:
+        candidates.append((display, read_path))
+
+    for p in getattr(self, "deliverables", None) or []:
+      ps = str(p or "")
+      if ps.lower().endswith(".py"):
+        try:
+          _add(ps, self.path(ps))
+        except Exception:  # pylint: disable=broad-except
+          pass
+        _add(ps, ps)
+    snap = getattr(self, "hc_snapshot", None)
+    if isinstance(snap, dict):
+      files = snap.get("files")
+      if isinstance(files, dict):
+        for name, rec in files.items():
+          base = str(rec.get("base") or "") if isinstance(rec, dict) else ""
+          if not (str(name).lower().endswith(".py")
+                  or base.lower().endswith(".py")):
+            continue
+          raw_from = str(rec.get("from") or "") if isinstance(rec, dict) else ""
+          if raw_from.startswith("loose:"):
+            raw_from = raw_from[len("loose:"):]
+          try:
+            _add(str(name), self.path(str(name)))
+          except Exception:  # pylint: disable=broad-except
+            pass
+          if raw_from:
+            _add(str(name), raw_from)
+    sess = getattr(self, "session", None)
+    reader = getattr(sess, "read_file", None)
+    if not candidates or not callable(reader):
+      return self._syntax_crash_from_hc_last()
+    for display, read_path in candidates[:8]:
+      try:
+        raw = await reader(read_path)
+      except Exception:  # pylint: disable=broad-except
+        continue
+      if raw is None:
+        continue
+      try:
+        text = (bytes(raw).decode("utf-8", "replace")
+                if isinstance(raw, (bytes, bytearray)) else str(raw))
+      except Exception:  # pylint: disable=broad-except
+        continue
+      if not text:
+        continue
+      try:
+        compile(text, display, "exec")
+      except SyntaxError as exc:
+        line = exc.lineno or "?"
+        err = (f"{type(exc).__name__}: "
+               f"{getattr(exc, 'msg', None) or str(exc)}")
+        snippet = (exc.text or "").strip()
+        return {
+            "path": display,
+            "line": str(line),
+            "error": err,
+            "text": snippet[:240],
+        }
+      except Exception:  # pylint: disable=broad-except
+        continue
+    return self._syntax_crash_from_hc_last()
+
+  @staticmethod
+  def _syntax_error_nudge_block(info: dict[str, str] | None) -> str:
+    """Return the high-priority syntax-first block prepended to nudge text."""
+    if not info:
+      return ""
+    path = str(info.get("path") or "solution.py")
+    line = str(info.get("line") or "?")
+    err = str(info.get("error") or "SyntaxError")
+    snippet = str(info.get("text") or "").strip()
+    block = (
+        f"[harness gate] SYNTAX ERROR FIRST — `{path}` line {line}: {err}"
+    )
+    if snippet:
+      block += f" | source: `{snippet[:200]}`"
+    block += (
+        ". The script cannot even compile/run. Do NOT write hardchecks.json / "
+        "contract.json or other metadata and do NOT give a final summary "
+        "before this SyntaxError is fixed. Your FIRST tool call MUST directly "
+        f"edit/write `{path}` around line {line} (close the unclosed "
+        "parentheses/quotes/brackets), then run "
+        f"`python3 -m py_compile {path}` (or hc_ifc_run) and confirm rc=0 "
+        "before any other IFC repair or verification."
+    )
+    return block
+
   async def gate_ifc_unresolved_final(self, text: str, left=None) -> str:
     """P1-43: bounded continuation nudge for a self-stop with IFC defects open.
 
@@ -10125,6 +10254,12 @@ class Agent:
       return "none"
     hard_active, hard_reason = self._ifc_selfstop_hard_cap()
     _snap, digest, issues = await self._ifc_selfstop_probe_state()
+    syntax_info = await self._latest_python_syntax_error()
+    if syntax_info:
+      syn_issue = f"solution_syntax_error=line {syntax_info.get('line', '?')}"
+      if not any(str(x).startswith("solution_syntax_error=")
+                 for x in issues):
+        issues = list(issues) + [syn_issue]
     if not issues:
       n_done = int(getattr(self, "_ifc_selfstop_nudges", 0) or 0)
       if n_done > 0:
@@ -10273,9 +10408,13 @@ class Agent:
       state_text = self.state_line()
     except Exception:  # pylint: disable=broad-except
       state_text = "[state]"
+    content = "[harness gate] " + " ".join(parts) + "\n" + state_text
+    syntax_block = self._syntax_error_nudge_block(syntax_info)
+    if syntax_block:
+      content = syntax_block + "\n" + content
     self.messages.append({
         "role": "user",
-        "content": "[harness gate] " + " ".join(parts) + "\n" + state_text,
+        "content": content,
     })
     await self._ifc_selfstop_record(
         hard_cap_active=hard_active, hard_cap_reason=hard_reason,
@@ -10565,6 +10704,8 @@ class Agent:
     if left is not None and left <= self.finish_margin:
       return False
     setattr(self, counter_name, n + 1)
+    syntax_info = await self._latest_python_syntax_error()
+    syntax_block = self._syntax_error_nudge_block(syntax_info)
     if cap_attempt == 2:
       content = (
           "[harness gate] 这是额外恢复回合：你的第一个工具调用必须直接 edit/write "
@@ -10597,11 +10738,17 @@ class Agent:
           "give a short final summary of the deliverables and results.\n"
           + extra + self.state_line()
       )
+    if syntax_block:
+      content = syntax_block + "\n" + content
     self.messages.append({"role": "user", "content": content})
+    syntax_tag = (
+        f" [syntax_error {syntax_info['error']} at {syntax_info['path']}:"
+        f"{syntax_info['line']}]" if syntax_info else ""
+    )
     await self.session.log(
         f"incomplete final answer nudge #{n + 1}"
         + (" (cap extra recovery)" if cap_attempt == 2 else "")
-        + f": {frag[:160]!r}"
+        + f": {frag[:160]!r}{syntax_tag}"
     )
     return True
 
