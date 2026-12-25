@@ -26,7 +26,10 @@ P1-47 contract:
 import asyncio
 import json
 import os
+import pathlib
+import subprocess
 import sys
+import tempfile
 import types
 
 os.environ.setdefault("MODEL_NAME", "deepseek-ai/DeepSeek-V3.2")
@@ -279,6 +282,10 @@ def test_cap_finish_plan_only_changed_digest_gets_second_nudge_then_marker():
     _t, nudged = asyncio.run(a.finish_cap_with_nudge("hard cap"))
     assert nudged is True and a._cap_finish_nudges == 1
     assert a._cap_finish_probe["outcome"] == "nudge_1"
+    assert "This is the first of at most two tool-enabled cap recovery turns" in (
+        a.messages[-1]["content"]), a.messages[-1]["content"]
+    assert "This is your ONLY tool-enabled cap recovery turn" not in (
+        a.messages[-1]["content"])
     assert a._plan_only_final_accepted is False
     # digest changed, but reply is STILL plan-only -> bounded nudge #2.
     a.hc_snapshot = {"files": {"output/solution.py": {
@@ -373,6 +380,250 @@ def test_cap_finish_real_summary_not_marked_plan_only():
     assert not any("plan_only_final_accepted=1" in x for x in a.logs)
 
 
+REAL_SUMMARY = (
+    "Delivered output/solution.py; the generator and IFC model are verified."
+)
+
+
+class _RunSession:
+    """Minimal in-process session for Agent.run() early-return tests."""
+
+    def __init__(self, workdir, seconds=3600):
+        self.workdir = workdir
+        self.instruction = (
+            "Write deliverables to `output/solution.py`. Keep it factual.")
+        self.limits = {"exec_timeout_sec": 600}
+        self.mcp_servers = []
+        self.task = None
+        self.final_message = ""
+        self.logs = []
+        self.usage_calls = []
+        self.seconds = seconds
+
+    def time_left(self):
+        return self.seconds
+
+    async def log(self, text):
+        self.logs.append(text)
+
+    async def usage(self, *args):
+        self.usage_calls.append(args)
+
+    async def exec(self, command, timeout_sec=120):
+        p = subprocess.run(
+            ["bash", "-c", command], cwd=self.workdir, capture_output=True,
+            text=True, timeout=timeout_sec)
+        return {"exit_code": p.returncode, "output": p.stdout + p.stderr,
+                "truncated": False, "timed_out": False}
+
+    async def read_file(self, path):
+        return pathlib.Path(path).read_bytes()
+
+    async def write_file(self, path, data, append=False):
+        p = pathlib.Path(path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(data, str):
+            data = data.encode()
+        with open(p, "ab" if append else "wb") as fh:
+            fh.write(data)
+        return p.stat().st_size
+
+
+def _run_reply(text="", calls=None):
+    r = serve.Reply()
+    r.text = text
+    r.finish = "tool_calls" if calls else "stop"
+    for i, (name, args) in enumerate(calls or []):
+        r.calls[i] = {"id": "c%d" % i, "name": name,
+                      "arguments": json.dumps(args),
+                      "extra": {}, "function_extra": {}}
+    return r
+
+
+async def _ok_deliverable(*_args, **_kwargs):
+    return True, ""
+
+
+def _run_agent_scenario(kind):
+    """Drive real Agent.run() through the P1-47 R204 paths.
+
+    kind:
+      time_low        loop-top `left < finish_margin` -> finish() plan-only
+      out_of_time     complete(auto) raises OutOfTime -> finish() plan-only
+      cutoff          complete(auto) raises CutOff -> finish() plan-only
+      token_budget    TOKEN_BUDGET exhausted after complete -> finish() plan
+      time_low_real   loop-top finish() real summary (no marker negative)
+      b2_empty_fallback  plan text saved on a tool-call turn, then empty
+                         replies until nudges >= 2 -> fallback return
+    """
+    old = (serve.STATE_DIR, serve.HARDCHECK_ENABLED, serve.HC_ROUNDS,
+           serve.TOKEN_BUDGET)
+    with tempfile.TemporaryDirectory() as td:
+        os.makedirs(os.path.join(td, "output"))
+        with open(os.path.join(td, "output", "solution.py"), "w") as fh:
+            fh.write("print('hello')\n")
+        sess = _RunSession(td)
+        serve.STATE_DIR = os.path.join(td, "state")
+        os.makedirs(serve.STATE_DIR, exist_ok=True)
+        # Deterministic loop: no IFC/hc/verifier side gates; this test targets
+        # the Agent.run() return paths and the plan-only marker they write.
+        serve.HARDCHECK_ENABLED = False
+        serve.HC_ROUNDS = 1
+        if kind == "token_budget":
+            serve.TOKEN_BUDGET = 100
+        try:
+            ag = serve.Agent(sess)
+            ag.rubric_layer = False
+            ag.grading_kind = "checks"
+            ag.final_selfcheck_done = True
+            ag.check_deliverables = _ok_deliverable
+            if kind == "token_budget":
+                ag.total_tokens = 100
+            counts = {"auto": 0, "none": 0}
+
+            async def complete(tool_choice=None, reserve=0, head=""):
+                if tool_choice == "none":
+                    counts["none"] += 1
+                    text = (REAL_SUMMARY if kind == "time_low_real"
+                            else FINAL_DATACENTER)
+                    return _run_reply(text)
+                counts["auto"] += 1
+                if kind == "out_of_time":
+                    raise serve.OutOfTime()
+                if kind == "cutoff":
+                    raise serve.CutOff()
+                if kind in ("time_low", "time_low_real"):
+                    sess.seconds = 10
+                    return _run_reply("", [("bash", {"command": "true"})])
+                if kind == "token_budget":
+                    return _run_reply("", [("bash", {"command": "true"})])
+                if kind == "b2_empty_fallback":
+                    if counts["auto"] == 1:
+                        return _run_reply(
+                            FINAL_DATACENTER, [("bash", {"command": "true"})])
+                    return _run_reply("")
+                raise AssertionError(kind)
+
+            ag.complete = complete
+            result = asyncio.run(ag.run())
+            state = None
+            hp = os.path.join(serve.STATE_DIR, "hardchecks.json")
+            if os.path.exists(hp):
+                with open(hp, encoding="utf-8") as fh:
+                    state = json.load(fh)
+            return result, counts, ag, state, list(sess.logs)
+        finally:
+            (serve.STATE_DIR, serve.HARDCHECK_ENABLED, serve.HC_ROUNDS,
+             serve.TOKEN_BUDGET) = old
+
+
+def test_run_finish_plan_only_four_early_return_paths_marked():
+    for kind, source in (
+        ("time_low", "run_finish_time_low"),
+        ("out_of_time", "run_finish_out_of_time"),
+        ("cutoff", "run_finish_cutoff"),
+        ("token_budget", "run_finish_token_budget"),
+    ):
+        result, counts, ag, state, logs = _run_agent_scenario(kind)
+        assert result == FINAL_DATACENTER, (kind, result)
+        assert counts["none"] == 1, (kind, counts)
+        assert ag._plan_only_final_accepted is True, kind
+        assert ag._plan_only_final_accepted_probe["source"] == source, (
+            kind, ag._plan_only_final_accepted_probe)
+        assert ag._plan_only_final_accepted_probe["outcome"] == (
+            "accepted_finish"), (kind, ag._plan_only_final_accepted_probe)
+        assert "Let me fix them:" in (
+            ag._plan_only_final_accepted_probe["frag"]), kind
+        assert state is not None, (kind, "hardchecks.json must be written")
+        assert state["plan_only_final_accepted"] is True, (kind, state)
+        assert state["plan_only_final_accepted_probe"]["source"] == source, (
+            kind, state["plan_only_final_accepted_probe"])
+        assert any(
+            f"plan_only_final_accepted=1 source={source} "
+            "outcome=accepted_finish" in x and "Let me fix them:" in x
+            for x in logs), (kind, logs)
+        assert any(x.get("event") == "plan_only_final_accepted"
+                   for x in state.get("log", [])), (kind, state.get("log"))
+
+
+def test_run_finish_real_summary_low_time_not_marked():
+    result, counts, ag, state, logs = _run_agent_scenario("time_low_real")
+    assert result == REAL_SUMMARY, result
+    assert counts == {"auto": 1, "none": 1}, counts
+    assert ag._plan_only_final_accepted is False
+    assert ag._plan_only_final_accepted_probe == {}
+    assert not any("plan_only_final_accepted=1" in x for x in logs), logs
+    if state is not None:
+        assert state.get("plan_only_final_accepted") is False, state
+
+
+def test_run_empty_reply_fallback_to_plan_final_message_marked():
+    # R204 B2: first auto turn carries plan-only text plus a tool call, so
+    # session.final_message holds the plan.  Empty no-tool replies then burn
+    # the two nudges; the final branch returns `text or session.final_message`
+    # and must mark the fallback plan-only text it actually returns.
+    result, counts, ag, state, logs = _run_agent_scenario("b2_empty_fallback")
+    assert result == FINAL_DATACENTER, result
+    assert counts["auto"] == 4, counts  # 1 tool turn + 3 empty replies
+    assert counts["none"] == 0, counts
+    assert ag.session.final_message == FINAL_DATACENTER
+    assert ag._plan_only_final_accepted is True
+    assert ag._plan_only_final_accepted_probe["source"] == "final_gate", (
+        ag._plan_only_final_accepted_probe)
+    assert ag._plan_only_final_accepted_probe["outcome"] == (
+        "accepted_final"), ag._plan_only_final_accepted_probe
+    assert "Let me fix them:" in (
+        ag._plan_only_final_accepted_probe["frag"]), (
+            ag._plan_only_final_accepted_probe)
+    assert state is not None, "hardchecks.json must be written"
+    assert state["plan_only_final_accepted"] is True, state
+    assert state["plan_only_final_accepted_probe"]["source"] == (
+        "final_gate"), state["plan_only_final_accepted_probe"]
+    assert any(
+        "plan_only_final_accepted=1 source=final_gate "
+        "outcome=accepted_final" in x and "Let me fix them:" in x
+        for x in logs), logs
+
+
+def test_final_gate_direct_plan_text_still_marked_and_real_not():
+    # P1-47 existing final_gate path direct coverage (text non-empty).
+    a = _agent(_snap_clean(), defects=[])
+    text = FINAL_DATACENTER
+    async def run_mark():
+        return await a._mark_plan_only_final_if_any(
+            text, "final_gate", "accepted_final")
+    frag = asyncio.run(run_mark())
+    assert frag and "Let me fix them:" in frag
+    assert a._plan_only_final_accepted is True
+    st = a.state["hardchecks.json"]
+    assert st["plan_only_final_accepted"] is True
+    assert st["plan_only_final_accepted_probe"]["source"] == "final_gate"
+    b = _agent(_snap_clean(), defects=[])
+    assert asyncio.run(b._mark_plan_only_final_if_any(
+        REAL_SUMMARY, "final_gate", "accepted_final")) == ""
+    assert b._plan_only_final_accepted is False
+    assert "hardchecks.json" not in b.state
+
+
+def test_finish_wrapper_fallback_session_final_message_marked():
+    # R204 B1: finish() returns `text or session.final_message`; the wrapper
+    # must inspect the fallback too when the summary call yields no text.
+    a = _agent(_snap_clean(), defects=[])
+    a.session.final_message = FINAL_DATACENTER
+    a._finish_text = ""
+    out = asyncio.run(a.finish_with_plan_only_marker(
+        "Time is almost up.", "run_finish_out_of_time"))
+    assert out == FINAL_DATACENTER, out
+    assert a._plan_only_final_accepted is True
+    assert a._plan_only_final_accepted_probe["source"] == (
+        "run_finish_out_of_time"), a._plan_only_final_accepted_probe
+    assert a._plan_only_final_accepted_probe["outcome"] == "accepted_finish"
+    st = a.state["hardchecks.json"]
+    assert st["plan_only_final_accepted"] is True
+    assert st["plan_only_final_accepted_probe"]["source"] == (
+        "run_finish_out_of_time")
+
+
 def main():
     test_run_517989_three_real_plan_only_finals_detected()
     test_ifc_plan_only_unchanged_digest_gets_second_nudge_then_explicit_accept()
@@ -383,6 +634,11 @@ def main():
     test_cap_finish_plan_only_then_real_summary_no_marker()
     test_cap_finish_low_time_plan_only_records_explicit_marker()
     test_cap_finish_real_summary_not_marked_plan_only()
+    test_run_finish_plan_only_four_early_return_paths_marked()
+    test_run_finish_real_summary_low_time_not_marked()
+    test_run_empty_reply_fallback_to_plan_final_message_marked()
+    test_final_gate_direct_plan_text_still_marked_and_real_not()
+    test_finish_wrapper_fallback_session_final_message_marked()
     print("ok")
 
 

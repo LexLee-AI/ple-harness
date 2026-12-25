@@ -9514,19 +9514,23 @@ class Agent:
           return text
       left = self.session.time_left()
       if left is not None and left < self.finish_margin:
-        return await self.finish("Time is almost up.")
+        return await self.finish_with_plan_only_marker(
+            "Time is almost up.", "run_finish_time_low")
       try:
         reply = await self.complete(head=head)
       except OutOfTime:
-        return await self.finish(
-            "Time is almost up, and the model is not answering."
-        )
+        return await self.finish_with_plan_only_marker(
+            "Time is almost up, and the model is not answering.",
+            "run_finish_out_of_time")
       # what it streamed is the answer if the summary call fails too
       except CutOff:
-        return await self.finish("Time is almost up.")
+        return await self.finish_with_plan_only_marker(
+            "Time is almost up.", "run_finish_cutoff")
       left = self.session.time_left()  # a long completion can use up minutes
       if TOKEN_BUDGET and self.total_tokens >= TOKEN_BUDGET:
-        return await self.finish("The token budget for this task is used up.")
+        return await self.finish_with_plan_only_marker(
+            "The token budget for this task is used up.",
+            "run_finish_token_budget")
       arguments = [parse_arguments(call) for call in reply.calls.values()]
       if reply.text or reply.calls:
         # A turn with neither (its output went to hidden reasoning, or a content
@@ -9686,7 +9690,11 @@ class Agent:
           nudges, head = 0, ""
           continue
         if ifc_gate == "stop":
-          return text or self.session.final_message
+          final_text = text or self.session.final_message
+          if not getattr(self, "_plan_only_final_accepted", False):
+            await self._mark_plan_only_final_if_any(
+                final_text, "ifc_stop_fallback", "accepted_fallback")
+          return final_text
         if await self.nudge_incomplete_final(text, left):
           nudges, head = 0, ""
           continue
@@ -9697,11 +9705,12 @@ class Agent:
           nudges, head = 0, ""
           continue
         if visible(reply.text) or nudges >= 2:
-          if text:
-            frag_final = self.incomplete_final_candidate(text)
-            if frag_final:
-              await self._mark_plan_only_final_accepted(
-                  "final_gate", frag_final, "accepted_final")
+          # P1-47 R204 B2: mark whichever text will actually be returned,
+          # including the `session.final_message` fallback when this turn's
+          # reply text is empty.
+          final_text = text or self.session.final_message
+          await self._mark_plan_only_final_if_any(
+              final_text, "final_gate", "accepted_final")
           return text or self.session.final_message
         nudges += 1  # only consecutive empty turns end the run
         self.messages.append({
@@ -10052,6 +10061,46 @@ class Agent:
         await save()
       except Exception:  # pylint: disable=broad-except
         pass
+
+  async def _mark_plan_only_final_if_any(
+      self, text: str, source: str, outcome: str) -> str:
+    """P1-47 R204: mark a plan-only text that is about to be returned.
+
+    Checks the supplied text and, when it is empty, the session's prior
+    `final_message` fallback (`text or session.final_message`).  Avoids
+    recording the same marker twice when a path (e.g. IFC gate stop) already
+    recorded it for the same final text.
+    """
+    final_text = text or getattr(
+        getattr(self, "session", None), "final_message", "") or ""
+    if not final_text:
+      return ""
+    frag = self.incomplete_final_candidate(final_text)
+    if not frag:
+      return ""
+    probe = getattr(self, "_plan_only_final_accepted_probe", {}) or {}
+    if (getattr(self, "_plan_only_final_accepted", False)
+        and probe.get("source") == source
+        and probe.get("outcome") == outcome
+        and probe.get("frag") == str(frag)[:240]):
+      return frag
+    await self._mark_plan_only_final_accepted(source, frag, outcome)
+    return frag
+
+  async def finish_with_plan_only_marker(
+      self, why: str, source: str, outcome: str = "accepted_finish") -> str:
+    """P1-47 R204 B1: wrap every direct finish() early-return path.
+
+    Time-low / OutOfTime / CutOff / token-budget-exhausted paths call
+    `finish()` and return its text without going through the normal final
+    gate.  If the summary (or its `session.final_message` fallback) is still
+    a plan-only sentence, record `plan_only_final_accepted=1` explicitly.
+    """
+    text = await self.finish(why)
+    final_text = text or getattr(
+        getattr(self, "session", None), "final_message", "") or ""
+    await self._mark_plan_only_final_if_any(final_text, source, outcome)
+    return final_text
 
   async def gate_ifc_unresolved_final(self, text: str, left=None) -> str:
     """P1-43: bounded continuation nudge for a self-stop with IFC defects open.
@@ -10533,11 +10582,11 @@ class Agent:
       extra = ""
       if cap_attempt == 1:
         extra = (
-            " This is your ONLY tool-enabled cap recovery turn: your FIRST tool "
-            "call MUST directly modify the deliverable on disk (edit_file/"
-            "write_file/exec rewriting the failing lines) — do NOT spend this "
-            "turn only reading files, re-running hc_probe/hc_ifc_run or "
-            "checking deliverables without editing.\n"
+            " This is the first of at most two tool-enabled cap recovery turns: "
+            "your FIRST tool call MUST directly modify the deliverable on disk "
+            "(edit_file/write_file/exec rewriting the failing lines) — do NOT "
+            "spend this turn only reading files, re-running hc_probe/hc_ifc_run "
+            "or checking deliverables without editing.\n"
         )
       content = (
           "[harness gate] Your last reply stopped mid-plan and did not "
