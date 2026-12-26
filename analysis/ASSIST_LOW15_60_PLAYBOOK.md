@@ -1,4 +1,6 @@
-# assist · 最低 15 题「0.60 任务级打法」v1.151
+# assist · 最低 15 题「0.60 任务级打法」v1.152
+
+- **v1.152 lead 16:05CST 优先级更新登记（2026-12-26 16:10CST）：以 `51b4c2e` 为修复基线，先合 P1-53/54/55 后单题 canary、通过后全批复验**：lead 16:05CST 已核对 QA v44 @`9be5183` 三题 0.000、统计不变；下一批验证**不在 master `51b4c2e` 直接重派**，以 `51b4c2e` 为修复基线，先合入 P1-53/54/55 后**单题 canary**、通过后**全批复验**。优先级更新：**P1-53（P0 门完整性）**=offset 语法错误终稿不得接受（nudge 两次耗尽后须标语法失败、`hc_probe` 暴露 compile 行号、阻断 contract/truth_check/hardchecks 写入）+ data-center inner verifier 超时必须 **fail-closed** 不得回 PASS；**P1-54（P0）**=MEP clash/connectivity 本地诊断，schema-only PASS 仅标 schema 范围且不得当作 clash/connectivity 通过；**P1-55（P1）**=预算前移检查点。详见 §7.68。
 
 - **v1.151 lead 15:55CST 决策登记（2026-12-26 16:04CST）：不在 `51b4c2e` 立即重派；先修 P1-53/P1-54/P1-55，合并后单题 canary**：lead 15:55CST 正式登记 run `51903855135` 为 **completed/success 5/5，三题 0.000**（offset IndentationError L119；mep ERR_CLASH 3 + `gate_2_connectivity=false`；data-center EXTRACTION_FAILED 7 项 `no_body`），均预算耗尽。决策：**不在 master `51b4c2e` 立即重派**；先修 **P1-53 `hc_probe` 语法自检 + 元数据门**、**P1-54 clash/connectivity 本地诊断**、**P1-55 预算前移检查点**，**合并后单题 canary**；QA 归档 **v44 @ `9be51835`** 不改分；**LRF Stage28 待正式回执后组织核验**。截至 16:03CST 未见新 run 派发，master 仍 `51b4c2e`。详见 §7.67。
 
@@ -2431,6 +2433,18 @@
   5. **LRF Stage28 待正式完成回执与 SHA 交付后组织核验**，当前保持“不提前登记”。
 - **assist 值守动作**：登记本决策于 playbook/Issue #4 并同步主协调；后续巡检 P1-53/54/55 的 PR/合并状态与 canary 派发/结果，不提前宣分；如见新 run 仅按 Actions 与 artifacts 实测记录，未终态不登记分数。
 - **当前快照（16:03CST）**：无新 PLE run 派发；master `51b4c2e`；QA v44 @`9be5183`；LRF Stage28 未见正式回执。
+
+### 7.68 lead 16:05CST 优先级更新：P1-53/54/55 修复门槛（v1.152）
+
+- **前置确认**：lead 16:05CST 已核对 QA **v44 @ `9be518354da524a4c9ce0dc79274a5015ac02501`** 三题 0.000、统计不变（sum **6.010993012223** / mean **0.207275621111** / ≥0.60 **4/29** / 总缺口 **11.389006987777**）；v43 历史保留。
+- **下一批验证路径**：**不在 master `51b4c2e` 直接重派**；以 **`51b4c2e` 为修复基线**，先合入 **P1-53/54/55**，再 **单题 canary**，**canary 通过后全批复验**（出分后 QA 独立回读升 v45，assist 不提前宣分）。
+- **优先级更新**：
+  - **P1-53（P0 · 门完整性）**：
+    - offset：**语法错误终稿不得接受**；nudge 两次耗尽后须**标记语法失败**；`hc_probe` 必须**暴露 compile 行号**；阻断 `contract / truth_check / hardchecks` 写入。
+    - data-center：**inner verifier 超时必须 fail-closed，不得回 PASS**（此前早段 `verifier: time budget used; verdict = PASS` 属超时回退，不代表 grader）。
+  - **P1-54（P0）**：MEP **clash/connectivity 本地诊断**；**schema-only PASS 仅标 schema 范围，不得当作 clash/connectivity 通过**。
+  - **P1-55（P1）**：**预算前移检查点**。
+- **assist 动作**：已在 playbook 与 Issue #4 登记并同步 QA/主协调；后续巡检 P1-53/54/55 PR、合并状态、canary 派发与终态 artifacts，按实测记录，不提前宣分；LRF Stage28 仍待正式完成回执与 SHA 交付后再组织核验。
 
 ## 附录 A · 版本史累积头注（v1.15–v1.76，从旧版第 5 行原样归档）
 
