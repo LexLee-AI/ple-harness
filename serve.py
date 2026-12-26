@@ -637,9 +637,25 @@ TOOLS = [
     ),
     tool(
         "read_file",
-        "Read a text file from the task container.",
+        "Read a text file from the task container. Omit offset and limit to"
+        " read the whole file. For a large file, pass a 1-based line offset"
+        " and a line limit to page through a numbered window.",
         ["path"],
         path={"type": "string"},
+        offset={
+            "type": "integer",
+            "description": (
+                "Optional 1-based first line to return. When supplied, the"
+                " result is a numbered line window and never the whole file."
+            ),
+        },
+        limit={
+            "type": "integer",
+            "description": (
+                "Optional maximum number of lines to return with offset"
+                " (default 200 when offset is supplied; capped at 1000)."
+            ),
+        },
     ),
     tool(
         "write_file",
@@ -11155,7 +11171,8 @@ class Agent:
     sess = getattr(self, "session", None)
     reader = getattr(sess, "read_file", None)
     if not candidates or not callable(reader):
-      return snap_syntax or self._syntax_crash_from_hc_last()
+      return await self._attach_syntax_context(
+          snap_syntax or self._syntax_crash_from_hc_last())
     checked_any = False
     for display, read_path in candidates[:8]:
       try:
@@ -11183,6 +11200,7 @@ class Agent:
             "line": str(line),
             "error": err,
             "text": snippet[:240],
+            "context": self._syntax_context_window(text, line),
         }
       except Exception:  # pylint: disable=broad-except
         continue
@@ -11191,7 +11209,8 @@ class Agent:
     # is stale and must not trigger a phantom SYNTAX ERROR FIRST nudge.
     if checked_any:
       return None
-    return snap_syntax or self._syntax_crash_from_hc_last()
+    return await self._attach_syntax_context(
+        snap_syntax or self._syntax_crash_from_hc_last())
 
   @staticmethod
   def _syntax_defect(info: dict[str, Any] | None) -> str:
@@ -11542,6 +11561,63 @@ class Agent:
     return "nudge"
 
   @staticmethod
+  def _syntax_context_window(text: str, line: Any, radius: int = 8) -> str:
+    """Return numbered source lines around a compile error (P1-57)."""
+    try:
+      n = int(str(line).strip())
+    except Exception:  # pylint: disable=broad-except
+      return ""
+    lines = str(text or "").splitlines()
+    if n < 1 or not lines:
+      return ""
+    lo = max(1, n - max(0, int(radius)))
+    hi = min(len(lines), n + max(0, int(radius)))
+    if lo > len(lines):
+      return f"(line {n} is beyond EOF; file has {len(lines)} lines)"
+    width = len(str(hi))
+    out = []
+    for i in range(lo, hi + 1):
+      mark = ">" if i == n else " "
+      out.append(f"{mark}{i:>{width}}: {lines[i - 1]}")
+    return "\n".join(out)
+
+  async def _attach_syntax_context(
+      self, info: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Best-effort populate ±8 source lines for a syntax error (P1-57)."""
+    if not isinstance(info, dict) or not info:
+      return info
+    if str(info.get("context") or "").strip():
+      return info
+    reader = getattr(getattr(self, "session", None), "read_file", None)
+    if not callable(reader):
+      return info
+    rel = str(info.get("path") or "solution.py")
+    cands = []
+    try:
+      cands.append(self.path(rel))
+    except Exception:  # pylint: disable=broad-except
+      pass
+    cands.append(rel)
+    for cand in cands:
+      try:
+        raw = await reader(cand)
+      except Exception:  # pylint: disable=broad-except
+        continue
+      if raw is None:
+        continue
+      try:
+        text = (bytes(raw).decode("utf-8", "replace")
+                if isinstance(raw, (bytes, bytearray)) else str(raw))
+      except Exception:  # pylint: disable=broad-except
+        continue
+      ctx = self._syntax_context_window(text, info.get("line"))
+      if ctx:
+        enriched = dict(info)
+        enriched["context"] = ctx
+        return enriched
+    return info
+
+  @staticmethod
   def _syntax_error_nudge_block(info: dict[str, str] | None) -> str:
     """Return the high-priority syntax-first block prepended to nudge text."""
     if not info:
@@ -11555,6 +11631,13 @@ class Agent:
     )
     if snippet:
       block += f" | source: `{snippet[:200]}`"
+    context = str(info.get("context") or "").strip("\n")
+    if context:
+      block += (
+          "\n[failing source window — `>` marks the failing line]\n"
+          + context[:4000]
+          + "\n[end failing source window]"
+      )
     block += (
         ". The script cannot even compile/run. Do NOT write hardchecks.json / "
         "contract.json or other metadata and do NOT give a final summary "
@@ -11562,7 +11645,10 @@ class Agent:
         f"edit/write `{path}` around line {line} (close the unclosed "
         "parentheses/quotes/brackets), then run "
         f"`python3 -m py_compile {path}` (or hc_ifc_run) and confirm rc=0 "
-        "before any other IFC repair or verification."
+        "before any other IFC repair or verification. If you need more "
+        f"context, call read_file(path=`{path}`, offset=<1-based line>, "
+        "limit=<line count>); the failing script is the only path readable "
+        "in syntax_repair_mode."
     )
     return block
 
@@ -16642,14 +16728,37 @@ class Agent:
     except Exception:  # pylint: disable=broad-except
       self._read_digest_cache = {}
 
-  async def read_file(self, path: str) -> str:
+  @staticmethod
+  def _read_window_int(value: Any, name: str, default: int) -> int:
+    """Parse a positive 1-based line offset/limit, accepting numeric strings."""
+    if value is None:
+      return default
+    if isinstance(value, bool):
+      raise ValueError(f"{name} must be a positive integer")
+    if isinstance(value, int):
+      n = value
+    elif isinstance(value, str) and re.fullmatch(r"[+-]?\d+", value.strip()):
+      n = int(value.strip())
+    else:
+      raise ValueError(f"{name} must be a positive integer")
+    if n < 1:
+      raise ValueError(f"{name} must be >= 1")
+    return n
+
+  async def read_file(
+      self, path: str, offset: Any = None, limit: Any = None
+  ) -> str:
     """Reads a UTF-8 text file from `path` in the task container.
 
     Args:
       path: File path inside the task container.
+      offset: Optional 1-based first line for a numbered line window.
+      limit: Optional maximum lines to return (default 200 in window mode,
+        capped at 1000).
 
     Returns:
-      Decoded file contents, or a notice if the file is binary or empty.
+      Decoded file contents, a numbered line window, or a notice if the file
+      is binary or empty.
     """
     data = await self.session.read_file(self.path(path))
     if b"\0" in data[:8192]:
@@ -16657,6 +16766,42 @@ class Agent:
           f"{path} is a binary file ({len(data)} bytes); inspect it with bash"
           " (python3, unzip -l, ...)"
       )
+    windowed = offset is not None or limit is not None
+    if windowed:
+      start = self._read_window_int(offset, "offset", 1)
+      lim = self._read_window_int(limit, "limit", 200)
+      capped = lim > 1000
+      lim = min(lim, 1000)
+      text = data.decode("utf-8", "replace")
+      if not text:
+        return "(empty file)"
+      lines = text.splitlines()
+      total = len(lines)
+      if total == 0:
+        return "(empty file)"
+      if start > total:
+        return (
+            f"[line window empty: offset {start} is beyond EOF; "
+            f"total_lines={total}]"
+        )
+      end = min(total, start + lim - 1)
+      width = len(str(end))
+      body = "\n".join(
+          f"{i:>{width}}: {lines[i - 1]}"
+          for i in range(start, end + 1)
+      )
+      head = (
+          f"[lines {start}-{end} of {total}"
+          + ("; limit capped at 1000" if capped else "")
+          + "]"
+      )
+      tail = ""
+      if end < total:
+        tail = (
+            f"\n[more lines: call read_file(path={path!r}, "
+            f"offset={end + 1}, limit={lim})]"
+        )
+      return head + "\n" + body + tail
     try:
       digest = hashlib.sha256(data).hexdigest()
       key = self.path(path)
