@@ -203,6 +203,10 @@ def test_canary_606_replay_edit_within_4_rounds_no_metadata_write():
         assert not a.session.files.get("/tmp/ple-x/hc_probe.py")
         assert asyncio.run(a.syntax_repair_after_tool_round()) in ("nudge", "reject")
     assert a._syntax_forced_repair is True
+    # forced phase allows only direct edit/write of the failing script
+    g_read = asyncio.run(a._syntax_pre_tool_gate(
+        "read_file", {"path": "/app/output/solution.py"}))
+    assert g_read and "syntax_repair_mode active" in g_read, g_read
     # round 4: direct edit fixes the line; gate allows and compile clears mode
     out = asyncio.run(a.write_file("output/solution.py", GOOD))
     assert "now holds" in out, out

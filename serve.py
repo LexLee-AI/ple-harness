@@ -11580,6 +11580,12 @@ class Agent:
 
   def _syntax_repair_allowed(self, name: str, args: dict[str, Any]) -> bool:
     names = self._syntax_script_basenames()
+    if getattr(self, "_syntax_forced_repair", False):
+      # P0-1 forced phase: only a direct edit/write of the failing script.
+      if name in ("write_file", "edit_file"):
+        p = str(args.get("path") or "")
+        return bool(p) and posixpath.basename(p) in names
+      return False
     if name in ("write_file", "edit_file"):
       p = str(args.get("path") or "")
       return bool(p) and posixpath.basename(p) in names
