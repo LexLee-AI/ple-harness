@@ -9699,6 +9699,11 @@ class Agent:
         if await self.nudge_incomplete_final(text, left):
           nudges, head = 0, ""
           continue
+        if await self.nudge_failure_summary_final(
+            text, left, limit=CAP_FINISH_NUDGES + 1,
+            counter="_cap_finish_nudges", source="final_gate"):
+          nudges, head = 0, ""
+          continue
         if self.final_selfcheck_eligible(text):
           self.final_selfcheck_done = True
           self.messages.append({"role": "user", "content": FINAL_SELFCHECK_PROMPT})
@@ -10771,6 +10776,203 @@ class Agent:
         + work_step +
         "Do NOT merely describe the fixes or return another plan sentence."
     )
+
+  # P1-50 part②: a non-plan final that explicitly self-reports a partial /
+  # crashing / unresolved deliverable while hc_last still records
+  # C_SOLUTION_CRASH must not be accepted as a normal summary.
+  _FAILURE_NEGATION_RE = re.compile(
+      r"(?is)\b(?:no|zero|0)\s+(?:[a-z0-9_./-]+\s+){0,2}"
+      r"(?:errors?|crashes?|failures?|defects?|issues?|unresolved(?:\s+issues?)?|"
+      r"remaining\s+issues?)\b"
+      r"|\b(?:fixed|resolved|cleared|eliminated)\s+"
+      r"(?:the\s+|all\s+|any\s+|this\s+)?(?:[a-z0-9_./-]+\s+){0,2}"
+      r"(?:crash|error|failure|issue|defect)s?\b"
+      r"|\b(?:crash|error|failure|issue|defect)s?\s+"
+      r"(?:is|are|was|were|has\s+been|have\s+been|had\s+been)\s+"
+      r"(?:fully\s+)?(?:fixed|resolved|cleared|eliminated)\b"
+      r"|\bno\s+longer\s+(?:crash(?:es|ing)?|fail(?:s|ing)?|blocked)\b"
+  )
+  _FAILURE_CRASH_RE = re.compile(
+      r"(?i)\b(?:c_solution_crash|crash(?:es|ed|ing)?|traceback|exception|"
+      r"runtimeerror|attributeerror|typeerror|nameerror|importerror|syntaxerror|"
+      r"segmentation\s+fault)\b"
+  )
+  _FAILURE_INCOMPLETE_RE = re.compile(
+      r"(?i)(?:\bpartial(?:ly)?\b|\bworking\s+version\b|"
+      r"\bnot\s+fully\s+resolved\b|\bunresolved\b|\bincomplete\b|"
+      r"\bincompletely\b|\bnot\s+complete\b|\bterminated\s+before\b|"
+      r"\b(?:stopped|ended|halted|quit)\s+before\b|"
+      r"\bfailed\s+to\s+(?:complete|finish|resolve|generate|produce|run)\b|"
+      r"\bcould\s+not\s+(?:complete|finish|resolve|generate|produce|run)\b|"
+      r"\bunable\s+to\s+(?:complete|finish|resolve|generate|produce|run)\b|"
+      r"\bdid\s+not\s+(?:complete|finish|resolve|generate|produce|run)\b|"
+      r"\bnot\s+yet\s+(?:fixed|resolved|complete|working)\b|"
+      r"\bremains?\s+(?:open|unresolved|broken|incomplete|unfixed)\b|"
+      r"\bstill\s+(?:failing|broken|unresolved|incomplete)\b)"
+  )
+  _FAILURE_CRITICAL_RE = re.compile(
+      r"(?i)(?:\bcritical\s+issue\b|\bblocker\b|\bblocked\b|"
+      r"\bprevented\s+(?:final|the\s+final|script|execution|completion|generation)\b|"
+      r"\bprevented\b.{0,40}\b(?:execution|completion|generation|running)\b|"
+      r"\bcannot\s+run\b|\bdoes\s+not\s+run\b|\bfails?\s+to\s+run\b|"
+      r"\bnot\s+working\b|\bnever\s+(?:completed|finished|ran|resolved)\b|"
+      r"\bdid\s+not\s+fix\b|\bnot\s+fixed\b)"
+  )
+
+  def _hc_last_has_code(self, code: str) -> bool:
+    """Return True when hc_last records *code* as a defect or code."""
+    last = getattr(self, "hc_last", None)
+    if not isinstance(last, dict):
+      return False
+    for key in ("defects", "codes"):
+      for item in last.get(key) or []:
+        if str(item).split(":", 1)[0].strip() == code:
+          return True
+    return False
+
+  def _hc_last_code_defects(self, code: str, limit: int = 3) -> list[str]:
+    last = getattr(self, "hc_last", None)
+    out: list[str] = []
+    if not isinstance(last, dict):
+      return out
+    for key in ("defects", "codes"):
+      for item in last.get(key) or []:
+        s = str(item)
+        if s.split(":", 1)[0].strip() == code and s not in out:
+          out.append(s)
+        if len(out) >= limit:
+          return out
+    return out
+
+  @staticmethod
+  def _sentences_for_failure_cue(text: str) -> list[str]:
+    parts = re.split(r"(?<=[.!?])\s+|\n+", text or "")
+    return [p.strip() for p in parts if p.strip()]
+
+  def failure_self_narrative_candidate(self, text: str) -> str:
+    """P1-50 part②: return a short fragment when *text* is a failure
+    self-narrative left over an unresolved C_SOLUTION_CRASH.
+
+    Guardrails against false positives on legitimate final summaries:
+    - C_SOLUTION_CRASH must still be present in hc_last;
+    - negated / resolved phrases ("0 errors", "crash fixed") are stripped
+      before searching;
+    - we require BOTH a crash cue and an explicit incompleteness/blocker cue
+      (two independent categories), not just the word "error" or "crash".
+    """
+    raw = str(text or "")
+    if len(raw.strip()) < 80:
+      return ""
+    if not self._hc_last_has_code("C_SOLUTION_CRASH"):
+      return ""
+    clean = self._FAILURE_NEGATION_RE.sub(" ", raw)
+    crash = self._FAILURE_CRASH_RE.search(clean)
+    incomplete = self._FAILURE_INCOMPLETE_RE.search(clean)
+    critical = self._FAILURE_CRITICAL_RE.search(clean)
+    if not crash or not (incomplete or critical):
+      return ""
+    target_re = self._FAILURE_INCOMPLETE_RE if incomplete else self._FAILURE_CRITICAL_RE
+    frag = ""
+    for sent in self._sentences_for_failure_cue(raw):
+      s_clean = self._FAILURE_NEGATION_RE.sub(" ", sent)
+      if target_re.search(s_clean):
+        frag = sent
+        break
+    if not frag:
+      frag = raw.strip()
+    return " ".join(frag.split())[:200]
+
+  async def _mark_failure_summary_final_accepted(
+      self, source: str, frag: str, outcome: str
+  ) -> None:
+    if getattr(self, "_failure_summary_final_accepted", False):
+      return
+    self._failure_summary_final_accepted = True
+    probe = {
+        "accepted": True,
+        "source": str(source or ""),
+        "outcome": str(outcome or ""),
+        "code": "C_SOLUTION_CRASH",
+        "nudges": int(getattr(self, "_cap_finish_nudges", 0) or 0),
+        "fragment": str(frag or "")[:180],
+    }
+    self._failure_summary_final_accepted_probe = probe
+    try:
+      await self.session.log(
+          "v4 hc: failure_summary_final_accepted=1 "
+          f"source={source} outcome={outcome} "
+          f"nudges={probe['nudges']} code=C_SOLUTION_CRASH "
+          f"fragment={probe['fragment'][:120]!r}"
+      )
+    except Exception:  # pylint: disable=broad-except
+      pass
+    save = getattr(self, "save_hc_state", None)
+    if callable(save):
+      try:
+        await save()
+      except Exception:  # pylint: disable=broad-except
+        pass
+
+  async def nudge_failure_summary_final(
+      self, text: str, left, *, limit: int | None = None,
+      counter: str = "_cap_finish_nudges", source: str = "final_gate"
+  ) -> bool:
+    """P1-50 part②: bounded cap-recovery nudge for a failure self-narrative.
+
+    Reuses the cap-finish nudge counter/upper bound (default 2 total nudges),
+    so the failure-summary gate can never create an unbounded retry loop.
+    """
+    frag = self.failure_self_narrative_candidate(text)
+    if not frag:
+      return False
+    budget = (CAP_FINISH_NUDGES + 1) if limit is None else int(limit)
+    n = int(getattr(self, counter, 0) or 0)
+    if budget <= 0:
+      return False
+    if n >= budget:
+      await self._mark_failure_summary_final_accepted(
+          source, frag, "stop_budget_exhausted")
+      return False
+    if left is not None and left <= self.finish_margin:
+      await self._mark_failure_summary_final_accepted(
+          source, frag, "accepted_low_time")
+      return False
+    setattr(self, counter, n + 1)
+    defects = self._hc_last_code_defects("C_SOLUTION_CRASH")
+    defect_block = ""
+    if defects:
+      defect_block = (
+          "Last hard-check still reports unresolved C_SOLUTION_CRASH:\n"
+          + "\n".join("- " + d[:900] for d in defects[:3])
+          + "\n"
+      )
+    syntax_info = await self._latest_python_syntax_error()
+    syntax_block = self._syntax_error_nudge_block(syntax_info)
+    ifc_block = self._ifc_residual_nudge_block()
+    content = (
+        "[harness gate] Your final reply is a FAILURE SELF-NARRATIVE, not a "
+        "completed deliverable: " + frag[:200] + "\n"
+        + defect_block
+        + "Do NOT stop here or present a partial/working version or an "
+        "unresolved crash as the final answer. This is bounded cap-recovery "
+        f"turn #{n + 1}/{budget}: your FIRST tool call MUST directly "
+        "edit/write the deliverable file (edit_file / write_file / exec "
+        "rewriting the failing lines), re-run the generator and the hard "
+        "check, confirm the crash is actually fixed on disk, and ONLY THEN "
+        "give a short final summary of the verified result. If the earlier "
+        "crash was fixed, remove stale failure claims and report the "
+        "verified state.\n"
+        + self.state_line()
+    )
+    prefix = "\n".join(x for x in (syntax_block, ifc_block) if x)
+    if prefix:
+      content = prefix + "\n" + content
+    self.messages.append({"role": "user", "content": content})
+    await self.session.log(
+        f"failure summary final nudge #{n + 1}/{budget}: {frag[:160]!r} "
+        "[code C_SOLUTION_CRASH]"
+    )
+    return True
 
   async def nudge_incomplete_final(self, text: str, left, *,
                                    limit: int | None = None,
@@ -12962,6 +13164,13 @@ class Agent:
               getattr(self, "_plan_only_final_accepted", False)),
           "plan_only_final_accepted_probe": dict(
               getattr(self, "_plan_only_final_accepted_probe", {}) or {}),
+          # P1-50 part②: explicit audit marker when a failure self-narrative
+          # is accepted after the bounded cap-recovery budget is exhausted.
+          "failure_summary_final_accepted": bool(
+              getattr(self, "_failure_summary_final_accepted", False)),
+          "failure_summary_final_accepted_probe": dict(
+              getattr(self, "_failure_summary_final_accepted_probe", {})
+              or {}),
       }
       await self.write_state(HC_STATE_FILE, json.dumps(data, ensure_ascii=False))
     except Exception:  # pylint: disable=broad-except
