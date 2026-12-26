@@ -11607,7 +11607,12 @@ class Agent:
         await self._mark_syntax_final_rejected(
             "ifc_selfstop_budget_exhausted", syntax_info,
             "stop_budget_exhausted")
-      elif plan_only:
+      elif plan_only and not (
+          getattr(self, "_verifier_hc_unknown", False)
+          and not (getattr(self, "bits", 0) & BIT_VERIFIED)):
+        # P1-53 B2-1: when verifier HC_UNKNOWN is active and no PASS was ever
+        # verified, the IFC self-stop must not record plan_only_final_accepted;
+        # the caller records verifier_hc_unknown_blocked instead.
         await self._mark_plan_only_final_accepted(
             "ifc_selfstop_budget_exhausted", frag,
             "stop_budget_exhausted")
@@ -12518,7 +12523,15 @@ class Agent:
     `plan_only_final_accepted=1` audit marker.  P1-42: hard caps no longer
     skip this gate; low-time margin still skips nudging with a record.  Every
     cap finish updates the probe/state/log with hard_cap_active, nudge count,
-    digest changed/unchanged/missing and plan_only_final_accepted."""
+    digest changed/unchanged/missing and plan_only_final_accepted.
+
+    P1-53 contract update: an uncompilable Python deliverable is now a
+    terminal syntax rejection at cap finish (`_mark_syntax_final_rejected`,
+    source='cap_finish') that returns (text, False) immediately instead of
+    handing back the old bounded 'SYNTAX ERROR FIRST' cap nudge; the syntax
+    gate precedes any plan-only acceptance, and verifier HC_UNKNOWN also
+    blocks accepted-summary/IFC-stop paths.  Tests that used to assert the
+    removed syntax-first nudge were updated to this terminal-reject contract."""
     text = await self.finish(why)
     left = self.session.time_left()
     # P1-43: at the convergence cap, a summary/final while IFC hard issues
@@ -12529,6 +12542,13 @@ class Agent:
       self.conv_rounds = max(0, self.conv_cap - 1)
       return text, True
     if ifc_gate == "stop":
+      # P1-53 B2-1: check verifier HC_UNKNOWN before returning on an IFC stop;
+      # gate_ifc_unresolved_final no longer marks plan-only acceptance while
+      # verifier HC_UNKNOWN is active.
+      if (getattr(self, "_verifier_hc_unknown", False)
+          and not (getattr(self, "bits", 0) & BIT_VERIFIED)):
+        await self._mark_verifier_hc_unknown_blocked(
+            "cap_finish_ifc_stop", "verifier_hc_unknown_blocked")
       return text, False
     syn_info = await self._latest_python_syntax_error()
     if syn_info:

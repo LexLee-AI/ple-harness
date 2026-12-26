@@ -226,6 +226,47 @@ def test_early_finish_path_marks_verifier_hc_unknown_blocked():
             serve.STATE_DIR = old
 
 
+def test_ifc_stop_skips_plan_only_acceptance_when_verifier_unknown():
+    """QA B2 residual: gate_ifc_unresolved_final must not set
+    plan_only_final_accepted while verifier HC_UNKNOWN is active."""
+    from test_fixes_p1_53_syntax_final_gate import _agent, PLAN
+    a = _agent(syntax_text="print('ok')\n")
+    a._verifier_hc_unknown = True
+    a.bits = 0
+    a._ifc_selfstop_nudges = 2
+    a.hc_last = {"round": 1, "defects": ["C_IFC_SCHEMA: broken"],
+                 "codes": ["C_IFC_SCHEMA"]}
+    status = asyncio.run(a.gate_ifc_unresolved_final(PLAN, 600))
+    assert status == "stop", (status, a.logs)
+    assert getattr(a, "_plan_only_final_accepted", False) is False, a.state
+    hc = a.state.get(serve.HC_STATE_FILE) or {}
+    assert hc.get("plan_only_final_accepted") is False, hc
+
+
+def test_finish_cap_ifc_stop_checks_verifier_unknown_first():
+    """QA B2 residual: finish_cap_with_nudge must check verifier HC_UNKNOWN
+    before returning on ifc_gate == 'stop' and never mark plan-only accepted."""
+    from test_fixes_p1_50_ifc_residual_cap_nudge import _agent as _p150_agent
+    a = _p150_agent(
+        {"files": {"model.ifc": {"ext": ".ifc", "size": 10,
+                                 "sha256": "c" * 64}}},
+        ["C_IFC_SCHEMA: broken"], trigger="")
+    a._verifier_hc_unknown = True
+    a.bits = 0
+    a._ifc_selfstop_nudges = 2
+    a._verifier_hc_unknown_blocked = False
+    a._verifier_hc_unknown_blocked_probe = {}
+    a._plan_only_final_accepted = False
+    text, nudged = asyncio.run(a.finish_cap_with_nudge(
+        "Hard cap reached; delivering the current state."))
+    assert nudged is False, nudged
+    assert a._verifier_hc_unknown_blocked is True, a.logs
+    assert (a._verifier_hc_unknown_blocked_probe.get("source")
+            == "cap_finish_ifc_stop"), a._verifier_hc_unknown_blocked_probe
+    assert a._plan_only_final_accepted is False, a.state
+    assert any("verifier_hc_unknown_blocked=1" in l for l in a.logs), a.logs
+
+
 if __name__ == "__main__":
     for _n, _f in sorted(list(globals().items())):
         if _n.startswith("test_") and callable(_f):
