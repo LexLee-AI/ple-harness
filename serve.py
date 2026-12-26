@@ -4530,16 +4530,26 @@ def _hc_ifc_scan_sections(ir: dict[str, Any]) -> list[tuple[str, list[str]]]:
 
 
 def _task_requires_mep_diagnostics(instruction: str) -> bool:
-  """P1-54: detect an overhead-MEP task that explicitly gates on clash +
-  connectivity + row/CRAH coverage.  Kept semantic (not task-slug specific)
-  so both data-hall-mep-routing and its offset variant enable the analyzer."""
-  t = str(instruction or "").lower()
+  """P1-54: detect an overhead-MEP task that gates on clash/overlap +
+  connectivity/continuity + row/CRAH coverage.  Kept semantic (not task-slug
+  specific) with synonym coverage for paraphrased instructions, so both
+  data-hall-mep-routing and its offset variant enable the analyzer."""
+  t = " ".join(str(instruction or "").lower().split())
   has_route_service = any(k in t for k in (
-      "cable tray", "busway", "chilled water", "chilled-water", "chw"))
-  has_gate = ("clash" in t and (
-      "connectivity" in t or "connected network" in t))
-  has_rows = ("rack row" in t or "every row" in t or "row served" in t
-              or "crah" in t)
+      "cable tray", "cable carrier", "tray", "busway", "bus bar", "busbar",
+      "chilled water", "chilled-water", "chw", "hydronic", "water pipe",
+      "pipe route", "pipe network", "pipe rack", "supply pipe",
+      "return pipe", "chilled pipe"))
+  has_clash = any(k in t for k in (
+      "clash", "collision", "overlap", "interference", "clearance",
+      "separation", "no conflict", "conflict-free", "collision-free"))
+  has_conn = any(k in t for k in (
+      "connect", "continuous", "unbroken", "single run", "one run",
+      "one network", "single network", "chain"))
+  has_gate = has_clash and has_conn
+  has_rows = any(k in t for k in (
+      "rack row", "every row", "each row", "all rows", "row served",
+      "rows served", "row is served", "rows are served", "crah", "crac"))
   return bool(has_route_service and has_gate and has_rows)
 
 
@@ -9170,6 +9180,32 @@ def _mep_merge_gaps(lo, hi, intervals, min_gap=0.3):
     return max(0.0, min(1.0, frac)), gaps
 
 
+def _mep_geom_settings(geom_mod):
+    """P1-54 B1-1: configure ifcopenshell.geom.settings via .set().
+
+    In ifcopenshell 0.9.0.post1, attribute assignment
+    (`settings.USE_WORLD_COORDS = True`) is silently ignored and world
+    coordinates stay off, collapsing every placed element to local geometry.
+    `.set(key, value)` is the supported API; keep a setattr fallback only if
+    `.set` is unavailable.
+    """
+    if geom_mod is None:
+        return None
+    try:
+        settings = geom_mod.settings()
+    except Exception:
+        return None
+    for key, val in (("USE_WORLD_COORDS", True), ("WELD_VERTICES", False)):
+        try:
+            settings.set(key, val)
+        except Exception:
+            try:
+                setattr(settings, key, val)
+            except Exception:
+                pass
+    return settings
+
+
 def _mep_diag(f, ifc_path):
     out = {
         "scope": "schema_only", "schema_only": True, "complete": False,
@@ -9182,15 +9218,7 @@ def _mep_diag(f, ifc_path):
             import ifcopenshell.geom as _gmod
         except Exception:
             _gmod = None
-        settings = None
-        if _gmod is not None:
-            try:
-                settings = _gmod.settings()
-                for _k in ("USE_WORLD_COORDS", "WELD_VERTICES"):
-                    if hasattr(settings, _k):
-                        setattr(settings, _k, True if _k == "USE_WORLD_COORDS" else False)
-            except Exception:
-                settings = None
+        settings = _mep_geom_settings(_gmod)
         lines = _mep_step_lines(ifc_path)
         boxes = []
         geom_missing = 0
@@ -10091,6 +10119,8 @@ class Agent:
     self.hc_defer_changed_logged = False
     self.verify_fails = 0
     self._verifier_hc_unknown = False
+    self._verifier_hc_unknown_blocked = False
+    self._verifier_hc_unknown_blocked_probe: dict[str, Any] = {}
     self.cum_prompt_tokens = 0
     self.cum_completion_tokens = 0
 # P1-43: IFC self-stop continuation probe (state/log observability).
@@ -10480,7 +10510,11 @@ class Agent:
           continue
         if ifc_gate == "stop":
           final_text = text or self.session.final_message
-          if not getattr(self, "_syntax_final_rejected", False):
+          if (getattr(self, "_verifier_hc_unknown", False)
+              and not (self.bits & BIT_VERIFIED)):
+            await self._mark_verifier_hc_unknown_blocked(
+                "ifc_stop_fallback", "verifier_hc_unknown_blocked")
+          elif not getattr(self, "_syntax_final_rejected", False):
             if not getattr(self, "_plan_only_final_accepted", False):
               await self._mark_plan_only_final_if_any(
                   final_text, "ifc_stop_fallback", "accepted_fallback")
@@ -10490,6 +10524,10 @@ class Agent:
           nudges, head = 0, ""
           continue
         if syntax_gate == "stop":
+          if (getattr(self, "_verifier_hc_unknown", False)
+              and not (self.bits & BIT_VERIFIED)):
+            await self._mark_verifier_hc_unknown_blocked(
+                "syntax_gate_stop", "verifier_hc_unknown_blocked")
           return text or self.session.final_message
         if await self.nudge_incomplete_final(text, left):
           nudges, head = 0, ""
@@ -10913,6 +10951,47 @@ class Agent:
     await self._mark_plan_only_final_accepted(source, frag, outcome)
     return frag
 
+  async def _mark_verifier_hc_unknown_blocked(
+      self, source: str, outcome: str = "verifier_hc_unknown_blocked") -> None:
+    """P1-53 B2-1: fail-closed verifier HC_UNKNOWN block on any finish path.
+
+    Records an explicit `verifier_hc_unknown_blocked` probe/log instead of
+    accepting a normal/plan-only final when every verifier round ended
+    HC_UNKNOWN and no PASS verdict was ever obtained.
+    """
+    self._verifier_hc_unknown_blocked = True
+    probe = {
+        "source": str(source or "finish"),
+        "outcome": "verifier_hc_unknown_blocked",
+        "requested_outcome": str(outcome or ""),
+    }
+    self._verifier_hc_unknown_blocked_probe = probe
+    hc_log = getattr(self, "hc_log", None)
+    if isinstance(hc_log, list):
+      try:
+        hc_log.append({
+            "t": _hc_now(),
+            "event": "verifier_hc_unknown_blocked",
+            "source": probe["source"], "outcome": probe["outcome"],
+        })
+      except Exception:  # pylint: disable=broad-except
+        pass
+    try:
+      log = getattr(getattr(self, "session", None), "log", None)
+      if callable(log):
+        await log(
+            "verifier_hc_unknown_blocked=1 "
+            f"source={probe['source']} outcome={probe['outcome']}"
+        )
+    except Exception:  # pylint: disable=broad-except
+      pass
+    save = getattr(self, "save_hc_state", None)
+    if callable(save):
+      try:
+        await save()
+      except Exception:  # pylint: disable=broad-except
+        pass
+
   async def finish_with_plan_only_marker(
       self, why: str, source: str, outcome: str = "accepted_finish") -> str:
     """P1-47 R204 B1: wrap every direct finish() early-return path.
@@ -10921,6 +11000,8 @@ class Agent:
     `finish()` and return its text without going through the normal final
     gate.  If the summary (or its `session.final_message` fallback) is still
     a plan-only sentence, record `plan_only_final_accepted=1` explicitly.
+    P1-53: a broken Python deliverable or exhausted verifier HC_UNKNOWN is a
+    hard fail-closed block and is NEVER marked plan-only accepted.
     """
     text = await self.finish(why)
     final_text = text or getattr(
@@ -10929,6 +11010,13 @@ class Agent:
     if syn_info:
       await self._mark_syntax_final_rejected(
           source, syn_info, "syntax_rejected_" + str(outcome or "finish"))
+    verifier_blocked = (
+        bool(getattr(self, "_verifier_hc_unknown", False))
+        and not (getattr(self, "bits", 0) & BIT_VERIFIED))
+    if verifier_blocked:
+      await self._mark_verifier_hc_unknown_blocked(source, outcome)
+    if syn_info or verifier_blocked:
+      return final_text
     await self._mark_plan_only_final_if_any(final_text, source, outcome)
     return final_text
 
@@ -11089,6 +11177,13 @@ class Agent:
         "text": str(info.get("text") or "")[:240],
     }
     self._syntax_final_rejected_probe = probe
+    # P1-53 B1-3: keep hardchecks.json syntax_error populated and make
+    # contract.json / truth_check.json agree on acceptance_blocked=True even
+    # if those files were written earlier while solution.py still compiled.
+    self._hc_syntax_error = {
+        "path": probe["path"], "line": probe["line"],
+        "error": probe["error"], "text": probe["text"],
+    }
     defect = self._syntax_defect(info)
     last = getattr(self, "hc_last", None)
     if not isinstance(last, dict):
@@ -11124,6 +11219,43 @@ class Agent:
         )
     except Exception:  # pylint: disable=broad-except
       pass
+    # B1-3: refresh contract.json / truth_check.json so all three metadata
+    # files agree on terminal syntax rejection (create minimal file if the
+    # earlier gate never wrote it).
+    syn_obj = dict(getattr(self, "_hc_syntax_error", None) or {})
+    for fname in (HC_CONTRACT_FILE, HC_TRUTH_FILE):
+      raw = None
+      rd = getattr(self, "read_state", None)
+      if callable(rd):
+        try:
+          raw = await rd(fname)
+        except Exception:  # pylint: disable=broad-except
+          raw = None
+      obj = None
+      if isinstance(raw, str) and raw.strip():
+        try:
+          obj = json.loads(raw)
+        except Exception:  # pylint: disable=broad-except
+          obj = None
+      if not isinstance(obj, dict):
+        if fname == HC_CONTRACT_FILE:
+          obj = {"contract": {"archive": None, "files": []},
+                 "defects": [], "snapshot_files": []}
+        else:
+          obj = {"defects": [], "ctx": {}}
+      mdefs = list(obj.get("defects") or [])
+      if defect and not any(str(d).startswith("C_PY_SYNTAX:")
+                            for d in mdefs):
+        mdefs = [defect] + mdefs
+      obj["defects"] = mdefs[:HC_MAX_DEFECTS]
+      obj["syntax_error"] = syn_obj
+      obj["syntax_final_rejected"] = True
+      obj["acceptance_blocked"] = True
+      try:
+        await self.write_state(
+            fname, json.dumps(obj, ensure_ascii=False)[:180000])
+      except Exception:  # pylint: disable=broad-except
+        pass
     save = getattr(self, "save_hc_state", None)
     if callable(save):
       try:
@@ -12404,6 +12536,13 @@ class Agent:
       # deliverable via the non-plan accepted_summary path.
       await self._mark_syntax_final_rejected(
           "cap_finish", syn_info, "syntax_rejected_cap_finish")
+      return text, False
+    if (getattr(self, "_verifier_hc_unknown", False)
+        and not (getattr(self, "bits", 0) & BIT_VERIFIED)):
+      # P1-53 B2-1: verifier HC_UNKNOWN fail-closed applies to cap finishes
+      # too, not only the normal accepted_final path.
+      await self._mark_verifier_hc_unknown_blocked(
+          "cap_finish", "verifier_hc_unknown_blocked")
       return text, False
     frag = self.incomplete_final_candidate(text)
     hard_active, hard_reason = self._hc_hard_cap_status()
@@ -14480,6 +14619,15 @@ class Agent:
               getattr(self, "_syntax_final_rejected_probe", {}) or {}),
           "syntax_final_nudges": int(
               getattr(self, "_syntax_final_nudges", 0) or 0),
+          # P1-53 B1-3: single acceptance_blocked flag for hardchecks.json,
+          # coherent with contract.json / truth_check.json.
+          "acceptance_blocked": bool(
+              getattr(self, "_hc_syntax_error", None)
+              or getattr(self, "_syntax_final_rejected", False)),
+          "verifier_hc_unknown_blocked": bool(
+              getattr(self, "_verifier_hc_unknown_blocked", False)),
+          "verifier_hc_unknown_blocked_probe": dict(
+              getattr(self, "_verifier_hc_unknown_blocked_probe", {}) or {}),
           "budget_checkpoint_stage": int(
               getattr(self, "_budget_checkpoint_stage", 0) or 0),
           "budget_checkpoint_probe": dict(
@@ -15227,7 +15375,10 @@ class Agent:
           pass  # step-budget INVALID: neither PASS nor FAIL
         elif passed:
           self.bits |= BIT_VERIFIED
+          self._verifier_hc_unknown = False
         else:
+          if unknown:
+            self._verifier_hc_unknown = True
           self.verify_fails += 1
       except Exception as exc:  # pylint: disable=broad-except
         await self.session.log(f"verifier wrap-up failed ({str(exc)[:160]})")

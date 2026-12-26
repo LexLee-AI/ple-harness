@@ -181,6 +181,51 @@ def test_run_blocks_normal_acceptance_when_verifier_unknown_exhausted():
              serve.TOKEN_BUDGET) = old
 
 
+def test_early_finish_path_marks_verifier_hc_unknown_blocked():
+    """QA B2-1: an early time/cutoff/cap finish after HC_UNKNOWN must record
+    verifier_hc_unknown_blocked and never mark a plan-like final as accepted."""
+    import json
+    old = serve.STATE_DIR
+    with tempfile.TemporaryDirectory() as td:
+        os.makedirs(os.path.join(td, "output"))
+        serve.STATE_DIR = os.path.join(td, "state")
+        os.makedirs(serve.STATE_DIR, exist_ok=True)
+        try:
+            sess = FakeSession(td, "Save the report to `output/report.md`.", seconds=10)
+            ag = serve.Agent(sess)
+            ag.finish_margin = 60
+            ag._verifier_hc_unknown = True
+            ag.bits &= ~serve.BIT_VERIFIED
+            ag._verifier_hc_unknown_blocked = False
+            ag._verifier_hc_unknown_blocked_probe = {}
+            ag._plan_only_final_accepted = False
+            ag._plan_only_final_accepted_probe = {}
+
+            async def _no_syntax():
+                return None
+
+            async def _plan_finish(_why):
+                return "Good progress! Let me fix the remaining items."
+
+            ag._latest_python_syntax_error = _no_syntax
+            ag.finish = _plan_finish
+            out = asyncio.run(ag.finish_with_plan_only_marker(
+                "Time is almost up.", "run_finish_time_low"))
+            assert out == "Good progress! Let me fix the remaining items.", out
+            assert ag._verifier_hc_unknown_blocked is True
+            assert (ag._verifier_hc_unknown_blocked_probe.get("outcome")
+                    == "verifier_hc_unknown_blocked"), ag._verifier_hc_unknown_blocked_probe
+            assert ag._plan_only_final_accepted is False, ag._plan_only_final_accepted_probe
+            assert any("verifier_hc_unknown_blocked=1" in l for l in sess.logs), sess.logs
+            hp = os.path.join(serve.STATE_DIR, "hardchecks.json")
+            with open(hp, encoding="utf-8") as fh:
+                st = json.load(fh)
+            assert st["verifier_hc_unknown_blocked"] is True, st
+            assert st["plan_only_final_accepted"] is False, st
+        finally:
+            serve.STATE_DIR = old
+
+
 if __name__ == "__main__":
     for _n, _f in sorted(list(globals().items())):
         if _n.startswith("test_") and callable(_f):

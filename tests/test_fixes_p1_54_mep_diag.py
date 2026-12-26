@@ -285,6 +285,102 @@ def test_contract_check_runs_hc_mep_helper_and_fails_closed_when_missing():
     assert "produced no mep_diag" in str(info2["ifc_run"]["mep_diag"].get("reason")), info2
 
 
+def test_mep_detection_paraphrase_and_set_only_settings():
+    # QA B2-2: paraphrased prompt without the literal words clash/connectivity.
+    inst = ("Route cable tray, busway and chilled water; no overlaps; "
+            "each service must be one continuous run; every row served")
+    assert serve._task_requires_mep_diagnostics(inst) is True, inst
+    assert serve._task_requires_mep_diagnostics(
+        "Route chilled-water pipes; avoid collisions; keep one unbroken network; "
+        "all rows served") is True
+    assert serve._task_requires_mep_diagnostics("Write a memo about concrete.") is False
+    # QA B1-1: ifcopenshell 0.9 ignores attribute assignment; .set() must be used.
+    ns = {"__name__": "p1_54_mep_test", "__file__": os.path.join(ROOT, "mep.py")}
+    exec(compile(serve.HC_MEP_PY, "hc_mep.py", "exec"), ns)  # noqa: S102
+
+    class _SetOnly:
+        def __init__(self):
+            self._d = {}
+
+        def set(self, key, val):
+            self._d[key] = val
+
+        def get(self, key):
+            return self._d.get(key, False)
+
+    class _FakeGeom:
+        def settings(self):
+            return _SetOnly()
+
+    s = ns["_mep_geom_settings"](_FakeGeom())
+    assert s.get("USE_WORLD_COORDS") is True, s._d
+    assert s.get("WELD_VERTICES") is False, s._d
+
+
+def test_real_ifcopenshell_world_coords_applied():
+    """QA B1-1 real-IFC4 integration: placements at x=0 / x=10 must not
+    collapse to the local origin, and two 9m-apart tray segments must not be
+    reported as one connected component."""
+    try:
+        import tempfile
+        import numpy as np
+        import ifcopenshell
+        import ifcopenshell.api  # noqa: F401
+        import ifcopenshell.geom  # noqa: F401
+    except Exception as exc:  # offline CI without ifcopenshell: helper test covers .set
+        print("real ifcopenshell test skipped:", exc)
+        return
+    f = ifcopenshell.file(schema="IFC4")
+    ifcopenshell.api.run("root.create_entity", f, ifc_class="IfcProject", name="P")
+    ifcopenshell.api.run("unit.assign_unit", f)
+    ctx = ifcopenshell.api.run("context.add_context", f, context_type="Model")
+    body = ifcopenshell.api.run(
+        "context.add_context", f, context_type="Model",
+        context_identifier="Body", target_view="MODEL_VIEW", parent=ctx)
+
+    def add(cls, name, otype, dims, depth, mat):
+        el = ifcopenshell.api.run("root.create_entity", f, ifc_class=cls, name=name)
+        el.ObjectType = otype
+        prof = ifcopenshell.api.run(
+            "profile.add_parameterized_profile", f,
+            ifc_class="IfcRectangleProfileDef")
+        prof.XDim, prof.YDim = dims
+        rep = ifcopenshell.api.run(
+            "geometry.add_profile_representation", f, context=body,
+            profile=prof, depth=depth)
+        ifcopenshell.api.run("geometry.assign_representation", f,
+                             product=el, representation=rep)
+        ifcopenshell.api.run("geometry.edit_object_placement", f, product=el,
+                             matrix=np.array(mat, dtype=float))
+        return el
+
+    add("IfcCableCarrierSegment", "CT-1", "Cable Tray", (400, 100), 100,
+        [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 3], [0, 0, 0, 1]])
+    add("IfcCableCarrierSegment", "CT-2", "Cable Tray", (400, 100), 100,
+        [[1, 0, 0, 10], [0, 1, 0, 0], [0, 0, 1, 3], [0, 0, 0, 1]])
+    add("IfcCableSegment", "BW-1", "Busway", (200, 100), 100,
+        [[1, 0, 0, 0], [0, 1, 0, 5], [0, 0, 1, 1], [0, 0, 0, 1]])
+    add("IfcPipeSegment", "CHW-1", "Chilled Water", (200, 200), 100,
+        [[1, 0, 0, 0], [0, 1, 0, -5], [0, 0, 1, 2], [0, 0, 0, 1]])
+    tmp = tempfile.mkdtemp(prefix="p1_54_real_ifc_")
+    path = os.path.join(tmp, "model.ifc")
+    f.write(path)
+    ns = {"__name__": "p1_54_real_ifc_test", "__file__": os.path.join(ROOT, "mep.py")}
+    exec(compile(serve.HC_MEP_PY, "hc_mep.py", "exec"), ns)  # noqa: S102
+    s = ns["_mep_geom_settings"](ifcopenshell.geom)
+    assert s.get("USE_WORLD_COORDS") is True, s.get("USE_WORLD_COORDS")
+    trays = [e for e in f.by_type("IfcProduct") if e.Name in ("CT-1", "CT-2")]
+    boxes = sorted(ns["_mep_aabb"](e, s, ifcopenshell.geom) for e in trays)
+    assert abs(boxes[0][2] - 3.0) < 0.05, boxes
+    assert abs(boxes[1][0] - 10.0) < 0.5, boxes
+    d = ns["_mep_diag"](f, path)
+    assert d["complete"] is True and d["scope"] == "schema+clash+connectivity", d
+    assert d["counts"].get("tray") == 2, d["counts"]
+    tr = d["connectivity"]["services"]["tray"]
+    assert tr["components"] == 2 and tr["pass"] is False, tr
+    assert d["connectivity_pass"] is False, d["connectivity"]
+
+
 async def _async_none():
     return None
 
@@ -296,4 +392,6 @@ if __name__ == "__main__":
     test_schema_only_and_missing_diag_fail_closed()
     test_geom_missing_marks_schema_only_not_pass()
     test_contract_check_runs_hc_mep_helper_and_fails_closed_when_missing()
+    test_mep_detection_paraphrase_and_set_only_settings()
+    test_real_ifcopenshell_world_coords_applied()
     print("P1-54 standalone tests OK")

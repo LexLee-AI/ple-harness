@@ -93,7 +93,13 @@ def _agent(syntax_text=BAD, *, left=600, ifc=True):
         time_left=lambda: left, log=log, read_file=read_file,
         final_message="",
         instruction="Model IFC with solution.py; sys.argv[1]; clash and connectivity")
+    async def read_state(name):
+      if name in state:
+        return json.dumps(state[name])
+      return None
+
     a.write_state = write_state
+    a.read_state = read_state
     a.hc_candidate_roots = lambda: ["."]
     a.state_line = lambda: "[state] bits=deliverable"
     a.logs = logs
@@ -218,6 +224,66 @@ def test_generic_syntax_final_gate_bounded_then_rejected():
     hc = a.state[serve.HC_STATE_FILE]
     assert hc["syntax_final_rejected"] is True, hc
     assert hc["syntax_final_rejected_probe"]["source"] == "final_syntax_gate"
+
+
+def test_finish_wrapper_syntax_reject_never_marks_plan_only():
+    """QA B1-2: plan-like summary + broken syntax must NOT set both
+    syntax_final_rejected=1 and plan_only_final_accepted=1."""
+    a = _agent()
+
+    async def fake_finish(_why):
+      return PLAN
+
+    a.finish = fake_finish
+    out = asyncio.run(a.finish_with_plan_only_marker(
+        "Time is almost up.", "run_finish_time_low"))
+    assert out == PLAN, out
+    hc = a.state[serve.HC_STATE_FILE]
+    assert hc["syntax_final_rejected"] is True, hc
+    assert hc["plan_only_final_accepted"] is False, hc
+    assert hc["syntax_final_rejected_probe"]["source"] == "run_finish_time_low", hc
+    assert hc["acceptance_blocked"] is True, hc
+    assert hc["syntax_error"]["line"] == "3", hc
+    assert not any("plan_only_final_accepted=1" in x for x in a.logs), a.logs
+
+
+def test_terminal_syntax_rejection_refreshes_all_metadata():
+    """QA B1-3: after earlier clean contract/truth metadata, a terminal
+    syntax rejection must populate syntax_error / acceptance_blocked in
+    contract.json, truth_check.json and hardchecks.json together."""
+    good = "print('ok')\n"
+    a = _agent(syntax_text=good, ifc=False)
+    spec = {"archive": None, "files": []}
+    snap = {"files": {"script.py": {
+        "base": "script.py", "ext": ".py", "size": len(good),
+        "sha256": "b" * 64, "from": "loose:script.py",
+    }}}
+    asyncio.run(a.hc_save_contract(spec, snap, []))
+    defs, _ctx = asyncio.run(a.hc_truth_check(spec, snap))
+    assert defs == [], defs
+    c0 = a.state[serve.HC_CONTRACT_FILE]
+    t0 = a.state[serve.HC_TRUTH_FILE]
+    assert c0["acceptance_blocked"] is False, c0
+    assert t0["acceptance_blocked"] is False, t0
+
+    async def bad_read(_p):
+      return BAD
+
+    a.session.read_file = bad_read
+    info = asyncio.run(a._latest_python_syntax_error())
+    assert isinstance(info, dict) and str(info.get("line")) == "3", info
+    asyncio.run(a._mark_syntax_final_rejected(
+        "final_gate", info, "syntax_rejected_finish"))
+    c = a.state[serve.HC_CONTRACT_FILE]
+    t = a.state[serve.HC_TRUTH_FILE]
+    h = a.state[serve.HC_STATE_FILE]
+    for label, obj in (("contract", c), ("truth", t), ("hardchecks", h)):
+      assert obj.get("acceptance_blocked") is True, (label, obj)
+      assert obj.get("syntax_final_rejected") is True, (label, obj)
+      assert obj.get("syntax_error", {}).get("line") == "3", (label, obj)
+    assert any(str(d).startswith("C_PY_SYNTAX:") for d in c["defects"]), c
+    assert any(str(d).startswith("C_PY_SYNTAX:") for d in t["defects"]), t
+    assert any(str(d).startswith("C_PY_SYNTAX:") for d in h["last"]["defects"]), h
 
 
 if __name__ == "__main__":
