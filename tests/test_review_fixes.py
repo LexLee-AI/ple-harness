@@ -103,15 +103,21 @@ def test_f3_unparsable_verdict_reasked_once():
   print("F3 unparsable verdict re-ask ok")
 
 
-def test_f3_second_unparsable_still_falls_back():
+def test_f3_second_unparsable_fails_closed_hc_unknown():
+  # P1-53: a second unparsable reply must NOT fall back to PASS; the round
+  # returns HC_UNKNOWN fail-closed (not verify_invalid, not PASS).
   script = [
       lambda: make_reply('{"verdict": "FAIL"'),
       lambda: make_reply('{"verdict": "FAIL"'),
   ]
   passed, issues, n, sess, _ = run_verify(script)
-  assert passed and n == 2, (passed, n)
+  assert passed is False and n == 2, (passed, n, issues)
+  assert serve.verify_unknown(issues), issues
+  assert not serve.verify_invalid(issues), issues
   assert any("no JSON verdict found" in x for x in sess.logs), sess.logs
-  print("F3 second unparsable fallback ok")
+  assert any("verdict = HC_UNKNOWN" in x for x in sess.logs), sess.logs
+  assert not any("verdict = PASS" in x for x in sess.logs), sess.logs
+  print("F3 second unparsable HC_UNKNOWN fail-closed ok")
 
 
 def test_f4_parse_deliverables():
@@ -185,7 +191,7 @@ if __name__ == "__main__":
   test_f1_verifier_bad_tool_args_do_not_crash()
   test_f2_nested_verdict_does_not_override()
   test_f3_unparsable_verdict_reasked_once()
-  test_f3_second_unparsable_still_falls_back()
+  test_f3_second_unparsable_fails_closed_hc_unknown()
   test_f4_parse_deliverables()
   test_f4b_named_and_output_prose()
   test_f5_output_contract_dot_slash()

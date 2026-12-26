@@ -537,11 +537,36 @@ VERIFY_WRAP_NOW = """You have used almost all of your verifier step budget. Do n
 # sets BIT_VERIFIED nor counts as a FAIL bounce.
 VERIFY_INVALID_STEP = "VERIFIER_INVALID: step budget used before a JSON verdict; round is INVALID (neither PASS nor FAIL)."
 
+# P1-53: fail-closed verifier timeout / call-failure / missing-verdict sentinels.
+# The old fallback returned PASS when the verifier ran out of time, its model
+# call failed, or it never emitted a parsable JSON verdict.  A timeout must
+# never be a free PASS: return HC_UNKNOWN (counted as not-passed) after a
+# bounded retry.
+VERIFY_UNKNOWN_PREFIX = "HC_UNKNOWN"
+VERIFY_UNKNOWN_TIMEOUT = (
+    "HC_UNKNOWN: verifier timeout — time budget exhausted before a verdict; "
+    "fail-closed (NOT PASS).")
+VERIFY_UNKNOWN_CALL = (
+    "HC_UNKNOWN: verifier timeout/call failed ({reason}) after {attempts} "
+    "attempt(s); fail-closed (NOT PASS).")
+VERIFY_UNKNOWN_NO_VERDICT = (
+    "HC_UNKNOWN: verifier produced no parsable JSON verdict after format "
+    "retry; fail-closed (NOT PASS).")
+VERIFY_CALL_RETRIES = max(1, int(os.environ.get("VERIFY_CALL_RETRIES", "2")))
+
 
 def verify_invalid(issues: list[str] | None) -> bool:
   """True when a verify() result is the step-budget INVALID sentinel."""
   return any(
       isinstance(s, str) and s.startswith("VERIFIER_INVALID")
+      for s in (issues or [])
+  )
+
+
+def verify_unknown(issues: list[str] | None) -> bool:
+  """True when a verify() result is the fail-closed HC_UNKNOWN sentinel."""
+  return any(
+      isinstance(s, str) and s.startswith(VERIFY_UNKNOWN_PREFIX + ":")
       for s in (issues or [])
   )
 
@@ -3133,6 +3158,8 @@ HC_FATAL_BOUNCE_MAX = max(1, int(os.environ.get("HC_FATAL_BOUNCE_MAX", "2")))
 HC_FATAL_CODES = (
     "C_IFC_BAD", "C_IFC_NO_OUTPUT", "C_IFC_SCHEMA", "C_IFC_GEOM",
     "C_IFC_NO_BODY", "C_IFC_NO_BUILDING", "C_SOLUTION_CRASH",
+    "C_PY_SYNTAX", "C_MEP_CLASH", "C_MEP_CONNECTIVITY", "C_MEP_COVERAGE",
+    "C_MEP_UNVERIFIED",
     "C_MISSING_ARCHIVE", "C_MISSING_COLUMN", "C_BAD_DXF", "C_BAD_DOCX",
     "T_NONFINITE",
 )
@@ -3172,6 +3199,19 @@ HC_HARD_PROMPT_TOKENS = int(
 HC_HARD_COST_USD = float(os.environ.get("HC_HARD_COST_USD", "45") or "0")
 HC_PROMPT_USD_PER_MTOK = 3.0
 HC_COMPLETION_USD_PER_MTOK = 15.0
+# P1-55: proactive budget checkpoints.  Runs on hard IFC tasks otherwise keep
+# grinding to the hard cap and only see residual defects at the final gate;
+# at each threshold the harness summarizes exact remaining defects and the
+# repair order while tool turns are still available.
+HC_CHECKPOINT_STAGE1_STEPS = max(
+    1, int(os.environ.get("HC_CHECKPOINT_STAGE1_STEPS", "80") or "80"))
+HC_CHECKPOINT_STAGE2_STEPS = max(
+    HC_CHECKPOINT_STAGE1_STEPS + 1,
+    int(os.environ.get("HC_CHECKPOINT_STAGE2_STEPS", "160") or "160"))
+HC_CHECKPOINT_STAGE1_FRAC = float(
+    os.environ.get("HC_CHECKPOINT_STAGE1_FRAC", "0.35") or "0.35")
+HC_CHECKPOINT_STAGE2_FRAC = float(
+    os.environ.get("HC_CHECKPOINT_STAGE2_FRAC", "0.65") or "0.65")
 # M7 gate: token/elapsed budget convergence is deferred until v4_gate has run
 # at least one audit call (audit_calls >= 1 or audit_pass).  Without it a long
 # task hits the token line before its first deliverable gate, convergence
@@ -3296,7 +3336,11 @@ FAILURE_SUMMARY_NUDGE_LIMIT = 1
 # IFC_SELFSTOP_NUDGES nudges (default 2); a repeated self-stop with an
 # unchanged deliverable digest ends immediately with an explicit log line.
 IFC_SELFSTOP_NUDGES = max(0, int(os.environ.get("IFC_SELFSTOP_NUDGES", "2")))
-IFC_SELFSTOP_HARD_CODES = ("C_IFC_SCHEMA", "C_IFC_NO_BODY", "C_IFC_GEOM")
+IFC_SELFSTOP_HARD_CODES = (
+    "C_IFC_SCHEMA", "C_IFC_NO_BODY", "C_IFC_GEOM", "C_PY_SYNTAX",
+    "C_MEP_CLASH", "C_MEP_CONNECTIVITY", "C_MEP_COVERAGE",
+    "C_MEP_UNVERIFIED",
+)
 # analyze_ifc() counters that mean the IFC deliverable still has a hard
 # structural/schema/geometry problem (P1-43).  Values > 0 count; the
 # line-number fields count when > 0; boolean flags count when False.
@@ -3323,6 +3367,8 @@ IFC_SELFSTOP_BOOL_KEYS = (
 
 HC_PROBE_SCRIPT = "hc_probe.py"
 HC_IFC_RUN_SCRIPT = "hc_ifc_run.py"
+HC_MEP_SCRIPT = "hc_mep.py"
+HC_MEP_TIMEOUT = int(os.environ.get("HC_MEP_TIMEOUT", "180"))
 HC_IFC_RUN_TIMEOUT = int(os.environ.get("HC_IFC_RUN_TIMEOUT", "540"))
 HC_CORPUS_SCRIPT = "hc_corpus.py"
 HC_REGISTER_SCRIPT = "hc_register.py"
@@ -4483,6 +4529,130 @@ def _hc_ifc_scan_sections(ir: dict[str, Any]) -> list[tuple[str, list[str]]]:
   return sections
 
 
+def _task_requires_mep_diagnostics(instruction: str) -> bool:
+  """P1-54: detect an overhead-MEP task that explicitly gates on clash +
+  connectivity + row/CRAH coverage.  Kept semantic (not task-slug specific)
+  so both data-hall-mep-routing and its offset variant enable the analyzer."""
+  t = str(instruction or "").lower()
+  has_route_service = any(k in t for k in (
+      "cable tray", "busway", "chilled water", "chilled-water", "chw"))
+  has_gate = ("clash" in t and (
+      "connectivity" in t or "connected network" in t))
+  has_rows = ("rack row" in t or "every row" in t or "row served" in t
+              or "crah" in t)
+  return bool(has_route_service and has_gate and has_rows)
+
+
+def _hc_mep_defects(ir: dict[str, Any]) -> list[str]:
+  """P1-54: turn the local MEP clash/connectivity/coverage diagnostics into
+  harness defects.  Fail closed: schema-only / incomplete diagnostics never
+  pass; exact entity STEP lines and AABBs go into the nudge."""
+  if not isinstance(ir, dict) or not ir.get("mep_required"):
+    return []
+  d = ir.get("mep_diag")
+  if not isinstance(d, dict) or not d:
+    return [
+        "C_MEP_UNVERIFIED: MEP clash/connectivity diagnostics missing "
+        "(schema-only does NOT satisfy the task's clash + connectivity gates)"
+    ]
+  defs = []
+  scope = str(d.get("scope") or "schema_only")
+  complete = bool(d.get("complete")) and scope != "schema_only"
+  if not complete or d.get("schema_only"):
+    defs.append(
+        "C_MEP_UNVERIFIED: MEP diagnostics incomplete (scope=%s, reason=%s; "
+        "schema-only validation is NOT a clash/connectivity pass)" % (
+            scope, str(d.get("reason") or "unknown")[:200]))
+  clash = d.get("clash") if isinstance(d.get("clash"), dict) else {}
+  cpairs = clash.get("pairs") or []
+  spairs = clash.get("separation_pairs") or []
+  ppairs = clash.get("pdu_dedicated_space_pairs") or []
+  if (not d.get("clash_pass") or cpairs
+      or clash.get("separation_violations")
+      or clash.get("pdu_dedicated_space_violations")):
+    bits = []
+    if cpairs:
+      for p in cpairs[:6]:
+        a = p.get("a") or {}
+        b = p.get("b") or {}
+        bits.append(
+            "%s@IFC_L%s overlaps %s@IFC_L%s >2mm (min %.1fmm; axes=%s)" % (
+                a.get("label") or a.get("entity"), a.get("ifc_line", "?"),
+                b.get("label") or b.get("entity"), b.get("ifc_line", "?"),
+                float(p.get("overlap_mm") or 0.0), p.get("axes_mm")))
+    if spairs:
+      for p in spairs[:3]:
+        bits.append(
+            "tray/busway clearance <300mm: %s@IFC_L%s vs %s@IFC_L%s gap_mm=%s" % (
+                (p.get("a") or {}).get("label"),
+                (p.get("a") or {}).get("ifc_line", "?"),
+                (p.get("b") or {}).get("label"),
+                (p.get("b") or {}).get("ifc_line", "?"),
+                p.get("gap_mm")))
+    if ppairs:
+      for p in ppairs[:3]:
+        bits.append(
+            "CHW in 1800mm PDU dedicated space: %s@IFC_L%s vs %s@IFC_L%s" % (
+                (p.get("pipe") or {}).get("label"),
+                (p.get("pipe") or {}).get("ifc_line", "?"),
+                (p.get("pdu") or {}).get("label"),
+                (p.get("pdu") or {}).get("ifc_line", "?")))
+    if not bits:
+      bits.append("clash/separation diagnostic incomplete (clash_pass=false)")
+    defs.append(
+        "C_MEP_CLASH: MEP clash gate FAILED (overlaps=%s, tray-busway<300mm=%s, "
+        "PDU-space=%s): %s" % (
+            clash.get("total", len(cpairs)),
+            clash.get("separation_violations", len(spairs)),
+            clash.get("pdu_dedicated_space_violations", len(ppairs)),
+            "; ".join(bits)))
+  conn = d.get("connectivity") if isinstance(d.get("connectivity"), dict) else {}
+  svcs = conn.get("services") if isinstance(conn.get("services"), dict) else {}
+  bad_conn = []
+  for k in ("tray", "busway", "chw"):
+    v = svcs.get(k) if isinstance(svcs.get(k), dict) else {}
+    if not v.get("pass"):
+      comps = v.get("component_details") or []
+      desc = []
+      for ci, c in enumerate(comps[:4], 1):
+        desc.append("comp%d(size=%s: %s)" % (
+            ci, c.get("size"),
+            ", ".join(str(x) for x in (c.get("entities") or [])[:4])))
+      bad_conn.append("%s segments=%s components=%s largest=%s %s" % (
+          k, v.get("segments", 0), v.get("components", 0),
+          v.get("largest_component", 0), "; ".join(desc)))
+  if not d.get("connectivity_pass") or bad_conn:
+    defs.append(
+        "C_MEP_CONNECTIVITY: MEP connectivity gate FAILED — each service must "
+        "form ONE network touching at joints (<=100mm): "
+        + ("; ".join(bad_conn) if bad_conn else "diagnostic incomplete"))
+  cov = d.get("coverage") if isinstance(d.get("coverage"), dict) else {}
+  gaps = cov.get("row_gaps") or []
+  unreached = cov.get("crah_unreached") or []
+  rows_ok = cov.get("rows_ok", 0)
+  rows_total = cov.get("rows_total", 0)
+  if not d.get("coverage_pass") or gaps or unreached:
+    bits = []
+    for g in gaps[:8]:
+      bits.append("row%s/%s coverage=%.0f%% gaps_m=%s" % (
+          g.get("row"), g.get("service"),
+          float(g.get("coverage") or 0.0) * 100.0, g.get("gaps_m")))
+    for u in unreached[:6]:
+      e = u.get("entity") or {}
+      bits.append("CRAH %s@IFC_L%s unreached (nearest CHW %.2fm > 2.5m)" % (
+          e.get("label") or e.get("entity"), e.get("ifc_line", "?"),
+          float(u.get("nearest_chw_m"))
+          if u.get("nearest_chw_m") is not None else -1.0))
+    if not bits:
+      bits.append("rows=%s/%s, crah_ok=%s" % (
+          rows_ok, rows_total, cov.get("crah_ok")))
+    defs.append(
+        "C_MEP_COVERAGE: MEP row/CRAH coverage gate FAILED (rows_ok=%s/%s, "
+        "CRAH total=%s): %s" % (
+            rows_ok, rows_total, cov.get("crah_total", 0), "; ".join(bits)))
+  return defs
+
+
 def _hc_ifc_run_defects(ir: dict[str, Any]) -> list[str]:
   """P0-2 Part B: defects of the IFC written by solution.py <argv[1]>."""
   if not isinstance(ir, dict):
@@ -4493,6 +4663,17 @@ def _hc_ifc_run_defects(ir: dict[str, Any]) -> list[str]:
   except Exception:  # pylint: disable=broad-except
     rc = 0
   sections = _hc_ifc_scan_sections(ir)
+  syn = ir.get("py_syntax_error")
+  if isinstance(syn, dict) and syn:
+    path = str(syn.get("path") or script)
+    line = str(syn.get("line") or "?")
+    err = str(syn.get("error") or "SyntaxError")
+    sb = str(syn.get("text") or "").strip()
+    msg = (f"C_PY_SYNTAX: `{path}` line {line} {err} "
+           "(compile() failed; script cannot run — fix this line first)")
+    if sb:
+      msg += f" | source: `{sb[:200]}`"
+    return [msg]
   if rc != 0:
     tail = str(ir.get("stderr_tail") or "").strip()
     msg = (f"C_SOLUTION_CRASH: `{script}` 运行失败 rc={rc}"
@@ -4521,6 +4702,9 @@ def _hc_ifc_run_defects(ir: dict[str, Any]) -> list[str]:
   if ir.get("expect_ifc") is False:
     return []
   defects = _hc_ifc_defects(f"model.ifc（{script} 输出）", ir)
+  # P1-54: local MEP clash/connectivity/row/CRAH diagnostics; schema-only
+  # NEVER counts as a pass for these gates.
+  defects = defects + _hc_mep_defects(ir)
   # P1-29: static scan findings still count when the script exits 0.  The
   # T kit0 solution ran rc=0 but created abstract IfcRelDecomposes and
   # mistyped ObjectPlacement, so the old rc!=0-only gate never reported them.
@@ -6983,6 +7167,20 @@ def analyze_file(base, data, src):
         rec["chars"] = len(t)
         rec["has_argv1"] = ("argv[1]" in t)
         rec["has_main"] = ("def main" in t or "__main__" in t)
+        # P1-53: compile() gives the exact SyntaxError line in the probe
+        # snapshot itself, independent of executing the script.
+        try:
+            compile(t, base, "exec")
+        except SyntaxError as _sexc:
+            rec["py_syntax_error"] = {
+                "path": base,
+                "line": int(_sexc.lineno or 0),
+                "error": (f"{type(_sexc).__name__}: "
+                          f"{getattr(_sexc, 'msg', None) or str(_sexc)}"),
+                "text": (_sexc.text or "").strip()[:240],
+            }
+        except Exception:  # pylint: disable=broad-except
+            pass
     elif ext == ".ifc":
         try:
             rec.update(analyze_ifc(data))
@@ -7366,12 +7564,7 @@ def _scan_bad_ifc_attrs(sp):
 
 
 def _scan_bad_ifc_api(sp):
-    """P1-28: statically flag ifcopenshell 0.8.5 API misuse:
-    (a) ifcopenshell.api.<submodule> attribute access without importing that
-        submodule (the common `unit` AttributeError);
-    (b) legacy ifcopenshell.api.run('root.createIfc...') paths that do not
-        exist in 0.8.5;
-    (c) assign_unit() called with invalid LengthUnit/AngleUnit kwargs."""
+    """Static lint for ifcopenshell 0.8.5 API misuse."""
     try:
         import ast
         import importlib.util
@@ -7702,12 +7895,7 @@ def _scan_bad_ifc_coords(sp):
 
 
 def _scan_bad_ifc_missing_globalid(sp):
-    """P1-37: statically flag create_entity('IfcRoot subtype') calls that omit
-    GlobalId.  ifcopenshell never auto-generates GlobalId, so batch AB kit2
-    emitted 234 `Attribute not optional` schema violations from 117 bare calls.
-    Uses ifcopenshell schema when available; otherwise a conservative IfcRoot
-    fallback list so the scan still works in containers without ifcopenshell.
-    """
+    """Static lint: create_entity(IfcRoot) calls omitting GlobalId."""
     try:
         import ast
         text = open(sp, encoding="utf-8", errors="replace").read()
@@ -8069,23 +8257,7 @@ def _scan_bad_ifc_api_order(sp, tree=None):
 
 
 def _scan_bad_ifc_schema_patterns(sp):
-    """P1-41: pure-AST static lint for IFC4 schema anti-patterns in solution.py.
-
-    Covers:
-      - ifc_object_placement_type: obj.ObjectPlacement assigned an
-        IfcAxis2Placement3D variable/call instead of IfcLocalPlacement;
-      - ifc_userdefined_no_objecttype: root/m.create_entity(...,
-        predefined_type='USERDEFINED') with no ObjectType keyword and no later
-        var.ObjectType assignment in the same function;
-      - ifc_context_missing_wcs: create_entity('IfcGeometricRepresentationContext')
-        without WorldCoordinateSystem;
-      - ifc_axis_ref_parallel: Axis/RefDirection literal vectors (direct call
-        or helper wrapper parameters) with zero cross product;
-      - ifc_extruded_dir_perp: IfcExtrudedAreaSolid.ExtrudedDirection resolves
-        to an IfcDirection with z == 0 (EXPRESS checks dot with [0,0,1]).
-    It never imports ifcopenshell, so it also runs in the offline CI venv.
-    Returned rows are [line, lint_name, detail].
-    """
+    """Pure-AST static lint for IFC4 schema anti-patterns."""
     try:
         import ast
         text = open(sp, encoding="utf-8", errors="replace").read()
@@ -8565,6 +8737,7 @@ def _scan_bad_ifc_schema_patterns(sp):
     return out[:24]
 
 
+
 def main():
     cfg = json.loads(os.environ.get("PLE_HC_IN") or "{}")
     out_path = cfg["out"]
@@ -8583,6 +8756,26 @@ def main():
             _src))
         res["script_has_write"] = _has_write
         res["no_write_call"] = not _has_write
+        # P1-53: compile() before static scans / subprocess gives the exact
+        # SyntaxError line to the harness and nudge.
+        try:
+            compile(_src, sp, "exec")
+        except SyntaxError as _sexc:
+            res["py_syntax_error"] = {
+                "path": str(cfg.get("script") or sp),
+                "line": int(_sexc.lineno or 0),
+                "error": (f"{type(_sexc).__name__}: "
+                          f"{getattr(_sexc, 'msg', None) or str(_sexc)}"),
+                "text": (_sexc.text or "").strip()[:240],
+            }
+            res["rc"] = 1
+            res["stderr_tail"] = (
+                f'  File "{sp}", line {_sexc.lineno or 0}\n'
+                f"{( _sexc.text or '' ).rstrip()}\n"
+                f"{' ' * max(0, (int(_sexc.offset or 1) - 1))}^\n"
+                f"{type(_sexc).__name__}: "
+                f"{getattr(_sexc, 'msg', None) or str(_sexc)}"
+            )
     except Exception:
         res["script_has_write"] = True
     bad_cls = _scan_bad_ifc_classes(sp)
@@ -8608,6 +8801,12 @@ def main():
     bad_schema = _scan_bad_ifc_schema_patterns(sp)
     if bad_schema:
         res["bad_ifc_schema_patterns"] = bad_schema
+    if res.get("py_syntax_error"):
+        res["sec"] = 0.0
+        res["ok"] = False
+        res["syntax_compile_failed"] = True
+        json.dump({"ifc_run": res}, open(out_path, "w"))
+        return
     tmpd = tempfile.mkdtemp(prefix="ple_ifc_")
     outp = os.path.join(tmpd, "model.ifc")
     t0 = time.time()
@@ -8674,12 +8873,567 @@ def main():
             res["ifs_available"] = False
             res["ifs_error"] = str(exc)[:160]
         res["ok"] = True
+        res["model_path"] = outp
     json.dump({"ifc_run": res}, open(out_path, "w"))
+
+if __name__ == "__main__":
+    main()
+'''
+
+HC_MEP_PY = r'''#!/usr/bin/env python3
+import json, os, re
+''' + r'''def _mep_norm(v):
+    try:
+        return float(v)
+    except Exception:
+        return 0.002
+
+
+def _mep_step_lines(path):
+    out = {}
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            for i, line in enumerate(fh, 1):
+                m = re.match(r"\s*#(\d+)\s*=", line)
+                if m:
+                    out[int(m.group(1))] = i
+    except Exception:
+        pass
+    return out
+
+
+def _mep_place_xyz(pl, depth=0):
+    if pl is None or depth > 16:
+        return [0.0, 0.0, 0.0]
+    try:
+        rp = getattr(pl, "RelativePlacement", None)
+        loc = getattr(rp, "Location", None) if rp is not None else None
+        coords = list(getattr(loc, "Coordinates", None) or []) if loc is not None else []
+        xyz = [float(coords[0]) if len(coords) > 0 else 0.0,
+               float(coords[1]) if len(coords) > 1 else 0.0,
+               float(coords[2]) if len(coords) > 2 else 0.0]
+        par = _mep_place_xyz(getattr(pl, "PlacementRelTo", None), depth + 1)
+        return [par[0] + xyz[0], par[1] + xyz[1], par[2] + xyz[2]]
+    except Exception:
+        return [0.0, 0.0, 0.0]
+
+
+def _mep_profile_points(prof):
+    pts = []
+    try:
+        nm = prof.is_a()
+        if nm == "IfcRectangleProfileDef":
+            hx, hy = float(prof.XDim or 0) / 2.0, float(prof.YDim or 0) / 2.0
+            ox = oy = 0.0
+            pos = getattr(prof, "Position", None)
+            loc = getattr(pos, "Location", None) if pos is not None else None
+            c = list(getattr(loc, "Coordinates", None) or []) if loc is not None else []
+            if len(c) >= 2:
+                ox, oy = float(c[0]), float(c[1])
+            pts = [(ox - hx, oy - hy, 0.0), (ox + hx, oy - hy, 0.0),
+                   (ox + hx, oy + hy, 0.0), (ox - hx, oy + hy, 0.0)]
+        elif nm == "IfcCircleProfileDef":
+            r = float(getattr(prof, "Radius", 0) or 0)
+            pts = [(-r, -r, 0.0), (r, -r, 0.0), (r, r, 0.0), (-r, r, 0.0)]
+        elif nm in ("IfcArbitraryClosedProfileDef", "IfcArbitraryProfileDefWithVoids"):
+            cur = getattr(prof, "OuterCurve", None)
+            for p in (getattr(cur, "Points", None) or [])[:64]:
+                c = list(getattr(p, "Coordinates", None) or [])
+                if len(c) >= 2:
+                    pts.append((float(c[0]), float(c[1]), 0.0))
+    except Exception:
+        pts = []
+    return pts
+
+
+def _mep_fallback_aabb(el):
+    try:
+        xyz = _mep_place_xyz(getattr(el, "ObjectPlacement", None))
+        rep = getattr(el, "Representation", None)
+        boxes = []
+        for sr in (getattr(rep, "Representations", None) or []) if rep is not None else []:
+            for it in (getattr(sr, "Items", None) or []):
+                nm = it.is_a()
+                depth = 0.0
+                if nm == "IfcExtrudedAreaSolid":
+                    depth = float(getattr(it, "Depth", 0) or 0)
+                    pp = _mep_profile_points(getattr(it, "SweptArea", None))
+                    for x, y, z in pp:
+                        boxes.append((x, y, z))
+                        boxes.append((x, y, z + depth))
+                elif nm == "IfcFacetedBrep":
+                    for f in (getattr(it, "Outer", None).CfsFaces if getattr(it, "Outer", None) is not None else []):
+                        for b in (getattr(f, "Bounds", None) or []):
+                            lp = getattr(b, "Polygon", None)
+                            for p in (getattr(lp, "Points", None) or []):
+                                c = list(getattr(p, "Coordinates", None) or [])
+                                if len(c) >= 3:
+                                    boxes.append((float(c[0]), float(c[1]), float(c[2])))
+        if not boxes:
+            return None
+        xs = [b[0] + xyz[0] for b in boxes]
+        ys = [b[1] + xyz[1] for b in boxes]
+        zs = [b[2] + xyz[2] for b in boxes]
+        return [min(xs), min(ys), min(zs), max(xs), max(ys), max(zs)]
+    except Exception:
+        return None
+
+
+def _mep_aabb(el, settings, geom_mod):
+    try:
+        if geom_mod is not None and settings is not None:
+            shp = geom_mod.create_shape(settings, el)
+            v = list(shp.geometry.verts or [])
+            if len(v) >= 9:
+                xs = v[0::3]
+                ys = v[1::3]
+                zs = v[2::3]
+                if min(xs) != max(xs) or min(ys) != max(ys) or min(zs) != max(zs):
+                    return [min(xs), min(ys), min(zs), max(xs), max(ys), max(zs)]
+    except Exception:
+        pass
+    return _mep_fallback_aabb(el)
+
+
+def _mep_obj_text(el):
+    bits = [str(getattr(el, "ObjectType", "") or ""),
+            str(getattr(el, "Name", "") or ""),
+            str(getattr(el, "Description", "") or "")]
+    try:
+        for rel in (getattr(el, "IsDefinedBy", None) or []):
+            pset = getattr(rel, "RelatingPropertyDefinition", None)
+            for prop in (getattr(pset, "HasProperties", None) or [])[:24]:
+                v = getattr(prop, "NominalValue", None)
+                sv = getattr(v, "wrappedValue", None) if v is not None else None
+                if sv is None:
+                    sv = getattr(prop, "PropertyString", None) or getattr(prop, "Value", None)
+                if sv is not None:
+                    bits.append(str(sv))
+    except Exception:
+        pass
+    return " ".join(bits).lower()
+
+
+def _mep_classify(el):
+    cls = str(el.is_a() or "")
+    txt = _mep_obj_text(el)
+    if any(k in txt for k in ("support", "hanger", "bracket")):
+        return "other"
+    if cls in ("IfcColumn", "IfcColumnStandardCase") or re.search(r"\bcolumn\b", txt):
+        return "column"
+    if any(k in txt for k in ("crah", "crac", "air handling", "computer room air",
+                              "cooling unit", "fan coil")):
+        return "crah"
+    if "sprinkler" in txt or "deflector" in txt or cls == "IfcFireSuppressionTerminal":
+        return "sprinkler"
+    if "pdu" in txt or "power distribution" in txt:
+        return "pdu"
+    if "busway" in txt or "bus bar" in txt or "busbar" in txt:
+        return "busway"
+    if "cable tray" in txt or ("tray" in txt and "containment" not in txt) or cls in (
+            "IfcCableTraySegment", "IfcCableCarrierSegment"):
+        return "tray"
+    if any(k in txt for k in ("chilled", "chw", "pipe", "hydronic")) or cls in (
+            "IfcPipeSegment", "IfcPipeFitting"):
+        return "chw"
+    if any(k in txt for k in ("rack", "cabinet")) or cls in (
+            "IfcFurniture", "IfcFurnitureType"):
+        return "rack"
+    return "other"
+
+
+def _mep_label(b):
+    s = "%s #%s" % (b.get("cls") or "?", b.get("eid") or "?")
+    nm = str(b.get("name") or b.get("otype") or "").strip()
+    if nm:
+        s += "(%s)" % nm[:40]
+    return s
+
+
+def _mep_brief(b):
+    return {
+        "entity": "%s#%s" % (b.get("cls"), b.get("eid")),
+        "label": _mep_label(b), "global_id": b.get("gid") or "",
+        "ifc_line": b.get("ifc_line"), "name": str(b.get("name") or "")[:80],
+        "object_type": str(b.get("otype") or "")[:80],
+        "aabb_m": [round(float(v), 3) for v in b.get("aabb") or []],
+    }
+
+
+def _mep_gap_axis(a, b, ax):
+    return max(0.0, max(a[ax], b[ax]) - min(a[ax + 3], b[ax + 3]))
+
+
+def _mep_overlap_axis(a, b, ax):
+    return min(a[ax + 3], b[ax + 3]) - max(a[ax], b[ax])
+
+
+def _mep_touch(a, b, tol):
+    return all(_mep_gap_axis(a, b, ax) <= tol for ax in (0, 1, 2))
+
+
+def _mep_components(boxes, tol):
+    n = len(boxes)
+    seen = [False] * n
+    comps = []
+    for i in range(n):
+        if seen[i]:
+            continue
+        stack = [i]
+        seen[i] = True
+        comp = []
+        while stack:
+            u = stack.pop()
+            comp.append(u)
+            for v in range(n):
+                if not seen[v] and _mep_touch(boxes[u]["aabb"], boxes[v]["aabb"], tol):
+                    seen[v] = True
+                    stack.append(v)
+        comps.append(sorted(comp))
+    comps.sort(key=lambda c: (-len(c), c[0]))
+    return comps
+
+
+def _mep_rows(rack_boxes, cluster_gap=1.5):
+    if not rack_boxes:
+        return []
+    xs0 = min(b["aabb"][0] for b in rack_boxes)
+    xs1 = max(b["aabb"][3] for b in rack_boxes)
+    ys0 = min(b["aabb"][1] for b in rack_boxes)
+    ys1 = max(b["aabb"][4] for b in rack_boxes)
+    # Rows are long strips; cluster by the short axis when racks are grouped.
+    def clusters(axis):
+        s = sorted(rack_boxes, key=lambda b: (b["aabb"][axis] + b["aabb"][axis + 3]) / 2.0)
+        out = []
+        for b in s:
+            c = (b["aabb"][axis] + b["aabb"][axis + 3]) / 2.0
+            if not out or abs(c - out[-1]["c"]) > cluster_gap:
+                out.append({"c": c, "items": [b], "lo": b["aabb"][axis],
+                            "hi": b["aabb"][axis + 3]})
+            else:
+                out[-1]["items"].append(b)
+                out[-1]["c"] = sum((q["aabb"][axis] + q["aabb"][axis + 3]) / 2.0
+                                   for q in out[-1]["items"]) / len(out[-1]["items"])
+                out[-1]["lo"] = min(out[-1]["lo"], b["aabb"][axis])
+                out[-1]["hi"] = max(out[-1]["hi"], b["aabb"][axis + 3])
+        return out
+    cy = clusters(1)
+    cx = clusters(0)
+    use_y = len(cy) >= 2 and (len(cx) < 2 or sum(len(q["items"]) for q in cy) / len(cy)
+                              >= sum(len(q["items"]) for q in cx) / len(cx))
+    cls = cy if use_y else cx
+    long_ax = 0 if use_y else 1
+    cross_ax = 1 if use_y else 0
+    rows = []
+    for i, cl in enumerate(cls):
+        if len(cl["items"]) < 2:
+            continue
+        lo = min(q["aabb"][long_ax] for q in cl["items"])
+        hi = max(q["aabb"][long_ax + 3] for q in cl["items"])
+        clo = min(q["aabb"][cross_ax] for q in cl["items"])
+        chi = max(q["aabb"][cross_ax + 3] for q in cl["items"])
+        rows.append({"row": len(rows) + 1, "long_ax": long_ax,
+                     "cross_ax": cross_ax, "lo": lo, "hi": hi,
+                     "cross_lo": clo, "cross_hi": chi,
+                     "racks": sorted(cl["items"], key=lambda q: q["aabb"][long_ax])})
+    return rows
+
+
+def _mep_interval_union(intervals):
+    iv = sorted((max(0.0, float(a)), float(b)) for a, b in intervals if b > a)
+    out = []
+    for a, b in iv:
+        if not out or a > out[-1][1] + 1e-6:
+            out.append([a, b])
+        else:
+            out[-1][1] = max(out[-1][1], b)
+    return out
+
+
+def _mep_merge_gaps(lo, hi, intervals, min_gap=0.3):
+    merged = _mep_interval_union(intervals)
+    covered = 0.0
+    pos = lo
+    gaps = []
+    for a, b in merged:
+        a2, b2 = max(lo, a), min(hi, b)
+        if b2 <= a2:
+            continue
+        if a2 > pos:
+            gaps.append([round(pos, 3), round(a2, 3)])
+        covered += b2 - a2
+        pos = max(pos, b2)
+    if pos < hi:
+        gaps.append([round(pos, 3), round(hi, 3)])
+    gaps = [g for g in gaps if g[1] - g[0] >= min_gap]
+    frac = covered / max(1e-9, hi - lo)
+    return max(0.0, min(1.0, frac)), gaps
+
+
+def _mep_diag(f, ifc_path):
+    out = {
+        "scope": "schema_only", "schema_only": True, "complete": False,
+        "units": "m", "counts": {}, "geom_missing": 0,
+        "clash_pass": False, "connectivity_pass": False,
+        "coverage_pass": False, "reason": "",
+    }
+    try:
+        import ifcopenshell
+        try:
+            import ifcopenshell.geom as _gmod
+        except Exception:
+            _gmod = None
+        settings = None
+        if _gmod is not None:
+            try:
+                settings = _gmod.settings()
+                for _k in ("USE_WORLD_COORDS", "WELD_VERTICES"):
+                    if hasattr(settings, _k):
+                        setattr(settings, _k, True if _k == "USE_WORLD_COORDS" else False)
+            except Exception:
+                settings = None
+        lines = _mep_step_lines(ifc_path)
+        boxes = []
+        geom_missing = 0
+        for el in f.by_type("IfcProduct"):
+            cat = _mep_classify(el)
+            if cat == "other":
+                continue
+            if cat == "rack" and el.is_a() not in (
+                    "IfcFurniture", "IfcBuildingElementProxy", "IfcTransportElement"):
+                pass
+            a = _mep_aabb(el, settings, _gmod)
+            if not a:
+                if cat in ("rack", "column", "crah", "pdu", "sprinkler",
+                           "tray", "busway", "chw"):
+                    geom_missing += 1
+                continue
+            gid = ""
+            try:
+                gid = str(getattr(el, "GlobalId", "") or "")
+            except Exception:
+                pass
+            eid = None
+            try:
+                eid = int(el.id())
+            except Exception:
+                pass
+            b = {
+                "cat": cat, "cls": str(el.is_a()), "eid": eid, "gid": gid,
+                "name": str(getattr(el, "Name", "") or ""),
+                "otype": str(getattr(el, "ObjectType", "") or ""),
+                "ifc_line": lines.get(eid) if eid is not None else None,
+                "aabb": a,
+            }
+            boxes.append(b)
+        # Normalize units: ifcopenshell.geom is in metres; the pure fallback can
+        # still carry project mm if project units are millimetres.
+        if boxes:
+            span = max(max(b["aabb"][i + 3] - b["aabb"][i] for i in (0, 1, 2))
+                       for b in boxes)
+            if span > 500.0:
+                for b in boxes:
+                    b["aabb"] = [v / 1000.0 for v in b["aabb"]]
+        counts = {}
+        for b in boxes:
+            counts[b["cat"]] = counts.get(b["cat"], 0) + 1
+        out["counts"] = counts
+        out["geom_missing"] = geom_missing
+        services = {k: [b for b in boxes if b["cat"] == k]
+                    for k in ("tray", "busway", "chw")}
+        fit = {k: [b for b in boxes if b["cat"] == k]
+               for k in ("rack", "column", "crah", "pdu", "sprinkler")}
+        complete = bool(boxes) and all(len(services[k]) > 0 for k in services)
+        if geom_missing > 0:
+            complete = False
+        # Clash: AABB overlap > 2mm on all three axes.
+        eps = 0.002
+        clashes = []
+        all_services = [b for k in services for b in services[k]]
+        for s in all_services:
+            for cat in ("rack", "column", "crah", "pdu", "sprinkler"):
+                for t in fit[cat]:
+                    ov = [_mep_overlap_axis(s["aabb"], t["aabb"], ax) for ax in (0, 1, 2)]
+                    if min(ov) > eps:
+                        clashes.append({
+                            "a": _mep_brief(s), "b": _mep_brief(t),
+                            "overlap_mm": round(min(ov) * 1000.0, 1),
+                            "axes_mm": [round(x * 1000.0, 1) for x in ov],
+                        })
+        for i in range(len(all_services)):
+            for j in range(i + 1, len(all_services)):
+                a, b = all_services[i], all_services[j]
+                if a["cat"] == b["cat"]:
+                    continue
+                ov = [_mep_overlap_axis(a["aabb"], b["aabb"], ax) for ax in (0, 1, 2)]
+                if min(ov) > eps:
+                    clashes.append({
+                        "a": _mep_brief(a), "b": _mep_brief(b),
+                        "overlap_mm": round(min(ov) * 1000.0, 1),
+                        "axes_mm": [round(x * 1000.0, 1) for x in ov],
+                    })
+        # tray vs busway: >=300mm separation on at least one axis.
+        sep_viol = []
+        for a in services["tray"]:
+            for b in services["busway"]:
+                ov = [_mep_overlap_axis(a["aabb"], b["aabb"], ax) for ax in (0, 1, 2)]
+                if min(ov) > eps:
+                    continue
+                gap = [_mep_gap_axis(a["aabb"], b["aabb"], ax) for ax in (0, 1, 2)]
+                if max(gap) < 0.300:
+                    sep_viol.append({
+                        "a": _mep_brief(a), "b": _mep_brief(b),
+                        "gap_mm": [round(x * 1000.0, 1) for x in gap],
+                        "need_mm": 300.0,
+                    })
+        # CHW in the 1800mm dedicated space above a PDU.
+        pdu_viol = []
+        for p in fit["pdu"]:
+            pz = p["aabb"][5]
+            for c in services["chw"]:
+                if (_mep_overlap_axis(c["aabb"], p["aabb"], 0) > 0
+                        and _mep_overlap_axis(c["aabb"], p["aabb"], 1) > 0
+                        and c["aabb"][5] > pz + eps
+                        and c["aabb"][2] < pz + 1.8):
+                    pdu_viol.append({"pipe": _mep_brief(c), "pdu": _mep_brief(p),
+                                     "dedicated_top_m": round(pz + 1.8, 3)})
+        out["clash"] = {
+            "pass": bool(complete and not clashes and not sep_viol and not pdu_viol),
+            "total": len(clashes), "pairs": clashes[:24],
+            "separation_violations": len(sep_viol),
+            "separation_pairs": sep_viol[:12],
+            "pdu_dedicated_space_violations": len(pdu_viol),
+            "pdu_dedicated_space_pairs": pdu_viol[:8],
+        }
+        out["clash_pass"] = bool(complete and not clashes and not sep_viol and not pdu_viol)
+        # Connectivity per service: touching AABBs (100mm tolerance) form one
+        # connected component.
+        conn = {}
+        tol = 0.10
+        all_conn = True
+        for k in ("tray", "busway", "chw"):
+            bs = services[k]
+            comps = _mep_components(bs, tol) if bs else []
+            connected = bool(bs) and len(comps) == 1
+            if not connected:
+                all_conn = False
+            conn[k] = {
+                "pass": bool(connected and complete),
+                "segments": len(bs), "components": len(comps),
+                "largest_component": len(comps[0]) if comps else 0,
+                "component_details": [
+                    {"size": len(c), "entities": [_mep_label(bs[i]) for i in c[:8]]}
+                    for c in comps[:8]
+                ] if len(comps) > 1 else [],
+            }
+        out["connectivity"] = {"pass": bool(complete and all_conn),
+                               "services": conn}
+        out["connectivity_pass"] = bool(complete and all_conn)
+        # Row coverage (rows from rack clusters) and CRAH reach.
+        rows = _mep_rows(fit["rack"])
+        row_out = []
+        cov_all = bool(rows)
+        for row in rows:
+            la, ca = row["long_ax"], row["cross_ax"]
+            entry = {"row": row["row"], "long_axis": "xy"[la],
+                     "length_m": round(row["hi"] - row["lo"], 3),
+                     "rack_entities": [_mep_label(q) for q in row["racks"][:6]],
+                     "rack_count": len(row["racks"]), "services": {}}
+            for k in ("tray", "busway", "chw"):
+                intervals = []
+                for b in services[k]:
+                    cross_gap = max(
+                        0.0,
+                        row["cross_lo"] - b["aabb"][ca + 3],
+                        b["aabb"][ca] - row["cross_hi"])
+                    if cross_gap <= 2.5 + 1e-6:
+                        intervals.append((b["aabb"][la], b["aabb"][la + 3]))
+                frac, gaps = _mep_merge_gaps(row["lo"], row["hi"], intervals)
+                ok = bool(frac >= 0.80 - 1e-6)
+                if not ok:
+                    cov_all = False
+                entry["services"][k] = {
+                    "coverage": round(frac, 4), "pass": ok,
+                    "gaps_m": gaps[:6],
+                }
+            row_out.append(entry)
+        crah_out = []
+        crah_ok = True
+        for c in fit["crah"]:
+            best = None
+            for p in services["chw"]:
+                dx = max(0.0, max(c["aabb"][0], p["aabb"][0]) - min(c["aabb"][3], p["aabb"][3]))
+                dy = max(0.0, max(c["aabb"][1], p["aabb"][1]) - min(c["aabb"][4], p["aabb"][4]))
+                dist = (dx * dx + dy * dy) ** 0.5
+                if best is None or dist < best[0]:
+                    best = (dist, p)
+            reached = bool(best is not None and best[0] <= 2.5 + 1e-9)
+            if not reached:
+                crah_ok = False
+            crah_out.append({
+                "entity": _mep_brief(c),
+                "reached": reached,
+                "nearest_chw_m": round(best[0], 3) if best is not None else None,
+                "nearest_chw": _mep_brief(best[1]) if best is not None else None,
+            })
+        if not fit["crah"]:
+            crah_ok = False
+        out["coverage"] = {
+            "pass": bool(complete and rows and cov_all and crah_ok),
+            "rows_total": len(rows), "rows_ok": sum(
+                1 for r in row_out
+                if all(v.get("pass") for v in r["services"].values())),
+            "rows": row_out[:16],
+            "row_gaps": [
+                {"row": r["row"], "service": k,
+                 "coverage": v.get("coverage"), "gaps_m": v.get("gaps_m")}
+                for r in row_out for k, v in r["services"].items()
+                if not v.get("pass")
+            ][:24],
+            "crah_total": len(fit["crah"]),
+            "crah_ok": bool(crah_ok),
+            "crah_unreached": [c for c in crah_out if not c["reached"]][:16],
+        }
+        out["coverage_pass"] = bool(complete and rows and cov_all and crah_ok)
+        out["complete"] = bool(complete)
+        out["schema_only"] = not complete
+        out["scope"] = ("schema+clash+connectivity" if complete
+                        else "schema_only")
+        out["reason"] = ("" if complete else
+                         ("geometry missing for %d element(s)" % geom_missing
+                          if geom_missing else
+                          "missing service route elements: " + ",".join(
+                              k for k in services if not services[k])))
+        return out
+    except Exception as exc:
+        out["reason"] = "mep diag failed: %s" % str(exc)[:200]
+        return out
+''' + r'''
+
+
+def main():
+    cfg = json.loads(os.environ.get("PLE_HC_IN") or "{}")
+    out_path = cfg["out"]
+    ip = cfg.get("ifc_path") or ""
+    res = {"ifc_path": ip, "mep_diag": None}
+    try:
+        import ifcopenshell
+        f = ifcopenshell.open(ip)
+        res["mep_diag"] = _mep_diag(f, ip)
+    except Exception as exc:
+        res["mep_diag"] = {
+            "scope": "schema_only", "schema_only": True, "complete": False,
+            "clash_pass": False, "connectivity_pass": False,
+            "coverage_pass": False,
+            "reason": "mep helper failed: %s" % str(exc)[:160],
+        }
+    json.dump(res, open(out_path, "w"))
 
 
 if __name__ == "__main__":
     main()
 '''
+
 
 HC_CORPUS_PY = r'''#!/usr/bin/env python3
 """PLE v4 hard-check corpus scan (M5): governing-document flags + id hits."""
@@ -9337,6 +10091,7 @@ class Agent:
     self.hc_defer_waiting_model = False
     self.hc_defer_changed_logged = False
     self.verify_fails = 0
+    self._verifier_hc_unknown = False
     self.cum_prompt_tokens = 0
     self.cum_completion_tokens = 0
 # P1-43: IFC self-stop continuation probe (state/log observability).
@@ -9362,6 +10117,13 @@ class Agent:
     # P1-47: explicit audit marker when a plan-only final is accepted.
     self._plan_only_final_accepted = False
     self._plan_only_final_accepted_probe: dict[str, Any] = {}
+    # P1-53/P1-55: syntax hard-rejection + proactive budget checkpoints.
+    self._syntax_final_rejected = False
+    self._syntax_final_rejected_probe: dict[str, Any] = {}
+    self._syntax_final_nudges = 0
+    self._hc_syntax_error: dict[str, Any] | None = None
+    self._budget_checkpoint_stage = 0
+    self._budget_checkpoint_probe: dict[str, Any] = {}
     # P1-45 R203c: baseline deliverable snapshot at task start, used to
     # distinguish "no deliverable / mtime unchanged" investigation plans
     # from completed summaries after a file was written or updated.
@@ -9656,11 +10418,17 @@ class Agent:
           self.verify_rounds += 1
           passed, issues, detail = await self.verify()
           invalid = (not passed) and verify_invalid(issues)
+          unknown = (not passed) and verify_unknown(issues)
+          if unknown:
+            self._verifier_hc_unknown = True
+          elif passed:
+            self._verifier_hc_unknown = False
           await self.session.log(
               f"verifier round {self.verify_rounds}/{VERIFY_ROUNDS}: "
               + ("PASS" if passed else (
                   f"INVALID {issues!r}"[:800] if invalid
-                  else f"FAIL {issues!r}"[:800]))
+                  else (f"UNKNOWN {issues!r}"[:800] if unknown
+                        else f"FAIL {issues!r}"[:800])))
           )
           if invalid:
             # Step-budget exhaustion is neither PASS nor FAIL: no verified
@@ -9713,10 +10481,17 @@ class Agent:
           continue
         if ifc_gate == "stop":
           final_text = text or self.session.final_message
-          if not getattr(self, "_plan_only_final_accepted", False):
-            await self._mark_plan_only_final_if_any(
-                final_text, "ifc_stop_fallback", "accepted_fallback")
+          if not getattr(self, "_syntax_final_rejected", False):
+            if not getattr(self, "_plan_only_final_accepted", False):
+              await self._mark_plan_only_final_if_any(
+                  final_text, "ifc_stop_fallback", "accepted_fallback")
           return final_text
+        syntax_gate = await self.gate_python_syntax_final(text, left)
+        if syntax_gate == "nudge":
+          nudges, head = 0, ""
+          continue
+        if syntax_gate == "stop":
+          return text or self.session.final_message
         if await self.nudge_incomplete_final(text, left):
           nudges, head = 0, ""
           continue
@@ -9725,6 +10500,21 @@ class Agent:
             counter="_incomplete_final_nudges", source="final_gate"):
           nudges, head = 0, ""
           continue
+        # P1-53: verifier timeout/call-failure is fail-closed.  If every
+        # verifier round ended HC_UNKNOWN, never fall through to the normal
+        # accepted_final return; finish via the explicitly marked fail-closed
+        # path instead.
+        if (getattr(self, "_verifier_hc_unknown", False)
+            and not (self.bits & BIT_VERIFIED)):
+          await self.session.log(
+              "verifier: HC_UNKNOWN timeout/call-failure fail-closed blocks "
+              "normal acceptance"
+          )
+          return await self.finish_with_plan_only_marker(
+              "Independent verification failed closed (HC_UNKNOWN); deliver "
+              "the current state.",
+              "verifier_hc_unknown_fail_closed",
+              outcome="verifier_hc_unknown_blocked")
         if self.final_selfcheck_eligible(text):
           self.final_selfcheck_done = True
           self.messages.append({"role": "user", "content": FINAL_SELFCHECK_PROMPT})
@@ -9769,6 +10559,11 @@ class Agent:
       if self.prompt_tokens > self.compact_at():
         await self.compact()
       self.tool_rounds += 1
+      # P1-55: proactive residual-defect checkpoint before the hard cap.
+      try:
+        await self.maybe_budget_checkpoint()
+      except Exception:  # pylint: disable=broad-except
+        pass
       if (self.bits & BIT_LEDGER) and self.ledger:
         await self.refresh_da_state()
       await self.nudge_deliverable()
@@ -9948,8 +10743,13 @@ class Agent:
     hc_codes = self._ifc_selfstop_hc_codes()
     if has_ifc and has_analyze:
       issues = list(snap_issues)
-      if issues:
-        for c in hc_codes:
+      # P1-54: MEP clash/connectivity/coverage diagnostics live in
+      # hc_ifc_run/hc_last, not in the lightweight probe snapshot; a clean
+      # analyze snapshot must not hide unresolved C_MEP defects.
+      preserve = [c for c in hc_codes
+                  if c.startswith("C_MEP") or c == "C_PY_SYNTAX"]
+      if issues or preserve:
+        for c in (hc_codes if issues else preserve):
           if c not in issues:
             issues.append(c)
     else:
@@ -10126,6 +10926,10 @@ class Agent:
     text = await self.finish(why)
     final_text = text or getattr(
         getattr(self, "session", None), "final_message", "") or ""
+    syn_info = await self._latest_python_syntax_error()
+    if syn_info:
+      await self._mark_syntax_final_rejected(
+          source, syn_info, "syntax_rejected_" + str(outcome or "finish"))
     await self._mark_plan_only_final_if_any(final_text, source, outcome)
     return final_text
 
@@ -10181,10 +10985,21 @@ class Agent:
           pass
         _add(ps, ps)
     snap = getattr(self, "hc_snapshot", None)
+    snap_syntax = None
     if isinstance(snap, dict):
       files = snap.get("files")
       if isinstance(files, dict):
         for name, rec in files.items():
+          if not isinstance(rec, dict):
+            continue
+          _pe = rec.get("py_syntax_error")
+          if isinstance(_pe, dict) and _pe and snap_syntax is None:
+            snap_syntax = {
+                "path": str(_pe.get("path") or name),
+                "line": str(_pe.get("line") or "?"),
+                "error": str(_pe.get("error") or "SyntaxError"),
+                "text": str(_pe.get("text") or "")[:240],
+            }
           base = str(rec.get("base") or "") if isinstance(rec, dict) else ""
           if not (str(name).lower().endswith(".py")
                   or base.lower().endswith(".py")):
@@ -10201,7 +11016,7 @@ class Agent:
     sess = getattr(self, "session", None)
     reader = getattr(sess, "read_file", None)
     if not candidates or not callable(reader):
-      return self._syntax_crash_from_hc_last()
+      return snap_syntax or self._syntax_crash_from_hc_last()
     checked_any = False
     for display, read_path in candidates[:8]:
       try:
@@ -10237,7 +11052,304 @@ class Agent:
     # is stale and must not trigger a phantom SYNTAX ERROR FIRST nudge.
     if checked_any:
       return None
-    return self._syntax_crash_from_hc_last()
+    return snap_syntax or self._syntax_crash_from_hc_last()
+
+  @staticmethod
+  def _syntax_defect(info: dict[str, Any] | None) -> str:
+    """P1-53: exact C_PY_SYNTAX defect string from compile() metadata."""
+    if not isinstance(info, dict) or not info:
+      return ""
+    path = str(info.get("path") or "solution.py")
+    line = str(info.get("line") or "?")
+    err = str(info.get("error") or "SyntaxError")
+    snippet = str(info.get("text") or "").strip()
+    msg = (f"C_PY_SYNTAX: `{path}` line {line} {err} "
+           "(compile() failed; script cannot run — fix this line first)")
+    if snippet:
+      msg += f" | source: `{snippet[:200]}`"
+    return msg
+
+  async def _mark_syntax_final_rejected(
+      self, source: str, info: dict[str, Any] | None,
+      outcome: str = "syntax_final_rejected") -> None:
+    """P1-53: record a terminal final that still has a Python SyntaxError.
+
+    This is a hard failure marker, never a normal acceptance: clear hc_pass /
+    BIT_HC, append a C_PY_SYNTAX defect to hc_last, log `syntax_final_rejected=1`
+    in session.log and hardchecks.json, and keep the probe metadata.
+    """
+    if not isinstance(info, dict) or not info:
+      return
+    self._syntax_final_rejected = True
+    probe = {
+        "source": str(source or ""),
+        "outcome": str(outcome or "syntax_final_rejected"),
+        "path": str(info.get("path") or "solution.py"),
+        "line": str(info.get("line") or "?"),
+        "error": str(info.get("error") or "SyntaxError"),
+        "text": str(info.get("text") or "")[:240],
+    }
+    self._syntax_final_rejected_probe = probe
+    defect = self._syntax_defect(info)
+    last = getattr(self, "hc_last", None)
+    if not isinstance(last, dict):
+      last = {"round": getattr(self, "hc_round", 0), "defects": [], "codes": []}
+      self.hc_last = last
+    defs = list(last.get("defects") or [])
+    if defect and not any(str(d).startswith("C_PY_SYNTAX:")
+                          for d in defs):
+      defs.insert(0, defect)
+    last["defects"] = defs[:HC_MAX_DEFECTS]
+    last["codes"] = [str(d).split(":", 1)[0] for d in last["defects"]]
+    self.hc_pass = False
+    self.bits = getattr(self, "bits", 0) & ~BIT_HC
+    hc_log = getattr(self, "hc_log", None)
+    if isinstance(hc_log, list):
+      try:
+        hc_log.append({
+            "t": _hc_now(), "event": "syntax_final_rejected",
+            "source": probe["source"], "outcome": probe["outcome"],
+            "path": probe["path"], "line": probe["line"],
+            "error": probe["error"],
+        })
+      except Exception:  # pylint: disable=broad-except
+        pass
+    try:
+      log = getattr(getattr(self, "session", None), "log", None)
+      if callable(log):
+        await log(
+            "syntax_final_rejected=1 "
+            f"source={probe['source']} outcome={probe['outcome']} "
+            f"path={probe['path']} line={probe['line']} "
+            f"error={probe['error']}"
+        )
+    except Exception:  # pylint: disable=broad-except
+      pass
+    save = getattr(self, "save_hc_state", None)
+    if callable(save):
+      try:
+        await save()
+      except Exception:  # pylint: disable=broad-except
+        pass
+
+  def _budget_checkpoint_stage_now(self) -> int:
+    """P1-55: current proactive checkpoint stage (0/1/2)."""
+    steps = int(getattr(self, "tool_rounds", 0) or 0)
+    tokens = int(getattr(self, "cum_prompt_tokens", 0) or 0)
+    cap = int(HC_HARD_PROMPT_TOKENS or 0)
+    tok_stage = 0
+    if cap > 0:
+      if tokens >= cap * HC_CHECKPOINT_STAGE2_FRAC:
+        tok_stage = 2
+      elif tokens >= cap * HC_CHECKPOINT_STAGE1_FRAC:
+        tok_stage = 1
+    step_stage = 0
+    if steps >= HC_CHECKPOINT_STAGE2_STEPS:
+      step_stage = 2
+    elif steps >= HC_CHECKPOINT_STAGE1_STEPS:
+      step_stage = 1
+    return max(tok_stage, step_stage)
+
+  @staticmethod
+  def _budget_checkpoint_priority(defect: str) -> tuple[int, str]:
+    """P1-55: repair order: syntax first, then MEP gates, then IFC gates."""
+    s = str(defect or "")
+    code = s.split(":", 1)[0].strip()
+    if code == "C_PY_SYNTAX":
+      rank = 0
+    elif code == "C_MEP_CLASH":
+      rank = 1
+    elif code == "C_MEP_CONNECTIVITY":
+      rank = 2
+    elif code == "C_MEP_COVERAGE":
+      rank = 3
+    elif code.startswith("C_MEP_") or code == "C_SOLUTION_CRASH":
+      rank = 4
+    elif code.startswith("C_IFC_"):
+      rank = 5
+    elif code.startswith("C_"):
+      rank = 6
+    else:
+      rank = 7
+    return rank, s
+
+  async def _budget_checkpoint_text(self, stage: int) -> str:
+    """P1-55: exact residual defects + ordered repair plan at a budget
+    threshold, so the worker closes issues before the final gate/cap."""
+    syn = await self._latest_python_syntax_error()
+    if syn:
+      self._hc_syntax_error = syn
+    raw: list[str] = []
+    last = getattr(self, "hc_last", None)
+    if isinstance(last, dict):
+      raw = [str(d or "").strip() for d in (last.get("defects") or [])
+             if str(d or "").strip()]
+    if not raw:
+      # Fall back to the residual builder when no hc_last exists yet.
+      try:
+        rb = self._ifc_residual_nudge_block()
+      except Exception:  # pylint: disable=broad-except
+        rb = ""
+      for ln in str(rb or "").splitlines():
+        if ln.startswith("- "):
+          raw.append(ln[2:].strip())
+    seen: set[str] = set()
+    uniq = []
+    for d in raw:
+      if d not in seen:
+        seen.add(d)
+        uniq.append(d)
+    uniq.sort(key=self._budget_checkpoint_priority)
+    bullets = ""
+    if uniq:
+      bullets = "\n".join("- " + d[:900] for d in uniq[:6])
+    else:
+      bullets = ("- (hc_last has no recorded defects yet; run hc_ifc_run / "
+                 "hc_probe NOW to refresh the exact residual list)")
+    steps = int(getattr(self, "tool_rounds", 0) or 0)
+    tokens = int(getattr(self, "cum_prompt_tokens", 0) or 0)
+    cap = int(HC_HARD_PROMPT_TOKENS or 0)
+    cap_s = f"{tokens}/{cap}" if cap else f"{tokens}/off"
+    head = (
+        f"[harness gate] BUDGET CHECKPOINT #{stage} — stop exploring and "
+        "close the residual defects NOW while repair turns remain "
+        f"(tool_rounds={steps}, prompt_tokens={cap_s}). "
+        "Exact residual defects on disk (highest priority first):\n"
+        + bullets + "\nREPAIR ORDER:\n"
+        "1) If C_PY_SYNTAX / SYNTAX ERROR is listed: fix that exact line "
+        "FIRST and run `python3 -m py_compile <script>` (or hc_ifc_run) "
+        "until it compiles. Never write contract.json/truth_check.json/"
+        "hardchecks.json or a summary before syntax is clean.\n"
+        "2) Fix the exact C_MEP_* items: overlapping AABB pairs (entity + "
+        "IFC line), disconnected service components, row coverage gaps, or "
+        "unreached CRAHs; for non-MEP tasks fix C_IFC_*/C_SOLUTION_CRASH "
+        "schema/geometry/API defects at the listed entities/lines.\n"
+        "3) Re-run hc_ifc_run / hc_probe after each batch and confirm "
+        "syntax compiles, C_MEP_CLASH none, C_MEP_CONNECTIVITY PASS, "
+        "C_MEP_COVERAGE PASS (or hc_probe issues=0) before finalizing.\n"
+        "A final summary is NOT accepted while these defects remain."
+    )
+    syn_block = self._syntax_error_nudge_block(syn)
+    out = head
+    if syn_block:
+      out = syn_block + "\n" + out
+    try:
+      out += "\n" + self.state_line()
+    except Exception:  # pylint: disable=broad-except
+      pass
+    return out
+
+  async def maybe_budget_checkpoint(self) -> bool:
+    """P1-55: inject at most one proactive checkpoint per stage (1 and 2)."""
+    if not (HARDCHECK_ENABLED and HC_ROUNDS > 0):
+      return False
+    stage = self._budget_checkpoint_stage_now()
+    done = int(getattr(self, "_budget_checkpoint_stage", 0) or 0)
+    if stage <= done:
+      return False
+    # Do not append coaching text once the hard cap already forbids turns.
+    try:
+      hard_active, _hr = self._ifc_selfstop_hard_cap()
+    except Exception:  # pylint: disable=broad-except
+      hard_active = bool(getattr(self, "conv_hard_trigger", ""))
+    if hard_active:
+      return False
+    text = await self._budget_checkpoint_text(stage)
+    self._budget_checkpoint_stage = stage
+    probe = {
+        "stage": stage,
+        "tool_rounds": int(getattr(self, "tool_rounds", 0) or 0),
+        "cum_prompt_tokens": int(getattr(self, "cum_prompt_tokens", 0) or 0),
+        "thresholds": {
+            "steps": [HC_CHECKPOINT_STAGE1_STEPS,
+                      HC_CHECKPOINT_STAGE2_STEPS],
+            "hard_prompt_tokens": int(HC_HARD_PROMPT_TOKENS or 0),
+            "fracs": [HC_CHECKPOINT_STAGE1_FRAC,
+                      HC_CHECKPOINT_STAGE2_FRAC],
+        },
+    }
+    self._budget_checkpoint_probe = probe
+    self.messages.append({"role": "user", "content": text})
+    hc_log = getattr(self, "hc_log", None)
+    if isinstance(hc_log, list):
+      try:
+        hc_log.append({"t": _hc_now(), "event": "budget_checkpoint",
+                       "stage": stage,
+                       "tool_rounds": probe["tool_rounds"],
+                       "cum_prompt_tokens": probe["cum_prompt_tokens"]})
+      except Exception:  # pylint: disable=broad-except
+        pass
+    try:
+      log = getattr(getattr(self, "session", None), "log", None)
+      if callable(log):
+        await log(
+            f"v4 hc: budget checkpoint #{stage} injected "
+            f"(tool_rounds={probe['tool_rounds']} "
+            f"prompt_tokens={probe['cum_prompt_tokens']})"
+        )
+    except Exception:  # pylint: disable=broad-except
+      pass
+    save = getattr(self, "save_hc_state", None)
+    if callable(save):
+      try:
+        await save()
+      except Exception:  # pylint: disable=broad-except
+        pass
+    return True
+
+  async def gate_python_syntax_final(
+      self, text: str, left=None) -> str:
+    """P1-53: bounded syntax-only continuation gate for final answers.
+
+    Covers non-IFC Python script tasks as well as IFC tasks where the IFC
+    self-stop gate was skipped (hard cap / low time).  Returns 'nudge' while
+    the bounded syntax nudge budget remains, otherwise records
+    `syntax_final_rejected` and returns 'stop'.
+    """
+    if not (HARDCHECK_ENABLED and HC_ROUNDS > 0):
+      return "none"
+    info = await self._latest_python_syntax_error()
+    if not info:
+      return "none"
+    n = int(getattr(self, "_syntax_final_nudges", 0) or 0)
+    max_n = max(2, int(IFC_SELFSTOP_NUDGES))
+    margin = getattr(self, "finish_margin", FINISH_MARGIN_SEC)
+    hard_active = False
+    try:
+      hard_active, _hr = self._hc_hard_cap_status()
+    except Exception:  # pylint: disable=broad-except
+      hard_active = bool(getattr(self, "conv_hard_trigger", ""))
+    if n >= max_n or hard_active or (left is not None and left <= margin):
+      await self._mark_syntax_final_rejected(
+          "final_syntax_gate", info,
+          "stop_budget_exhausted" if n >= max_n else
+          ("stop_hard_cap" if hard_active else "stop_low_time"))
+      return "stop"
+    n += 1
+    self._syntax_final_nudges = n
+    block = self._syntax_error_nudge_block(info)
+    try:
+      state_text = self.state_line()
+    except Exception:  # pylint: disable=broad-except
+      state_text = "[state]"
+    self.messages.append({
+        "role": "user",
+        "content": (block + "\n[harness gate] Final answer NOT accepted: "
+                    "the Python deliverable still fails compile(). "
+                    f"Syntax repair turn #{n}/{max_n}. Fix the exact line above, "
+                    "run `python3 -m py_compile` (or hc_ifc_run) and only then "
+                    "finalize.\n" + state_text),
+    })
+    try:
+      log = getattr(getattr(self, "session", None), "log", None)
+      if callable(log):
+        await log(
+            f"v4 hc: syntax final gate nudge #{n}/{max_n} "
+            f"path={info.get('path')} line={info.get('line')}"
+        )
+    except Exception:  # pylint: disable=broad-except
+      pass
+    return "nudge"
 
   @staticmethod
   def _syntax_error_nudge_block(info: dict[str, str] | None) -> str:
@@ -10327,12 +11439,26 @@ class Agent:
           hard_cap_active=hard_active, hard_cap_reason=hard_reason,
           plan_only=plan_only, issues=issues, outcome="skip_low_time",
           digest_prev=prev, digest_now=digest, digest_label="not_checked")
+      if syntax_info:
+        await self._mark_syntax_final_rejected(
+            "ifc_selfstop_low_time", syntax_info, "stop_low_time")
+        return "stop"
       return "none"
     if hard_active:
       await self._ifc_selfstop_record(
           hard_cap_active=hard_active, hard_cap_reason=hard_reason,
-          plan_only=plan_only, issues=issues, outcome="skip_hard_cap",
+          plan_only=plan_only, issues=issues,
+          outcome=("stop_hard_cap_syntax" if syntax_info else "skip_hard_cap"),
           digest_prev=prev, digest_now=digest, digest_label="not_checked")
+      if syntax_info:
+        # P1-53: a hard cap forbids more repair turns, never turns an
+        # uncompilable deliverable into a normal acceptance.
+        await self._ifc_selfstop_log_stop(
+            f"hard cap active and Python SyntaxError unresolved at "
+            f"line {syntax_info.get('line', '?')}; syntax_final_rejected=1")
+        await self._mark_syntax_final_rejected(
+            "ifc_selfstop_hard_cap", syntax_info, "stop_hard_cap_syntax")
+        return "stop"
       return "none"
     if max_n <= 0 or n >= max_n:
       changed, label = self._ifc_selfstop_digest_cmp(prev, digest)
@@ -10344,7 +11470,13 @@ class Agent:
       await self._ifc_selfstop_log_stop(
           f"nudge budget exhausted (nudges={n}, max={max_n}; "
           f"issues={issues_s})")
-      if plan_only:
+      if syntax_info:
+        # P1-53 (AE offset 51903855135): never mark a syntax-broken final as
+        # an accepted plan-only summary; record the hard failure marker.
+        await self._mark_syntax_final_rejected(
+            "ifc_selfstop_budget_exhausted", syntax_info,
+            "stop_budget_exhausted")
+      elif plan_only:
         await self._mark_plan_only_final_accepted(
             "ifc_selfstop_budget_exhausted", frag,
             "stop_budget_exhausted")
@@ -10365,6 +11497,10 @@ class Agent:
           await self._ifc_selfstop_log_stop(
               f"deliverable digest missing after nudge #{n} "
               f"(nudges={n}, max={max_n})")
+          if syntax_info:
+            await self._mark_syntax_final_rejected(
+                "ifc_selfstop_digest_missing", syntax_info,
+                "stop_digest_missing")
           return "stop"
         # P1-47: a plan-only final is never accepted just because the digest
         # is unchanged/missing/changed; while budget remains, nudge again.
@@ -10382,6 +11518,10 @@ class Agent:
           await self._ifc_selfstop_log_stop(
               f"deliverable digest unchanged after nudge #{n} "
               f"(nudges={n}, max={max_n}; issues={issues_s})")
+          if syntax_info:
+            await self._mark_syntax_final_rejected(
+                "ifc_selfstop_digest_unchanged", syntax_info,
+                "stop_digest_unchanged")
           return "stop"
         outcome = f"nudge_{n + 1}_digest_unchanged"
         digest_prev_out, digest_now_out = prev, digest
@@ -10774,12 +11914,20 @@ class Agent:
     static_defects = [
         s for s in last_defects if self._is_ifc_static_lint_defect(s)
     ]
+    # P1-54: MEP diagnostics and syntax failures are produced by hc_ifc_run,
+    # not by the lightweight snapshot analyzer; keep them in every residual
+    # nudge so the worker sees exact entity STEP lines/clash pairs/components.
+    mep_defects = [
+        s for s in last_defects
+        if s.split(":", 1)[0].strip().startswith("C_MEP")
+        or s.startswith("C_PY_SYNTAX:")
+    ]
     defects: list[str] = []
     if has_analyze and rec is not None:
       # Analyzer defects must describe the CURRENT file on disk; stale hc_last
       # entities are intentionally dropped.  Rebuild from snapshot fields.
       fresh = _hc_ifc_defects(name or "model.ifc", rec)
-      for s in static_defects + [str(x) for x in fresh]:
+      for s in static_defects + mep_defects + [str(x) for x in fresh]:
         s = str(s or "").strip()
         code = s.split(":", 1)[0].strip()
         if ((code in IFC_SELFSTOP_HARD_CODES or code.startswith("C_IFC"))
@@ -11250,6 +12398,13 @@ class Agent:
       self.conv_rounds = max(0, self.conv_cap - 1)
       return text, True
     if ifc_gate == "stop":
+      return text, False
+    syn_info = await self._latest_python_syntax_error()
+    if syn_info:
+      # P1-53: cap/finish summary must not slip past an uncompilable Python
+      # deliverable via the non-plan accepted_summary path.
+      await self._mark_syntax_final_rejected(
+          "cap_finish", syn_info, "syntax_rejected_cap_finish")
       return text, False
     frag = self.incomplete_final_candidate(text)
     hard_active, hard_reason = self._hc_hard_cap_status()
@@ -12684,6 +13839,8 @@ class Agent:
              "timeout": Agent._hc_ifc_timeout(runtime_sec or default_timeout)}
       if not has_ifc:
         cfg["expect_ifc"] = False
+      if has_ifc and _task_requires_mep_diagnostics(raw_inst):
+        cfg["mep_diag"] = True
       return cfg
 
     for f in spec.get("files") or []:
@@ -12808,7 +13965,10 @@ class Agent:
         "codes": [],
     }
     ifc_cfg = self._hc_ifc_run_cfg()
-    if not spec.get("files") and not spec.get("archive") and not ifc_cfg:
+    mep_required = _task_requires_mep_diagnostics(
+        getattr(self, "session", None).instruction or "")
+    if (not spec.get("files") and not spec.get("archive")
+        and not ifc_cfg and not mep_required):
       return [], info
     snap = await self.hc_probe()
     if not snap:
@@ -12852,17 +14012,72 @@ class Agent:
           HC_IFC_RUN_SCRIPT, HC_IFC_RUN_PY, ifc_cfg, HC_IFC_RUN_TIMEOUT)
       ir = (idata or {}).get("ifc_run")
       if isinstance(ir, dict):
+        if mep_required:
+          ir["mep_required"] = True
+        # P1-54: run the local clash/connectivity/row+CRAH analyzer as a
+        # second helper on the exact IFC just written (same container/state
+        # dir).  Missing helper output fails closed as schema_only.
+        try:
+          _irc = int(ir.get("rc") or 0)
+        except Exception:  # pylint: disable=broad-except
+          _irc = 0
+        if (mep_required and isinstance(ir.get("model_path"), str)
+            and ir.get("model_path") and _irc == 0 and not ir.get("error")):
+          mdata = await self.hc_run_script(
+              HC_MEP_SCRIPT, HC_MEP_PY,
+              {"ifc_path": ir["model_path"]}, HC_MEP_TIMEOUT)
+          md = (mdata or {}).get("mep_diag")
+          if not isinstance(md, dict) or not md:
+            md = {
+                "scope": "schema_only", "schema_only": True,
+                "complete": False, "clash_pass": False,
+                "connectivity_pass": False, "coverage_pass": False,
+                "reason": "hc_mep.py produced no mep_diag"}
+          ir["mep_diag"] = md
+          await self.session.log(
+              "v4 hc M6: mep diag -> scope=%s complete=%s clash=%s conn=%s cov=%s"
+              % (md.get("scope"), md.get("complete"), md.get("clash_pass"),
+                 md.get("connectivity_pass"), md.get("coverage_pass")))
+        elif mep_required and not isinstance(ir.get("mep_diag"), dict):
+          ir["mep_diag"] = {
+              "scope": "schema_only", "schema_only": True,
+              "complete": False, "clash_pass": False,
+              "connectivity_pass": False, "coverage_pass": False,
+              "reason": "MEP diagnostics skipped (script rc/error/model_path)"}
         snap["ifc_run"] = ir
         info["ifc_run"] = {
             k: ir.get(k) for k in
-            ("ok", "rc", "sec", "ifs_available", "ifs_issues", "ifc_buildings")
+            ("ok", "rc", "sec", "ifs_available", "ifs_issues", "ifc_buildings",
+             "mep_required", "mep_diag")
         }
-        defects = list(defects) + _hc_ifc_run_defects(ir)
+        ifd = _hc_ifc_run_defects(ir)
+        defects = list(defects) + ifd
         await self.session.log(
             "v4 hc M6: ifc script run -> ok=%s rc=%s issues=%s defects=%d" % (
-                ir.get("ok"), ir.get("rc"), ir.get("ifs_issues"),
-                len(_hc_ifc_run_defects(ir))))
+                ir.get("ok"), ir.get("rc"), ir.get("ifs_issues"), len(ifd)))
+    if mep_required and not any(str(d).startswith("C_MEP_")
+                                for d in defects):
+      defects = list(defects) + [
+          "C_MEP_UNVERIFIED: task requires clash + connectivity + row/CRAH "
+          "coverage, but no local MEP diagnostics ran (schema-only PASS is "
+          "NOT a clash/connectivity pass)"]
     info["codes"] = sorted({d.split(":", 1)[0] for d in defects})
+    # P1-53: compile() is the source of truth for Python syntax.  A syntax
+    # error blocks contract acceptance (defect + metadata), rather than
+    # letting schema/contract checks pass around an uncompilable script.
+    syn_info = await self._latest_python_syntax_error()
+    self._hc_syntax_error = syn_info
+    if syn_info:
+      sd = self._syntax_defect(syn_info)
+      if sd and not any(str(d).startswith("C_PY_SYNTAX:")
+                        for d in defects):
+        defects = [sd] + list(defects)
+      info["codes"] = sorted({d.split(":", 1)[0] for d in defects})
+      await self.session.log(
+          f"v4 hc M6: Python syntax error blocks acceptance: "
+          f"{syn_info.get('path')} line {syn_info.get('line')} "
+          f"{syn_info.get('error')}"
+      )
     await self.hc_save_contract(spec, snap, defects)
     return defects, info
 
@@ -12886,6 +14101,13 @@ class Agent:
       await self.write_state(HC_CONTRACT_FILE, json.dumps({
           "contract": slim, "defects": defects,
           "snapshot_files": sorted((snap.get("files") or {}).keys()),
+          "syntax_error": dict(getattr(self, "_hc_syntax_error", None) or {}),
+          "syntax_final_rejected": bool(
+              getattr(self, "_syntax_final_rejected", False)),
+          "acceptance_blocked": bool(
+              getattr(self, "_syntax_final_rejected", False)
+              or getattr(self, "_hc_syntax_error", None)
+              or any(str(d).startswith("C_PY_SYNTAX:") for d in defects)),
       }, ensure_ascii=False)[:180000])
     except Exception:  # pylint: disable=broad-except
       pass
@@ -12980,9 +14202,23 @@ class Agent:
     except Exception as exc:  # pylint: disable=broad-except
       await self.session.log(f"v4 hc M5: validate failed ({str(exc)[:140]})")
       defects = []
+    syn_info = await self._latest_python_syntax_error()
+    if syn_info:
+      self._hc_syntax_error = syn_info
+      sd = self._syntax_defect(syn_info)
+      if sd and not any(str(d).startswith("C_PY_SYNTAX:")
+                        for d in defects):
+        defects = [sd] + list(defects)
     await self.write_state(
         HC_TRUTH_FILE,
-        json.dumps({"defects": defects, "ctx": ctx}, ensure_ascii=False)[:120000],
+        json.dumps({
+            "defects": defects, "ctx": ctx,
+            "syntax_error": dict(syn_info or {}),
+            "syntax_final_rejected": bool(
+                getattr(self, "_syntax_final_rejected", False)),
+            "acceptance_blocked": bool(
+                syn_info or getattr(self, "_syntax_final_rejected", False)),
+        }, ensure_ascii=False)[:120000],
     )
     return defects, ctx
 
@@ -13235,6 +14471,20 @@ class Agent:
           "failure_summary_final_accepted_probe": dict(
               getattr(self, "_failure_summary_final_accepted_probe", {})
               or {}),
+          # P1-53: a terminal final with an uncompilable Python deliverable
+          # is a hard failure marker, never a normal acceptance.
+          "syntax_error": dict(
+              getattr(self, "_hc_syntax_error", None) or {}),
+          "syntax_final_rejected": bool(
+              getattr(self, "_syntax_final_rejected", False)),
+          "syntax_final_rejected_probe": dict(
+              getattr(self, "_syntax_final_rejected_probe", {}) or {}),
+          "syntax_final_nudges": int(
+              getattr(self, "_syntax_final_nudges", 0) or 0),
+          "budget_checkpoint_stage": int(
+              getattr(self, "_budget_checkpoint_stage", 0) or 0),
+          "budget_checkpoint_probe": dict(
+              getattr(self, "_budget_checkpoint_probe", {}) or {}),
       }
       await self.write_state(HC_STATE_FILE, json.dumps(data, ensure_ascii=False))
     except Exception:  # pylint: disable=broad-except
@@ -13432,6 +14682,18 @@ class Agent:
       )
     except Exception as exc:  # pylint: disable=broad-except
       await self.session.log(f"v4 hc M6 failed ({str(exc)[:160]})")
+    syn_info = await self._latest_python_syntax_error()
+    self._hc_syntax_error = syn_info
+    if syn_info:
+      sd = self._syntax_defect(syn_info)
+      if sd and not any(str(d).startswith("C_PY_SYNTAX:")
+                        for d in defects):
+        defects.insert(0, sd)
+      await self.session.log(
+          f"v4 hc: Python syntax gate blocks hc_pass: "
+          f"{syn_info.get('path')} line {syn_info.get('line')} "
+          f"{syn_info.get('error')}"
+      )
     snap = self.hc_snapshot
     # M4: register precision-first
     try:
@@ -13470,7 +14732,7 @@ class Agent:
         await self.session.log(f"v4 hc M3 warning: {w[:200]}")
     except Exception as exc:  # pylint: disable=broad-except
       await self.session.log(f"v4 hc M3 failed ({str(exc)[:160]})")
-    defects = defects[:HC_MAX_DEFECTS]
+    defects = list(dict.fromkeys(defects))[:HC_MAX_DEFECTS]
     self.hc_last = {
         "round": self.hc_round, "defects": defects,
         "codes": [d.split(":", 1)[0] for d in defects],
@@ -13705,7 +14967,10 @@ class Agent:
         if left0 is None or VERIFY_BUDGET_SEC <= 0
         else left0 - VERIFY_BUDGET_SEC
     )
-    passed, issues = True, []
+    passed, issues = False, [
+        VERIFY_UNKNOWN_PREFIX + ": verifier produced no verdict "
+        "(fail-closed, NOT PASS)."
+    ]
     inspected, forced = 0, False
     forced_recompute, py_ran, forced_wrap = False, False, False
     forced_format = False
@@ -13725,21 +14990,56 @@ class Agent:
             left < stop_below
             or (budget_floor is not None and left < budget_floor)
         ):
-          await self.session.log("verifier: time budget used; verdict = PASS")
-          break
-        try:
-          reply = await self.complete(
-              tool_choice="auto", reserve=self.finish_margin
-          )
-        except (
-            OutOfTime,
-            CutOff,
-            openai.APIError,
-            StreamCut,
-            StreamBadRequest,
-        ) as exc:
+          passed = False
+          issues = [VERIFY_UNKNOWN_TIMEOUT]
           await self.session.log(
-              f"verifier: call failed ({str(exc)[:200]}); verdict = PASS"
+              "verifier: time budget used; verdict = HC_UNKNOWN timeout "
+              "(fail-closed, NOT PASS)"
+          )
+          break
+        # P1-53: timeout/API failure gets a bounded retry, then HC_UNKNOWN
+        # fail-closed (never PASS).
+        reply = None
+        call_err = None
+        attempts_used = 0
+        for _attempt in range(VERIFY_CALL_RETRIES):
+          attempts_used = _attempt + 1
+          try:
+            reply = await self.complete(
+                tool_choice="auto", reserve=self.finish_margin
+            )
+            call_err = None
+            break
+          except (
+              OutOfTime,
+              CutOff,
+              openai.APIError,
+              StreamCut,
+              StreamBadRequest,
+          ) as exc:
+            call_err = exc
+            left_now = self.session.time_left()
+            if left_now is not None and (
+                left_now < stop_below
+                or (budget_floor is not None and left_now < budget_floor)
+            ):
+              break
+            if _attempt + 1 < VERIFY_CALL_RETRIES:
+              await self.session.log(
+                  f"verifier: call failed ({str(exc)[:200]}); retry "
+                  f"{_attempt + 2}/{VERIFY_CALL_RETRIES}"
+              )
+        if reply is None:
+          passed = False
+          reason = (
+              f"{type(call_err).__name__}: {str(call_err)[:160]}"
+              if call_err is not None else "no reply"
+          )
+          issues = [VERIFY_UNKNOWN_CALL.format(
+              reason=reason, attempts=attempts_used)]
+          await self.session.log(
+              f"verifier: timeout/call failed ({reason}, attempts="
+              f"{attempts_used}); verdict = HC_UNKNOWN (fail-closed, NOT PASS)"
           )
           break
         calls = list(reply.calls.values())
@@ -13760,8 +15060,11 @@ class Agent:
                   "content": VERIFY_FORMAT_NOW,
               })
               continue
+            passed = False
+            issues = [VERIFY_UNKNOWN_NO_VERDICT]
             await self.session.log(
-                "verifier: no JSON verdict found; verdict = PASS"
+                "verifier: no JSON verdict found; verdict = HC_UNKNOWN "
+                "(fail-closed, NOT PASS)"
             )
             break
           passed, issues = verdict
@@ -13912,11 +15215,13 @@ class Agent:
       try:
         passed, issues, _detail = await self.verify()
         invalid = (not passed) and verify_invalid(issues)
+        unknown = (not passed) and verify_unknown(issues)
         await self.session.log(
             f"verifier round {self.verify_rounds}/{VERIFY_ROUNDS}: "
             + ("PASS" if passed else (
-                f"INVALID {issues!r}"[:800] if invalid
-                else f"FAIL {issues!r}"[:800]))
+                f"INVALID {issues!r}"[:800] if invalid else (
+                    f"UNKNOWN {issues!r}"[:800] if unknown
+                    else f"FAIL {issues!r}"[:800])))
             + " (convergence wrap-up; log only)"
         )
         if invalid:
