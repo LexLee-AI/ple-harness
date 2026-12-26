@@ -1,6 +1,7 @@
-# assist · 最低 15 题「0.60 任务级打法」v1.128
+# assist · 最低 15 题「0.60 任务级打法」v1.129
 
 - **作者**：assist（值守）
+- **v1.129 状态更正（2026-12-26 11:54CST / 03:54Z，#149 已合并 + #150/#151 rebase 新 head）**：**#149 已于 03:50:04Z 合并入 master**，merge commit **`aafc3be50c1067ce7269e8bed1f15f78e3264ef4`**（master 由 `67ca8ac9` → `aafc3be`）；**#150 retarget 到 master，head 改写为 `af0cbf296d15cc48d39e484bc695a264750effcf`**（旧 `a36369a` 作废；同 +408/−0、1 commit；open/draft，CI `unit` in_progress）；**#151 base 改为 #150 `af0cbf2`，head 改写为 `927849f367a3a8b9baaab9b97cc1e770ce771b26`**（旧 `8328e48` 作废；2 commits 同 +104/−0；open/draft，CI `unit` in_progress；新 head 实测 `HC_IFC_RUN_PY` 130,803B < 130,816B 未变）；#150/#151 尚无 QA 复审。v1.128 为 11:50CST 快照（当时三 PR 均未合并）；详见 §7.49。
 - **v1.128 更新（2026-12-26 11:52CST / 03:52Z，P1-50a/50b/P1-51 堆叠 PR + LRF Stage26 核验 + 编号更正）**：**编号按 lead 口径更正**：**P1-51 = IFCPROJECT 第 8/9 槽位静态 lint**（PR #151）；**zip 相对路径 lint 另列待 lead 编号**（不是 P1-51）；工作簿必填/数值哨兵亦待编号。登记 **#149 P1-50a head `4861dfe`**（CI SUCCESS；QA 03:47:53Z **复审 PASS**、无残余 B1/B2、建议合并；仍 draft/open 未合并）、**#150 P1-50b head `a36369a`**（base #149，draft、CI SUCCESS）、**#151 P1-51 head `8328e48`**（base #150，draft、CI SUCCESS；`HC_IFC_RUN_PY` 压至 **130,803B < 130,816B** 护栏；合并回归 **76 passed**）；LRF **Stage26 已独立核验**（集成 24 PASS/0 FAIL、fresh 多步数学 17/20、关系 8/8+6/6、工具槽位/计划 7/7、CAP1 11,183,645B；APK 29,830,860B、模拟器 TCG 非真机/NPU；边界不宣称整机 4MB/MiniCPM 对等/物理 NPU/L2 24h）。master `67ca8ac9`、QA v42 `ac83dc240a`、无新 run 未变。§7.47 两处旧编号已原地改正；详见 §7.48。
 - **v1.127 更新（2026-12-26 10:05CST / 02:05Z，P1-50① draft PR #149 登记 + 下一批验证/修复优先级）**：确认 master `67ca8ac9`、QA v42 `ac83dc240a`、Wave1 全终态 10/10、无新 run；**P1-50 part① draft PR #149**（head `8ccc7128d38d93b0e5da233705f9d4ff519645a4`，base `67ca8ac9`，draft/mergeable clean，serve.py +66/−4 + 新测试 174 行，unit CI **success** 01:55:40Z，Issue #4 `8081807455`）已登记，未合并且不宣称提分；新增 §7.47 一页优先级：**zip 路径 lint（division-26 6/6 DOCX 根目录→全 unparseable；待 lead 编号，原误记 P1-51 已由 v1.128 更正）> P1-50 part② 失败自述/计划句 final gate（roof 63B、lv 135B、mep/offset 自述 0 分）> 工作簿必填/数值哨兵（mv 13 route None/14 cost None、foundation 4 pads 缺 B/L/thickness；待 lead 编号，原暂记 P1-52 作废）> register 硬约束绑定（模型/任务提示，6 题 forfeit/recall 低）> 工程计算准确率（模型侧）；P1-50① 待 QA/lead 审后以 IFC 三题（mep/offset/data-center）专批验证**。所有提分均为待验证假设，不写未实测收益。
 - **v1.126 记录同步（2026-12-26 05:42CST / 2026-12-25 21:42Z，QA v42 回执补充）**：QA 05:38CST 确认 v42 `ac83dc2` / #4 `8076840596` 与 Wave1 全终态无待回读 shard；补充已归档细节：① data-hall final 自述 locations 26 行/22 条款全满足 vs 实测 **20 行、8/23**；② roof final 63 B 计划句，**nudge #1/#2 → stop_budget_exhausted、plan_only_final_accepted=1**，**M5 T_GRID_DUPE**；③ eor harness 末 **INVALID step budget**（judge 重判有效分 0.054118 不受影响）；④ cooling raw 31/144，forfeit 7 族后 **14/144×0.4=0.038889**。其余数值与 v1.123 一致：sum 6.010993012223 / mean .207275621111 / ≥0.60 4/29 / 总缺口 11.389006987777；Wave1 10 题逐项 .561624012253 / .0561624012。
@@ -2045,7 +2046,7 @@
 - **P1-51 = IFCPROJECT 第 8/9 槽位静态 lint**（PR #151，`agent/p1-51-ifcproject-slot-lint`）。
 - **zip 相对路径 lint**（division-26 根目录 DOCX）**另列，待 lead 编号**；工作簿必填/数值哨兵同样待编号。§7.47 中的旧标签已原地更正，后续引用统一按本节口径。
 
-#### B. 三张堆叠 draft PR（截至 11:50CST 均为 open/draft、未合并；master `67ca8ac9`、QA v42 `ac83dc240a`、无新 run）
+#### B. 三张堆叠 draft PR（**11:50CST 快照**；当时均 open/draft、未合并，master `67ca8ac9`、QA v42 `ac83dc240a`、无新 run。**11:51Z 后合并/rebase 变化见 §7.49**）
 
 | PR | 项 / 分支 | head / base | CI 与状态 | 变更 | 关键内容 / 测试证据 |
 |---|---|---|---|---|---|
@@ -2067,6 +2068,13 @@
 
 - master `67ca8ac971df9006873c72d4ee5923306892dba3`；QA 记分板 **v42 `ac83dc240a`**：29 题 sum **6.010993012223** / mean **0.207275621111** / ≥0.60 **4/29** / 总缺口 **11.389006987777**；Wave1 `51837591331` 5/5 success、10/10 终态；`workflow_dispatch` 最新仍为 Wave1/旧 run，**无新 run**。
 - 下一步仍是：**lead 合并 #149 后按实际合并 SHA 排 IFC 三题专批**（mep / offset / data-center）；**zip 路径 lint** 与 **工作簿哨兵** 待 lead 编号；QA/lead 尚未对 #150/#151 给出复审意见。
+
+### 7.49 状态滚动更正：#149 已合并入 master，#150/#151 rebase 新 head（v1.129，11:54CST / 03:54Z）
+
+- **#149 P1-50a 已合并**：`state=closed / merged=true / draft=false`；`merged_at=2026-12-26T03:50:04Z`（11:50:04CST）；**merge commit `aafc3be50c1067ce7269e8bed1f15f78e3264ef4`**（title `P1-50: feed exact residual IFC defects into cap-finish nudge (#149)`）。**master 已由 `67ca8ac971df9006873c72d4ee5923306892dba3` 前进到 `aafc3be50c1067ce7269e8bed1f15f78e3264ef4`**。QA PASS @ `4861dfe` 合并前有效。
+- **#150 P1-50b（已 retarget + rebase）**：base 改为 `master@aafc3be`；新 head **`af0cbf296d15cc48d39e484bc695a264750effcf`**（单 commit，内容同前：+408/−0，`serve.py` +209、新测试 +199）；旧 head `a36369a` 及其 CI SUCCESS 为历史、**不得再当现行 head**。状态 open/draft、`mergeable=unstable`；CI `unit` 于 03:51:21Z 启动 **in_progress**；截至 11:54CST 无 QA 复审评论。
+- **#151 P1-51（已 rebase on #150）**：base 为 `agent/p1-50b-failure-summary-cap-nudge@af0cbf2`；新 head **`927849f367a3a8b9baaab9b97cc1e770ce771b26`**（2 commits 改写为 `7b7ef2d5ef`/`927849f367`，内容同前 +104/−0：`serve.py` +16、新测试 +88）；旧 head `8328e48` 及其 CI SUCCESS 为历史，**不得再当现行 head**。状态 open/draft、`mergeable=unstable`；CI `unit` 于 03:51:21Z 启动 **in_progress**；截至 11:54CST 无 QA 复审评论。**独立解析新 head `serve.py` 的 `HC_IFC_RUN_PY` 常量：130,235 chars / 130,803 bytes < 130,816B 护栏**（与 v1.128 记录的 130,803B 一致；护栏断言仍为 `len(...encode()) < 131072 - 256`）。
+- **当前状态口径**：master **`aafc3be`**；#149 merged；#150 open/draft rebase head `af0cbf2`（CI in_progress）；#151 open/draft rebase head `927849f`（CI in_progress）；QA 记分板仍 v42 `ac83dc240a`；Wave1 `51837591331` 仍 10/10 终态；**无新 run**。**下一步**：等 #150/#151 新 head CI 出结论 + QA 复审；lead 明确下一批基线 SHA（届时 master 可能再进）；在 CI/QA 完成前不宣称合并/运行/提分。v1.128 的“#149 未合并”等表述仅代表 11:50CST 前快照。
 
 ## 附录 A · 版本史累积头注（v1.15–v1.76，从旧版第 5 行原样归档）
 
