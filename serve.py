@@ -10388,7 +10388,7 @@ class Agent:
     if hc_defs:
       parts.append(
           "Latest hard-check defects: "
-          + "; ".join(d[:260] for d in hc_defs[:3]) + "."
+          + "; ".join(d[:700] for d in hc_defs[:3]) + "."
       )
     parts.append(
         "A final summary is NOT accepted while these IFC defects remain and "
@@ -10677,6 +10677,65 @@ class Agent:
     frag, _kind = self._incomplete_final_match(text)
     return frag
 
+  def _ifc_residual_nudge_block(self) -> str:
+    """P1-50: exact residual IFC defects for cap/plan recovery nudges.
+
+    P1-48/P1-49 only fed a Python SyntaxError back into the continuation
+    nudge.  When a cap/hard-cap recovery turn was granted for an IFC task
+    whose hc_last still carried C_IFC_SCHEMA/C_IFC_NO_BODY/C_IFC_GEOM, the
+    generic "fix the deliverable" text did not say which entity/attribute or
+    schema pattern remained.  Surface the exact residual defect strings (which
+    already contain ifs_first entity ids/attribute names,
+    ifc_product_missing_placement_first and bad_ifc_schema_patterns) ahead of
+    the generic nudge, but only when the latest snapshot does not show a
+    clean IFC file (avoid feeding stale defects after a successful edit).
+    """
+    snap = getattr(self, "hc_snapshot", None)
+    snap_clean = False
+    if isinstance(snap, dict):
+      try:
+        has_ifc, has_analyze, snap_issues = self._ifc_selfstop_snapshot_issues(snap)
+        snap_clean = bool(has_ifc and has_analyze and not snap_issues)
+      except Exception:  # pylint: disable=broad-except
+        snap_clean = False
+    static_markers = (
+        "ifs_first", "bad_ifc_schema_patterns",
+        "ifc_product_missing_placement_first",
+    )
+    defects: list[str] = []
+    last = getattr(self, "hc_last", None)
+    if isinstance(last, dict):
+      for d in last.get("defects") or []:
+        s = str(d or "").strip()
+        code = s.split(":", 1)[0].strip()
+        if not ((code in IFC_SELFSTOP_HARD_CODES or code.startswith("C_IFC")) and s):
+          continue
+        # A snapshot with all analyzer counters at zero may still be missing
+        # static lint findings (they live only in hc_ifc_run's defect string);
+        # never suppress those exact residual markers.
+        if snap_clean and not any(m in s for m in static_markers):
+          continue
+        if s not in defects:
+          defects.append(s)
+    if not defects and isinstance(snap, dict):
+      try:
+        _has_ifc, _has_analyze, snap_issues = self._ifc_selfstop_snapshot_issues(snap)
+        defects = [f"C_IFC_SCHEMA: {x}" for x in snap_issues[:3]]
+      except Exception:  # pylint: disable=broad-except
+        defects = []
+    if not defects:
+      return ""
+    bullets = "\n".join("- " + d[:900] for d in defects[:3])
+    return (
+        "[harness gate] IFC RESIDUAL DEFECTS ON DISK — fix these EXACT items "
+        "before any summary:\n" + bullets + "\n"
+        "Your FIRST tool call MUST edit/write the deliverable file (not just "
+        "read_file / hc_probe / hc_ifc_run), fix the listed entities, attributes "
+        "and schema patterns in the script/model.ifc, then re-run the generator "
+        "and hc_ifc_run / hc_probe to confirm issues=0 before finishing. "
+        "Do NOT merely describe the fixes or return another plan sentence."
+    )
+
   async def nudge_incomplete_final(self, text: str, left, *,
                                    limit: int | None = None,
                                    counter: str = "_incomplete_final_nudges",
@@ -10745,17 +10804,20 @@ class Agent:
           "give a short final summary of the deliverables and results.\n"
           + extra + self.state_line()
       )
-    if syntax_block:
-      content = syntax_block + "\n" + content
+    ifc_block = self._ifc_residual_nudge_block()
+    prefix = "\n".join(x for x in (syntax_block, ifc_block) if x)
+    if prefix:
+      content = prefix + "\n" + content
     self.messages.append({"role": "user", "content": content})
     syntax_tag = (
         f" [syntax_error {syntax_info['error']} at {syntax_info['path']}:"
         f"{syntax_info['line']}]" if syntax_info else ""
     )
+    ifc_tag = " [ifc_residual_defects]" if ifc_block else ""
     await self.session.log(
         f"incomplete final answer nudge #{n + 1}"
         + (" (cap extra recovery)" if cap_attempt == 2 else "")
-        + f": {frag[:160]!r}{syntax_tag}"
+        + f": {frag[:160]!r}{syntax_tag}{ifc_tag}"
     )
     return True
 
