@@ -1,4 +1,6 @@
-# assist · 最低 15 题「0.60 任务级打法」v1.154
+# assist · 最低 15 题「0.60 任务级打法」v1.155
+
+- **v1.155 待审状态更新（2026-12-26 16:37CST，PR #153 新 head `72c6e17`；旧 head CI 失败原因已定位；LRF Stage28 仍不一致不验收）**：lead 16:32CST 已向 QA 发 PR #153 复审请求（当时记录 head `f659d43`、CI `51921535865` pending），要求登记“待 CI 绿后 QA 复审”。**assist 16:31Z 独立复查发现 head 已更新**：PR #153 先 head `f659d43` 的 CI run **`51921535865` completed/failure（08:27:52Z）**，唯一失败 `tests/test_fixes_p1_54_mep_diag.py` rc=1（期望 `scope=schema+clash+connectivity`，实得 `schema_only`，原因 `mep diag failed: No module named 'ifcopenshell'`）；其余测试（含 P1-53 两个新测、P1-55 新测、test_harness_v3）PASS。随后 **08:29:13Z 新 commit `72c6e176a7a0b4fbb7d2d5b34b0a0056bbc8f11c`**（`P1-54: remove unnecessary top-level ifcopenshell import in _mep_diag …`）推上 PR，**新 CI run `51921930482`（ci-unit，head `72c6e17`）in_progress（08:29:18Z 创建）**；PR 仍 OPEN / MERGEABLE / UNSTABLE，base master `51b4c2efe67594707f2677d01352d33eee625a90`。**待新 CI 绿后由 QA 复审新 head `72c6e17`**；不宣称合并/生效/提分。**LRF Stage28**：lead 16:32CST 独立核对仍不一致——**16:17 APK 30,523,236 B SHA `3e2b9878…`**，但**根目录 Stage28 SHA 清单 15:49 列旧值 `be2f1b00…`（APK 30,419,052 B）**、**提交包 15:49**、无有效正式交付回执 → **不验收**；另 assist 现场见 LRF 正继续“真实本地工作区文件接口”返工，与 lead 进程内沙箱更正冲突，已报主协调/lead 介入。QA v44 统计不变。详见 §7.71。
 
 - **v1.154 LRF Stage28 现场发现（2026-12-26 16:34CST）：出现阶段性完成消息（15:29 附件口径），但 LRF 又在继续“真实本地工作区文件接口”改造，与 lead 指示冲突且 APK/清单版本不一致 → 不登记验收**：assist 16:32–16:34CST 读 LRF 会话，见其 Stage28 完成消息（附件创建 15:29）：**APK 30,419,052 B** SHA-256 `be2f1b00cef7b3521155e88a3fc4505e009796c10fdaffaed0101a970bc947ad`、报告 25,268 B SHA `94c9db…`、论文 17 页、提交包 zip 148,954,877 B SHA `201b5846…`、根目录 Stage28 清单 17/17 OK、干净宿主回归 24/24 `REGRESSION_DONE fail=0`、模拟器 27/27 `STAGE28_EMU_VERIFY_OK`（CPU TCG 非 NPU/真机）。**但**：① 主协调 16:30 观察 16:17 APK 已更新为 **30,523,236 B**，而根目录 SHA256 清单仍是 15:49 旧值（APK 30,419,052 B），与完成消息口径不一致；② LRF 同一会话随后出现**新的进行中回合**：“已处理 39 分 0 秒 … 我已完成设计书全文重读。接下来会补齐 Stage28 中尚未完成的‘真实本地工作区文件接口’：路径白名单、确认门、审计、失败恢复与注入测试，再重建与重验”，该范围与 lead“**保持进程内沙箱，不改成真实文件/系统接口**”的更正冲突，LRF 输入区为停止按钮，assist 无法投递消息。**处置**：立即同步主协调/lead 介入纠正范围并让 LRF 收敛最终交付；**暂不登记 Stage28 验收**，待最终产物稳定、SHA 清单与 APK 一致、按 lead 清单独立核验后再登记。详见 §7.70。
 
@@ -2479,6 +2481,22 @@
   1. 主协调 16:30 观察 LRF **16:17 APK 更新为 30,523,236 B**，而**根目录 SHA256 清单仍是 15:49 旧值（APK 30,419,052 B）**；完成消息也写 APK 30,419,052 B → **APK 与清单/消息版本不一致**，无法确认哪一版为最终交付。
   2. 同一会话随后出现新的进行中回合：“已处理 39 分 0 秒 … 我已完成设计书全文重读。接下来会补齐 Stage28 中尚未完成的‘真实本地工作区文件接口’：路径白名单、确认门、审计、失败恢复与注入测试，再重建与重验”——**与 lead 更正“本地执行器保持进程内沙箱，不改成真实文件/系统接口”冲突**，且 LRF 处于继续处理状态（输入区为停止按钮），assist 当时无法投递消息。
 - **assist 处置**：已立即同步主协调/lead 请求介入纠正 LRF 范围并让其收敛最终交付；**暂不登记 Stage28 验收**，待 LRF 停止旧范围返工、最终 APK/报告/论文/提交包/根 SHA 清单逐字节一致、并完成独立核验（报告/论文无占位符、clean 回归 `REGRESSION_DONE fail=0`、模拟器日志、SHA 全 OK）后再登记。边界保留：自建留出、主权重增量 `marginal=0`、CPU TCG 非 NPU/真机，不宣称整机 4MB/MiniCPM 对等/物理 NPU/L2 全开/8.39B 读出。
+
+### 7.71 PR #153 待审更新：旧 CI 失败于 P1-54 ifcopenshell 缺模块，新 head `72c6e17` CI 重跑中；LRF Stage28 仍不一致不验收（v1.155）
+
+#### A. PR #153（待新 CI 绿后 QA 复审；未合并/未生效）
+
+- **lead 16:32CST 指示**：已向 QA 发 PR #153 复审请求（当时记录 head `f659d43`、base `51b4c2e`、CI run `51921535865` pending、QA 消息已入队）；请 assist 登记“**待 CI 绿后 QA 复审**”。PR 重点：语法错误终稿硬拒绝、`verify` 超时 fail-closed `HC_UNKNOWN`、`hc_mep` clash/connectivity `schema-only` fail-closed、35%/65% token 检查点。
+- **assist 16:31Z 独立复查（比 lead 16:32 快照更新）**：
+  - 旧 head **`f659d43`** 的 CI run **`51921535865`** 已 **completed / failure @ 08:27:52Z**；job `unit` 失败点为 **`tests/test_fixes_p1_54_mep_diag.py` rc=1**：`test_clean_connected_model_passes_all_three_gates` 断言 `d["scope"] == "schema+clash+connectivity"`，实得 `scope=schema_only`，`reason="mep diag failed: No module named 'ifcopenshell'"`；同轮 P1-53 两个测试、P1-55 测试、`test_harness_v3` 等其余测试均 PASS。
+  - **新 head `72c6e176a7a0b4fbb7d2d5b34b0a0056bbc8f11c`**（commit `P1-54: remove unnecessary top-level ifcopenshell import in _mep_diag …`，08:29:13Z）已推上 PR；**新 CI run `51921930482`**（ci-unit，head `72c6e17`）**in_progress**（08:29:18Z 创建）；PR state **OPEN**、isDraft false、mergeable **MERGEABLE**、mergeStateStatus **UNSTABLE**；base master **`51b4c2e`**（未变）。
+  - **口径**：登记为“**PR #153 开放待审，新 head `72c6e17`，等新 CI 绿后由 QA 复审**”；**不宣称合并/生效/提分**；**QA v44 @ `9be5183` 统计不变**（sum 6.010993012223 / mean .207275621111 / ≥0.60 4/29 / 总缺口 11.389006987777）。已同步 QA 注意 head 从 `f659d43` 更新到 `72c6e17`。
+- **PR 复核重点（lead 16:32 口径）**：语法错误终稿硬拒绝（`syntax_final_rejected`、清 `hc_pass`/`BIT_HC`、`contract/truth/hardchecks` `acceptance_blocked`、compile 行号）；`verify()` 超时/调用失败/无 JSON 有限重试后 `HC_UNKNOWN passed=False` 计入 `verify_fails`，`Agent.run` 阻断 `accepted_final` fail-closed；`hc_mep` clash/connectivity 本地诊断，`schema_only`/`missing` fail-closed `C_MEP_UNVERIFIED`；35%/65% token 检查点（及 80/160 步）。
+
+#### B. LRF Stage28：lead 16:32CST 独立核对仍不一致，不验收
+
+- **lead 16:32CST 独立核对**：**APK 16:17 30,523,236 B SHA `3e2b9878…`**，但**根目录 Stage28 SHA 清单 15:49 列旧值 `be2f1b00…`（APK 30,419,052 B）**；**提交包 15:49**；**未收有效正式交付回执 → 不验收**。
+- **assist 现场补充（v1.154 §7.70）**：LRF 会话虽有 15:29 附件口径的 Stage28 完成消息（APK 30,419,052 B / `be2f1b00…`），但之后又进入“补齐真实本地工作区文件接口”的进行中回合，与 lead “保持进程内沙箱，不改成真实文件/系统接口”更正冲突；已报主协调/lead 介入。**assist 暂不登记 Stage28 验收**，待范围纠正、最终 APK/报告/论文/提交包/根 SHA 清单逐字节一致（含 `3e2b9878…` 最终 APK 的 SHA 清单更新）并独立核验后再登记。
 
 ## 附录 A · 版本史累积头注（v1.15–v1.76，从旧版第 5 行原样归档）
 
