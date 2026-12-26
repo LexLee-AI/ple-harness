@@ -3368,6 +3368,10 @@ IFC_SELFSTOP_BOOL_KEYS = (
 HC_PROBE_SCRIPT = "hc_probe.py"
 HC_IFC_RUN_SCRIPT = "hc_ifc_run.py"
 HC_MEP_SCRIPT = "hc_mep.py"
+# P1-56: syntax repair mode + helper dedup constants
+SYNTAX_REPAIR_STALL_LIMIT = int(os.environ.get("SYNTAX_REPAIR_STALL_LIMIT", "3"))
+SYNTAX_REPAIR_FORCED_LIMIT = int(os.environ.get("SYNTAX_REPAIR_FORCED_LIMIT", "3"))
+SYNTAX_BOUNCE_MAX = int(os.environ.get("SYNTAX_BOUNCE_MAX", "2"))
 HC_MEP_TIMEOUT = int(os.environ.get("HC_MEP_TIMEOUT", "180"))
 HC_IFC_RUN_TIMEOUT = int(os.environ.get("HC_IFC_RUN_TIMEOUT", "540"))
 HC_CORPUS_SCRIPT = "hc_corpus.py"
@@ -10151,6 +10155,20 @@ class Agent:
     self._syntax_final_rejected_probe: dict[str, Any] = {}
     self._syntax_final_nudges = 0
     self._hc_syntax_error: dict[str, Any] | None = None
+    # P1-56: syntax repair mode, syntax bounces, helper/read dedup counters.
+    self._syntax_repair_mode = False
+    self._syntax_repair_rounds = 0
+    self._syntax_repair_stall_rounds = 0
+    self._syntax_forced_repair = False
+    self._syntax_forced_rounds = 0
+    self._syntax_repair_digest = ""
+    self._syntax_repair_error_sig = ""
+    self._syntax_bounces = 0
+    self._helper_rewrite_count = 0
+    self._helper_write_bytes = 0
+    self._helper_rewrite_blocked_count = 0
+    self._read_digest_cache: dict[str, str] = {}
+    self._read_unchanged_hits = 0
     self._budget_checkpoint_stage = 0
     self._budget_checkpoint_probe: dict[str, Any] = {}
     # P1-45 R203c: baseline deliverable snapshot at task start, used to
@@ -10202,6 +10220,14 @@ class Agent:
           f"; [hc] round {self.hc_round}/{HC_ROUNDS}"
           + (" pass" if self.hc_pass else "")
       )
+    if HARDCHECK_ENABLED and HC_ROUNDS > 0:
+      line += (
+          f"; HELPERS READY: {self.state_path(HC_PROBE_SCRIPT)}, "
+          f"{self.state_path(HC_IFC_RUN_SCRIPT)} — DO NOT rewrite; "
+          "invoke directly"
+      )
+    if getattr(self, "_syntax_repair_mode", False):
+      line += "; [syntax_repair_mode] ACTIVE — edit the failing script first"
     return line
 
   async def run(self) -> str:
@@ -10240,6 +10266,10 @@ class Agent:
     await self.session.log(
         "grading: kind=%s matched_by=%s" % (
             self.grading_kind, self.grading_matched_by))
+    try:
+      await self.ensure_hc_helpers()
+    except Exception:  # pylint: disable=broad-except
+      pass
     if self.rubric_layer:
       await self.extract_ledger()
     else:
@@ -10593,6 +10623,28 @@ class Agent:
       left = self.session.time_left()
       if left is not None:
         self.messages[-1]["content"] += f"\n[{int(left // 60)} minutes left]"
+      # P1-56 P0-1/P1-1: syntax repair mode is evaluated after every tool
+      # round (not only at final/cap), and can reject early on no progress.
+      if HARDCHECK_ENABLED and HC_ROUNDS > 0:
+        try:
+          syn_status = await self.syntax_repair_after_tool_round()
+        except Exception as exc:  # pylint: disable=broad-except
+          await self.session.log(
+              f"v4 hc: syntax repair check failed ({str(exc)[:160]})")
+          syn_status = "ok"
+        if syn_status == "reject":
+          syn_info = getattr(self, "_hc_syntax_error", None) or {}
+          await self._mark_syntax_final_rejected(
+              "syntax_repair_stall", syn_info,
+              "stop_syntax_stall_early")
+          await self.session.log(
+              "syntax_repair_early_reject=1 "
+              f"source=syntax_repair_stall line={syn_info.get('line', '?')}")
+          return (
+              getattr(getattr(self, "session", None),
+                      "final_message", "") or
+              "SyntaxError unresolved; terminated early."
+          )
       if self.prompt_tokens > self.compact_at():
         await self.compact()
       self.tool_rounds += 1
@@ -11450,11 +11502,18 @@ class Agent:
       hard_active, _hr = self._hc_hard_cap_status()
     except Exception:  # pylint: disable=broad-except
       hard_active = bool(getattr(self, "conv_hard_trigger", ""))
-    if n >= max_n or hard_active or (left is not None and left <= margin):
+    low_time = left is not None and left <= margin
+    if low_time:
+      await self._mark_syntax_final_rejected(
+          "final_syntax_gate", info, "stop_low_time")
+      return "stop"
+    if hard_active and self._syntax_bounce_ready(left):
+      if await self._arm_syntax_bounce(info, "final_syntax_gate"):
+        return "nudge"
+    if n >= max_n or hard_active:
       await self._mark_syntax_final_rejected(
           "final_syntax_gate", info,
-          "stop_budget_exhausted" if n >= max_n else
-          ("stop_hard_cap" if hard_active else "stop_low_time"))
+          "stop_budget_exhausted" if n >= max_n else "stop_hard_cap")
       return "stop"
     n += 1
     self._syntax_final_nudges = n
@@ -11506,6 +11565,352 @@ class Agent:
         "before any other IFC repair or verification."
     )
     return block
+
+  # --- P1-56: syntax repair mode / syntax bounces / helper dedup ---
+
+  def _syntax_script_basenames(self) -> set[str]:
+    names = set()
+    syn = getattr(self, "_hc_syntax_error", None)
+    if isinstance(syn, dict) and syn.get("path"):
+      names.add(posixpath.basename(str(syn.get("path"))))
+    for p in getattr(self, "deliverables", None) or []:
+      if str(p).lower().endswith(".py"):
+        names.add(posixpath.basename(str(p)))
+    return names
+
+  def _syntax_failing_abs_path(self, syn: dict[str, Any]) -> str:
+    rel = str(syn.get("path") or "solution.py")
+    try:
+      return posixpath.normpath(self.path(rel))
+    except Exception:  # pylint: disable=broad-except
+      return posixpath.normpath(rel)
+
+  def _syntax_path_matches(self, path: Any,
+                           syn: dict[str, Any]) -> bool:
+    p = str(path or "").strip()
+    if not p:
+      return False
+    try:
+      got = posixpath.normpath(self.path(p))
+    except Exception:  # pylint: disable=broad-except
+      got = posixpath.normpath(p)
+    return got == self._syntax_failing_abs_path(syn)
+
+  def _syntax_repair_allowed(self, name: str, args: dict[str, Any]) -> bool:
+    syn = getattr(self, "_hc_syntax_error", None)
+    if not isinstance(syn, dict) or not syn:
+      syn = {"path": "solution.py"}
+    if getattr(self, "_syntax_forced_repair", False):
+      # P0-1 forced phase: only a direct edit/write of the failing script
+      # (exact normalized full path, never basename-only).
+      if name in ("write_file", "edit_file"):
+        return self._syntax_path_matches(args.get("path"), syn)
+      return False
+    if name in ("write_file", "edit_file"):
+      return self._syntax_path_matches(args.get("path"), syn)
+    if name == "read_file":
+      return self._syntax_path_matches(args.get("path"), syn)
+    if name == "bash":
+      # P1-56 B1-1: strict single-command whitelist. Only an optional safe
+      # `cd <path> &&` plus one `python3 -m py_compile <failing.py>` is
+      # allowed; no ; > & | redirects, newlines, substitutions, or chaining.
+      # Target must resolve to the exact failing script path (not basename).
+      cmd = str(args.get("command") or "").strip()
+      if not cmd or "\n" in cmd or "\r" in cmd:
+        return False
+      m = re.fullmatch(
+          r"(?:cd\s+([A-Za-z0-9_./-]+)\s+&&\s+)?"
+          r"python3\s+-m\s+py_compile\s+([A-Za-z0-9_./-]+)",
+          cmd)
+      if not m:
+        return False
+      cd_path, target = m.group(1) or "", m.group(2)
+      if ".." in cd_path.split("/") or ".." in target.split("/"):
+        return False
+      try:
+        if cd_path:
+          cd_abs = self.path(cd_path)
+          if not cd_path.startswith("/"):
+            cd_abs = self.path(cd_path)
+          target_abs = (target if target.startswith("/")
+                        else posixpath.join(cd_abs, target))
+        else:
+          target_abs = self.path(target)
+        return (posixpath.normpath(target_abs)
+                == self._syntax_failing_abs_path(syn))
+      except Exception:  # pylint: disable=broad-except
+        return False
+    return False
+
+  async def _syntax_pre_tool_gate(
+      self, name: str, args: dict[str, Any]) -> str | None:
+    """P1-56 P0-1: while a Python deliverable fails compile(), force the
+    next tool call to be a direct edit/write of that script, py_compile, or
+    a bounded read of that script.  Metadata/helper writes and hc helper
+    re-runs return a concise two-line error instead."""
+    if not (HARDCHECK_ENABLED and HC_ROUNDS > 0):
+      return None
+    syn = await self._latest_python_syntax_error()
+    if not syn:
+      return None
+    self._hc_syntax_error = syn
+    self._syntax_repair_mode = True
+    if self._syntax_repair_allowed(name, args):
+      return None
+    path = str(syn.get("path") or "solution.py")
+    line = str(syn.get("line") or "?")
+    err = str(syn.get("error") or "SyntaxError")
+    await self.session.log(
+        f"syntax_repair_mode blocked tool={name} path={path} line={line} "
+        "reason=fix_syntax_first"
+    )
+    return (
+        f"error: syntax_repair_mode active — fix `{path}` line {line} "
+        f"first ({err}).\n"
+        f"blocked {name}; next: edit/write `{path}` around line {line}, "
+        f"then run `python3 -m py_compile {path}`."
+    )
+
+  async def _syntax_script_digest(self, syn: dict[str, Any]) -> str:
+    raw = None
+    rel = str(syn.get("path") or "solution.py")
+    cands = []
+    try:
+      cands.append(self.path(rel))
+    except Exception:  # pylint: disable=broad-except
+      pass
+    cands.append(rel)
+    reader = getattr(getattr(self, "session", None), "read_file", None)
+    if callable(reader):
+      for c in cands:
+        try:
+          raw = await reader(c)
+          if raw is not None:
+            break
+        except Exception:  # pylint: disable=broad-except
+          continue
+    if isinstance(raw, (bytes, bytearray)):
+      data = bytes(raw)
+    elif raw is not None:
+      data = str(raw).encode("utf-8", "replace")
+    else:
+      data = (str(syn.get("text") or "") + str(syn.get("error") or "")).encode()
+    return hashlib.sha256(data).hexdigest() if data else ""
+
+  async def ensure_hc_helpers(self) -> None:
+    """P1-56 P0-2: materialize helper scripts once and announce them."""
+    if not (HARDCHECK_ENABLED and HC_ROUNDS > 0):
+      return
+    for name, body in (
+        (HC_PROBE_SCRIPT, HC_PROBE_PY),
+        (HC_IFC_RUN_SCRIPT, HC_IFC_RUN_PY),
+        (HC_MEP_SCRIPT, HC_MEP_PY),
+    ):
+      try:
+        cur = await self.read_state(name)
+        if cur != body:
+          await self.write_state(name, body)
+      except Exception:  # pylint: disable=broad-except
+        pass
+
+  def _syntax_bounce_ready(self, left=None) -> bool:
+    if getattr(self, "_syntax_final_rejected", False):
+      return False
+    if int(getattr(self, "_syntax_bounces", 0) or 0) >= SYNTAX_BOUNCE_MAX:
+      return False
+    margin = getattr(self, "finish_margin", FINISH_MARGIN_SEC)
+    if left is not None and left <= margin:
+      return False
+    if getattr(self, "convergence", False) and int(
+        getattr(self, "conv_cap", 0) or 0) <= 0:
+      return False
+    return True
+
+  async def _arm_syntax_bounce(
+      self, info: dict[str, Any], source: str) -> bool:
+    """P0-1: spend one independent syntax bounce (max 2) even under a
+    prompt hard cap; never consumes the ordinary fatal_bounce_count."""
+    if not self._syntax_bounce_ready(self.session.time_left() if hasattr(
+        getattr(self, "session", None), "time_left") else None):
+      return False
+    n = int(getattr(self, "_syntax_bounces", 0) or 0) + 1
+    self._syntax_bounces = n
+    self._syntax_repair_mode = True
+    self._syntax_repair_stall_rounds = 0
+    self._syntax_forced_repair = False
+    self._syntax_forced_rounds = 0
+    # Grant one real turn (up to 2 bounces total) even when the ordinary
+    # convergence cap is already reached; never exceed conv_cap.
+    if int(getattr(self, "conv_cap", 0) or 0) > 0:
+      self.conv_rounds = min(
+          int(getattr(self, "conv_rounds", 0) or 0),
+          max(0, int(self.conv_cap) - 1))
+    self._hc_syntax_error = info
+    self._syntax_repair_error_sig = (
+        f"{info.get('path')}:{info.get('line')}:{info.get('error')}:"
+        f"{info.get('text')}")
+    block = self._syntax_error_nudge_block(info)
+    try:
+      state = self.state_line()
+    except Exception:  # pylint: disable=broad-except
+      state = "[state]"
+    msg = (
+        block + "\n[harness gate] SYNTAX BOUNCE "
+        f"{n}/{SYNTAX_BOUNCE_MAX} ({source}): syntax repair mode is ACTIVE "
+        f"(conv_rounds={int(getattr(self, 'conv_rounds', 0) or 0)}/"
+        f"{int(getattr(self, 'conv_cap', 0) or 0)}). Do NOT write metadata "
+        "or helper scripts and do NOT rerun hc_probe/hc_ifc_run; directly "
+        f"edit `{info.get('path', 'solution.py')}` around line "
+        f"{info.get('line', '?')}, then run `python3 -m py_compile "
+        f"{info.get('path', 'solution.py')}`.\n" + state
+    )
+    self.messages.append({"role": "user", "content": msg})
+    try:
+      log = getattr(getattr(self, "session", None), "log", None)
+      if callable(log):
+        await log(
+            f"v4 hc: syntax_bounce #{n}/{SYNTAX_BOUNCE_MAX} source={source} "
+            f"path={info.get('path')} line={info.get('line')} "
+            "fatal_bounce_count_unchanged=1"
+        )
+    except Exception:  # pylint: disable=broad-except
+      pass
+    return True
+
+  async def syntax_repair_after_tool_round(self) -> str:
+    """P0-1/P1-1: inspect Python compile status after every worker tool
+    round.  Enters syntax repair mode immediately, escalates after 3
+    unchanged-digest rounds to forced repair, and rejects early after 3
+    forced rounds instead of burning the remaining convergence budget."""
+    if not (HARDCHECK_ENABLED and HC_ROUNDS > 0):
+      return "ok"
+    syn = await self._latest_python_syntax_error()
+    mode = bool(getattr(self, "_syntax_repair_mode", False))
+    if not syn:
+      if mode:
+        self._syntax_repair_mode = False
+        self._syntax_repair_stall_rounds = 0
+        self._syntax_forced_repair = False
+        self._syntax_forced_rounds = 0
+        self._syntax_repair_error_sig = ""
+        try:
+          log = getattr(getattr(self, "session", None), "log", None)
+          if callable(log):
+            await log("v4 hc: syntax_repair_mode resolved (compile clean)")
+        except Exception:  # pylint: disable=broad-except
+          pass
+      return "ok"
+    self._hc_syntax_error = syn
+    self._syntax_repair_mode = True
+    digest = await self._syntax_script_digest(syn)
+    sig = f"{syn.get('path')}:{syn.get('line')}:{syn.get('error')}:{syn.get('text')}"
+    prev_digest = str(getattr(self, "_syntax_repair_digest", "") or "")
+    first = not mode
+    if first:
+      self._syntax_repair_rounds = 0
+      self._syntax_repair_stall_rounds = 0
+      self._syntax_forced_repair = False
+      self._syntax_forced_rounds = 0
+      self._syntax_repair_digest = digest
+      self._syntax_repair_error_sig = sig
+      block = self._syntax_error_nudge_block(syn)
+      try:
+        state = self.state_line()
+      except Exception:  # pylint: disable=broad-except
+        state = "[state]"
+      self.messages.append({
+          "role": "user",
+          "content": (
+              block + "\n[harness gate] SYNTAX REPAIR MODE ACTIVE — "
+              "metadata/helper writes and hc_probe/hc_ifc_run reruns are "
+              f"blocked until `{syn.get('path', 'solution.py')}` compiles. "
+              f"Directly edit around line {syn.get('line', '?')} and run "
+              f"`python3 -m py_compile {syn.get('path', 'solution.py')}`.\n"
+              + state
+          ),
+      })
+      try:
+        log = getattr(getattr(self, "session", None), "log", None)
+        if callable(log):
+          await log(
+              "v4 hc: syntax_repair_mode ON "
+              f"path={syn.get('path')} line={syn.get('line')} "
+              f"error={syn.get('error')}"
+          )
+      except Exception:  # pylint: disable=broad-except
+        pass
+      return "nudge"
+    self._syntax_repair_rounds = int(
+        getattr(self, "_syntax_repair_rounds", 0) or 0) + 1
+    unchanged = bool(digest and prev_digest and digest == prev_digest)
+    if not unchanged:
+      self._syntax_repair_stall_rounds = 0
+    else:
+      self._syntax_repair_stall_rounds = int(
+          getattr(self, "_syntax_repair_stall_rounds", 0) or 0) + 1
+    if bool(getattr(self, "_syntax_forced_repair", False)):
+      self._syntax_forced_rounds = int(
+          getattr(self, "_syntax_forced_rounds", 0) or 0) + 1
+      self._syntax_repair_digest = digest or prev_digest
+      if self._syntax_forced_rounds >= SYNTAX_REPAIR_FORCED_LIMIT:
+        try:
+          log = getattr(getattr(self, "session", None), "log", None)
+          if callable(log):
+            await log(
+                "v4 hc: syntax_forced_repair exhausted "
+                f"rounds={self._syntax_forced_rounds} "
+                f"line={syn.get('line')} -> early syntax_final_rejected"
+            )
+        except Exception:  # pylint: disable=broad-except
+          pass
+        return "reject"
+      self._syntax_repair_error_sig = sig
+      return "nudge"
+    if self._syntax_repair_stall_rounds >= SYNTAX_REPAIR_STALL_LIMIT:
+      self._syntax_forced_repair = True
+      self._syntax_forced_rounds = 0
+      self._syntax_repair_digest = digest or prev_digest
+      self._syntax_repair_error_sig = sig
+      block = self._syntax_error_nudge_block(syn)
+      try:
+        forced_state = self.state_line()
+      except Exception:  # pylint: disable=broad-except
+        forced_state = "[state]"
+      self.messages.append({
+          "role": "user",
+          "content": (
+              block + "\n[harness gate] SYNTAX FORCED REPAIR: the failing "
+              f"script digest stayed unchanged for "
+              f"{self._syntax_repair_stall_rounds} tool round(s). Only a "
+              f"direct edit/write of `{syn.get('path', 'solution.py')}` is "
+              "allowed now; 3 rounds remain before early "
+              "syntax_final_rejected. Do not call any other tool.\n"
+              + forced_state
+          ),
+      })
+      try:
+        log = getattr(getattr(self, "session", None), "log", None)
+        if callable(log):
+          await log(
+              "v4 hc: syntax_forced_repair ON "
+              f"stall_rounds={self._syntax_repair_stall_rounds} "
+              f"line={syn.get('line')}"
+          )
+      except Exception:  # pylint: disable=broad-except
+        pass
+      return "nudge"
+    if sig != str(getattr(self, "_syntax_repair_error_sig", "") or ""):
+      self._syntax_repair_error_sig = sig
+      self.messages.append({
+          "role": "user",
+          "content": self._syntax_error_nudge_block(syn)
+          + "\n[harness gate] syntax error still present; fix the exact "
+          f"line above and run `python3 -m py_compile "
+          f"{syn.get('path', 'solution.py')}`.",
+      })
+    self._syntax_repair_digest = digest or prev_digest
+    self._syntax_repair_error_sig = sig
+    return "nudge"
 
   async def gate_ifc_unresolved_final(self, text: str, left=None) -> str:
     """P1-43: bounded continuation nudge for a self-stop with IFC defects open.
@@ -11576,6 +11981,16 @@ class Agent:
         return "stop"
       return "none"
     if hard_active:
+      if syntax_info and self._syntax_bounce_ready(left):
+        # P1-56 P0-1: independent syntax bounce budget (max 2), even under a
+        # prompt hard cap; never consumes fatal_bounce_count.
+        await self._ifc_selfstop_record(
+            hard_cap_active=hard_active, hard_cap_reason=hard_reason,
+            plan_only=plan_only, issues=issues, outcome="syntax_bounce",
+            digest_prev=prev, digest_now=digest, digest_label="not_checked")
+        if await self._arm_syntax_bounce(
+            syntax_info, "ifc_selfstop_hard_cap"):
+          return "nudge"
       await self._ifc_selfstop_record(
           hard_cap_active=hard_active, hard_cap_reason=hard_reason,
           plan_only=plan_only, issues=issues,
@@ -12552,6 +12967,20 @@ class Agent:
       return text, False
     syn_info = await self._latest_python_syntax_error()
     if syn_info:
+      if self._syntax_bounce_ready(left):
+        if await self._arm_syntax_bounce(syn_info, "cap_finish"):
+          self.messages.insert(-1, {"role": "assistant", "content": text})
+          if int(getattr(self, "conv_cap", 0) or 0) > 0:
+            self.conv_rounds = min(
+                int(getattr(self, "conv_rounds", 0) or 0),
+                max(0, int(self.conv_cap) - 1))
+          try:
+            safe = getattr(self, "save_hc_state", None)
+            if callable(safe):
+              await safe()
+          except Exception:  # pylint: disable=broad-except
+            pass
+          return text, True
       # P1-53: cap/finish summary must not slip past an uncompilable Python
       # deliverable via the non-plan accepted_summary path.
       await self._mark_syntax_final_rejected(
@@ -14639,6 +15068,26 @@ class Agent:
               getattr(self, "_syntax_final_rejected_probe", {}) or {}),
           "syntax_final_nudges": int(
               getattr(self, "_syntax_final_nudges", 0) or 0),
+          "syntax_repair_mode": bool(
+              getattr(self, "_syntax_repair_mode", False)),
+          "syntax_repair_rounds": int(
+              getattr(self, "_syntax_repair_rounds", 0) or 0),
+          "syntax_repair_stall_rounds": int(
+              getattr(self, "_syntax_repair_stall_rounds", 0) or 0),
+          "syntax_forced_repair": bool(
+              getattr(self, "_syntax_forced_repair", False)),
+          "syntax_forced_rounds": int(
+              getattr(self, "_syntax_forced_rounds", 0) or 0),
+          "syntax_bounces": int(
+              getattr(self, "_syntax_bounces", 0) or 0),
+          "helper_rewrite_count": int(
+              getattr(self, "_helper_rewrite_count", 0) or 0),
+          "helper_write_bytes": int(
+              getattr(self, "_helper_write_bytes", 0) or 0),
+          "helper_rewrite_blocked_count": int(
+              getattr(self, "_helper_rewrite_blocked_count", 0) or 0),
+          "read_unchanged_hits": int(
+              getattr(self, "_read_unchanged_hits", 0) or 0),
           # P1-53 B1-3: single acceptance_blocked flag for hardchecks.json,
           # coherent with contract.json / truth_check.json.
           "acceptance_blocked": bool(
@@ -14827,6 +15276,12 @@ class Agent:
     if left is not None and left <= HC_MIN_SECONDS:
       await self.session.log("v4 hc: skipped (little time left)")
       return "skip"
+    # P1-56 P0-1: hc_gate pre-check also enters syntax repair mode immediately
+    # on any uncompilable Python deliverable (not only after run_tool).
+    syn_pre = await self._latest_python_syntax_error()
+    if syn_pre:
+      self._hc_syntax_error = syn_pre
+      self._syntax_repair_mode = True
     conv = bool(getattr(self, "convergence", False))
     if self.hc_pass and not force:
       return "pass"
@@ -15374,9 +15829,19 @@ class Agent:
         and (left is None or left > VERIFY_MIN_SECONDS)
     ):
       if not HC_WRAPUP_VERIFY:
-        await self.session.log(
-            "verifier: skipped (convergence round cap; wrap-up is log-only)"
-        )
+        syn_wrap = await self._latest_python_syntax_error()
+        if syn_wrap or getattr(self, "_syntax_final_rejected", False):
+          info = syn_wrap or getattr(self, "_hc_syntax_error", None) or {}
+          await self.session.log(
+              "verifier: skipped (acceptance_blocked=syntax_final_rejected); "
+              "deterministic compile: "
+              f"{info.get('path', 'solution.py')}:{info.get('line', '?')} "
+              f"{info.get('error', 'SyntaxError')}"
+          )
+        else:
+          await self.session.log(
+              "verifier: skipped (convergence round cap; wrap-up is log-only)"
+          )
         return False
       self.verify_rounds += 1
       try:
@@ -16022,6 +16487,56 @@ class Agent:
         MODEL, usage.prompt_tokens or 0, usage.completion_tokens or 0, cached
     )
 
+  async def _helper_script_snapshot(self) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for fn in (HC_PROBE_SCRIPT, HC_IFC_RUN_SCRIPT, HC_MEP_SCRIPT):
+      p = self.state_path(fn)
+      try:
+        raw = await self.session.read_file(p)
+      except Exception:  # pylint: disable=broad-except
+        continue
+      data = bytes(raw) if isinstance(raw, (bytes, bytearray)) else str(raw).encode()
+      out[p] = hashlib.sha256(data).hexdigest() + f":{len(data)}"
+    return out
+
+  def _bash_mentions_helper(self, command: str) -> str | None:
+    low = str(command or "")
+    for fn in (HC_PROBE_SCRIPT, HC_IFC_RUN_SCRIPT, HC_MEP_SCRIPT):
+      if fn in low:
+        return fn
+    return None
+
+  async def _account_helper_bash_write(
+      self, before: dict[str, str], command: str) -> None:
+    """P1-56 B2: count helper rewrites performed through bash, not only
+    write_file. Detect both content changes and write-shaped shell commands
+    that target a prewritten helper path."""
+    after = await self._helper_script_snapshot()
+    changed = [p for p in after if before.get(p) != after.get(p)]
+    if not changed:
+      # Read-only helper invocations (e.g. python3 hc_probe.py > out) must
+      # not be miscounted as a rewrite; only real content changes count.
+      return
+    for p in changed:
+      nbytes = 0
+      for d in (after.get(p, ""), before.get(p, "")):
+        try:
+          nbytes = max(nbytes, int(d.rsplit(":", 1)[-1]))
+        except Exception:  # pylint: disable=broad-except
+          pass
+      self._helper_rewrite_count = int(
+          getattr(self, "_helper_rewrite_count", 0) or 0) + 1
+      self._helper_write_bytes = int(
+          getattr(self, "_helper_write_bytes", 0) or 0) + nbytes
+      try:
+        await self.session.log(
+            f"helper_rewrite_written path={p} via=bash "
+            f"helper_rewrite_count={self._helper_rewrite_count} "
+            f"helper_write_bytes={self._helper_write_bytes}"
+        )
+      except Exception:  # pylint: disable=broad-except
+        pass
+
   async def run_tool(self, name: str, args: dict[str, Any]) -> str:
     """Dispatches a tool call by `name` and returns its clipped text output.
 
@@ -16033,6 +16548,10 @@ class Agent:
     Returns:
       The tool output or error string.
     """
+    if isinstance(args, dict):
+      blocked = await self._syntax_pre_tool_gate(name, args)
+      if blocked:
+        return blocked
     await self.session.log(f"{name} {json.dumps(args)[:400]}")
     try:
       if name == "mcp_call":
@@ -16051,6 +16570,12 @@ class Agent:
           "write_file": self.write_file,
           "edit_file": self.edit_file,
       }.get(name)
+      if handler and name == "bash":
+        before = await self._helper_script_snapshot()
+        out = await handler(**args)
+        await self._account_helper_bash_write(
+            before, str((args or {}).get("command") or ""))
+        return clip(out)
       return (
           clip(await handler(**args))
           if handler
@@ -16106,6 +16631,17 @@ class Agent:
         f" {result['exit_code']}{note}\n{result['output'] or '(no output)'}"
     )
 
+  def _clear_read_digest_cache(self) -> None:
+    """P1-56 B1-2: invalidate cached read digests after context truncation."""
+    try:
+      cache = getattr(self, "_read_digest_cache", None)
+      if isinstance(cache, dict):
+        cache.clear()
+      else:
+        self._read_digest_cache = {}
+    except Exception:  # pylint: disable=broad-except
+      self._read_digest_cache = {}
+
   async def read_file(self, path: str) -> str:
     """Reads a UTF-8 text file from `path` in the task container.
 
@@ -16121,6 +16657,24 @@ class Agent:
           f"{path} is a binary file ({len(data)} bytes); inspect it with bash"
           " (python3, unzip -l, ...)"
       )
+    try:
+      digest = hashlib.sha256(data).hexdigest()
+      key = self.path(path)
+      cache = getattr(self, "_read_digest_cache", None)
+      if not isinstance(cache, dict):
+        cache = {}
+        self._read_digest_cache = cache
+      if len(data) >= 512 and cache.get(key) == digest:
+        self._read_unchanged_hits = int(
+            getattr(self, "_read_unchanged_hits", 0) or 0) + 1
+        return (
+            f"{path} unchanged since last read (sha256={digest[:12]}…; "
+            f"{len(data)} bytes) — use the earlier content; do not re-read "
+            "unchanged whole files."
+        )
+      cache[key] = digest
+    except Exception:  # pylint: disable=broad-except
+      pass
     return data.decode("utf-8", "replace") or "(empty file)"
 
   async def write_file(
@@ -16136,9 +16690,56 @@ class Agent:
     Returns:
       Confirmation string with the resulting file size in bytes.
     """
+    resolved = self.path(path)
+    base = posixpath.basename(resolved)
+    is_helper = (not append and base in {HC_PROBE_SCRIPT,
+                                         HC_IFC_RUN_SCRIPT,
+                                         HC_MEP_SCRIPT})
+    if is_helper:
+      try:
+        existing = await self.session.read_file(resolved)
+        ex_text = (existing.decode("utf-8", "replace")
+                   if isinstance(existing, (bytes, bytearray))
+                   else str(existing))
+        if ex_text == content:
+          self._helper_rewrite_blocked_count = int(
+              getattr(self, "_helper_rewrite_blocked_count", 0) or 0) + 1
+          try:
+            await self.session.log(
+                f"helper_rewrite_blocked path={path} identical=1 "
+                "helper_rewrite_count="
+                f"{int(getattr(self, '_helper_rewrite_count', 0) or 0)} "
+                "helper_rewrite_blocked_count="
+                f"{self._helper_rewrite_blocked_count} "
+                "helper_write_bytes="
+                f"{int(getattr(self, '_helper_write_bytes', 0) or 0)}"
+            )
+          except Exception:  # pylint: disable=broad-except
+            pass
+          return (
+              f"{path} already exists with identical content; "
+              "HELPERS READY — DO NOT rewrite; invoke it directly "
+              "(0 bytes written)."
+          )
+      except Exception:  # pylint: disable=broad-except
+        pass
     size = await self.session.write_file(
         self.path(path), content, append=bool(append)
     )
+    if is_helper:
+      self._helper_rewrite_count = int(
+          getattr(self, "_helper_rewrite_count", 0) or 0) + 1
+      self._helper_write_bytes = int(
+          getattr(self, "_helper_write_bytes", 0) or 0
+      ) + len(content.encode("utf-8"))
+      try:
+        await self.session.log(
+            f"helper_rewrite_written path={path} "
+            f"helper_rewrite_count={self._helper_rewrite_count} "
+            f"helper_write_bytes={self._helper_write_bytes}"
+        )
+      except Exception:  # pylint: disable=broad-except
+        pass
     return f"{path} now holds {size} bytes"
 
   async def edit_file(
@@ -16165,10 +16766,27 @@ class Agent:
           f"error: old_text occurs {count} times in {path}; add context to make"
           " it unique, or set replace_all"
       )
-    await self.session.write_file(
-        self.path(path),
-        text.replace(old_text, new_text, -1 if replace_all else 1),
-    )
+    new_content = text.replace(old_text, new_text, -1 if replace_all else 1)
+    await self.session.write_file(self.path(path), new_content)
+    resolved = self.path(path)
+    if posixpath.basename(resolved) in {HC_PROBE_SCRIPT,
+                                        HC_IFC_RUN_SCRIPT,
+                                        HC_MEP_SCRIPT}:
+      if new_content != text:
+        self._helper_rewrite_count = int(
+            getattr(self, "_helper_rewrite_count", 0) or 0) + 1
+        self._helper_write_bytes = int(
+            getattr(self, "_helper_write_bytes", 0) or 0
+        ) + abs(len(new_content.encode("utf-8"))
+                - len(text.encode("utf-8")))
+        try:
+          await self.session.log(
+              f"helper_rewrite_written path={path} via=edit_file "
+              f"helper_rewrite_count={self._helper_rewrite_count} "
+              f"helper_write_bytes={self._helper_write_bytes}"
+          )
+        except Exception:  # pylint: disable=broad-except
+          pass
     return f"replaced {count if replace_all else 1} occurrence(s) in {path}"
 
   def unread(self) -> list[dict[str, Any]]:
@@ -16219,6 +16837,7 @@ class Agent:
         )
         cuts.append(n)
     if cuts:
+      self._clear_read_digest_cache()
       await self.session.log(f"context: cut {len(cuts)} old tool results")
       self.prompt_tokens = self.estimate_prompt_tokens()
       if (
@@ -16278,6 +16897,7 @@ class Agent:
         }]
         + self.messages[cut:]
     )
+    self._clear_read_digest_cache()
     self.compactions += 1
     self.bits |= BIT_COMPACTED
     await self.session.log(f"context: replaced {cut - 2} messages with notes")
@@ -16309,6 +16929,7 @@ class Agent:
       # a share within 100 characters of the size would barely shrink it
       keep = size // 2 if share is None or share >= size - 100 else share
       m["content"] = clip(m["content"], max(UNREAD_KEEP, keep))
+    self._clear_read_digest_cache()
     self.prompt_tokens = self.estimate_prompt_tokens()
     return True
 
