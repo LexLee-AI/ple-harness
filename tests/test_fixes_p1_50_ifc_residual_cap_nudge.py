@@ -10,7 +10,10 @@ names:
     hc_last entities are dropped even when the snapshot is dirty for another
     issue;
   - hard-cap plan-only nudge includes fresh entity/attribute residuals;
-  - non-IFC tasks are unchanged; syntax-first block precedes IFC block.
+  - non-IFC tasks are unchanged;
+  - P1-53 supersedes the old bounded syntax-first cap-nudge path: a Python
+    SyntaxError at cap finish is a terminal syntax rejection
+    (`nudged=False`, `syntax_final_rejected=True`, never accepted).
 """
 import asyncio
 import json
@@ -119,6 +122,9 @@ def _agent(snap, defects, trigger="prompt", left=600):
     a._cap_finish_digest = ""
     a._plan_only_final_accepted = False
     a._plan_only_final_accepted_probe = {}
+    a.verify_fails = 0
+    a.cum_prompt_tokens = 0
+    a.cum_completion_tokens = 0
     a.bits = 0
     a.ledger = None
     a._da_cache = {}
@@ -240,6 +246,9 @@ def test_non_ifc_task_generic_plan_nudge_unchanged():
 
 
 def test_syntax_first_block_precedes_ifc_residual_block(monkeypatch):
+    """P1-53 supersedes the old bounded syntax-first cap nudge: a terminal
+    Python SyntaxError at cap finish returns nudged=False with
+    syntax_final_rejected=True and never sets plan_only_final_accepted."""
     snap = _snap(
         ifc_object_placement_type_n=1,
         ifc_object_placement_type_first=[
@@ -255,7 +264,29 @@ def test_syntax_first_block_precedes_ifc_residual_block(monkeypatch):
     monkeypatch.setattr(a, "_latest_python_syntax_error", fake_syntax)
     text, nudged = asyncio.run(
         a.finish_cap_with_nudge("Hard cap reached; delivering the current state."))
-    assert nudged is True
-    msg = a.messages[-1]["content"]
-    assert msg.index("SYNTAX ERROR FIRST") < msg.index("IFC RESIDUAL DEFECTS ON DISK")
-    assert "#19 IFCFURNITURE" in msg
+    assert nudged is False, nudged
+    assert text == PLAN, text
+    assert a.messages == [], a.messages
+    hc = a.state[serve.HC_STATE_FILE]
+    assert hc["syntax_final_rejected"] is True, hc
+    assert hc["plan_only_final_accepted"] is False, hc
+    assert hc["acceptance_blocked"] is True, hc
+    assert hc["syntax_error"]["line"] == "420", hc
+    assert hc["syntax_final_rejected_probe"]["source"] in (
+        "ifc_selfstop_hard_cap", "cap_finish"), hc
+    assert any("syntax_final_rejected=1" in x for x in a.logs), a.logs
+
+
+if __name__ == "__main__":
+    class _MiniMonkeypatch:
+        def setattr(self, obj, name, value):
+            setattr(obj, name, value)
+
+    for _n, _f in sorted(list(globals().items())):
+        if not (_n.startswith("test_") and callable(_f)):
+            continue
+        if _n == "test_syntax_first_block_precedes_ifc_residual_block":
+            _f(_MiniMonkeypatch())
+        else:
+            _f()
+    print("P1-50 standalone tests OK")
