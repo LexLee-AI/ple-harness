@@ -10393,12 +10393,19 @@ class Agent:
     n += 1
     self._ifc_selfstop_nudges = n
     self._ifc_selfstop_digest = digest
+    # P1-52 B1: build the fresh residual block first; when a fresh analyzer
+    # snapshot exists (or the block already came from it), never append stale
+    # hc_last defect text from an older round.  Fall back to hc_last only when
+    # there is no fresh analyzer snapshot and no residual block.
+    ifc_residual = self._ifc_residual_nudge_block()
+    has_fresh_analyze = self._ifc_snapshot_analysis()[2]
     hc_defs = []
-    last = getattr(self, "hc_last", None)
-    if isinstance(last, dict):
-      for d in last.get("defects") or []:
-        if str(d).split(":", 1)[0].strip() in IFC_SELFSTOP_HARD_CODES:
-          hc_defs.append(str(d))
+    if not has_fresh_analyze and not ifc_residual:
+      last = getattr(self, "hc_last", None)
+      if isinstance(last, dict):
+        for d in last.get("defects") or []:
+          if str(d).split(":", 1)[0].strip() in IFC_SELFSTOP_HARD_CODES:
+            hc_defs.append(str(d))
     parts = []
     if frag:
       parts.append(
@@ -10447,7 +10454,6 @@ class Agent:
     # placement-chain residuals), not just generic issue labels.  Built from
     # the freshest snapshot via _ifc_residual_nudge_block(), so clean/dirty
     # snapshot never re-feeds stale hc_last entities; syntax stays first.
-    ifc_residual = self._ifc_residual_nudge_block()
     if ifc_residual:
       content += "\n" + ifc_residual
     content += "\n" + state_text

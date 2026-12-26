@@ -242,3 +242,20 @@ def test_selfstop_budget_still_bounded_with_residual_block():
     assert a._ifc_selfstop_probe["outcome"] == "stop_budget_exhausted"
     assert "第 8/9 参槽位写反" in a.messages[0]["content"]
     assert "第 8/9 参槽位写反" in a.messages[1]["content"]
+
+def test_dirty_snapshot_stale_hc_schema_not_replayed_in_selfstop_nudge():
+    rec = _rec(
+        ifc_spatial_orphans_n=1,
+        ifc_spatial_orphans_first=["第 18 行 #13 IFCSITE Decomposes 为空"],
+    )
+    a = _agent(_snap(rec), defects=[
+        "C_IFC_SCHEMA: 第 999 行 #77 IFCFURNITURE 陈旧 schema 实体",
+    ])
+    status = asyncio.run(a.gate_ifc_unresolved_final(PLAN, 600))
+    assert status == "nudge", (status, a.logs)
+    assert len(a.messages) == 1
+    msg = a.messages[0]["content"]
+    assert "第 18 行 #13 IFCSITE" in msg, msg
+    assert "#77" not in msg and "IFCFURNITURE" not in msg, msg
+    assert "IFC RESIDUAL DEFECTS ON DISK" in msg, msg
+
