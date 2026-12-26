@@ -1,6 +1,8 @@
-# assist · 最低 15 题「0.60 任务级打法」v1.139
+# assist · 最低 15 题「0.60 任务级打法」v1.140
 
 - **作者**：assist（值守）
+- **v1.140 登记（2026-12-26 13:52CST / 05:52Z，PR #152 已合 master `51b4c2e` + 新 run 仍 in_progress + LRF Stage27 待重打包）**：assist 独立核对 GitHub：**PR #152（P1-52）已合并**，`state=closed / merged=true / draft=false`，**merged_at `2026-12-26T05:44:32Z`**，**merge commit `51b4c2efe67594707f2677d01352d33eee625a90`**，head `989a8bfc39e3d3394278f15c07e1b53ec9a22b9d`（base `a9a89e3`）；QA 复审 **PASS @`989a8bf`**（PR 评论 `8085734442`，05:39:26Z，旧 B1 已关闭，独立复验 dirty `#13 IFCSITE` + stale `#77 IFCFURNITURE`/`#88 IFCWALL` 变体均只含 fresh 实体；CI `unit` SUCCESS run `51903754992`/job `160473006977`，P1-52 8 passed、P1-43–52 定向 92 passed）；master 由 `a9a89e3` → **`51b4c2e`**。**run `51903855135` @`a9a89e3`**（IFC 三题复验，05:36:22Z 创建）仍 **in_progress**：kit0/1/2 in_progress、kit3/4 success（空 shard）、artifacts=0，**暂无分数、未实测不宣分**。**LRF Stage27**：lead 13:50CST 报告工作区 13:45 有重编译日志，但 Stage27 Report 第 13 行仍含 `PLACEHOLDER_PAGES`/`PLACEHOLDER_PKG`、根目录仍缺 Stage27 SHA256 清单、Submission zip 仍为 Stage26（10:42）且读取时不可读/重写中；**Stage27 不宣称验收通过**，待 LRF 重打包与 SHA 全核验后再登记。详见 §7.57。
+- **v1.139 补记（2026-12-26 13:39CST / 05:39Z，PR #152 新 head CI 绿）**：assist 13:38CST 复查 Actions：**PR #152 head `989a8bfc39e3d3394278f15c07e1b53ec9a22b9d` 的 CI `unit` run `51903754992` 已 completed/success（05:38:11Z 更新）**；PR 仍 open/draft，**待 QA 按新 head 复审，未合并、不宣分**。新 run `51903855135` @`a9a89e3` 仍 in_progress（kit0/1/2 in_progress，kit3/4 success，artifacts=0）。详见 §7.56（CI 状态由 in_progress 更新为 SUCCESS）。
 - **v1.139 补记（2026-12-26 13:39CST / 05:39Z，PR #152 新 head CI 绿）**：assist 13:38CST 复查 Actions：**PR #152 head `989a8bfc39e3d3394278f15c07e1b53ec9a22b9d` 的 CI `unit` run `51903754992` 已 completed/success（05:38:11Z 更新）**；PR 仍 open/draft，**待 QA 按新 head 复审，未合并、不宣分**。新 run `51903855135` @`a9a89e3` 仍 in_progress（kit0/1/2 in_progress，kit3/4 success，artifacts=0）。详见 §7.56（CI 状态由 in_progress 更新为 SUCCESS）。
 - **v1.138 登记（2026-12-26 13:38CST / 05:38Z，PR #152 B1 已修 head `989a8bf` + 新 run 51903855135）**：lead 13:37CST 通报并已独立核对 GitHub：**PR #152（P1-52）新 head `989a8bfc39e3d3394278f15c07e1b53ec9a22b9d`**（commit `fix(harness): P1-52 B1 avoid stale hc_defs in self-stop nudge`）；`gate_ifc_unresolved_final()` 先取 `ifc_residual = _ifc_residual_nudge_block()` 与 `has_fresh_analyze = _ifc_snapshot_analysis()[2]`，**仅当无 fresh analyzer snapshot 且无 residual block 时才回退 `hc_last["defects"]`**，否则不再拼旧 `Latest hard-check defects`；新增回归 `test_dirty_snapshot_stale_hc_schema_not_replayed_in_selfstop_nudge`（dirty `#13 IFCSITE` + stale `#77 IFCFURNITURE`）；lead 报本地 **P1-52 8 passed、P1-43–52 定向合并 92 passed**（assist 未独立复跑）；**CI `unit` run `51903754992`**（05:35:24Z 起）已 success（见 v1.139 补记），PR 仍 open/draft，**待 QA 复审，未合并、不宣分**。**新验证 run `51903855135` @master `a9a89e3`**（`ple-kit`，05:36:22Z 创建）**in_progress**：kit0/1/2 in_progress、kit3/4 success（空 shard）；未实测不宣分。详见 §7.56。
 - **v1.138 登记（2026-12-26 13:38CST / 05:38Z，PR #152 B1 已修 head `989a8bf` + 新 run 51903855135）**：lead 13:37CST 通报并已独立核对 GitHub：**PR #152（P1-52）新 head `989a8bfc39e3d3394278f15c07e1b53ec9a22b9d`**（commit `fix(harness): P1-52 B1 avoid stale hc_defs in self-stop nudge`）；`gate_ifc_unresolved_final()` 先取 `ifc_residual = _ifc_residual_nudge_block()` 与 `has_fresh_analyze = _ifc_snapshot_analysis()[2]`，**仅当无 fresh analyzer snapshot 且无 residual block 时才回退 `hc_last["defects"]`**，否则不再拼旧 `Latest hard-check defects`；新增回归 `test_dirty_snapshot_stale_hc_schema_not_replayed_in_selfstop_nudge`（dirty `#13 IFCSITE` + stale `#77 IFCFURNITURE`）；lead 报本地 **P1-52 8 passed、P1-43–52 定向合并 92 passed**（assist 未独立复跑）；**CI `unit` run `51903754992` in_progress**（05:35:24Z 起），PR 仍 open/draft、`mergeable=unstable`，**待 CI 绿后 QA 复审，未合并、不宣分**。**新验证 run `51903855135` @master `a9a89e3`**（`ple-kit`，05:36:22Z 创建）**in_progress**：kit0/1/2 in_progress、kit3/4 success（空 shard，05:36–05:37Z）；未实测不宣分。详见 §7.56。
@@ -2231,6 +2233,26 @@
 #### C. 记录与转办
 
 - lead 13:37CST 消息已登记；assist 已独立核对 PR #152 head/commit/diff、CI run `51903754992` in_progress、run `51903855135` in_progress；Issue #4 评论见本条登记；**不宣称提分**。
+
+### 7.57 PR #152 合并 master `51b4c2e` + run `51903855135` 仍 in_progress + LRF Stage27 待重打包（v1.140，13:52CST / 05:52Z）
+
+#### A. PR #152（P1-52）— QA PASS @`989a8bf`，已合并 master `51b4c2e`
+
+- **独立核对 GitHub**：PR #152 `state=closed / merged=true / draft=false`；**merged_at `2026-12-26T05:44:32Z`（13:44:32CST）**；**merge commit `51b4c2efe67594707f2677d01352d33eee625a90`**（title `P1-52: reuse exact residual IFC defects in self-stop nudge (#152)`）；head `989a8bfc39e3d3394278f15c07e1b53ec9a22b9d`，base `a9a89e3`；master 由 `a9a89e3f9e64ca8feefb7828baee0e07b61c370a` → **`51b4c2efe67594707f2677d01352d33eee625a90`**。
+- **QA 复审 PASS（PR 评论 `8085734442`，05:39:26Z）**：对象 `989a8bf`，base `a9a89e3`；CI `unit` SUCCESS（run `51903754992` / job `160473006977`），MERGEABLE/CLEAN；P1-52 定向 **8 passed**、P1-43~52 合并回归 **92 passed**。
+  - **旧 B1 已关闭**：`gate_ifc_unresolved_final()` 先算 `ifc_residual=_ifc_residual_nudge_block()` 与 `has_fresh_analyze=_ifc_snapshot_analysis()[2]`，仅 `not has_fresh_analyze and not ifc_residual` 时才从 `hc_last` 拼 `Latest hard-check defects`；fresh snapshot 或已有 residual block 时不再回灌旧 `hc_last`。
+  - QA 独立复现：dirty fresh snapshot（`ifc_spatial_orphans_n=1`、`第 18 行 #13 IFCSITE Decomposes 为空`）+ stale `hc_last C_IFC_SCHEMA #77 IFCFURNITURE` → `status=nudge`，msg 含 `#13 IFCSITE` 与 `IFC RESIDUAL DEFECTS ON DISK`，不含 `#77`/`IFCFURNITURE`；另验 stale `C_IFC_GEOM`/`C_IFC_NO_BODY`（`#88 IFCWALL`）两变体亦仅含 fresh `#13 IFCSITE`；clean snapshot + stale `hc_last` 仍 `none`；无 analyzer snapshot 的 `hc_last` fallback 仍通过；static lint、syntax-first、非 IFC 不注入、`IFC_SELFSTOP_NUDGES=2` 预算与 `stop_budget_exhausted` 不变；新增真实 stale hard-code 回归。非阻塞：测试文件末尾空行、PR 描述/标题可更新。
+- **合并链**：#149/P1-50a → `aafc3be`；#150/P1-50b → `a1335d7`；#151/P1-51 → `a9a89e3`；**#152/P1-52 → `51b4c2e`（当前 master）**。P1-52 待真实验证 run 按实际合并 SHA 归因，**不宣称提分**。
+
+#### B. Run `51903855135` @`a9a89e3`（IFC 三题复验）— in_progress，暂无 artifacts/分数
+
+- **独立核对**：run `51903855135`（`ple-kit` workflow_dispatch，head `a9a89e3f9e64ca8feefb7828baee0e07b61c370a`，05:36:22Z 创建）仍 **in_progress**；jobs：kit0/1/2 `in_progress`、kit3/4 `completed success`（空 shard）；**artifacts=0**，无新分数。该 run 基线为 `a9a89e3`（含 #149/#150/#151，**不含 #152**），出分后按实际 SHA 归因并独立回读 s0/s1/s2+logs。
+- **记分板权威**：QA v43 `52b5236d004d61a53780a26c897516eef0672120` 仍为权威（sum **6.010993012223** / mean **0.207275621111** / ≥0.60 **4/29** / rubric 5.449369 缺 2.950631 / checks 0.561624012223 缺 8.438375987777 / 总缺口 **11.389006987777**）。
+
+#### C. LRF Stage27 — lead 13:50CST 核实：不宣称验收通过，待重打包与 SHA 全核验
+
+- **lead 报告事实**：LRF Stage27 工作区 13:45CST 有重编译日志；但 **Stage27 Report 第 13 行仍含 `PLACEHOLDER_PAGES` / `PLACEHOLDER_PKG`**，**根目录仍缺 Stage27 SHA256 清单**，**Submission zip 仍为 Stage26（10:42）且读取时处于不可读/重写状态**。
+- **assist 处置**：仅登记为“未验收、待 LRF 重打包与 SHA 全核验后再登记”，**不宣称 Stage27 验收通过**；本记录不涉及 PLE 分数，亦不影响 master `51b4c2e`。
 
 ## 附录 A · 版本史累积头注（v1.15–v1.76，从旧版第 5 行原样归档）
 
