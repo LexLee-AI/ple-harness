@@ -10183,6 +10183,16 @@ class Agent:
     self._helper_rewrite_count = 0
     self._helper_write_bytes = 0
     self._helper_rewrite_blocked_count = 0
+    # P1-58: dual-track step accounting + helper model/internal split.
+    # effective_model_tool_calls counts only tool calls issued by the model's
+    # assistant turns; harness-internal hc/state RPC calls are excluded.
+    self._effective_model_tool_calls = 0
+    self._helper_model_rewrite_count = 0
+    self._helper_model_write_bytes = 0
+    self._helper_internal_write_count = 0
+    self._helper_internal_write_bytes = 0
+    self._helper_internal_write_skipped_count = 0
+    self._p158_metrics_logged = False
     self._read_digest_cache: dict[str, str] = {}
     self._read_unchanged_hits = 0
     self._budget_checkpoint_stage = 0
@@ -10336,6 +10346,7 @@ class Agent:
             if nudged:
               nudges, head = 0, ""
               continue
+            await self._log_p158_metrics_once()
             return text
         elif not self._budget_defer_logged:
           deferred = self.hc_budget_deferred_reason()
@@ -10370,6 +10381,7 @@ class Agent:
           if nudged:
             nudges, head = 0, ""
             continue
+          await self._log_p158_metrics_once()
           return text
       left = self.session.time_left()
       if left is not None and left < self.finish_margin:
@@ -10564,6 +10576,7 @@ class Agent:
             if not getattr(self, "_plan_only_final_accepted", False):
               await self._mark_plan_only_final_if_any(
                   final_text, "ifc_stop_fallback", "accepted_fallback")
+          await self._log_p158_metrics_once()
           return final_text
         syntax_gate = await self.gate_python_syntax_final(text, left)
         if syntax_gate == "nudge":
@@ -10574,6 +10587,7 @@ class Agent:
               and not (self.bits & BIT_VERIFIED)):
             await self._mark_verifier_hc_unknown_blocked(
                 "syntax_gate_stop", "verifier_hc_unknown_blocked")
+          await self._log_p158_metrics_once()
           return text or self.session.final_message
         if await self.nudge_incomplete_final(text, left):
           nudges, head = 0, ""
@@ -10611,6 +10625,7 @@ class Agent:
           final_text = text or self.session.final_message
           await self._mark_plan_only_final_if_any(
               final_text, "final_gate", "accepted_final")
+          await self._log_p158_metrics_once()
           return text or self.session.final_message
         nudges += 1  # only consecutive empty turns end the run
         self.messages.append({
@@ -10656,6 +10671,7 @@ class Agent:
           await self.session.log(
               "syntax_repair_early_reject=1 "
               f"source=syntax_repair_stall line={syn_info.get('line', '?')}")
+          await self._log_p158_metrics_once()
           return (
               getattr(getattr(self, "session", None),
                       "final_message", "") or
@@ -11084,8 +11100,10 @@ class Agent:
     if verifier_blocked:
       await self._mark_verifier_hc_unknown_blocked(source, outcome)
     if syn_info or verifier_blocked:
+      await self._log_p158_metrics_once()
       return final_text
     await self._mark_plan_only_final_if_any(final_text, source, outcome)
+    await self._log_p158_metrics_once()
     return final_text
 
   def _syntax_crash_from_hc_last(self) -> dict[str, str] | None:
@@ -14383,7 +14401,43 @@ class Agent:
     cfg = dict(cfg)
     cfg.setdefault("state_dir", STATE_DIR)
     cfg["out"] = self.state_path(out_name)
-    await self.write_state(script_name, body)
+    # P1-58: hc_run_script is a harness-internal helper write, never a model
+    # rewrite.  Compare the existing helper body first; identical content is
+    # skipped (0 bytes written) and counted separately.
+    existing = None
+    try:
+      existing = await self.read_state(script_name)
+    except Exception:  # pylint: disable=broad-except
+      existing = None
+    if existing == body:
+      self._helper_internal_write_skipped_count = int(
+          getattr(self, "_helper_internal_write_skipped_count", 0) or 0
+      ) + 1
+      await self.session.log(
+          f"helper_internal_write_skipped path={script_name} identical=1 "
+          "helper_internal_write_count="
+          f"{int(getattr(self, '_helper_internal_write_count', 0) or 0)} "
+          "helper_internal_write_bytes="
+          f"{int(getattr(self, '_helper_internal_write_bytes', 0) or 0)} "
+          "helper_internal_write_skipped_count="
+          f"{self._helper_internal_write_skipped_count}"
+      )
+    else:
+      await self.write_state(script_name, body)
+      self._helper_internal_write_count = int(
+          getattr(self, "_helper_internal_write_count", 0) or 0) + 1
+      self._helper_internal_write_bytes = int(
+          getattr(self, "_helper_internal_write_bytes", 0) or 0
+      ) + len(body.encode("utf-8"))
+      await self.session.log(
+          f"helper_internal_write_written path={script_name} via=hc_run_script "
+          "helper_internal_write_count="
+          f"{self._helper_internal_write_count} "
+          "helper_internal_write_bytes="
+          f"{self._helper_internal_write_bytes} "
+          "helper_internal_write_skipped_count="
+          f"{int(getattr(self, '_helper_internal_write_skipped_count', 0) or 0)}"
+      )
     cmd = (
         "PLE_HC_IN=" + shlex.quote(json.dumps(cfg, ensure_ascii=False))
         + " python3 " + shlex.quote(spath) + " >/dev/null 2>&1"
@@ -15166,10 +15220,10 @@ class Agent:
               getattr(self, "_syntax_forced_rounds", 0) or 0),
           "syntax_bounces": int(
               getattr(self, "_syntax_bounces", 0) or 0),
-          "helper_rewrite_count": int(
-              getattr(self, "_helper_rewrite_count", 0) or 0),
-          "helper_write_bytes": int(
-              getattr(self, "_helper_write_bytes", 0) or 0),
+          # P1-58: effective_model_tool_calls + helper model/internal split;
+          # helper_rewrite_count/helper_write_bytes are deprecated model-side
+          # aliases inside _p158_metric_fields().
+          **self._p158_metric_fields(),
           "helper_rewrite_blocked_count": int(
               getattr(self, "_helper_rewrite_blocked_count", 0) or 0),
           "read_unchanged_hits": int(
@@ -16592,6 +16646,62 @@ class Agent:
         return fn
     return None
 
+  def _p158_metric_fields(self) -> dict[str, int]:
+    """P1-58: dual-track tool-call and split helper-write counters."""
+    model_n = int(getattr(self, "_helper_model_rewrite_count", 0) or 0)
+    model_b = int(getattr(self, "_helper_model_write_bytes", 0) or 0)
+    internal_n = int(getattr(self, "_helper_internal_write_count", 0) or 0)
+    internal_b = int(getattr(self, "_helper_internal_write_bytes", 0) or 0)
+    return {
+        "effective_model_tool_calls": int(
+            getattr(self, "_effective_model_tool_calls", 0) or 0),
+        "helper_model_rewrite_count": model_n,
+        "helper_model_write_bytes": model_b,
+        "helper_internal_write_count": internal_n,
+        "helper_internal_write_bytes": internal_b,
+        "helper_internal_write_skipped_count": int(
+            getattr(self, "_helper_internal_write_skipped_count", 0) or 0),
+        "helper_total_write_count": model_n + internal_n,
+        "helper_total_write_bytes": model_b + internal_b,
+        # Deprecated alias, kept only as the model-side count for old readers.
+        "helper_rewrite_count": model_n,
+        "helper_write_bytes": model_b,
+    }
+
+  async def _log_p158_metrics_once(self) -> None:
+    """Write the P1-58 dual-track metrics line once per run."""
+    if getattr(self, "_p158_metrics_logged", False):
+      return
+    self._p158_metrics_logged = True
+    fields = self._p158_metric_fields()
+    await self.session.log(
+        "P1_58_METRICS "
+        + " ".join(f"{k}={v}" for k, v in fields.items())
+    )
+
+  async def _record_helper_model_rewrite(
+      self, path: str, nbytes: int, via: str
+  ) -> None:
+    """Counts a model-originated helper rewrite (write/edit/bash), never
+    harness-internal hc_run_script/state writes."""
+    self._helper_model_rewrite_count = int(
+        getattr(self, "_helper_model_rewrite_count", 0) or 0) + 1
+    self._helper_model_write_bytes = int(
+        getattr(self, "_helper_model_write_bytes", 0) or 0) + int(nbytes)
+    # Legacy alias remains model-side only (P1-58).
+    self._helper_rewrite_count = self._helper_model_rewrite_count
+    self._helper_write_bytes = self._helper_model_write_bytes
+    try:
+      await self.session.log(
+          f"helper_rewrite_written path={path} via={via} "
+          f"helper_model_rewrite_count={self._helper_model_rewrite_count} "
+          f"helper_model_write_bytes={self._helper_model_write_bytes} "
+          f"helper_rewrite_count={self._helper_rewrite_count} "
+          f"helper_write_bytes={self._helper_write_bytes}"
+      )
+    except Exception:  # pylint: disable=broad-except
+      pass
+
   async def _account_helper_bash_write(
       self, before: dict[str, str], command: str) -> None:
     """P1-56 B2: count helper rewrites performed through bash, not only
@@ -16610,18 +16720,7 @@ class Agent:
           nbytes = max(nbytes, int(d.rsplit(":", 1)[-1]))
         except Exception:  # pylint: disable=broad-except
           pass
-      self._helper_rewrite_count = int(
-          getattr(self, "_helper_rewrite_count", 0) or 0) + 1
-      self._helper_write_bytes = int(
-          getattr(self, "_helper_write_bytes", 0) or 0) + nbytes
-      try:
-        await self.session.log(
-            f"helper_rewrite_written path={p} via=bash "
-            f"helper_rewrite_count={self._helper_rewrite_count} "
-            f"helper_write_bytes={self._helper_write_bytes}"
-        )
-      except Exception:  # pylint: disable=broad-except
-        pass
+      await self._record_helper_model_rewrite(p, nbytes, "bash")
 
   async def run_tool(self, name: str, args: dict[str, Any]) -> str:
     """Dispatches a tool call by `name` and returns its clipped text output.
@@ -16634,6 +16733,9 @@ class Agent:
     Returns:
       The tool output or error string.
     """
+    # P1-58: count only tool calls dispatched from a model assistant turn.
+    self._effective_model_tool_calls = int(
+        getattr(self, "_effective_model_tool_calls", 0) or 0) + 1
     if isinstance(args, dict):
       blocked = await self._syntax_pre_tool_gate(name, args)
       if blocked:
@@ -16872,19 +16974,8 @@ class Agent:
         self.path(path), content, append=bool(append)
     )
     if is_helper:
-      self._helper_rewrite_count = int(
-          getattr(self, "_helper_rewrite_count", 0) or 0) + 1
-      self._helper_write_bytes = int(
-          getattr(self, "_helper_write_bytes", 0) or 0
-      ) + len(content.encode("utf-8"))
-      try:
-        await self.session.log(
-            f"helper_rewrite_written path={path} "
-            f"helper_rewrite_count={self._helper_rewrite_count} "
-            f"helper_write_bytes={self._helper_write_bytes}"
-        )
-      except Exception:  # pylint: disable=broad-except
-        pass
+      await self._record_helper_model_rewrite(
+          path, len(content.encode("utf-8")), "write_file")
     return f"{path} now holds {size} bytes"
 
   async def edit_file(
@@ -16918,20 +17009,11 @@ class Agent:
                                         HC_IFC_RUN_SCRIPT,
                                         HC_MEP_SCRIPT}:
       if new_content != text:
-        self._helper_rewrite_count = int(
-            getattr(self, "_helper_rewrite_count", 0) or 0) + 1
-        self._helper_write_bytes = int(
-            getattr(self, "_helper_write_bytes", 0) or 0
-        ) + abs(len(new_content.encode("utf-8"))
-                - len(text.encode("utf-8")))
-        try:
-          await self.session.log(
-              f"helper_rewrite_written path={path} via=edit_file "
-              f"helper_rewrite_count={self._helper_rewrite_count} "
-              f"helper_write_bytes={self._helper_write_bytes}"
-          )
-        except Exception:  # pylint: disable=broad-except
-          pass
+        await self._record_helper_model_rewrite(
+            path,
+            abs(len(new_content.encode("utf-8"))
+                - len(text.encode("utf-8"))),
+            "edit_file")
     return f"replaced {count if replace_all else 1} occurrence(s) in {path}"
 
   def unread(self) -> list[dict[str, Any]]:
@@ -17077,6 +17159,89 @@ class Agent:
     self._clear_read_digest_cache()
     self.prompt_tokens = self.estimate_prompt_tokens()
     return True
+
+
+def analyze_canary_replay(
+    trajectory: dict[str, Any], session_log: str
+) -> dict[str, Any]:
+  """P1-58: replay a canary trajectory + harness log into dual-track metrics.
+
+  `total_steps` is the platform's raw ATIF trajectory count and is recorded
+  separately, never substituted for the model-call count.  Model tool calls
+  are read from the harness's `harness: <tool> ...` lines (the model-facing
+  tool dispatcher); internal hc_run_script helper writes are RPC `write_file`
+  lines immediately followed by a `PLE_HC_IN=` `exec`, and model-side helper
+  writes are `harness: write_file` lines targeting a helper script.
+  """
+  final_metrics = trajectory.get("final_metrics") or {}
+  total_steps = int(
+      final_metrics.get("total_steps")
+      or len(trajectory.get("steps") or [])
+  )
+  helper_names = {HC_PROBE_SCRIPT, HC_IFC_RUN_SCRIPT, HC_MEP_SCRIPT}
+  model_counts = {
+      "bash": 0, "read_file": 0, "write_file": 0, "edit_file": 0,
+  }
+  model_helper_writes = 0
+  model_helper_bytes = 0
+  model_helper_bytes_unknown = 0
+  lines = str(session_log or "").splitlines()
+  internal_skipped = sum(
+      1 for line in lines
+      if line.strip().startswith("helper_internal_write_skipped")
+  )
+  for line in lines:
+    m = re.match(r"^harness:\s+([A-Za-z0-9_.:-]+)\s+\{", line)
+    if not m:
+      continue
+    tool = m.group(1)
+    model_counts[tool] = model_counts.get(tool, 0) + 1
+    if tool == "write_file":
+      pm = re.search(r'"path":\s*"([^"]+)"', line)
+      if pm and posixpath.basename(pm.group(1)) in helper_names:
+        model_helper_writes += 1
+        raw = line.split("harness: write_file", 1)[1].strip()
+        try:
+          arguments = json.loads(raw)
+          content = arguments.get("content", "")
+          if isinstance(content, str):
+            model_helper_bytes += len(content.encode("utf-8"))
+          else:
+            model_helper_bytes_unknown += 1
+        except Exception:  # pylint: disable=broad-except
+          model_helper_bytes_unknown += 1
+  internal_writes = 0
+  internal_bytes = 0
+  for i, line in enumerate(lines):
+    if not line.startswith("write_file "):
+      continue
+    pm = re.search(r'"path":\s*"([^"]+)"', line)
+    bm = re.search(r'"bytes":\s*(\d+)', line)
+    if not pm or posixpath.basename(pm.group(1)) not in helper_names:
+      continue
+    j = i + 1
+    while j < len(lines) and not lines[j].strip():
+      j += 1
+    if (j < len(lines) and lines[j].startswith("exec ")
+        and "PLE_HC_IN=" in lines[j]):
+      internal_writes += 1
+      if bm:
+        internal_bytes += int(bm.group(1))
+  effective = sum(model_counts.values())
+  out: dict[str, Any] = {
+      "total_steps": total_steps,
+      "effective_model_tool_calls": effective,
+      "effective_model_tool_calls_by_tool": dict(model_counts),
+      "helper_model_rewrite_count": model_helper_writes,
+      "helper_model_write_bytes": model_helper_bytes,
+      "helper_model_write_bytes_unknown_count": model_helper_bytes_unknown,
+      "helper_internal_write_count": internal_writes,
+      "helper_internal_write_bytes": internal_bytes,
+      "helper_internal_write_skipped_count": internal_skipped,
+      "helper_total_write_count": model_helper_writes + internal_writes,
+      "helper_total_write_bytes": model_helper_bytes + internal_bytes,
+  }
+  return out
 
 
 async def solve(session: taskbridge.Session) -> str:
