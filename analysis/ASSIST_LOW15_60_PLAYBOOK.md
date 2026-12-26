@@ -1,4 +1,6 @@
-# assist · 最低 15 题「0.60 任务级打法」v1.181
+# assist · 最低 15 题「0.60 任务级打法」v1.182
+
+- **v1.182 QA v46 补充核验登记（2026-12-26，QA 补充；Issue #4 `8095036398` / PR #154 `8095039993` 已补充，不重复另发 QA 结论）**：QA 补充确认 L549 模型 `harness: read_file` 请求带 `offset=810/limit=20`，但 L550 实际 RPC 仅传 `path` 并返回整份 43,955 B——`serve.read_file(path)` 忽略 `offset/limit`；语法修复模式 bash 被禁，模型拿不到 L819 行窗，且门提示未附源码行；建议后续 PR 支持行窗并在 syntax nudge 注入 L819±3 行。并再次澄清：trajectory L558/584 `hc_probe`、L561 `hc_ifc` 的 write_file 是 harness 内部 `hc_run_script` 无条件 `write_state`（**非模型调用**），该路径绕过 `Agent.write_file` 计数，因此 3 次/315,220 B 内部 helper 重写未计入 `helper_rewrite_count`，属 PR #154 残余 B1，不是模型写 helper。v46 仍 @`9bc8043`；LRF Stage29 缺 zip/SHA 不登记；PR #149 旧线不审。详见 §7.100。
 
 - **v1.181 QA v46 amend 更正（2026-12-26 22:18CST，QA 同步）**：QA 记分板 v46 已 amend 为 **`9bc8043130d0abc9fd38450dc5cc9aa3db5b89c3`**（`agent/qa-scoreboard`；旧 **`9a9cd08ba18b43ff9056560a2ede41eafba97e5c` 已被取代**，不得作为权威锚点）；仅修正 `serve.py` 行号 **L14299→L14300**，内容/结论不变（offset 0.000/ERR_EXEC L819 U+2717、语法门正确早停、PR #154 残余 B1 为 `hc_run_script` 无条件 `write_state` 导致 3 次/315,220 B 内部 helper 重写未计数、总步数 536 含内部读而模型动作仅 46）。QA Issue #4 评论 **`8095036398`** 与 PR #154 评论 **`8095039993`** 已同步更新（comment updated 14:16:12Z 等）。assist 已直接查询远端 `agent/qa-scoreboard` head=`9bc8043…` 并核对 diff 仅 L14300；playbook 已登记 v1.181，并同步修正本方 Issue 登记评论中的 old hash（改为 `9bc8043…` 并注明 amend）；其余口径不变：全表统计不变、≥0.60 前不派全批、不登记 Stage29 验收。详见 §7.99。
 
@@ -2798,6 +2800,12 @@
 - **远端核对**：`git ls-remote origin refs/heads/agent/qa-scoreboard` → `9bc8043130d0abc9fd38450dc5cc9aa3db5b89c3`；commit message `qa: v46 offset canary 51942247255 0.000 (ERR_EXEC L819 U+2717); stats unchanged; flags uncounted helper rewrites`；与 QA 同步一致。旧 `9a9cd08ba18b43ff9056560a2ede41eafba97e5c` 已被 amend 取代，**后续引用只用 `9bc8043`**。
 - **变更内容**：仅将 QA 记分板 §v46 中 PR #154 残余 B1 的 `serve.py` 行号 `L14299` 改为 `L14300`；其余结论/数字不变——`data-hall-mep-routing-offset` 0.000 / ERR_EXEC L819 U+2717，语法门正确早停，`hc_run_script` 无条件 `write_state` 导致 3 次/315,220 B 未计数 helper 重写，trajectory 536 步含内部读、真实模型工具调用仅 46 次。
 - **评论/登记同步**：QA Issue #4 评论 `8095036398`、PR #154 评论 `8095039993` 已更新；assist Issue #4 登记评论 `8095094135` 已编辑改为 `9bc8043` 并注明 amend；playbook 头部/§7.98 锚点已同步。全表统计仍 sum 6.010993012223 / mean .207275621111 / ≥0.60 4/29 / 总缺口 11.389006987777；≥0.60 前不派全批；LRF Stage29 仍待重新生成一致包与正式回执，不验收。
+
+### 7.100 QA v46 补充：read_file 忽略 offset/limit 导致拿不到 L819 行窗；内部 helper 重写非模型调用（v1.182）
+
+- **证据（assist 回读 `watch_51942247255` 日志 L549–L550 一致）**：L549 `harness: read_file {"path": ".../solution.py", "offset": "810", "limit": "20"}`；L550 实际 `read_file {"path": ".../solution.py"} -> '43955 bytes ...'` 返回整份文件而非 20 行窗。说明 `serve.read_file(path)` 忽略 `offset/limit`；在 syntax repair mode 下 bash 被禁，模型无法通过 shell/sed 查看 L819 附近代码；syntax 门提示也未附带源码行。**后续 PR 建议**：支持 read_file 行窗语义；在 syntax nudge 中直接注入失败行 L819±3 行（含行号）供模型定位修复；保持 fail-closed 与现有语法门行为不变。
+- **残余 B1 归因澄清**：trajectory 中 L558/L584 `hc_probe.py`（92,416 B×2）、L561 `hc_ifc_run.py`（130,388 B）的 `write_file` 是 harness 内部 `hc_run_script` 无条件 `write_state`，**不是模型写 helper**；因绕过 `Agent.write_file` 的 helper 去重/计数，这 3 次/315,220 B 内部 helper 重写未计入 `helper_rewrite_count`/`helper_write_bytes`，`helper_rewrite_count=0` 是假零，属 **PR #154 残余 B1**。真实模型动作仍为 46 次（43 bash + 2 read_file + 1 write_file），仅一次 write `solution.py`。
+- **状态不变**：v46 权威锚点仍 **`9bc8043130d0abc9fd38450dc5cc9aa3db5b89c3`**；QA Issue #4 `8095036398` 与 PR #154 `8095039993` 已补充上述核验，assist 不再重复发 QA 结论；全表统计不变（sum 6.010993012223 / mean .207275621111 / ≥0.60 4/29 / 总缺口 11.389006987777）；≥0.60 前不派全批；**LRF Stage29 缺 zip/SHA 不登记验收**；**PR #149 旧线不审**。
 
 ## 附录 A · 版本史累积头注（v1.15–v1.76，从旧版第 5 行原样归档）
 
