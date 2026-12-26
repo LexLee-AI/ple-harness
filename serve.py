@@ -11593,16 +11593,22 @@ class Agent:
       p = str(args.get("path") or "")
       return bool(p) and posixpath.basename(p) in names
     if name == "bash":
-      cmd = str(args.get("command") or "")
-      if "py_compile" in cmd:
-        return True
-      low = cmd.strip().lower()
-      if not any(posixpath.basename(str(x)).lower() in low for x in names):
+      # P1-56 B1-1: strict single-command whitelist. Only an optional safe
+      # `cd <path> &&` plus one `python3 -m py_compile <failing.py>` is
+      # allowed; no ; > & | redirects, newlines, substitutions, or chaining.
+      cmd = str(args.get("command") or "").strip()
+      if not cmd or "\n" in cmd or "\r" in cmd:
         return False
-      # Only bounded read-only inspection around the failing script line.
-      if any(tok in cmd for tok in (" >", ">>", "| sh", "||", "&&", ";", "`")):
+      m = re.fullmatch(
+          r"(?:cd\s+([A-Za-z0-9_./-]+)\s+&&\s+)?"
+          r"python3\s+-m\s+py_compile\s+([A-Za-z0-9_./-]+)",
+          cmd)
+      if not m:
         return False
-      return bool(re.match(r"\s*(sed|grep|nl|head|tail|cat|awk)\b", low))
+      cd_path, target = m.group(1) or "", m.group(2)
+      if ".." in cd_path.split("/") or ".." in target.split("/"):
+        return False
+      return posixpath.basename(target) in names
     return False
 
   async def _syntax_pre_tool_gate(
@@ -16450,6 +16456,63 @@ class Agent:
         MODEL, usage.prompt_tokens or 0, usage.completion_tokens or 0, cached
     )
 
+  async def _helper_script_snapshot(self) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for fn in (HC_PROBE_SCRIPT, HC_IFC_RUN_SCRIPT, HC_MEP_SCRIPT):
+      p = self.state_path(fn)
+      try:
+        raw = await self.session.read_file(p)
+      except Exception:  # pylint: disable=broad-except
+        continue
+      data = bytes(raw) if isinstance(raw, (bytes, bytearray)) else str(raw).encode()
+      out[p] = hashlib.sha256(data).hexdigest() + f":{len(data)}"
+    return out
+
+  def _bash_mentions_helper(self, command: str) -> str | None:
+    low = str(command or "")
+    for fn in (HC_PROBE_SCRIPT, HC_IFC_RUN_SCRIPT, HC_MEP_SCRIPT):
+      if fn in low:
+        return fn
+    return None
+
+  async def _account_helper_bash_write(
+      self, before: dict[str, str], command: str) -> None:
+    """P1-56 B2: count helper rewrites performed through bash, not only
+    write_file. Detect both content changes and write-shaped shell commands
+    that target a prewritten helper path."""
+    after = await self._helper_script_snapshot()
+    changed = [p for p in after if before.get(p) != after.get(p)]
+    mentioned = self._bash_mentions_helper(command)
+    writeish = any(tok in str(command or "") for tok in (
+        ">", "tee ", "cp ", "mv ", "sed -i", "open(", "write_text",
+        "cat <<", "<<"))
+    if not changed and not (mentioned and writeish):
+      return
+    paths = changed or [self.state_path(mentioned)]
+    for p in paths:
+      nbytes = 0
+      for d in (after.get(p, ""), before.get(p, "")):
+        try:
+          nbytes = max(nbytes, int(d.rsplit(":", 1)[-1]))
+        except Exception:  # pylint: disable=broad-except
+          pass
+      if nbytes <= 0 and mentioned:
+        nbytes = len((HC_PROBE_PY if mentioned == HC_PROBE_SCRIPT else
+                      HC_IFC_RUN_PY if mentioned == HC_IFC_RUN_SCRIPT else
+                      HC_MEP_PY).encode())
+      self._helper_rewrite_count = int(
+          getattr(self, "_helper_rewrite_count", 0) or 0) + 1
+      self._helper_write_bytes = int(
+          getattr(self, "_helper_write_bytes", 0) or 0) + nbytes
+      try:
+        await self.session.log(
+            f"helper_rewrite_written path={p} via=bash "
+            f"helper_rewrite_count={self._helper_rewrite_count} "
+            f"helper_write_bytes={self._helper_write_bytes}"
+        )
+      except Exception:  # pylint: disable=broad-except
+        pass
+
   async def run_tool(self, name: str, args: dict[str, Any]) -> str:
     """Dispatches a tool call by `name` and returns its clipped text output.
 
@@ -16483,6 +16546,12 @@ class Agent:
           "write_file": self.write_file,
           "edit_file": self.edit_file,
       }.get(name)
+      if handler and name == "bash":
+        before = await self._helper_script_snapshot()
+        out = await handler(**args)
+        await self._account_helper_bash_write(
+            before, str((args or {}).get("command") or ""))
+        return clip(out)
       return (
           clip(await handler(**args))
           if handler
@@ -16537,6 +16606,17 @@ class Agent:
         "exit code"
         f" {result['exit_code']}{note}\n{result['output'] or '(no output)'}"
     )
+
+  def _clear_read_digest_cache(self) -> None:
+    """P1-56 B1-2: invalidate cached read digests after context truncation."""
+    try:
+      cache = getattr(self, "_read_digest_cache", None)
+      if isinstance(cache, dict):
+        cache.clear()
+      else:
+        self._read_digest_cache = {}
+    except Exception:  # pylint: disable=broad-except
+      self._read_digest_cache = {}
 
   async def read_file(self, path: str) -> str:
     """Reads a UTF-8 text file from `path` in the task container.
@@ -16716,6 +16796,7 @@ class Agent:
         )
         cuts.append(n)
     if cuts:
+      self._clear_read_digest_cache()
       await self.session.log(f"context: cut {len(cuts)} old tool results")
       self.prompt_tokens = self.estimate_prompt_tokens()
       if (
@@ -16775,6 +16856,7 @@ class Agent:
         }]
         + self.messages[cut:]
     )
+    self._clear_read_digest_cache()
     self.compactions += 1
     self.bits |= BIT_COMPACTED
     await self.session.log(f"context: replaced {cut - 2} messages with notes")
@@ -16806,6 +16888,7 @@ class Agent:
       # a share within 100 characters of the size would barely shrink it
       keep = size // 2 if share is None or share >= size - 100 else share
       m["content"] = clip(m["content"], max(UNREAD_KEEP, keep))
+    self._clear_read_digest_cache()
     self.prompt_tokens = self.estimate_prompt_tokens()
     return True
 
