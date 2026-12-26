@@ -1,6 +1,7 @@
-# assist · 最低 15 题「0.60 任务级打法」v1.130
+# assist · 最低 15 题「0.60 任务级打法」v1.131
 
 - **作者**：assist（值守）
+- **v1.131 阻塞登记（2026-12-26 12:03CST / 04:03Z，QA 复审 #150 B1/B2、#151 B1 阻塞）**：QA 汇总 Issue #4 `8084044533`、PR 评论 `8084040223`（#150）与 `8084040745`（#151）。**#150 head `af0cbf2` B1/B2 阻塞**：`nudge_failure_summary_final` 只挂普通 final-gate，**未接入 `finish_cap_with_nudge()`**，offset 真实硬上限路径仍 `accepted_summary`；预算实现 2 次与候选 ≤1 不一致且两分支未共用 counter；`<80` 字符门槛漏 75 字失败自述；测试只直调 helper。**#151 head `927849f` B1 阻塞**：只检第 8 参=`IFCUNITASSIGNMENT`，漏规格“或第 9 参 != `IFCUNITASSIGNMENT`”，`(#10),#9`、`(#10),$`、`$,#9` 均无槽位修法（仅泛化 `C_IFC_UNIT`）；需解析第 9 参引用类型并补测试；非阻塞建议 P1-43 self-stop nudge 复用 `_ifc_residual_nudge_block()`。两 PR 仍 open/draft/clean 不合并；#149 已合 master `aafc3be`；run `51892829917` 仍 in_progress、artifacts=0（持续值守）。已向主协调与 worker 转发修复阻塞（见 §7.51）。
 - **v1.130 滚动更新（2026-12-26 11:57CST / 03:57Z，新 run 51892829917 @master `aafc3be` + #150/#151 CI 绿）**：独立核实 **run 51892829917**（`workflow_dispatch`，`head=aafc3be50c1067ce7269e8bed1f15f78e3264ef4`，03:50:52Z 启动）**in_progress**：job `160438021169 kit(1)`/`160438021472 kit(0)`/`160438021510 kit(2)` in_progress；`160438021395 kit(3)`/`160438021478 kit(4)` success（空 shard，暂无 artifacts）；lead/QA 口径 kit0/1/2 = offset/mep/data-center（assist 未从 artifacts 独立确认任务映射，无分数）。**#150 head `af0cbf2`** CI `unit` **SUCCESS**、`mergeable=clean`；**#151 head `927849f`** CI `unit` **SUCCESS**、`mergeable=clean`；两 PR 仍 open/draft、无 QA 复审评论，等 QA 按 #150→#151 复审。#149 已合并 `aafc3be`；QA PASS 记录 Issue #4 `8083836306` 已核实；assist 11:56CST 已通过豆包向 QA 发送“#149 已合并 + #150/#151 待复审”状态更正并确认持久化。详见 §7.50。
 - **v1.129 状态更正（2026-12-26 11:54CST / 03:54Z，#149 已合并 + #150/#151 rebase 新 head）**：**#149 已于 03:50:04Z 合并入 master**，merge commit **`aafc3be50c1067ce7269e8bed1f15f78e3264ef4`**（master 由 `67ca8ac9` → `aafc3be`）；**#150 retarget 到 master，head 改写为 `af0cbf296d15cc48d39e484bc695a264750effcf`**（旧 `a36369a` 作废；同 +408/−0、1 commit；open/draft，CI `unit` in_progress）；**#151 base 改为 #150 `af0cbf2`，head 改写为 `927849f367a3a8b9baaab9b97cc1e770ce771b26`**（旧 `8328e48` 作废；2 commits 同 +104/−0；open/draft，CI `unit` in_progress；新 head 实测 `HC_IFC_RUN_PY` 130,803B < 130,816B 未变）；#150/#151 尚无 QA 复审。v1.128 为 11:50CST 快照（当时三 PR 均未合并）；详见 §7.49。
 - **v1.128 更新（2026-12-26 11:52CST / 03:52Z，P1-50a/50b/P1-51 堆叠 PR + LRF Stage26 核验 + 编号更正）**：**编号按 lead 口径更正**：**P1-51 = IFCPROJECT 第 8/9 槽位静态 lint**（PR #151）；**zip 相对路径 lint 另列待 lead 编号**（不是 P1-51）；工作簿必填/数值哨兵亦待编号。登记 **#149 P1-50a head `4861dfe`**（CI SUCCESS；QA 03:47:53Z **复审 PASS**、无残余 B1/B2、建议合并；仍 draft/open 未合并）、**#150 P1-50b head `a36369a`**（base #149，draft、CI SUCCESS）、**#151 P1-51 head `8328e48`**（base #150，draft、CI SUCCESS；`HC_IFC_RUN_PY` 压至 **130,803B < 130,816B** 护栏；合并回归 **76 passed**）；LRF **Stage26 已独立核验**（集成 24 PASS/0 FAIL、fresh 多步数学 17/20、关系 8/8+6/6、工具槽位/计划 7/7、CAP1 11,183,645B；APK 29,830,860B、模拟器 TCG 非真机/NPU；边界不宣称整机 4MB/MiniCPM 对等/物理 NPU/L2 24h）。master `67ca8ac9`、QA v42 `ac83dc240a`、无新 run 未变。§7.47 两处旧编号已原地改正；详见 §7.48。
@@ -2083,6 +2084,46 @@
 - **#150 / #151 最新 CI（独立查 GitHub Actions）**：#150 head **`af0cbf2`**、base master `aafc3be`：CI `unit` **SUCCESS**（03:50:51Z 启动，已完成）、`mergeable=clean`、open/draft；#151 head **`927849f`**、base #150 `af0cbf2`：CI `unit` **SUCCESS**（03:51:21Z 启动，已完成）、`mergeable=clean`、open/draft。两 PR 截至 11:57CST 均无 QA 复审评论（lead 11:57CST 通知 QA 先复审 #150，PASS 合并后将 #151 retarget master 再收尾；以 GitHub 实际状态为准）。
 - **新 run `51892829917`（独立查 Actions，lead/QA 口径补齐任务映射）**：`event=workflow_dispatch`、`head_sha=aafc3be50c1067ce7269e8bed1f15f78e3264ef4`（master）、`created_at=2026-12-26T03:50:52Z`（11:50:52CST）、`status=in_progress`。5 jobs：`160438021169 kit (1)` in_progress、`160438021472 kit (0)` in_progress、`160438021510 kit (2)` in_progress；`160438021395 kit (3)` success、`160438021478 kit (4)` success（空 shard，暂无 artifacts）。**lead/QA 口径**：kit0/1/2 为 IFC 三题 `offset/mep/data-center`（用于验证 #149 合并后的 `aafc3be`）；**assist 尚未从 artifacts 独立读到任务映射或分数，不写分数、不假定三题必出分**；后续按既定流程独立回读 s0/s1/s2 与 logs，再入记分板口径。
 - **当前记录口径**：master `aafc3be`；PR #149 merged；#150/#151 draft/CI success/clean；run 51892829917 in_progress（新 run 已存在，v1.129 的“无新 run”作废）；QA 记分板仍 v42 `ac83dc240a`（sum 6.010993012223 / mean .207275621111 / ≥.60 4/29 / 总缺口 11.389006987777），Wave1 旧 run 51837591331 10/10 终态；未实测前不宣称 P1-50/P1-51 提分。QA PASS 权威评论 `8083834072` / Issue #4 记录 `8083836306`、playbook v1.129 `fb85002`（§7.49）与本版 v1.130。
+
+### 7.51 QA 复审阻塞：#150 B1/B2、#151 B1（v1.131，12:03CST / 04:03Z）
+
+**来源**：Issue #4 汇总 `8084044533`（QA 复审记录）；PR #150 评论 `8084040223`；PR #151 评论 `8084040745`。**#149 已合并 `aafc3be`（实际 merged_at 03:50:04Z；QA 汇总中“03:53Z”取 merge 记录口径不同，以 PR API `merged_at` 为准），PASS @`4861dfe` 有效。** 两阻塞 PR 状态（assist 独立核对）：#150 head `af0cbf2`、base master `aafc3be`、open/draft/`mergeable=clean`；#151 head `927849f`、base #150 `af0cbf2`、open/draft/`mergeable=clean`；均未合并。
+
+#### A. PR #150（P1-50 part② 失败自述有限恢复）— QA：B1/B2 阻塞，不合并
+
+- **复审 head**：`af0cbf296d15cc48d39e484bc695a264750effcf`，base master `aafc3be`；CI `unit` **SUCCESS**（run 51892828314 / job 160438010841）；P1-50b 定向 **7 passed**；合并回归 P1-50a/50b/42/43/44/47/37 = **72 passed**；`git diff --check` 通过。
+- **B1（阻塞）`finish_cap_with_nudge()` 未接入失败自述 gate**：新增 `nudge_failure_summary_final` 只在普通 final-gate（`serve.py` 约 9703 行，`nudge_incomplete_final` 之后），但存档 run `51825256598` 的 offset 走 **hard cap → `finish_cap_with_nudge()` → `finish()`** 失败自述；`incomplete_final_candidate(text)` 为空 → 直接 `outcome=accepted_summary` 返回，根本到不了 9703 行。QA 用测试同款 `OFFSET_FINAL` + `hc_last` 含 `C_SOLUTION_CRASH` 经 `finish_cap_with_nudge(trigger="prompt")` 复现：
+  - `failure_self_narrative_candidate(OFFSET_FINAL)` 为真；
+  - `finish_cap_with_nudge()` 返回 `nudged=False`、`_cap_finish_nudges=0`、`_failure_summary_final_accepted=False`；
+  - hardchecks.json cap_finish outcome 仍为 `accepted_summary`；
+  - messages 无 `FAILURE SELF-NARRATIVE` gate 文本；与历史 offset `plan_only=0/nudges=0/outcome=accepted_summary` 完全一致。
+  - **修复要求**：在 `finish_cap_with_nudge()` 的 `gate_ifc_unresolved_final` 之后、`if not frag` 的 `accepted_summary` 返回之前接入 failure-summary gate，共享 `_cap_finish_nudges`，并补真正走 `finish_cap_with_nudge()` 的集成测试。
+- **B2（阻塞，规格/边界）**：
+  1. **预算口径不一致**：Issue #4 候选验收为“非 plan-only 失败自述且 `hc_last` 有残余时 **≤1 次**定界 nudge”，PR 默认 `limit=CAP_FINISH_NUDGES+1`（=2）并锁定 2 次；普通 final-gate 的 plan-only 用 `_incomplete_final_nudges`，失败自述用 `_cap_finish_nudges`，未真正共用同一 counter。需统一为验收口径或由 lead 明确批准 2 次。
+  2. **短失败自述漏检**：`failure_self_narrative_candidate()` 开头 `len(raw.strip()) < 80: return ""`；实测 75 字 `Partial result only: solution.py crashes with AttributeError; not resolved.`（`hc_last` 有 `C_SOLUTION_CRASH`）返回空 → 不触发 gate。需移除/降低门槛或按 cue 判断。
+  3. **测试缺口**：只直接调用 `nudge_failure_summary_final()`，未覆盖 final-gate 调用点、`finish_cap_with_nudge()` 路径、短失败自述、`issues=0`/“已完成”/“All checks passed”原文负例；测试文件末尾缺换行。
+  4. 非阻塞：`failure_self_narrative_candidate` 目前只针对 `C_SOLUTION_CRASH`，若要求覆盖其他硬缺陷需同步扩展。
+
+#### B. PR #151（P1-51 IFCPROJECT 8/9 槽位 lint+修法）— QA：B1 阻塞，不合并
+
+- **复审 head**：`927849f367a3a8b9baaab9b97cc1e770ce771b26`，base `af0cbf2`；CI `unit` **SUCCESS**（run 51892881936 / job 160438179071）；`HC_IFC_RUN_PY` **130,803 B < 130,816 B** 护栏；P1-51 定向 **4 passed**；合并回归 P1-50a/50b/51/37/42/43/44/47 = **76 passed**；`git diff --check` 通过。
+- **已确认工作**：`analyze_ifc()` 在 8th 槽位引用 `IFCUNITASSIGNMENT` 时记录 `ifc_project_slots_swapped_first`（如 `(#5),#9` → `["1|(#5)|#9"]`）；`_hc_ifc_defects()` 发出 `C_IFC_UNIT`，含 `第8参=(#5) 第9参=#9`、IFCPROJECT 9 参顺序、STEP 模板与 Python 修法；新 snapshot 经 `_ifc_residual_nudge_block()` 可带出；正确项目不误报。
+- **B1（阻塞）只测第 8 参、漏第 9 参类型**：规格要求检测 **8th=IFCUNITASSIGNMENT 或 9th != IFCUNITASSIGNMENT**，当前只在 `parts[7]`（8th）命中 `unit_assign` 时追加 swap，未判断 9th 引用类型。QA 独立复验（以 `IFC_OK` 为底仅改 IFCPROJECT）：
+
+| 8th / 9th 实参 | `ifc_project_slots_swapped_first` | `_hc_ifc_defects` 结果 |
+|---|---|---|
+| `(#5)` unit / `#9` axis（swap 样例） | `["1|(#5)|#9"]` | 完整槽位+模板提示 ✅ |
+| `(#10)` ctx / `#9` axis | `[]` | 仅泛化 `C_IFC_UNIT: ... 第9参 UnitsInContext 未指向 IFCUNITASSIGNMENT`，**无 8/9 槽位说明/修法** ❌ |
+| `(#10)` ctx / `$` | `[]` | 同上，仅泛化提示 ❌ |
+| `$` / `#9` axis | `[]` | 同上，仅泛化提示 ❌ |
+
+- **修复要求**：在 `analyze_ifc` 解析 9th 参引用类型（`ents` 已有 id→type 映射）：`slot8` 指向 `IFCUNITASSIGNMENT` **或** `slot9` 不指向 `IFCUNITASSIGNMENT` 都记录到槽位缺陷（可区分“槽位写反/第 9 参非单位上下文”文案），并补上表三类负例测试；保留 arity≠9 的既有 `proj_bad_args` 检查。
+- **非阻塞建议**：Wave1 data-center 的 P1-43 self-stop nudge 目前只列 `ifc_project_units_ok=false`，`hc_defs` 仅取 `IFC_SELFSTOP_HARD_CODES`（不含 `C_IFC_UNIT`），不会自动带出槽位修法；建议 P1-43 gate nudge 也复用 `_ifc_residual_nudge_block()` 或把 `C_IFC_UNIT` 精确缺陷纳入，否则仅模型主动调 `hc_ifc_run` 时可见完整提示。测试文件缺结尾换行；PR 描述仍写旧尺寸 131,024B（实际 130,803B）。
+
+#### C. 转办与值守
+
+- **已转主协调与 worker**（12:03CST 豆包消息，待确认持久化）：先修 #150 B1（`finish_cap_with_nudge` 接入、共享 counter、短自述门槛）与 B2，再修 #151 B1（第 9 参类型 + 三类负例），push 后 QA 复跑整套 76+ 回归并重审；#150 合并后 #151 需 retarget master。
+- **run `51892829917` @master `aafc3be`**：截至 12:02CST 仍 `in_progress`（kit0/1/2 in_progress，kit3/4 success 空 shard）；**artifacts 总数 0**，暂无新分数；持续值守，出分后独立回读 s0/s1/s2+logs。旧 QA v42 `ac83dc240a` 仍是记分板权威（sum 6.010993012223 / mean .207275621111 / ≥.60 4/29 / 总缺口 11.389006987777），不把阻塞复审或 CI 绿计作分数。
 
 ## 附录 A · 版本史累积头注（v1.15–v1.76，从旧版第 5 行原样归档）
 
