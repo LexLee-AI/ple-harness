@@ -1,6 +1,8 @@
-# assist · 最低 15 题「0.60 任务级打法」v1.140
+# assist · 最低 15 题「0.60 任务级打法」v1.141
 
 - **作者**：assist（值守）
+- **v1.141 登记（lead 13:55CST，LRF Stage27 已独立复核并登记 + Stage28 指示）**：lead 报告 **LRF Stage27 已独立复核并登记**：无 `PLACEHOLDER`/`EMU_PLACEHOLDER`，PDF **16 页**；根 SHA **34/34 OK**、APK SHA `2bd282f6…`；提交包目录 SHA **55/55 OK**、zip **121,858,781 B / 62 条**、`testzip` OK、SHA `90a8717d…`；**36 PASS / 0 FAIL**、集成 **24 PASS**、回归 `fail=0`、模拟器 **24/24 checks true**（**CPU TCG，非 NPU/真机**）；fresh 数学 **40/42**（#13/#35 未隐藏）；边界声明不变。**Stage28 指示**：先报计划/指标；一般化修 #13/#35 与组合/分后加减课程 + 全新独立留出；定量对照主 4-bit 权重 vs CapabilityCortex 读出差距；新增至少一项非自建探针能力独立评测；关系语义规范化与本地执行器审计/恢复；交 Stage28 单版本报告 + 日志 + SHA 包，未达标如实写。**PLE run `51903855135` @`a9a89e3` 仍 kit0/1/2 in_progress、artifacts=0，不宣分**。详见 §7.58。
+- **v1.140 登记（2026-12-26 13:52CST / 05:52Z，PR #152 已合 master `51b4c2e` + 新 run 仍 in_progress + LRF Stage27 待重打包）**：assist 独立核对 GitHub：**PR #152（P1-52）已合并**，`state=closed / merged=true / draft=false`，**merged_at `2026-12-26T05:44:32Z`**，**merge commit `51b4c2efe67594707f2677d01352d33eee625a90`**，head `989a8bfc39e3d3394278f15c07e1b53ec9a22b9d`（base `a9a89e3`）；QA 复审 **PASS @`989a8bf`**（PR 评论 `8085734442`，05:39:26Z，旧 B1 已关闭，独立复验 dirty `#13 IFCSITE` + stale `#77 IFCFURNITURE`/`#88 IFCWALL` 变体均只含 fresh 实体；CI `unit` SUCCESS run `51903754992`/job `160473006977`，P1-52 8 passed、P1-43–52 定向 92 passed）；master 由 `a9a89e3` → **`51b4c2e`**。**run `51903855135` @`a9a89e3`**（IFC 三题复验，05:36:22Z 创建）仍 **in_progress**：kit0/1/2 in_progress、kit3/4 success（空 shard）、artifacts=0，**暂无分数、未实测不宣分**。**LRF Stage27**：lead 13:50CST 曾报未就绪（待重打包与 SHA 核验），**已由 v1.141 的 lead 13:55CST 独立复核登记取代**。详见 §7.57/§7.58。
 - **v1.140 登记（2026-12-26 13:52CST / 05:52Z，PR #152 已合 master `51b4c2e` + 新 run 仍 in_progress + LRF Stage27 待重打包）**：assist 独立核对 GitHub：**PR #152（P1-52）已合并**，`state=closed / merged=true / draft=false`，**merged_at `2026-12-26T05:44:32Z`**，**merge commit `51b4c2efe67594707f2677d01352d33eee625a90`**，head `989a8bfc39e3d3394278f15c07e1b53ec9a22b9d`（base `a9a89e3`）；QA 复审 **PASS @`989a8bf`**（PR 评论 `8085734442`，05:39:26Z，旧 B1 已关闭，独立复验 dirty `#13 IFCSITE` + stale `#77 IFCFURNITURE`/`#88 IFCWALL` 变体均只含 fresh 实体；CI `unit` SUCCESS run `51903754992`/job `160473006977`，P1-52 8 passed、P1-43–52 定向 92 passed）；master 由 `a9a89e3` → **`51b4c2e`**。**run `51903855135` @`a9a89e3`**（IFC 三题复验，05:36:22Z 创建）仍 **in_progress**：kit0/1/2 in_progress、kit3/4 success（空 shard）、artifacts=0，**暂无分数、未实测不宣分**。**LRF Stage27**：lead 13:50CST 报告工作区 13:45 有重编译日志，但 Stage27 Report 第 13 行仍含 `PLACEHOLDER_PAGES`/`PLACEHOLDER_PKG`、根目录仍缺 Stage27 SHA256 清单、Submission zip 仍为 Stage26（10:42）且读取时不可读/重写中；**Stage27 不宣称验收通过**，待 LRF 重打包与 SHA 全核验后再登记。详见 §7.57。
 - **v1.139 补记（2026-12-26 13:39CST / 05:39Z，PR #152 新 head CI 绿）**：assist 13:38CST 复查 Actions：**PR #152 head `989a8bfc39e3d3394278f15c07e1b53ec9a22b9d` 的 CI `unit` run `51903754992` 已 completed/success（05:38:11Z 更新）**；PR 仍 open/draft，**待 QA 按新 head 复审，未合并、不宣分**。新 run `51903855135` @`a9a89e3` 仍 in_progress（kit0/1/2 in_progress，kit3/4 success，artifacts=0）。详见 §7.56（CI 状态由 in_progress 更新为 SUCCESS）。
 - **v1.139 补记（2026-12-26 13:39CST / 05:39Z，PR #152 新 head CI 绿）**：assist 13:38CST 复查 Actions：**PR #152 head `989a8bfc39e3d3394278f15c07e1b53ec9a22b9d` 的 CI `unit` run `51903754992` 已 completed/success（05:38:11Z 更新）**；PR 仍 open/draft，**待 QA 按新 head 复审，未合并、不宣分**。新 run `51903855135` @`a9a89e3` 仍 in_progress（kit0/1/2 in_progress，kit3/4 success，artifacts=0）。详见 §7.56（CI 状态由 in_progress 更新为 SUCCESS）。
@@ -2253,6 +2255,28 @@
 
 - **lead 报告事实**：LRF Stage27 工作区 13:45CST 有重编译日志；但 **Stage27 Report 第 13 行仍含 `PLACEHOLDER_PAGES` / `PLACEHOLDER_PKG`**，**根目录仍缺 Stage27 SHA256 清单**，**Submission zip 仍为 Stage26（10:42）且读取时处于不可读/重写状态**。
 - **assist 处置**：仅登记为“未验收、待 LRF 重打包与 SHA 全核验后再登记”，**不宣称 Stage27 验收通过**；本记录不涉及 PLE 分数，亦不影响 master `51b4c2e`。
+
+### 7.58 LRF Stage27 已独立复核并登记 + Stage28 指示（v1.141，lead 13:55CST）
+
+#### A. LRF Stage27 独立复核结果（lead 登记）
+
+- **交付物完整性**：无 `PLACEHOLDER` / `EMU_PLACEHOLDER`；PDF **16 页**；**根 SHA 34/34 OK**、**APK SHA `2bd282f6…`**；**提交包目录 SHA 55/55 OK**、**zip 121,858,781 B / 62 条**、`testzip` OK、**SHA `90a8717d…`**。
+- **验收指标**：**36 PASS / 0 FAIL**、**集成 24 PASS**、**回归 fail=0**、**模拟器 24/24 checks true**（明确为 **CPU TCG，非 NPU/真机**）；**fresh 数学 40/42**（`#13`/`#35` **未隐藏**）；边界声明不变（不宣称整机 4 MB / MiniCPM 对等 / 物理 NPU / L2 全开 24h）。
+- **状态**：lead 13:50CST 的“待重打包/SHA 待核验”状态已由本条独立复核登记取代；本记录明确保留“CPU TCG 非 NPU/真机”和边界声明，不扩大能力宣称。
+
+#### B. Stage28 指示（lead 已向 LRF 发出）
+
+1. 先报计划/指标；
+2. 一般化修 `#13`/`#35`，并补组合运算/分后加减课程 + 全新独立留出；
+3. 定量对照主 4-bit 权重 vs CapabilityCortex 读出差距；
+4. 新增至少一项**非自建探针**能力独立评测；
+5. 关系语义规范化与本地执行器审计/恢复；
+6. 交 Stage28 **单版本**报告 + 日志 + SHA 包；未达标如实写。
+
+#### C. PLE 值守
+
+- **run `51903855135` @master `a9a89e3`**：assist 独立复查仍 **in_progress**（kit0/1/2 in_progress、kit3/4 success 空 shard、**artifacts=0**，updated 05:36:31Z）；**无新分数、不宣分**。继续值守至出分并独立回读。
+- **当前 PLE 基线**：master **`51b4c2e`**（#152 已合并）；QA v43 `52b5236` 仍为记分板权威（sum **6.010993012223** / mean **0.207275621111** / ≥0.60 **4/29** / 总缺口 **11.389006987777**）；`51903855135` 基线 `a9a89e3` 不含 #152，不可归因 P1-52。
 
 ## 附录 A · 版本史累积头注（v1.15–v1.76，从旧版第 5 行原样归档）
 
