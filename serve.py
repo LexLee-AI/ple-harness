@@ -9178,7 +9178,6 @@ def _mep_diag(f, ifc_path):
         "coverage_pass": False, "reason": "",
     }
     try:
-        import ifcopenshell
         try:
             import ifcopenshell.geom as _gmod
         except Exception:
