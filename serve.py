@@ -4173,6 +4173,19 @@ def _hc_ifc_defects(name: str, e: dict[str, Any]) -> list[str]:
         f"C_IFC_NO_BUILDING: `{name}` 中没有任何 `IFCBUILDING(` 实例"
         f"（IFCPROJECT={int(e.get('ifc_projects') or 0)}, IFCSITE={int(e.get('ifc_sites') or 0)}）"
     )
+  _swap = e.get("ifc_project_slots_swapped_first") or []
+  _swap_n = int(e.get("ifc_project_slots_swapped_n") or len(_swap))
+  if _swap_n > 0:
+    _rows = []
+    for _x in _swap[:3]:
+      _p = str(_x).split("|")
+      _rows.append(
+          "#%s 第8参=%s 第9参=%s" % (_p[0].lstrip("#"), _p[1], _p[2])
+          if len(_p) >= 3 else str(_x))
+    first = "; ".join(_rows)
+    defects.append(
+        f"C_IFC_UNIT: `{name}` 有 {_swap_n} 个 IFCPROJECT 第 8/9 参槽位写反/第9参非 IFCUNITASSIGNMENT（{first}）；IFC4 IFCPROJECT 共 9 参且顺序固定：1 GlobalId、2 OwnerHistory、3 Name、4 Description、5 ObjectType、6 LongName、7 Phase、8 RepresentationContexts（应为 (#ctx)，指向 IFCGEOMETRICREPRESENTATIONCONTEXT/子上下文）、9 UnitsInContext（必须指向 IFCUNITASSIGNMENT）。正确模板：`#units=IFCUNITASSIGNMENT((#si)); #ctx=IFCGEOMETRICREPRESENTATIONCONTEXT('Body','Model',3,1.E-05,#axis,$); #1=IFCPROJECT(guid,$,'P',$,$,$,$,(#ctx),#units);` —— 不得把 #units 放第 8 参、把 #axis/#ctx 放第 9 参；Python 写法：先建 units 与 ctx，再令 project.RepresentationContexts=[ctx]、project.UnitsInContext=units。"
+    )
   if not e.get("ifc_project_units_ok") or not e.get("ifc_length_unit_ok"):
     bits: list[str] = []
     if int(e.get("ifc_projects") or 0) == 0:
@@ -6009,7 +6022,7 @@ _HC_IFC_PRODUCT_TYPES = frozenset(n for i, n in enumerate(sorted(_HC_IFC4_NAMES)
 _HC_IFC_REP_IDX = {name: 6 for name in _HC_IFC_PRODUCT_TYPES}
 
 def analyze_ifc(data):
-    """P0-2: static IFC structure flags (no ifcopenshell needed)."""
+    """static IFC flags"""
     rec = {}
     text = data[:3000000].decode("latin1", "replace")
     rec["ifc_header_ok"] = bool(re.match(r"\s*ISO-10303-21\s*;", text))
@@ -6291,15 +6304,18 @@ def analyze_ifc(data):
     proj_units_ok = False
     len_unit_ok = False
     proj_bad_args = 0
+    ps=[]
     for eid, (typ, args) in ents.items():
         parts = _ifc_split(args)
         if typ == "IFCPROJECT":
             if len(parts) != 9:
                 proj_bad_args += 1
             else:
-                m = re.match(r"#\s*(\d+)$", parts[8].strip())
-                if m and int(m.group(1)) in unit_assign:
-                    proj_units_ok = True
+                m=re.match(r"#\s*(\d+)$",parts[8].strip())
+                ok=bool(m and int(m[1]) in unit_assign)
+                if ok:proj_units_ok=True
+                m8=re.search(r"#(\d+)",parts[7])
+                if (m8 and int(m8[1]) in unit_assign) or not ok:ps.append("%s|%s|%s"%(eid,parts[7],parts[8]))
         elif typ == "IFCSIUNIT":
             if (len(parts) == 4 and parts[1].upper() == ".LENGTHUNIT."
                     and parts[3].upper() == ".METRE."):
@@ -6507,6 +6523,7 @@ def analyze_ifc(data):
     rec["ifc_sites"] = st
     rec["ifc_project_units_ok"] = proj_units_ok
     rec["ifc_project_bad_args"] = proj_bad_args
+    rec["ifc_project_slots_swapped_first"]=ps
     rec["ifc_length_unit_ok"] = len_unit_ok
     rec["ifc_abstract"] = abstract
     # P1-39: EXPRESS WR41 spatial hierarchy lint (static, no ifcopenshell):
