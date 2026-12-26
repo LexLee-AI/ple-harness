@@ -86,3 +86,29 @@ def test_defect_has_slot_order_template_and_python_fix():
     # Existing generic units message also remains, but the swap hint is first.
     assert dd.index(d) < next(
         i for i, x in enumerate(dd) if "单位上下文不合法" in x)
+
+def test_slot9_non_unit_three_negative_cases_flagged():
+    base = "#1=IFCPROJECT('0CCCCCCCCCCCCCCCCCCCCC',$,'dcbim_p6_002',$,$,$,$,#10,#5);"
+    cases = [
+        ("(#10),#9", ["1|(#10)|#9"]),
+        ("(#10),$", ["1|(#10)|$"]),
+        ("$,#9", ["1|$|#9"]),
+    ]
+    for repl, expected in cases:
+        bad = IFC_OK.replace(base, base.replace("#10,#5", repl))
+        e = analyze_ifc(bad.encode())
+        assert e["ifc_project_slots_swapped_first"] == expected, (repl, e)
+        assert e["ifc_project_units_ok"] is False, repl
+        dd = serve._hc_ifc_defects("model.ifc", e)
+        hit = [d for d in dd if "第 8/9 参槽位写反" in d]
+        assert hit, (repl, dd)
+        assert expected[0].split("|")[1] in hit[0], (repl, hit[0])
+
+
+def test_arity_not_9_keeps_bad_args_without_slot_lint():
+    base = "#1=IFCPROJECT('0CCCCCCCCCCCCCCCCCCCCC',$,'dcbim_p6_002',$,$,$,$,#10,#5);"
+    bad = IFC_OK.replace(base, base.replace(",#10,#5);", ",#5);"))
+    e = analyze_ifc(bad.encode())
+    assert e["ifc_project_bad_args"] == 1, e
+    assert e["ifc_project_slots_swapped_first"] == [], e
+

@@ -4184,7 +4184,7 @@ def _hc_ifc_defects(name: str, e: dict[str, Any]) -> list[str]:
           if len(_p) >= 3 else str(_x))
     first = "; ".join(_rows)
     defects.append(
-        f"C_IFC_UNIT: `{name}` 有 {_swap_n} 个 IFCPROJECT 第 8/9 参槽位写反（{first}）；IFC4 IFCPROJECT 共 9 参且顺序固定：1 GlobalId、2 OwnerHistory、3 Name、4 Description、5 ObjectType、6 LongName、7 Phase、8 RepresentationContexts（应为 (#ctx)，指向 IFCGEOMETRICREPRESENTATIONCONTEXT/子上下文）、9 UnitsInContext（必须指向 IFCUNITASSIGNMENT）。正确模板：`#units=IFCUNITASSIGNMENT((#si)); #ctx=IFCGEOMETRICREPRESENTATIONCONTEXT('Body','Model',3,1.E-05,#axis,$); #1=IFCPROJECT(guid,$,'P',$,$,$,$,(#ctx),#units);` —— 不得把 #units 放第 8 参、把 #axis/#ctx 放第 9 参；Python 写法：先建 units 与 ctx，再令 project.RepresentationContexts=[ctx]、project.UnitsInContext=units。"
+        f"C_IFC_UNIT: `{name}` 有 {_swap_n} 个 IFCPROJECT 第 8/9 参槽位写反/第9参非 IFCUNITASSIGNMENT（{first}）；IFC4 IFCPROJECT 共 9 参且顺序固定：1 GlobalId、2 OwnerHistory、3 Name、4 Description、5 ObjectType、6 LongName、7 Phase、8 RepresentationContexts（应为 (#ctx)，指向 IFCGEOMETRICREPRESENTATIONCONTEXT/子上下文）、9 UnitsInContext（必须指向 IFCUNITASSIGNMENT）。正确模板：`#units=IFCUNITASSIGNMENT((#si)); #ctx=IFCGEOMETRICREPRESENTATIONCONTEXT('Body','Model',3,1.E-05,#axis,$); #1=IFCPROJECT(guid,$,'P',$,$,$,$,(#ctx),#units);` —— 不得把 #units 放第 8 参、把 #axis/#ctx 放第 9 参；Python 写法：先建 units 与 ctx，再令 project.RepresentationContexts=[ctx]、project.UnitsInContext=units。"
     )
   if not e.get("ifc_project_units_ok") or not e.get("ifc_length_unit_ok"):
     bits: list[str] = []
@@ -6022,7 +6022,7 @@ _HC_IFC_PRODUCT_TYPES = frozenset(n for i, n in enumerate(sorted(_HC_IFC4_NAMES)
 _HC_IFC_REP_IDX = {name: 6 for name in _HC_IFC_PRODUCT_TYPES}
 
 def analyze_ifc(data):
-    """P0-2: static IFC structure flags (no ifcopenshell needed)."""
+    """static IFC flags"""
     rec = {}
     text = data[:3000000].decode("latin1", "replace")
     rec["ifc_header_ok"] = bool(re.match(r"\s*ISO-10303-21\s*;", text))
@@ -6311,10 +6311,11 @@ def analyze_ifc(data):
             if len(parts) != 9:
                 proj_bad_args += 1
             else:
-                m = re.match(r"#\s*(\d+)$", parts[8].strip())
-                if m and int(m.group(1)) in unit_assign:
-                    proj_units_ok = True
-                if (m:=re.search(r"#(\d+)",parts[7])) and int(m[1]) in unit_assign:ps.append("%s|%s|%s"%(eid,parts[7],parts[8]))
+                m=re.match(r"#\s*(\d+)$",parts[8].strip())
+                ok=bool(m and int(m[1]) in unit_assign)
+                if ok:proj_units_ok=True
+                m8=re.search(r"#(\d+)",parts[7])
+                if (m8 and int(m8[1]) in unit_assign) or not ok:ps.append("%s|%s|%s"%(eid,parts[7],parts[8]))
         elif typ == "IFCSIUNIT":
             if (len(parts) == 4 and parts[1].upper() == ".LENGTHUNIT."
                     and parts[3].upper() == ".METRE."):
