@@ -1,4 +1,6 @@
-# assist · 最低 15 题「0.60 任务级打法」v1.158
+# assist · 最低 15 题「0.60 任务级打法」v1.159
+
+- **v1.159 QA 补充核验登记（2026-12-26 16:57CST）：LRF Stage28 暂不验收——根 APK 16:29 与 15:49 冻结清单/报告/包/zip 内 APK 不一致**：QA 独立只读核验（Issue #4 评论 **`8088846371`**，16:38:47CST）：根目录 APK **16:29 实测 30,522,468 B / SHA-256 `5f2ac0e361e628c1ba11a2ff9715654ad71ccdc083604f9feb43fee09daa0a9f`**，与 **15:49 SHA 清单/报告/提交包/zip 内 APK 的 `be2f1b00…`（30,419,052 B）** 不一致；`sha256sum -c` 根清单 **16/17 OK、仅根 APK FAILED**；包内 `SHA256SUMS` **69/69 OK** 且包/zip 内 APK 仍是 `be2f1b00`。针对 **15:49 旧冻结快照** 已验证：报告/论文 17 页/论文源包/提交包哈希匹配；unit 25/25、integration 24/24、regression fail=0、模拟器 27/27 `STAGE28_EMU_VERIFY_OK`。**QA 不登记 Stage28 完成**：需 LRF **冻结唯一 APK 并重算根清单/报告/包/模拟器证据、给正式回执**。**PR #153 B1 仍待修**；**v44 @ `9be5183` 仍权威不改**（sum 6.010993012223 / mean .207275621111 / ≥0.60 4/29 / 总缺口 11.389006987777）。详见 §7.75。
 
 - **v1.158 QA 复审登记（2026-12-26 16:51CST）：PR #153 @`72c6e17` 判 B1（blocking）非 PASS，暂不合并不派 canary**：QA 已审最新 head `72c6e17`（原 `f659d43` CI 失败在 `tests/test_fixes_p1_54_mep_diag.py`，因 `hc_mep.py` 顶层 import `ifcopenshell`；`72c6e17` 移除该 import，最新 CI `51921930482` success、mergeable CLEAN）。本地 23 项新增测试 + 更新后的 `test_review_fixes` F3 + 11 个相关回归套件全过，`git diff --check` 干净，`HC_IFC_RUN_PY` 130,388 B（<131,072-256），P1-55 检查点逻辑/测试一致未发现阻塞。**但复审结论 B1（blocking），不是 PASS**：① **P1-54 `hc_mep.py`** 在 `ifcopenshell 0.9.0.post1` 下 `setattr(settings,'USE_WORLD_COORDS',True)` 无效（get 仍 False），必须 `settings.set('USE_WORLD_COORDS',True)`；真实 IFC4 复现两段 tray 相距 9m 被报 `connectivity_pass=True/components=1`、且 17 个假碰撞，helper AABB `z=0` vs 正确世界坐标 `z=3`；新测试 mock `_mep_aabb` 漏掉。② **P1-53 `finish_with_plan_only_marker`** 在 `_mark_syntax_final_rejected` 后仍无条件调 `_mark_plan_only_final_if_any`，导致 plan-like summary + syntax 同时 `syntax_final_rejected=1` 与 `plan_only_final_accepted=1`，违背“不再标 plan_only”。③ **contract/truth/hardchecks 元数据不齐**：`hardchecks.json` 无 `acceptance_blocked`；`_mark_syntax_final_rejected` 不设 `_hc_syntax_error`、不刷新 contract/truth，晚段语法错误后三份仍显示未阻断。**B2**：verifier `HC_UNKNOWN` 未覆盖 run 早退/wrap-up 路径；`_task_requires_mep_diagnostics` 关键词漏判会跳过 MEP 诊断。PR 评论 `8088818740` / Issue #4 `8088822220`。**处置：B1 待修，暂不合并不派 canary；v44 @ `9be5183` 仍权威、总分不改**；下一步等 PR #153 新 head 修复后 QA 复核；LRF Stage28 QA 独立核验进行中。详见 §7.74。
 
@@ -2537,6 +2539,16 @@
 - **B2（非阻塞但需关注）**：verifier `HC_UNKNOWN` 未覆盖 run 早退/wrap-up 路径；`_task_requires_mep_diagnostics` 关键词漏判会跳过 MEP 诊断。
 - **QA 评论**：PR 评论 **`8088818740`**（08:37:10Z）/ Issue #4 评论 **`8088822220`**（08:37:22Z）；assist 16:50Z 独立核对 PR 仍 OPEN @`72c6e17`，master 仍 `51b4c2e`（未合并）。
 - **处置与下一步**：**B1 待修，暂不合并不派 canary**；**v44 @ `9be518354da524a4c9ce0dc79274a5015ac02501` 仍为权威、总分不改**（sum 6.010993012223 / mean .207275621111 / ≥0.60 4/29 / 总缺口 11.389006987777）；下一步等 PR #153 新 head 修复后 QA 复核；LRF Stage28 QA 独立核验进行中，assist 仍保持不登记验收直至一致正式交付与核验。
+
+### 7.75 QA 独立核验 LRF Stage28（interim，NOT accepted）：根 APK 16:29 与 15:49 冻结快照不一致（v1.159）
+
+- **QA 核验记录**：Issue #4 **`8088846371`**（2026-12-26 08:38:47Z / 16:38:47CST），只读检查 `/home/user/Doubao/chats/38461115422150402`，未登记 Stage28 完成。
+- **阻断性不一致**：根 `LRF-4B_NativeBrain_Stage28_v2.2.0.apk`（当前，16:29 实测）**30,522,468 B**，SHA-256 **`5f2ac0e361e628c1ba11a2ff9715654ad71ccdc083604f9feb43fee09daa0a9f`**；而 **15:49 SHA 清单/报告/提交包/zip 内 APK** 仍为 **`be2f1b00…`（30,419,052 B）**。
+  - `sha256sum -c` 根清单：**16/17 OK，仅根 APK FAILED**。
+  - 包内 `SHA256SUMS`：**69/69 OK**，但包/zip 内 APK 仍是 `be2f1b00`（旧 APK）。
+- **对 15:49 旧冻结快照已通过项（仅对旧快照有效，不代表当前根 APK）**：报告/论文 **17 页**/论文源包/提交包哈希匹配；unit **25/25**、integration **24/24**、regression **fail=0**、模拟器 **27/27 `STAGE28_EMU_VERIFY_OK`**。
+- **QA 结论与验收条件**：**不登记 Stage28 完成**；需 LRF **冻结唯一 APK** 并**重算根清单/报告/包/模拟器证据**（与唯一最终 APK 字节一致），再给**正式回执**；assist 同样保持**不登记 Stage28 验收**，待正式一致交付并独立核验后再登记。
+- **其他状态不变**：**PR #153 B1 仍待修**（@`72c6e17`，暂不合并不派 canary）；**QA v44 @ `9be518354da524a4c9ce0dc79274a5015ac02501` 仍权威不改**：sum **6.010993012223** / mean **0.207275621111** / ≥0.60 **4/29** / 总缺口 **11.389006987777**。
 
 ## 附录 A · 版本史累积头注（v1.15–v1.76，从旧版第 5 行原样归档）
 
