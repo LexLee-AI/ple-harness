@@ -9700,7 +9700,7 @@ class Agent:
           nudges, head = 0, ""
           continue
         if await self.nudge_failure_summary_final(
-            text, left, limit=CAP_FINISH_NUDGES + 1,
+            text, left, limit=1,
             counter="_cap_finish_nudges", source="final_gate"):
           nudges, head = 0, ""
           continue
@@ -10861,7 +10861,7 @@ class Agent:
       (two independent categories), not just the word "error" or "crash".
     """
     raw = str(text or "")
-    if len(raw.strip()) < 80:
+    if not raw.strip():
       return ""
     if not self._hc_last_has_code("C_SOLUTION_CRASH"):
       return ""
@@ -10919,13 +10919,16 @@ class Agent:
   ) -> bool:
     """P1-50 part②: bounded cap-recovery nudge for a failure self-narrative.
 
-    Reuses the cap-finish nudge counter/upper bound (default 2 total nudges),
-    so the failure-summary gate can never create an unbounded retry loop.
+    Reuses the cap-finish nudge counter with a default one-shot budget
+    (<=1 nudge per acceptance contract), so the failure-summary gate can
+    never create an unbounded retry loop.
     """
     frag = self.failure_self_narrative_candidate(text)
     if not frag:
       return False
-    budget = (CAP_FINISH_NUDGES + 1) if limit is None else int(limit)
+    # P1-50b B2: default to the bounded one-shot acceptance budget, shared
+    # with the cap-finish counter; callers may still pass an explicit limit.
+    budget = 1 if limit is None else int(limit)
     n = int(getattr(self, counter, 0) or 0)
     if budget <= 0:
       return False
@@ -11216,6 +11219,31 @@ class Agent:
     hard_active, hard_reason = self._hc_hard_cap_status()
     n0 = int(getattr(self, "_cap_finish_nudges", 0) or 0)
     if not frag:
+      # P1-50b B1: failure self-narratives (e.g. offset hard-cap final) are
+      # non-plan finals and must be gated here before accepted_summary.
+      failure_frag = self.failure_self_narrative_candidate(text)
+      if failure_frag:
+        if left is not None and left <= self.finish_margin:
+          await self._mark_failure_summary_final_accepted(
+              "cap_finish", failure_frag, "accepted_low_time")
+          await self._cap_finish_probe_and_save(
+              hard_cap_active=hard_active, hard_cap_reason=hard_reason,
+              plan_only=False, outcome="failure_summary_low_time")
+          return text, False
+        if await self.nudge_failure_summary_final(
+            text, left, limit=1, counter="_cap_finish_nudges",
+            source="cap_finish"):
+          self.messages.insert(-1, {"role": "assistant", "content": text})
+          self.conv_rounds = max(0, self.conv_cap - 1)
+          await self._cap_finish_probe_and_save(
+              hard_cap_active=hard_active, hard_cap_reason=hard_reason,
+              plan_only=False, outcome="failure_summary_nudge",
+              digest_label="not_checked")
+          return text, True
+        await self._cap_finish_probe_and_save(
+            hard_cap_active=hard_active, hard_cap_reason=hard_reason,
+            plan_only=False, outcome="failure_summary_budget_exhausted")
+        return text, False
       # If a nudge already ran, compare the current deliverable digest with
       # the baseline so the final state still records whether the recovery
       # turn actually changed the deliverable (P1-42 observability).

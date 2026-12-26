@@ -8,7 +8,7 @@ admitting a "partial/working version", "placement-chain crashes", and
   - unresolved C_SOLUTION_CRASH + explicit incompleteness/blocker cues nudge;
   - normal resolved summaries / crash-only mentions are not nudged;
   - the gate requires C_SOLUTION_CRASH in hc_last;
-  - at most two nudges reuse _cap_finish_nudges, then an audit marker fires;
+  - at most one failure-summary nudge reuses _cap_finish_nudges, then an audit marker fires;
   - low-time accepts immediately with a marker and no extra nudge.
 """
 import asyncio
@@ -126,7 +126,7 @@ def test_offset_failure_self_narrative_triggers_bounded_nudge():
     assert "IfcBuilding" in msg and "line 412" in msg, msg
     assert "FIRST tool call MUST directly edit/write" in msg, msg
     assert "partial/working version" in msg, msg
-    assert any("failure summary final nudge #1/2" in x for x in a.logs), a.logs
+    assert any("failure summary final nudge #1/1" in x for x in a.logs), a.logs
 
 
 def test_normal_resolved_summary_not_nudged():
@@ -164,24 +164,91 @@ def test_requires_c_solution_crash_in_hc_last():
     assert a.messages == []
 
 
-def test_bounded_two_nudges_then_audit_marker():
+def test_bounded_single_nudge_then_audit_marker():
     a = _agent()
     assert asyncio.run(a.nudge_failure_summary_final(OFFSET_FINAL, 600)) is True
-    assert asyncio.run(a.nudge_failure_summary_final(OFFSET_FINAL, 600)) is True
-    assert a._cap_finish_nudges == 2
+    assert a._cap_finish_nudges == 1
     assert asyncio.run(a.nudge_failure_summary_final(OFFSET_FINAL, 600)) is False
-    assert a._cap_finish_nudges == 2
+    assert a._cap_finish_nudges == 1
     assert a._failure_summary_final_accepted is True
     probe = a._failure_summary_final_accepted_probe
     assert probe["code"] == "C_SOLUTION_CRASH"
     assert probe["outcome"] == "stop_budget_exhausted"
-    assert probe["nudges"] == 2
+    assert probe["nudges"] == 1
     assert probe["fragment"]
-    assert len(a.messages) == 2
+    assert len(a.messages) == 1
     hc = a.state[serve.HC_STATE_FILE]
     assert hc["failure_summary_final_accepted"] is True
     assert hc["failure_summary_final_accepted_probe"]["outcome"] == "stop_budget_exhausted"
     assert any("failure_summary_final_accepted=1" in x for x in a.logs), a.logs
+
+def test_short_failure_self_narrative_not_missed_by_length_gate():
+    a = _agent()
+    short = "Partial result only: solution.py crashes with AttributeError; not resolved."
+    assert len(short) < 80
+    frag = a.failure_self_narrative_candidate(short)
+    assert frag, short
+    assert asyncio.run(a.nudge_failure_summary_final(short, 600)) is True
+    assert a._cap_finish_nudges == 1
+
+def test_completed_summary_negatives_not_nudged():
+    a = _agent()
+    for text in (
+        "All checks passed. Let me verify: 5 zones and all deliverables are complete.",
+        "All checks passed; solution.py and model.ifc are finalized with 0 errors.",
+        "Done: every deliverable is complete and verified; no unresolved issues remain.",
+    ):
+        assert a.failure_self_narrative_candidate(text) == "", text
+        assert asyncio.run(a.nudge_failure_summary_final(text, 600)) is False
+    assert a.messages == []
+    assert a._cap_finish_nudges == 0
+
+def test_finish_cap_with_nudge_gates_offset_failure_summary():
+    a = _agent()
+    a.conv_hard_trigger = "prompt"
+    calls = []
+    async def finish(why):
+        calls.append(why)
+        return OFFSET_FINAL
+    a.finish = finish
+    text, nudged = asyncio.run(
+        a.finish_cap_with_nudge("Hard cap reached; delivering the current state."))
+    assert calls == ["Hard cap reached; delivering the current state."]
+    assert nudged is True
+    assert text == OFFSET_FINAL
+    assert a._cap_finish_nudges == 1
+    assert a._failure_summary_final_accepted is False
+    assert len(a.messages) == 2, a.messages
+    assert a.messages[0]["role"] == "assistant"
+    assert a.messages[1]["role"] == "user"
+    assert "FAILURE SELF-NARRATIVE" in a.messages[1]["content"]
+    assert "C_SOLUTION_CRASH" in a.messages[1]["content"]
+    assert a._cap_finish_probe["outcome"] == "failure_summary_nudge"
+
+def test_finish_cap_second_call_marks_exhausted_and_shares_counter():
+    a = _agent()
+    a.conv_hard_trigger = "prompt"
+    async def finish(why):
+        return OFFSET_FINAL
+    a.finish = finish
+    _, nudged1 = asyncio.run(a.finish_cap_with_nudge("old cap"))
+    assert nudged1 is True
+    _, nudged2 = asyncio.run(a.finish_cap_with_nudge("new cap"))
+    assert nudged2 is False
+    assert a._cap_finish_nudges == 1
+    assert a._failure_summary_final_accepted is True
+    assert len(a.messages) == 2
+    assert a._cap_finish_probe["outcome"] == "failure_summary_budget_exhausted"
+    a2 = _agent()
+    a2.conv_hard_trigger = "prompt"
+    a2._cap_finish_nudges = 1
+    async def finish2(why):
+        return OFFSET_FINAL
+    a2.finish = finish2
+    _, nudged3 = asyncio.run(a2.finish_cap_with_nudge("cap after plan nudge"))
+    assert nudged3 is False
+    assert a2._cap_finish_nudges == 1
+    assert a2._failure_summary_final_accepted is True
 
 
 def test_low_time_accepts_with_marker_without_nudge():
