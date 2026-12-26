@@ -12970,10 +12970,10 @@ class Agent:
       if self._syntax_bounce_ready(left):
         if await self._arm_syntax_bounce(syn_info, "cap_finish"):
           self.messages.insert(-1, {"role": "assistant", "content": text})
-          remaining = max(1, SYNTAX_BOUNCE_MAX - int(
-              getattr(self, "_syntax_bounces", 0) or 0) + 1)
           if int(getattr(self, "conv_cap", 0) or 0) > 0:
-            self.conv_rounds = max(0, self.conv_cap - remaining)
+            self.conv_rounds = min(
+                int(getattr(self, "conv_rounds", 0) or 0),
+                max(0, int(self.conv_cap) - 1))
           try:
             safe = getattr(self, "save_hc_state", None)
             if callable(safe):
@@ -16513,24 +16513,17 @@ class Agent:
     that target a prewritten helper path."""
     after = await self._helper_script_snapshot()
     changed = [p for p in after if before.get(p) != after.get(p)]
-    mentioned = self._bash_mentions_helper(command)
-    writeish = any(tok in str(command or "") for tok in (
-        ">", "tee ", "cp ", "mv ", "sed -i", "open(", "write_text",
-        "cat <<", "<<"))
-    if not changed and not (mentioned and writeish):
+    if not changed:
+      # Read-only helper invocations (e.g. python3 hc_probe.py > out) must
+      # not be miscounted as a rewrite; only real content changes count.
       return
-    paths = changed or [self.state_path(mentioned)]
-    for p in paths:
+    for p in changed:
       nbytes = 0
       for d in (after.get(p, ""), before.get(p, "")):
         try:
           nbytes = max(nbytes, int(d.rsplit(":", 1)[-1]))
         except Exception:  # pylint: disable=broad-except
           pass
-      if nbytes <= 0 and mentioned:
-        nbytes = len((HC_PROBE_PY if mentioned == HC_PROBE_SCRIPT else
-                      HC_IFC_RUN_PY if mentioned == HC_IFC_RUN_SCRIPT else
-                      HC_MEP_PY).encode())
       self._helper_rewrite_count = int(
           getattr(self, "_helper_rewrite_count", 0) or 0) + 1
       self._helper_write_bytes = int(
@@ -16773,10 +16766,27 @@ class Agent:
           f"error: old_text occurs {count} times in {path}; add context to make"
           " it unique, or set replace_all"
       )
-    await self.session.write_file(
-        self.path(path),
-        text.replace(old_text, new_text, -1 if replace_all else 1),
-    )
+    new_content = text.replace(old_text, new_text, -1 if replace_all else 1)
+    await self.session.write_file(self.path(path), new_content)
+    resolved = self.path(path)
+    if posixpath.basename(resolved) in {HC_PROBE_SCRIPT,
+                                        HC_IFC_RUN_SCRIPT,
+                                        HC_MEP_SCRIPT}:
+      if new_content != text:
+        self._helper_rewrite_count = int(
+            getattr(self, "_helper_rewrite_count", 0) or 0) + 1
+        self._helper_write_bytes = int(
+            getattr(self, "_helper_write_bytes", 0) or 0
+        ) + abs(len(new_content.encode("utf-8"))
+                - len(text.encode("utf-8")))
+        try:
+          await self.session.log(
+              f"helper_rewrite_written path={path} via=edit_file "
+              f"helper_rewrite_count={self._helper_rewrite_count} "
+              f"helper_write_bytes={self._helper_write_bytes}"
+          )
+        except Exception:  # pylint: disable=broad-except
+          pass
     return f"replaced {count if replace_all else 1} occurrence(s) in {path}"
 
   def unread(self) -> list[dict[str, Any]]:

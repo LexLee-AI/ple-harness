@@ -256,7 +256,7 @@ def test_syntax_bounce_budget_under_prompt_hard_cap():
     assert (st1, st2, st3) == ("nudge", "nudge", "stop"), (
         st1, st2, st3, a.session.logs)
     assert a._syntax_bounces == serve.SYNTAX_BOUNCE_MAX
-    assert 0 <= a.conv_rounds < a.conv_cap, a.conv_rounds
+    assert a.conv_rounds == a.conv_cap - 1, a.conv_rounds
     assert getattr(a, "fatal_bounce_count", 0) in (0, None)
     hc = a.state[serve.HC_STATE_FILE]
     assert hc["syntax_bounces"] == serve.SYNTAX_BOUNCE_MAX, hc
@@ -414,6 +414,36 @@ def test_bash_helper_rewrite_counted():
     assert a._helper_rewrite_count == 1, a._helper_rewrite_count
     assert a._helper_write_bytes >= 1
     assert len(a.session.files[hp]) != before
+
+
+
+
+def test_bash_helper_readonly_run_not_counted_as_rewrite():
+    a = _agent({"/app/output/solution.py": GOOD})
+    asyncio.run(a.ensure_hc_helpers())
+    hp = a.state_path(serve.HC_PROBE_SCRIPT)
+
+    async def exec_readonly(cmd, timeout_sec=120):
+        return {"exit_code": 0, "output": "ok"}
+
+    a.session.exec = exec_readonly
+    out = asyncio.run(a.run_tool(
+        "bash", {"command": f"python3 {hp} > /tmp/probe.out"}))
+    assert "exit code 0" in out
+    assert a._helper_rewrite_count == 0, a._helper_rewrite_count
+
+
+def test_edit_file_helper_rewrite_counted():
+    a = _agent({"/app/output/solution.py": GOOD})
+    asyncio.run(a.ensure_hc_helpers())
+    hp = a.state_path(serve.HC_PROBE_SCRIPT)
+    assert "#!/usr/bin/env python3" in a.session.files[hp].decode()
+    out = asyncio.run(a.edit_file(
+        hp, "#!/usr/bin/env python3",
+        "#!/usr/bin/env python3\n# edited", replace_all=False))
+    assert "replaced 1 occurrence" in out, out
+    assert a._helper_rewrite_count == 1, a._helper_rewrite_count
+    assert a._helper_write_bytes > 0
 
 
 def _run_reply(text="", calls=None):
