@@ -11702,6 +11702,12 @@ class Agent:
     self._syntax_repair_stall_rounds = 0
     self._syntax_forced_repair = False
     self._syntax_forced_rounds = 0
+    # Grant one real turn (up to 2 bounces total) even when the ordinary
+    # convergence cap is already reached; never exceed conv_cap.
+    if int(getattr(self, "conv_cap", 0) or 0) > 0:
+      self.conv_rounds = min(
+          int(getattr(self, "conv_rounds", 0) or 0),
+          max(0, int(self.conv_cap) - 1))
     self._hc_syntax_error = info
     self._syntax_repair_error_sig = (
         f"{info.get('path')}:{info.get('line')}:{info.get('error')}:"

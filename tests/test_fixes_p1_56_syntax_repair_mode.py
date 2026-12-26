@@ -232,7 +232,7 @@ def test_syntax_bounce_budget_under_prompt_hard_cap():
     a.conv_hard_trigger = "prompt"
     a.hc_pass = False
     a.bits = 0
-    a.conv_rounds = 3
+    a.conv_rounds = 10
     a.conv_cap = 10
     st1 = asyncio.run(a.gate_ifc_unresolved_final(
         "Now let me create the solution script.", 600))
@@ -243,6 +243,7 @@ def test_syntax_bounce_budget_under_prompt_hard_cap():
     assert (st1, st2, st3) == ("nudge", "nudge", "stop"), (
         st1, st2, st3, a.session.logs)
     assert a._syntax_bounces == serve.SYNTAX_BOUNCE_MAX
+    assert 0 <= a.conv_rounds < a.conv_cap, a.conv_rounds
     assert getattr(a, "fatal_bounce_count", 0) in (0, None)
     hc = a.state[serve.HC_STATE_FILE]
     assert hc["syntax_bounces"] == serve.SYNTAX_BOUNCE_MAX, hc
