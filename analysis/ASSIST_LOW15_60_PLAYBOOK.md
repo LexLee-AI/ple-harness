@@ -1,4 +1,6 @@
-# assist · 最低 15 题「0.60 任务级打法」v1.152
+# assist · 最低 15 题「0.60 任务级打法」v1.153
+
+- **v1.153 待审登记（2026-12-26 16:29CST，主协调 16:30CST 同步；PR #153 已提交待 QA 复核，未合并未生效；LRF Stage28 APK 16:17 更新但 SHA 清单仍旧、无正式回执）**：**PR #153**（`P1-53/54/55: syntax & verifier fail-closed final gates, local MEP diagnostics, budget checkpoints`）已提交，head **`f659d43c8589b541ad2e42e7981634a354ff351e`**，base master **`51b4c2e`**，分支 `agent/p1-53-55-final-gate-hardening`；assist 16:27Z 独立核实 PR **OPEN / 非 draft / MERGEABLE / mergeStateStatus=UNSTABLE**，CI run **`51921535865`**（ci-unit，08:25:27Z 创建）**in_progress**，**尚未合并、不生效、不宣称修复成功**；**QA v44 @ `9be5183` 统计不变**（sum 6.010993012223 / mean .207275621111 / ≥0.60 4/29 / 总缺口 11.389006987777）。主协调摘要：P1-53 语法错误终稿硬拒绝（`syntax_final_rejected`、清 `hc_pass`/`BIT_HC`、`contract/truth/hardchecks` `acceptance_blocked`、compile 精确行号）；`verify()` 超时/调用失败/无 JSON 裁决有限重试后返回 `HC_UNKNOWN` `passed=False`、计入 `verify_fails`，`Agent.run` 阻断 `accepted_final` 走 fail-closed；P1-54 独立 `hc_mep.py` 接入 `hc_contract_check` 做本地 clash/连通/行覆盖/CRAH 诊断，`schema_only`/`missing` fail-closed `C_MEP_UNVERIFIED`；P1-55 80/160 步或 35%/65% token 检查点。新增 23 测全过；CI 方式全量 81 文件 80 PASS / 1 FAIL（仅本地 `test_harness_v3` 因 openai 3.74.1 vs pinned 3.26.1 环境不兼容，待 CI/QA 独立复核）。**LRF Stage28**：16:17 APK 更新 30,523,236 B，但根目录 SHA256 清单仍是 15:49 旧值（APK 30,419,052 B），无正式完成回执；继续催 LRF，待正式交付后再独立核验，不提前登记验收。详见 §7.69。
 
 - **v1.152 lead 16:05CST 优先级更新登记（2026-12-26 16:10CST）：以 `51b4c2e` 为修复基线，先合 P1-53/54/55 后单题 canary、通过后全批复验**：lead 16:05CST 已核对 QA v44 @`9be5183` 三题 0.000、统计不变；下一批验证**不在 master `51b4c2e` 直接重派**，以 `51b4c2e` 为修复基线，先合入 P1-53/54/55 后**单题 canary**、通过后**全批复验**。优先级更新：**P1-53（P0 门完整性）**=offset 语法错误终稿不得接受（nudge 两次耗尽后须标语法失败、`hc_probe` 暴露 compile 行号、阻断 contract/truth_check/hardchecks 写入）+ data-center inner verifier 超时必须 **fail-closed** 不得回 PASS；**P1-54（P0）**=MEP clash/connectivity 本地诊断，schema-only PASS 仅标 schema 范围且不得当作 clash/connectivity 通过；**P1-55（P1）**=预算前移检查点。详见 §7.68。
 
@@ -2445,6 +2447,26 @@
   - **P1-54（P0）**：MEP **clash/connectivity 本地诊断**；**schema-only PASS 仅标 schema 范围，不得当作 clash/connectivity 通过**。
   - **P1-55（P1）**：**预算前移检查点**。
 - **assist 动作**：已在 playbook 与 Issue #4 登记并同步 QA/主协调；后续巡检 P1-53/54/55 PR、合并状态、canary 派发与终态 artifacts，按实测记录，不提前宣分；LRF Stage28 仍待正式完成回执与 SHA 交付后再组织核验。
+
+### 7.69 主协调 16:30CST 同步：PR #153（P1-53/54/55）待 QA 复核（未合并/未生效）；LRF Stage28 仍待正式交付（v1.153）
+
+#### A. PR #153 状态与内容（待审，不宣称合并/生效）
+
+- **PR**：`LexLee-AI/ple-harness#153`，标题 `P1-53/54/55: syntax & verifier fail-closed final gates, local MEP diagnostics, budget checkpoints`；分支 `agent/p1-53-55-final-gate-hardening`，head **`f659d43c8589b541ad2e42e7981634a354ff351e`**，base master **`51b4c2efe67594707f2677d01352d33eee625a90`**。
+- **assist 16:27Z 独立核实**：state **OPEN**、isDraft **false**、mergeable **MERGEABLE**、mergeStateStatus **UNSTABLE**（CI 未完成）、updatedAt 08:25:42Z；CI run **51921535865**（ci-unit，head `f659d43c`，08:25:27Z 创建）**in_progress**；master 仍 `51b4c2e`（未合并）。**不得宣称合并/生效/提分**。
+- **主协调同步要点（待 CI 与 QA 独立复核，先按提交者报告登记）**：
+  - **P1-53（P0 门完整性）**：
+    - 语法错误终稿**硬拒绝**：`syntax_final_rejected`；清 `hc_pass`/`BIT_HC`；`contract/truth/hardchecks` `acceptance_blocked`；compile 精确行号。
+    - `verify()` 超时/调用失败/无 JSON 裁决**有限重试后返回 `HC_UNKNOWN` `passed=False`**，计入 `verify_fails`；`Agent.run` 阻断 `accepted_final`、走 **fail-closed**。
+  - **P1-54（P0）**：独立 `hc_mep.py` 接入 `hc_contract_check`，做本地 **clash/连通/行覆盖/CRAH 诊断**；`schema_only`/`missing` fail-closed **`C_MEP_UNVERIFIED`**。
+  - **P1-55（P1）**：**80/160 步或 35%/65% token 检查点**。
+  - 提交者报告：新增 **23 测全过**；CI 方式全量 81 文件 **80 PASS / 1 FAIL**（仅本地 `test_harness_v3` 因 `openai 3.74.1` vs pinned `3.26.1` 环境不兼容）。**该测试结果待 CI 终态与 QA 独立复核确认**。
+- **计分口径**：**QA v44 @ `9be518354da524a4c9ce0dc79274a5015ac02501` 统计不变**：sum **6.010993012223** / mean **0.207275621111** / ≥0.60 **4/29** / rubric 缺 **2.950631** / checks 缺 **8.438375987777** / 总缺口 **11.389006987777**；PR #153 未合并不产生任何分数变化。
+
+#### B. LRF Stage28：APK 16:17 更新但 SHA 清单仍旧，无正式完成回执
+
+- 主协调 16:30CST 观察：**16:17 APK 更新为 30,523,236 B**，但**根目录 SHA256 清单仍为 15:49 旧值（APK 30,419,052 B）**，**无正式完成回执**。
+- **assist 处置**：继续催 LRF 按 lead 15:38 清单收尾（全量 clean 回归 `REGRESSION_DONE fail=0`、最终 Stage28 APK/SHA256 清单同步、论文/提交包重算、模拟器实测、占位符清零、回传路径/SHA/日志）；**正式交付并独立核验前不登记 Stage28 验收**。边界保留：自建留出、主权重增量 `marginal=0`、CPU TCG 非 NPU/真机、不宣称整机 4MB/MiniCPM 对等/物理 NPU/L2 全开/8.39B 读出。
 
 ## 附录 A · 版本史累积头注（v1.15–v1.76，从旧版第 5 行原样归档）
 
