@@ -10346,6 +10346,7 @@ class Agent:
             if nudged:
               nudges, head = 0, ""
               continue
+            await self._log_p158_metrics_once()
             return text
         elif not self._budget_defer_logged:
           deferred = self.hc_budget_deferred_reason()
@@ -10380,6 +10381,7 @@ class Agent:
           if nudged:
             nudges, head = 0, ""
             continue
+          await self._log_p158_metrics_once()
           return text
       left = self.session.time_left()
       if left is not None and left < self.finish_margin:
@@ -10669,6 +10671,7 @@ class Agent:
           await self.session.log(
               "syntax_repair_early_reject=1 "
               f"source=syntax_repair_stall line={syn_info.get('line', '?')}")
+          await self._log_p158_metrics_once()
           return (
               getattr(getattr(self, "session", None),
                       "final_message", "") or
@@ -11097,8 +11100,10 @@ class Agent:
     if verifier_blocked:
       await self._mark_verifier_hc_unknown_blocked(source, outcome)
     if syn_info or verifier_blocked:
+      await self._log_p158_metrics_once()
       return final_text
     await self._mark_plan_only_final_if_any(final_text, source, outcome)
+    await self._log_p158_metrics_once()
     return final_text
 
   def _syntax_crash_from_hc_last(self) -> dict[str, str] | None:
@@ -15923,7 +15928,6 @@ class Agent:
     Nothing is appended to `self.messages`; the caller goes straight to
     `finish()`.
     """
-    await self._log_p158_metrics_once()
     if not (self.bits & BIT_DELIVERABLE) and self.deliverables:
       ok, _ = await self.check_deliverables()
       if ok:
@@ -16014,7 +16018,6 @@ class Agent:
     Returns:
       The final summary text, falling back to `self.session.final_message`.
     """
-    await self._log_p158_metrics_once()
     self.messages.append({
         "role": "user",
         "content": (
@@ -17181,13 +17184,18 @@ def analyze_canary_replay(
   }
   model_helper_writes = 0
   model_helper_bytes = 0
+  model_helper_bytes_unknown = 0
   lines = str(session_log or "").splitlines()
+  internal_skipped = sum(
+      1 for line in lines
+      if line.strip().startswith("helper_internal_write_skipped")
+  )
   for line in lines:
-    m = re.match(r"^harness:\s+([a-z_]+)\b", line)
-    if not m or m.group(1) not in model_counts:
+    m = re.match(r"^harness:\s+([A-Za-z0-9_.:-]+)\b", line)
+    if not m:
       continue
     tool = m.group(1)
-    model_counts[tool] += 1
+    model_counts[tool] = model_counts.get(tool, 0) + 1
     if tool == "write_file":
       pm = re.search(r'"path":\s*"([^"]+)"', line)
       if pm and posixpath.basename(pm.group(1)) in helper_names:
@@ -17198,16 +17206,14 @@ def analyze_canary_replay(
           content = arguments.get("content", "")
           if isinstance(content, str):
             model_helper_bytes += len(content.encode("utf-8"))
+          else:
+            model_helper_bytes_unknown += 1
         except Exception:  # pylint: disable=broad-except
-          pass
+          model_helper_bytes_unknown += 1
   internal_writes = 0
   internal_bytes = 0
-  internal_skipped = 0
   for i, line in enumerate(lines):
     if not line.startswith("write_file "):
-      continue
-    if "helper_internal_write_skipped" in line:
-      internal_skipped += 1
       continue
     pm = re.search(r'"path":\s*"([^"]+)"', line)
     bm = re.search(r'"bytes":\s*(\d+)', line)
@@ -17228,6 +17234,7 @@ def analyze_canary_replay(
       "effective_model_tool_calls_by_tool": dict(model_counts),
       "helper_model_rewrite_count": model_helper_writes,
       "helper_model_write_bytes": model_helper_bytes,
+      "helper_model_write_bytes_unknown_count": model_helper_bytes_unknown,
       "helper_internal_write_count": internal_writes,
       "helper_internal_write_bytes": internal_bytes,
       "helper_internal_write_skipped_count": internal_skipped,
