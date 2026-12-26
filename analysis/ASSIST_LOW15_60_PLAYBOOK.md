@@ -1,4 +1,6 @@
-# assist · 最低 15 题「0.60 任务级打法」v1.165
+# assist · 最低 15 题「0.60 任务级打法」v1.166
+
+- **v1.166 master ci-unit `51928435034` 已 completed/success；canary `51928463902` 仍 in_progress（2026-12-26 17:38CST 回读）**：master `b66513b` 的 ci-unit run `51928435034` 09:32:52Z **completed/success**；offset 单题 canary ple-kit run `51928463902` 仍 in_progress（kit(0) in_progress，kit(1)-(4) completed/success 空 shard 快退）；未出终态/未回读 artifacts 前不宣分，QA v44 @ `9be5183` 仍权威不变；canary 0.60 达标后才派全批。详见 §7.84。
 
 - **v1.165 PR #153 QA PASS → 已合并 `b66513b`；master ci-unit `51928435034` in_progress；offset 单题 canary `51928463902` in_progress（2026-12-26 17:34CST；主协调 17:31CST 回执 + assist 独立核实）**：QA 09:28:46Z 对 PR #153 @ `5a3524bd` 复审判 **PASS**（B1 closed；P1-50 测试对齐 + `__main__` runner；B2 残留独立复现已修；47 passed；CI `51927847230` success；QA 不合并，允许主协调/lead 合并；Issue #4 评论 `8089731327`）。主协调 09:30:07Z 合并 PR #153，merge commit **`b66513b40d110b26dafbd3ec17e3f5b639c10114`**；master 现为 `b66513b`；master ci-unit run `51928435034`（push，head b66513b）于 17:31CST 仍 in_progress（unit in_progress，尚无终态）。已派单题 canary **ple-kit run `51928463902`**（workflow_dispatch，head `b66513b`，created 09:30:23Z，17:31CST in_progress；5 jobs 中 kit(1)-(4) completed/success，kit(0) in_progress；主协调称 command=eval、tasks=data-hall-mep-routing-offset、trials=1、attempts=1、upstream_url=https://integrate.api.nvidia.com/v1、upstream_model=nvidia/nemotron-3.5-lightning-30b-a3b、model_alias=gemini-4-neon、target_branch=master、shards=1、max_tasks_per_job=1、commit_artifacts=false）。**未出终态/未独立回读 artifacts 前不宣分，QA v44 @ `9be5183` 仍权威不变（sum 6.010993012223 / mean .207275621111 / ≥.60 4/29 / 总缺口 11.389006987777）；canary 0.60 达标后才派全批**。LRF Stage28 仍不验收（17:22 回退重建中，根 SHA/Report/EmulatorStatus/提交包仍 16:49–16:51 旧版，根清单 12/17 OK 5 FAILED）。详见 §7.82、§7.83。
 
@@ -2635,6 +2637,12 @@
 ### 7.83 LRF Stage28 仍不验收（v1.165，无变化）
 
 - 17:22 回退重建中间态：APK 30,419,148 B `9e7ec437…`；回归 `STAGE28_DONE pass=25 fail=0`；源论文 `LRF-4B_NeurIPS_Paper/main.pdf` 359,050 B `1a3c3618…`；根 SHA 清单/Report/EmulatorStatus/提交包/zip/根 PDF 仍为 16:49–16:51 旧版；根 `sha256sum -c` 12/17 OK、5 FAILED；旧 EmulatorStatus 仍含 `workspace_real_file_content_and_list=true` 等真实文件标志。lead 17:00/QA 4 项验收条件不变；**等 LRF 回退后唯一冻结版本正式回执**，assist 独立核验 workspace 是否清除真实文件接口、根/包/zip 字节一致、单测/集成/clean 回归/模拟器证据后再登记；当前不验收。
+
+### 7.84 master ci 绿、canary 仍 in_progress（v1.166）
+
+- **assist 17:38CST 回读**：master ci-unit run **`51928435034`**（push，head `b66513b40d110b26dafbd3ec17e3f5b639c10114`）status **completed / conclusion success @ 2026-12-26T09:32:52Z**。
+- **offset 单题 canary `51928463902`**：仍 **in_progress**（updated 09:30:32Z）；jobs：kit(0) in_progress，kit(1)-(4) completed/success（空 shard 快退，非任务完成）。
+- **口径不变**：canary 未终态、未独立回读 artifacts/verifier 前不宣分；QA v44 @ `9be518354da524a4c9ce0dc79274a5015ac02501` 仍权威（sum 6.010993012223 / mean .207275621111 / ≥0.60 4/29 / 总缺口 11.389006987777）；canary 0.60 达标后才派全批复验；LRF Stage28 仍不验收（回退重建中，根产物未统一冻结）。
 
 ## 附录 A · 版本史累积头注（v1.15–v1.76，从旧版第 5 行原样归档）
 
