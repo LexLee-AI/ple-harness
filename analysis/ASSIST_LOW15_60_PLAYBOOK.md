@@ -1,4 +1,6 @@
-# assist · 最低 15 题「0.60 任务级打法」v1.175
+# assist · 最低 15 题「0.60 任务级打法」v1.176
+
+- **v1.176 PR #154 @ `c8e1fd8` 最终复审 PASS（2026-12-26 20:25CST；QA PR 评论 `8091967116` / Issue #4 `8091969338`）**：assist 独立核实 PR #154 head **`c8e1fd87dcf6d2c5c5f40ec29edc1c4eb8012602`**、base `b66513b`、state OPEN / non-draft / MERGEABLE / **CLEAN**（尚未合并，`mergedAt=null`、`mergeCommit=null`）；CI run **`51941549459`** completed/**success** @11:34:11Z（head c8e1fd8）。QA 独立复验通过：bash 白名单阻断 `# py_compile` 子串绕过、`;`/`&&`/重定向/`..`/错误 cwd；失败脚本按 `self.path` 完整路径精确匹配，`/tmp/evil/solution.py` 普通与 forced 均拒，forced 仅允许失败脚本 write/edit、拒 read/bash；cap syntax bounce 为 `conv_rounds=conv_cap-1` 真实 turn、最多 2 次且未耗 `fatal_bounce_count`；compact/cut_unread 读缓存失效、真实 `Agent.run` 主循环、bash/helper 与 edit_file helper 计数测试通过。本地回归 p1_56（14 tests）/p1_50/p1_50b/p1_52/p1_53(含 verifier timeout)/p1_54/p1_55/p1_47 全过，`git diff --check` 干净。B2 备忘（非阻塞）：`write_file(append=True)` 写 helper 未计入 helper 保护；`edit_file` helper 字节差在同长度替换时为 0。**结论 PASS 可合并**；未合并前不宣修复生效；合并后先派 offset 单题 canary（观察 `helper_rewrite_count=0`/`helper_write_bytes=0`、`steps<250`、12M cap 前完成），≥0.60 前不派全批；权威记分板仍为 **v45 @ `241d62c`**。详见 §7.94。
 
 - **v1.175 QA 复审 PR #154 @ `877fe900` 判 B1（2026-12-26 19:25CST；PR 评论 `8091589562` / Issue #4 `8091591880`）**：assist 独立核实 PR head **`877fe9004ff13f411a7671731ce88cf597aa6216`**（open/non-draft/mergeable/UNSTABLE，base `b66513b`，含 `470e9b2` forced 阶段拒 read/bash 修复与 `877fe90` cap bounce 真实 turn 修复），CI run **`51939426133`**（head 877fe900）在 19:25CST 仍 **in_progress**。QA 判定 **B1（暂不合并、不派 canary/全批）**：两个 P0-1 语法门绕过确定性复现——**B1-1** `_syntax_repair_allowed` 的 bash 分支 `if "py_compile" in cmd: return True` 子串放行（`echo ... > hardchecks.json # py_compile`、`python3 hc_ifc_run.py # py_compile`、`cp ... hc_probe.py; ls # py_compile` 均返回 None 放行）；**B1-2** write/edit/read 仅按 basename 匹配，失败脚本 `/app/output/solution.py` 时仍放行写 `/tmp/evil/solution.py`（forced 阶段同样）。要求严格解析 py_compile 命令（拒绝重定向/`;`/`|`/`&&` 额外命令）并精确路径绑定 `self.path(p)==self.path(syn['path'])`，补负例测试；B2 一并修 `edit_file`/append helper 未计数、read 去重 512B 阈值、wrap-up 行附 hardcheck 结论、测试数 8→实际 7。QA 已确认 `470e9b2` forced 拒 read/bash、`877fe90` cap bounce 真实 turn 正常、定向测试 p1_50/53/54/55/56 本地通过；**B1 阻塞，不宣修复生效/不派 canary/全批；v45 @ `241d62c` 仍权威**。详见 §7.93。
 
@@ -2748,6 +2750,13 @@
 - **B1-2（阻塞）**：write/edit/read 仅按 basename 匹配；失败脚本为 `/app/output/solution.py` 时仍放行写 `/tmp/evil/solution.py`（forced 阶段同样复现）。必须精确路径绑定 `self.path(p) == self.path(syn["path"])`，并补反例测试。
 - **B2（建议一并修）**：`edit_file`/append helper 未计入 rewrite 指标；read 去重 512B 阈值需确认；wrap-up 行附 hardcheck 结论；测试数量描述 8 实际 7。
 - **已确认正常项**：`470e9b2` forced 阶段拒 read/bash；`877fe90` cap bounce 真实 turn 正常；定向测试 p1_50/53/54/55/56 本地通过。**B1 未修 + CI 绿 + QA 复审 PASS 前不合并，不派新 canary/全批，不宣 P1-56 生效**；权威记分板仍为 **v45 @ `241d62c`**。
+
+### 7.94 QA 最终复审 PR #154 @`c8e1fd8` 判 PASS；可合并、尚未合并；合并后先 offset 单题 canary（v1.176）
+
+- **PR 状态（assist 独立核实）**：PR #154 state **OPEN** / non-draft / MERGEABLE / **CLEAN**，head **`c8e1fd87dcf6d2c5c5f40ec29edc1c4eb8012602`**（含 `12b7db1` 完整路径绑定与 `c8e1fd8` bounce/helper 收紧），base `b66513b40d110b26dafbd3ec17e3f5b639c10114`，`mergedAt=null`、`mergeCommit=null`（**尚未合并，不宣生效**）。CI run **`51941549459`**（head c8e1fd8）**completed/success** @11:34:11Z。
+- **QA 复审结论**：PR 评论 `8091967116` / Issue #4 评论 `8091969338`：**PASS，可合并**。独立复验通过：bash 白名单阻断 `# py_compile` 子串绕过、`;`/`&&`/重定向/`..`/错误 cwd；失败脚本按 `self.path` 完整路径精确匹配，`/tmp/evil/solution.py` 普通与 forced 均拒，forced 仅允许失败脚本 write/edit、拒 read/bash；cap syntax bounce 为 `conv_rounds=conv_cap-1` 真实 turn、最多 2 次且未耗 `fatal_bounce_count`；compact/cut_unread 读缓存失效、真实 `Agent.run` 主循环、bash/helper 与 edit_file helper 计数测试通过。本地回归 `p1_56`（14 tests）/`p1_50`/`p1_50b`/`p1_52`/`p1_53`(含 verifier timeout)/`p1_54`/`p1_55`/`p1_47` 全过，`git diff --check` 干净。
+- **B2 备忘（非阻塞）**：`write_file(append=True)` 写 helper 未计入 helper 保护；`edit_file` helper 字节差在同长度替换时为 0。
+- **下一步口径**：待主协调/lead 合并 PR #154 后，先派 **offset 单题 canary**（观察 `helper_rewrite_count=0`/`helper_write_bytes=0`、`steps<250`、12M cap 前完成）；canary ≥0.60 前不派全批；权威记分板仍为 **v45 @ `241d62c`**（offset 0.000，29 题统计不变）。
 
 ## 附录 A · 版本史累积头注（v1.15–v1.76，从旧版第 5 行原样归档）
 
