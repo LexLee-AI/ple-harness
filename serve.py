@@ -17191,7 +17191,7 @@ def analyze_canary_replay(
       if line.strip().startswith("helper_internal_write_skipped")
   )
   for line in lines:
-    m = re.match(r"^harness:\s+([A-Za-z0-9_.:-]+)\b", line)
+    m = re.match(r"^harness:\s+([A-Za-z0-9_.:-]+)\s+\{", line)
     if not m:
       continue
     tool = m.group(1)

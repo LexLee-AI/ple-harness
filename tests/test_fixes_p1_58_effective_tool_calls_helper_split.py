@@ -210,6 +210,9 @@ def test_replay_counts_skipped_mcp_and_flags_truncated_helper_bytes():
         'harness: write_file {"path": "/tmp/hc_probe.py", "content": "cut',
         'harness: mcp__search_docs {"q": "x"}',
         'harness: mcp_call {"tool": "x"}',
+        "harness: v4 hc M6: ifc script run -> ok=False",
+        "harness: verifier: skipped (convergence round cap)",
+        "harness: plan_only_final_accepted=1 source=x",
         "helper_internal_write_skipped path=hc_probe.py identical=1 "
         "helper_internal_write_skipped_count=1",
     ])
