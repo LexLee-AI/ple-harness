@@ -197,6 +197,8 @@ def test_completed_summary_negatives_not_nudged():
         "All checks passed. Let me verify: 5 zones and all deliverables are complete.",
         "All checks passed; solution.py and model.ifc are finalized with 0 errors.",
         "Done: every deliverable is complete and verified; no unresolved issues remain.",
+        "All checks passed. issues=0. Deliverables are complete in output/.",
+        "已完成全部交付：solution.py 与 model.ifc 均已生成，检查通过。",
     ):
         assert a.failure_self_narrative_candidate(text) == "", text
         assert asyncio.run(a.nudge_failure_summary_final(text, 600)) is False
@@ -264,3 +266,40 @@ def test_fragment_points_at_concrete_unresolved_claim():
     a = _agent()
     frag = a.failure_self_narrative_candidate(OFFSET_FINAL)
     assert "partial" in frag.lower() or "critical issue" in frag.lower(), frag
+
+
+def test_final_gate_failure_summary_shares_incomplete_counter():
+    a = _agent()
+    plan = "Let me rewrite the script to fix the placement chain:"
+    assert asyncio.run(a.nudge_incomplete_final(plan, 600)) is True
+    assert a._incomplete_final_nudges == 1
+    assert len(a.messages) == 1
+    # Ordinary final-gate failure-summary gate shares _incomplete_final_nudges
+    # with plan-only nudges; the plan-only nudge already spent the 1-nudge budget.
+    assert asyncio.run(a.nudge_failure_summary_final(
+        OFFSET_FINAL, 600, limit=serve.FAILURE_SUMMARY_NUDGE_LIMIT,
+        counter="_incomplete_final_nudges", source="final_gate")) is False
+    assert a._incomplete_final_nudges == 1
+    assert a._cap_finish_nudges == 0
+    assert a._failure_summary_final_accepted is True
+    probe = a._failure_summary_final_accepted_probe
+    assert probe["outcome"] == "stop_budget_exhausted"
+    assert probe["nudges"] == 1
+    assert probe["source"] == "final_gate"
+    assert len(a.messages) == 1
+
+
+def test_final_gate_failure_summary_uses_incomplete_counter_source():
+    a = _agent()
+    assert asyncio.run(a.nudge_failure_summary_final(
+        OFFSET_FINAL, 600, limit=serve.FAILURE_SUMMARY_NUDGE_LIMIT,
+        counter="_incomplete_final_nudges", source="final_gate")) is True
+    assert a._incomplete_final_nudges == 1
+    assert a._cap_finish_nudges == 0
+    assert len(a.messages) == 1
+    assert asyncio.run(a.nudge_failure_summary_final(
+        OFFSET_FINAL, 600, limit=serve.FAILURE_SUMMARY_NUDGE_LIMIT,
+        counter="_incomplete_final_nudges", source="final_gate")) is False
+    assert a._failure_summary_final_accepted_probe["nudges"] == 1
+    assert a._failure_summary_final_accepted_probe["source"] == "final_gate"
+    assert len(a.messages) == 1

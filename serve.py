@@ -3281,6 +3281,10 @@ CAP_FATAL_REPAIR_CLOSING_TURNS = max(
 # SAME bounded nudge path (at least one nudge, at most 1 + one digest-unchanged
 # extra), never an empty-handed finish.  CAP_FINISH_NUDGES is >= 1.
 CAP_FINISH_NUDGES = max(1, int(os.environ.get("CAP_FINISH_NUDGES", "1")))
+# P1-50 part②: at most ONE failure-summary recovery nudge, sharing the
+# path-local plan-only counter (final-gate: _incomplete_final_nudges;
+# cap-finish: _cap_finish_nudges).
+FAILURE_SUMMARY_NUDGE_LIMIT = 1
 
 # P1-43 (AE data-center 17832680032): a run with 9.06M prompt tokens (below
 # the 12M hard cap) self-stopped with a plan-only final ("Good progress! ...
@@ -9700,8 +9704,8 @@ class Agent:
           nudges, head = 0, ""
           continue
         if await self.nudge_failure_summary_final(
-            text, left, limit=1,
-            counter="_cap_finish_nudges", source="final_gate"):
+            text, left, limit=FAILURE_SUMMARY_NUDGE_LIMIT,
+            counter="_incomplete_final_nudges", source="final_gate"):
           nudges, head = 0, ""
           continue
         if self.final_selfcheck_eligible(text):
@@ -10883,7 +10887,8 @@ class Agent:
     return " ".join(frag.split())[:200]
 
   async def _mark_failure_summary_final_accepted(
-      self, source: str, frag: str, outcome: str
+      self, source: str, frag: str, outcome: str,
+      counter: str = "_cap_finish_nudges",
   ) -> None:
     if getattr(self, "_failure_summary_final_accepted", False):
       return
@@ -10893,7 +10898,7 @@ class Agent:
         "source": str(source or ""),
         "outcome": str(outcome or ""),
         "code": "C_SOLUTION_CRASH",
-        "nudges": int(getattr(self, "_cap_finish_nudges", 0) or 0),
+        "nudges": int(getattr(self, counter, 0) or 0),
         "fragment": str(frag or "")[:180],
     }
     self._failure_summary_final_accepted_probe = probe
@@ -10919,26 +10924,25 @@ class Agent:
   ) -> bool:
     """P1-50 part②: bounded cap-recovery nudge for a failure self-narrative.
 
-    Reuses the cap-finish nudge counter with a default one-shot budget
-    (<=1 nudge per acceptance contract), so the failure-summary gate can
-    never create an unbounded retry loop.
+    Default budget is FAILURE_SUMMARY_NUDGE_LIMIT=1.  Callers share the
+    path-local plan-only counter (final-gate: _incomplete_final_nudges;
+    cap-finish: _cap_finish_nudges), so plan-only + failure-summary nudges
+    cannot stack two independent budgets.
     """
     frag = self.failure_self_narrative_candidate(text)
     if not frag:
       return False
-    # P1-50b B2: default to the bounded one-shot acceptance budget, shared
-    # with the cap-finish counter; callers may still pass an explicit limit.
-    budget = 1 if limit is None else int(limit)
+    budget = FAILURE_SUMMARY_NUDGE_LIMIT if limit is None else int(limit)
     n = int(getattr(self, counter, 0) or 0)
     if budget <= 0:
       return False
     if n >= budget:
       await self._mark_failure_summary_final_accepted(
-          source, frag, "stop_budget_exhausted")
+          source, frag, "stop_budget_exhausted", counter=counter)
       return False
     if left is not None and left <= self.finish_margin:
       await self._mark_failure_summary_final_accepted(
-          source, frag, "accepted_low_time")
+          source, frag, "accepted_low_time", counter=counter)
       return False
     setattr(self, counter, n + 1)
     defects = self._hc_last_code_defects("C_SOLUTION_CRASH")
@@ -11231,8 +11235,8 @@ class Agent:
               plan_only=False, outcome="failure_summary_low_time")
           return text, False
         if await self.nudge_failure_summary_final(
-            text, left, limit=1, counter="_cap_finish_nudges",
-            source="cap_finish"):
+            text, left, limit=FAILURE_SUMMARY_NUDGE_LIMIT,
+            counter="_cap_finish_nudges", source="cap_finish"):
           self.messages.insert(-1, {"role": "assistant", "content": text})
           self.conv_rounds = max(0, self.conv_cap - 1)
           await self._cap_finish_probe_and_save(
