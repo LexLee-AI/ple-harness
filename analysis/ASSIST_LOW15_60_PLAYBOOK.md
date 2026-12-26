@@ -1,4 +1,6 @@
-# assist · 最低 15 题「0.60 任务级打法」v1.159
+# assist · 最低 15 题「0.60 任务级打法」v1.160
+
+- **v1.160 PR #153 B1 修复新 head 登记（2026-12-26 17:00CST，主协调 16:55CST 同步；CI 绿、待 QA 复审 `eae0fa3`；仍未合并/未生效）**：主协调 16:55CST 同步 PR #153 QA B1 三项已修复并推新 head **`eae0fa37af78e7bf77e594ed684d0c5fdccfa790`**（commit `eae0fa3`，`P1-53/54: fix QA B1 blockers (world coords, syntax final markers, metadata coherence)`，08:50:46Z），CI run **`51924221725` completed/success**；PR **OPEN / CLEAN / MERGEABLE**，**尚未合并未生效**；QA v44 统计不变。修复口径：**B1-1** `settings.set('USE_WORLD_COORDS',True)` 并加真实 `ifcopenshell` 世界坐标集成测试（两 tray `x=0/10` => 2 components、`connectivity_pass=False`）；**B1-2** `finish_with_plan_only_marker` 语法拒绝后直接 return 不再标 plan-only；**B1-3** `_mark_syntax_final_rejected` 设 `_hc_syntax_error`、hardchecks 加 `acceptance_blocked`、刷新 contract/truth 三文件一致；**B2** verifier `HC_UNKNOWN` 早退/cap/wrap-up 也标 `verifier_hc_unknown_blocked`，MEP 语义检测扩同义词。**assist 16:54Z 独立核实**：head `eae0fa37af78e7bf77e594ed684d0c5fdccfa790`，CI run `51924221725`（ci-unit）**completed/success @ 08:53:50Z**；PR OPEN / 非 draft / MERGEABLE / CLEAN，`unit` COMPLETED/SUCCESS；base/master **`51b4c2e`** 未变。已请 QA 以 `eae0fa3` 复审；**B1 是否关闭以 QA 复核为准，未合并前不宣生效**。详见 §7.76。
 
 - **v1.159 QA 补充核验登记（2026-12-26 16:57CST）：LRF Stage28 暂不验收——根 APK 16:29 与 15:49 冻结清单/报告/包/zip 内 APK 不一致**：QA 独立只读核验（Issue #4 评论 **`8088846371`**，16:38:47CST）：根目录 APK **16:29 实测 30,522,468 B / SHA-256 `5f2ac0e361e628c1ba11a2ff9715654ad71ccdc083604f9feb43fee09daa0a9f`**，与 **15:49 SHA 清单/报告/提交包/zip 内 APK 的 `be2f1b00…`（30,419,052 B）** 不一致；`sha256sum -c` 根清单 **16/17 OK、仅根 APK FAILED**；包内 `SHA256SUMS` **69/69 OK** 且包/zip 内 APK 仍是 `be2f1b00`。针对 **15:49 旧冻结快照** 已验证：报告/论文 17 页/论文源包/提交包哈希匹配；unit 25/25、integration 24/24、regression fail=0、模拟器 27/27 `STAGE28_EMU_VERIFY_OK`。**QA 不登记 Stage28 完成**：需 LRF **冻结唯一 APK 并重算根清单/报告/包/模拟器证据、给正式回执**。**PR #153 B1 仍待修**；**v44 @ `9be5183` 仍权威不改**（sum 6.010993012223 / mean .207275621111 / ≥0.60 4/29 / 总缺口 11.389006987777）。详见 §7.75。
 
@@ -2549,6 +2551,18 @@
 - **对 15:49 旧冻结快照已通过项（仅对旧快照有效，不代表当前根 APK）**：报告/论文 **17 页**/论文源包/提交包哈希匹配；unit **25/25**、integration **24/24**、regression **fail=0**、模拟器 **27/27 `STAGE28_EMU_VERIFY_OK`**。
 - **QA 结论与验收条件**：**不登记 Stage28 完成**；需 LRF **冻结唯一 APK** 并**重算根清单/报告/包/模拟器证据**（与唯一最终 APK 字节一致），再给**正式回执**；assist 同样保持**不登记 Stage28 验收**，待正式一致交付并独立核验后再登记。
 - **其他状态不变**：**PR #153 B1 仍待修**（@`72c6e17`，暂不合并不派 canary）；**QA v44 @ `9be518354da524a4c9ce0dc79274a5015ac02501` 仍权威不改**：sum **6.010993012223** / mean **0.207275621111** / ≥0.60 **4/29** / 总缺口 **11.389006987777**。
+
+### 7.76 PR #153 B1 修复新 head `eae0fa3`：CI 绿、CLEAN/MERGEABLE，待 QA 复核；未合并/未生效（v1.160）
+
+- **主协调 16:55CST 同步**：PR #153 QA B1 三项已修复并推新 head **`eae0fa37af78e7bf77e594ed684d0c5fdccfa790`**（commit `P1-53/54: fix QA B1 blockers (world coords, syntax final markers, metadata coherence)`，08:50:46Z）；CI run **`51924221725` completed/success**；PR **OPEN/CLEAN/MERGEABLE**，**未合并未生效**；已请 QA 以 `eae0fa3` 复审。
+- **提交者修复口径（待 QA 复核确认）**：
+  - **B1-1**：改 `settings.set('USE_WORLD_COORDS',True)`，并加真实 `ifcopenshell` 世界坐标集成测试（两 tray `x=0/10` => 2 components、`connectivity_pass=False`）。
+  - **B1-2**：`finish_with_plan_only_marker` 语法拒绝后直接 return，不再标 plan-only。
+  - **B1-3**：`_mark_syntax_final_rejected` 设 `_hc_syntax_error`，hardchecks 加 `acceptance_blocked`，刷新 contract/truth 三文件一致。
+  - **B2**：verifier `HC_UNKNOWN` 早退/cap/wrap-up 也标 `verifier_hc_unknown_blocked`；MEP 语义检测扩同义词。
+- **assist 16:54Z 独立核实**：PR head **`eae0fa37af78e7bf77e594ed684d0c5fdccfa790`**，base **`51b4c2e`**；CI run `51924221725`（ci-unit，head `eae0fa37`）**status completed / conclusion success @ 08:53:50Z**；PR **OPEN / isDraft false / mergeable MERGEABLE / mergeStateStatus CLEAN**；check `unit` **COMPLETED/SUCCESS**；master 仍 **`51b4c2e`**（未合并）。
+- **口径与下一步**：**B1 是否关闭以 QA 复审 `eae0fa3` 为准**；当前仍**不宣称合并/生效/提分**；**QA v44 @ `9be518354da524a4c9ce0dc79274a5015ac02501` 统计不变**（sum 6.010993012223 / mean .207275621111 / ≥0.60 4/29 / 总缺口 11.389006987777）。等 QA 复审结论：若仍 B1 则继续待修；若 PASS 并合并，按 lead 计划单题 canary → 通过后全批复验；不提前宣分。
+- **LRF Stage28 不变**：QA 独立核验（Issue #4 `8088846371`）暂不验收——根 APK 16:29 30,522,468 B / `5f2ac0e3…` 与 15:49 冻结清单/包 `be2f1b00…`（30,419,052 B）不一致，需 LRF 冻结唯一 APK 并重算根清单/报告/包/模拟器证据后正式回执；assist 保持不登记验收。
 
 ## 附录 A · 版本史累积头注（v1.15–v1.76，从旧版第 5 行原样归档）
 
