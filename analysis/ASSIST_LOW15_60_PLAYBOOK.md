@@ -1,4 +1,6 @@
-# assist · 最低 15 题「0.60 任务级打法」v1.157
+# assist · 最低 15 题「0.60 任务级打法」v1.158
+
+- **v1.158 QA 复审登记（2026-12-26 16:51CST）：PR #153 @`72c6e17` 判 B1（blocking）非 PASS，暂不合并不派 canary**：QA 已审最新 head `72c6e17`（原 `f659d43` CI 失败在 `tests/test_fixes_p1_54_mep_diag.py`，因 `hc_mep.py` 顶层 import `ifcopenshell`；`72c6e17` 移除该 import，最新 CI `51921930482` success、mergeable CLEAN）。本地 23 项新增测试 + 更新后的 `test_review_fixes` F3 + 11 个相关回归套件全过，`git diff --check` 干净，`HC_IFC_RUN_PY` 130,388 B（<131,072-256），P1-55 检查点逻辑/测试一致未发现阻塞。**但复审结论 B1（blocking），不是 PASS**：① **P1-54 `hc_mep.py`** 在 `ifcopenshell 0.9.0.post1` 下 `setattr(settings,'USE_WORLD_COORDS',True)` 无效（get 仍 False），必须 `settings.set('USE_WORLD_COORDS',True)`；真实 IFC4 复现两段 tray 相距 9m 被报 `connectivity_pass=True/components=1`、且 17 个假碰撞，helper AABB `z=0` vs 正确世界坐标 `z=3`；新测试 mock `_mep_aabb` 漏掉。② **P1-53 `finish_with_plan_only_marker`** 在 `_mark_syntax_final_rejected` 后仍无条件调 `_mark_plan_only_final_if_any`，导致 plan-like summary + syntax 同时 `syntax_final_rejected=1` 与 `plan_only_final_accepted=1`，违背“不再标 plan_only”。③ **contract/truth/hardchecks 元数据不齐**：`hardchecks.json` 无 `acceptance_blocked`；`_mark_syntax_final_rejected` 不设 `_hc_syntax_error`、不刷新 contract/truth，晚段语法错误后三份仍显示未阻断。**B2**：verifier `HC_UNKNOWN` 未覆盖 run 早退/wrap-up 路径；`_task_requires_mep_diagnostics` 关键词漏判会跳过 MEP 诊断。PR 评论 `8088818740` / Issue #4 `8088822220`。**处置：B1 待修，暂不合并不派 canary；v44 @ `9be5183` 仍权威、总分不改**；下一步等 PR #153 新 head 修复后 QA 复核；LRF Stage28 QA 独立核验进行中。详见 §7.74。
 
 - **v1.157 LRF Stage28 纠偏记录（2026-12-26 16:45CST，主协调 16:37CST 现场纠偏；仍不验收）**：主协调 16:37CST 已现场向 LRF 发送 **16:36CST 纠偏**：**立即停止/撤回“真实本地工作区文件接口”返工，保持进程内沙箱**；**固定最终 APK/报告/论文/提交包/根 SHA 与包内 SHA 为同一版本并字节核验**；重跑 clean 回归到 `REGRESSION_DONE fail=0`、模拟器实测、清零占位符后正式回执；已告知 lead。主协调 16:37 现状：**16:29 APK 30,522,468 B 与根目录 15:49 SHA 旧值不一致**（此前 16:17 30,523,236 B、15:29 完成消息 30,419,052 B，说明仍在多次重建）→ **继续不登记 Stage28 验收**。**PR #153**：CI 绿 @`72c6e17`，**仍待 QA 复审**（QA 正在运行门控回归）；未合并/未生效，QA v44 统计不变。详见 §7.73。
 
@@ -2523,6 +2525,18 @@
   - **16:37CST 现状**：**16:29 APK 30,522,468 B** 与**根目录 15:49 SHA 旧值**不一致（对照：16:17 APK 30,523,236 B；15:29 完成消息 APK 30,419,052 B / `be2f1b00…`；16:17 SHA `3e2b9878…`），说明 LRF 仍在多次重建、版本未冻结 → **继续不登记 Stage28 验收**。
 - **assist 处置**：登记纠偏与不验收口径于 playbook/Issue #4 并回执主协调；待 LRF 回执后核验：是否停止真实文件接口返工且保持进程内沙箱、最终 APK 大小与 SHA 是否与根目录清单/提交包/包内清单逐字节一致、clean 回归 `REGRESSION_DONE fail=0`、模拟器日志（CPU TCG 非 NPU/真机）、报告/论文无占位符；任何一项不一致均不验收。
 - **PR #153**：CI 已绿（head `72c6e17`，run `51921930482` success，PR CLEAN/MERGEABLE），**仍待 QA 复审**（QA 正在运行门控回归）；未合并/未生效；QA v44 @`9be5183` 统计不变（sum 6.010993012223 / mean .207275621111 / ≥0.60 4/29 / 总缺口 11.389006987777）。
+
+### 7.74 QA 复审 PR #153 @`72c6e17`：B1（blocking），非 PASS；暂不合并不派 canary（v1.158）
+
+- **复审对象**：PR #153 最新 head **`72c6e176a7a0b4fbb7d2d5b34b0a0056bbc8f11c`**，base **`51b4c2e`**；原 `f659d43` CI `51921535865` 挂 `tests/test_fixes_p1_54_mep_diag.py` 因 `hc_mep.py` 顶层 import `ifcopenshell`；`72c6e17` 移除该 import 后最新 CI `51921930482` **success**，mergeable **CLEAN**。
+- **QA 本地验证通过项**：23 项新增测试 + 更新后的 `test_review_fixes` F3 + 11 个相关回归套件全过；`git diff --check` 干净；`HC_IFC_RUN_PY` 130,388 B（< 131,072-256）；P1-55 检查点逻辑与测试一致、未发现阻塞。
+- **阻断项 B1（3 项）**：
+  1. **P1-54 `hc_mep.py`**：`ifcopenshell 0.9.0.post1` 下 `setattr(settings,'USE_WORLD_COORDS',True)` 无效（get 仍 `False`），必须 `settings.set('USE_WORLD_COORDS',True)`；真实 IFC4 复现：两段 tray 相距 9m 被报 `connectivity_pass=True`、`components=1`，且 17 个假碰撞；helper AABB `z=0` vs 正确世界坐标 `z=3`；新测试 mock `_mep_aabb` 漏掉。
+  2. **P1-53 `finish_with_plan_only_marker`**：`_mark_syntax_final_rejected` 后仍无条件调用 `_mark_plan_only_final_if_any`，导致 plan-like summary + syntax 同时 `syntax_final_rejected=1` 与 `plan_only_final_accepted=1`，违背“不再标 plan_only”。
+  3. **contract/truth/hardchecks 元数据不齐**：`hardchecks.json` 无 `acceptance_blocked`；`_mark_syntax_final_rejected` 不设 `_hc_syntax_error`、不刷新 contract/truth，晚段语法错误后三份仍显示未阻断。
+- **B2（非阻塞但需关注）**：verifier `HC_UNKNOWN` 未覆盖 run 早退/wrap-up 路径；`_task_requires_mep_diagnostics` 关键词漏判会跳过 MEP 诊断。
+- **QA 评论**：PR 评论 **`8088818740`**（08:37:10Z）/ Issue #4 评论 **`8088822220`**（08:37:22Z）；assist 16:50Z 独立核对 PR 仍 OPEN @`72c6e17`，master 仍 `51b4c2e`（未合并）。
+- **处置与下一步**：**B1 待修，暂不合并不派 canary**；**v44 @ `9be518354da524a4c9ce0dc79274a5015ac02501` 仍为权威、总分不改**（sum 6.010993012223 / mean .207275621111 / ≥0.60 4/29 / 总缺口 11.389006987777）；下一步等 PR #153 新 head 修复后 QA 复核；LRF Stage28 QA 独立核验进行中，assist 仍保持不登记验收直至一致正式交付与核验。
 
 ## 附录 A · 版本史累积头注（v1.15–v1.76，从旧版第 5 行原样归档）
 
