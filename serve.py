@@ -10677,62 +10677,98 @@ class Agent:
     frag, _kind = self._incomplete_final_match(text)
     return frag
 
+  def _ifc_snapshot_analysis(self) -> tuple[str, dict[str, Any] | None, bool]:
+    """Return (name, rec, has_analyze) for the freshest IFC snapshot record."""
+    snap = getattr(self, "hc_snapshot", None)
+    if not isinstance(snap, dict):
+      return "", None, False
+    files = snap.get("files")
+    if not isinstance(files, dict):
+      return "", None, False
+    for name, rec in files.items():
+      if not isinstance(rec, dict):
+        continue
+      is_ifc = (
+          str(rec.get("ext") or "").lower() == ".ifc"
+          or str(name).lower().endswith(".ifc")
+          or "ifc_header_ok" in rec
+          or "ifc_entities" in rec
+      )
+      if not is_ifc:
+        continue
+      has_analyze = any(k in rec for k in (
+          "ifc_header_ok", "ifc_entities", "ifc_paren_bad_n",
+          "ifc_guid_bad", "ifs_issues"))
+      return str(rec.get("base") or name), rec, has_analyze
+    return "", None, False
+
+  @staticmethod
+  def _is_ifc_static_lint_defect(s: str) -> bool:
+    """True for _hc_ifc_run_defects static scan findings (script-only, not
+    snapshot analyzer fields); these must survive a clean snapshot."""
+    return ("静态扫描" in s) or ("IFC4 schema 静态反模式" in s)
+
   def _ifc_residual_nudge_block(self) -> str:
     """P1-50: exact residual IFC defects for cap/plan recovery nudges.
 
-    P1-48/P1-49 only fed a Python SyntaxError back into the continuation
-    nudge.  When a cap/hard-cap recovery turn was granted for an IFC task
-    whose hc_last still carried C_IFC_SCHEMA/C_IFC_NO_BODY/C_IFC_GEOM, the
-    generic "fix the deliverable" text did not say which entity/attribute or
-    schema pattern remained.  Surface the exact residual defect strings (which
-    already contain ifs_first entity ids/attribute names,
-    ifc_product_missing_placement_first and bad_ifc_schema_patterns) ahead of
-    the generic nudge, but only when the latest snapshot does not show a
-    clean IFC file (avoid feeding stale defects after a successful edit).
+    P1-50a fixes two QA B1 blockers:
+    - static lint findings from _hc_ifc_run_defects use Chinese wording
+      ("静态扫描"/"静态反模式"), never internal JSON field names; preserve
+      those exact findings even when the snapshot analyzer is clean;
+    - analyzer findings are rebuilt from the CURRENT snapshot record via
+      _hc_ifc_defects(), so stale entity ids/attributes from hc_last are not
+      fed after a partial edit (clean OR dirty snapshot).  Only when no
+      snapshot analysis exists do we fall back to hc_last verbatim.
     """
-    snap = getattr(self, "hc_snapshot", None)
-    snap_clean = False
-    if isinstance(snap, dict):
-      try:
-        has_ifc, has_analyze, snap_issues = self._ifc_selfstop_snapshot_issues(snap)
-        snap_clean = bool(has_ifc and has_analyze and not snap_issues)
-      except Exception:  # pylint: disable=broad-except
-        snap_clean = False
-    static_markers = (
-        "ifs_first", "bad_ifc_schema_patterns",
-        "ifc_product_missing_placement_first",
-    )
-    defects: list[str] = []
+    name, rec, has_analyze = self._ifc_snapshot_analysis()
     last = getattr(self, "hc_last", None)
+    last_defects: list[str] = []
     if isinstance(last, dict):
       for d in last.get("defects") or []:
         s = str(d or "").strip()
         code = s.split(":", 1)[0].strip()
-        if not ((code in IFC_SELFSTOP_HARD_CODES or code.startswith("C_IFC")) and s):
-          continue
-        # A snapshot with all analyzer counters at zero may still be missing
-        # static lint findings (they live only in hc_ifc_run's defect string);
-        # never suppress those exact residual markers.
-        if snap_clean and not any(m in s for m in static_markers):
-          continue
-        if s not in defects:
+        if ((code in IFC_SELFSTOP_HARD_CODES or code.startswith("C_IFC"))
+            and s and s not in last_defects):
+          last_defects.append(s)
+    static_defects = [
+        s for s in last_defects if self._is_ifc_static_lint_defect(s)
+    ]
+    defects: list[str] = []
+    if has_analyze and rec is not None:
+      # Analyzer defects must describe the CURRENT file on disk; stale hc_last
+      # entities are intentionally dropped.  Rebuild from snapshot fields.
+      fresh = _hc_ifc_defects(name or "model.ifc", rec)
+      for s in static_defects + [str(x) for x in fresh]:
+        s = str(s or "").strip()
+        code = s.split(":", 1)[0].strip()
+        if ((code in IFC_SELFSTOP_HARD_CODES or code.startswith("C_IFC"))
+            and s and s not in defects):
           defects.append(s)
-    if not defects and isinstance(snap, dict):
-      try:
-        _has_ifc, _has_analyze, snap_issues = self._ifc_selfstop_snapshot_issues(snap)
-        defects = [f"C_IFC_SCHEMA: {x}" for x in snap_issues[:3]]
-      except Exception:  # pylint: disable=broad-except
-        defects = []
+    elif last_defects:
+      # No fresh analyzer snapshot: keep hc_last as-is (previous behavior).
+      defects = last_defects
     if not defects:
       return ""
     bullets = "\n".join("- " + d[:900] for d in defects[:3])
+    if self.hc_standalone_ifc_mode():
+      work_step = (
+          "Your FIRST tool call MUST edit/write model.ifc directly (not just "
+          "read_file / hc_probe / hc_ifc_run), fix the listed entities, "
+          "attributes and schema patterns, then re-run hc_ifc_run / hc_probe "
+          "to confirm issues=0 before finishing. "
+      )
+    else:
+      work_step = (
+          "Your FIRST tool call MUST edit/write the deliverable file (not just "
+          "read_file / hc_probe / hc_ifc_run), fix the listed entities, "
+          "attributes and schema patterns in the script/model.ifc, then re-run "
+          "the generator and hc_ifc_run / hc_probe to confirm issues=0 before "
+          "finishing. "
+      )
     return (
         "[harness gate] IFC RESIDUAL DEFECTS ON DISK — fix these EXACT items "
         "before any summary:\n" + bullets + "\n"
-        "Your FIRST tool call MUST edit/write the deliverable file (not just "
-        "read_file / hc_probe / hc_ifc_run), fix the listed entities, attributes "
-        "and schema patterns in the script/model.ifc, then re-run the generator "
-        "and hc_ifc_run / hc_probe to confirm issues=0 before finishing. "
+        + work_step +
         "Do NOT merely describe the fixes or return another plan sentence."
     )
 
