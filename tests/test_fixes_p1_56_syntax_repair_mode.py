@@ -185,6 +185,18 @@ def test_syntax_repair_mode_blocks_metadata_helper_and_hc_rerun():
         ("read_file", {"path": "/app/output/solution.py"}),
     ]:
         assert asyncio.run(a._syntax_pre_tool_gate(name, args)) is None, (name, args)
+    # Exact-path binding: wrong cwd or another directory's solution.py is
+    # rejected even though the basename matches the failing deliverable.
+    for name, args in [
+        ("write_file", {"path": "solution.py", "content": GOOD}),
+        ("write_file", {"path": "/tmp/evil/solution.py", "content": GOOD}),
+        ("read_file", {"path": "/tmp/evil/solution.py"}),
+        ("bash", {"command": "python3 -m py_compile solution.py"}),
+        ("bash", {"command": "cd /tmp && python3 -m py_compile solution.py"}),
+        ("bash", {"command": "python3 -m py_compile /tmp/evil/solution.py"}),
+    ]:
+        out = asyncio.run(a._syntax_pre_tool_gate(name, args))
+        assert out and "syntax_repair_mode active" in out, (name, args, out)
 
 
 def test_canary_606_replay_edit_within_4_rounds_no_metadata_write():
@@ -306,11 +318,15 @@ def test_syntax_mode_bash_whitelist_blocks_bypass():
     a = _agent()
     allowed = [
         "python3 -m py_compile output/solution.py",
-        "python3 -m py_compile solution.py",
+        "python3 -m py_compile /app/output/solution.py",
         "cd /app && python3 -m py_compile output/solution.py",
         "cd output && python3 -m py_compile solution.py",
+        "cd /app/output && python3 -m py_compile solution.py",
     ]
     blocked = [
+        "python3 -m py_compile solution.py",
+        "python3 -m py_compile /tmp/evil/solution.py",
+        "cd /tmp && python3 -m py_compile solution.py",
         "echo '{}' > hardchecks.json && python3 -m py_compile solution.py",
         "python3 -m py_compile solution.py; touch /tmp/x",
         "python3 -m py_compile solution.py && echo hi",

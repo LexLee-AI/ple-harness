@@ -11578,24 +11578,43 @@ class Agent:
         names.add(posixpath.basename(str(p)))
     return names
 
+  def _syntax_failing_abs_path(self, syn: dict[str, Any]) -> str:
+    rel = str(syn.get("path") or "solution.py")
+    try:
+      return posixpath.normpath(self.path(rel))
+    except Exception:  # pylint: disable=broad-except
+      return posixpath.normpath(rel)
+
+  def _syntax_path_matches(self, path: Any,
+                           syn: dict[str, Any]) -> bool:
+    p = str(path or "").strip()
+    if not p:
+      return False
+    try:
+      got = posixpath.normpath(self.path(p))
+    except Exception:  # pylint: disable=broad-except
+      got = posixpath.normpath(p)
+    return got == self._syntax_failing_abs_path(syn)
+
   def _syntax_repair_allowed(self, name: str, args: dict[str, Any]) -> bool:
-    names = self._syntax_script_basenames()
+    syn = getattr(self, "_hc_syntax_error", None)
+    if not isinstance(syn, dict) or not syn:
+      syn = {"path": "solution.py"}
     if getattr(self, "_syntax_forced_repair", False):
-      # P0-1 forced phase: only a direct edit/write of the failing script.
+      # P0-1 forced phase: only a direct edit/write of the failing script
+      # (exact normalized full path, never basename-only).
       if name in ("write_file", "edit_file"):
-        p = str(args.get("path") or "")
-        return bool(p) and posixpath.basename(p) in names
+        return self._syntax_path_matches(args.get("path"), syn)
       return False
     if name in ("write_file", "edit_file"):
-      p = str(args.get("path") or "")
-      return bool(p) and posixpath.basename(p) in names
+      return self._syntax_path_matches(args.get("path"), syn)
     if name == "read_file":
-      p = str(args.get("path") or "")
-      return bool(p) and posixpath.basename(p) in names
+      return self._syntax_path_matches(args.get("path"), syn)
     if name == "bash":
       # P1-56 B1-1: strict single-command whitelist. Only an optional safe
       # `cd <path> &&` plus one `python3 -m py_compile <failing.py>` is
       # allowed; no ; > & | redirects, newlines, substitutions, or chaining.
+      # Target must resolve to the exact failing script path (not basename).
       cmd = str(args.get("command") or "").strip()
       if not cmd or "\n" in cmd or "\r" in cmd:
         return False
@@ -11608,7 +11627,19 @@ class Agent:
       cd_path, target = m.group(1) or "", m.group(2)
       if ".." in cd_path.split("/") or ".." in target.split("/"):
         return False
-      return posixpath.basename(target) in names
+      try:
+        if cd_path:
+          cd_abs = self.path(cd_path)
+          if not cd_path.startswith("/"):
+            cd_abs = self.path(cd_path)
+          target_abs = (target if target.startswith("/")
+                        else posixpath.join(cd_abs, target))
+        else:
+          target_abs = self.path(target)
+        return (posixpath.normpath(target_abs)
+                == self._syntax_failing_abs_path(syn))
+      except Exception:  # pylint: disable=broad-except
+        return False
     return False
 
   async def _syntax_pre_tool_gate(
