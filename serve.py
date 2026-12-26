@@ -10441,7 +10441,16 @@ class Agent:
       state_text = self.state_line()
     except Exception:  # pylint: disable=broad-except
       state_text = "[state]"
-    content = "[harness gate] " + " ".join(parts) + "\n" + state_text
+    content = "[harness gate] " + " ".join(parts)
+    # P1-52: P1-43 self-stop nudges must carry the exact residual IFC
+    # defects on disk (including C_IFC_UNIT IFCPROJECT 8/9 slot swaps and
+    # placement-chain residuals), not just generic issue labels.  Built from
+    # the freshest snapshot via _ifc_residual_nudge_block(), so clean/dirty
+    # snapshot never re-feeds stale hc_last entities; syntax stays first.
+    ifc_residual = self._ifc_residual_nudge_block()
+    if ifc_residual:
+      content += "\n" + ifc_residual
+    content += "\n" + state_text
     syntax_block = self._syntax_error_nudge_block(syntax_info)
     if syntax_block:
       content = syntax_block + "\n" + content
