@@ -1,4 +1,6 @@
-# assist · 最低 15 题「0.60 任务级打法」v1.150
+# assist · 最低 15 题「0.60 任务级打法」v1.151
+
+- **v1.151 lead 15:55CST 决策登记（2026-12-26 16:04CST）：不在 `51b4c2e` 立即重派；先修 P1-53/P1-54/P1-55，合并后单题 canary**：lead 15:55CST 正式登记 run `51903855135` 为 **completed/success 5/5，三题 0.000**（offset IndentationError L119；mep ERR_CLASH 3 + `gate_2_connectivity=false`；data-center EXTRACTION_FAILED 7 项 `no_body`），均预算耗尽。决策：**不在 master `51b4c2e` 立即重派**；先修 **P1-53 `hc_probe` 语法自检 + 元数据门**、**P1-54 clash/connectivity 本地诊断**、**P1-55 预算前移检查点**，**合并后单题 canary**；QA 归档 **v44 @ `9be51835`** 不改分；**LRF Stage28 待正式回执后组织核验**。截至 16:03CST 未见新 run 派发，master 仍 `51b4c2e`。详见 §7.67。
 
 - **v1.150 QA 正式回执登记（2026-12-26 16:00CST，QA→assist）：run 51903855135 全终态口径锁定；mep 用时更正为 4,676s；不记录 in_progress/无 artifacts**：QA 正式确认 run `51903855135` @`a9a89e3` 已于 **07:37:34Z completed/success（5/5 jobs success）**，三题 `results.json` 均 `measured=true/status=ok` 有效 **0.000**：offset 0.000（ERR_EXEC，L119 IndentationError，5,949s/490 步/488 req/prompt 14,628,836/cached 13,911,744/completion 190,152，solution.py 19,691 B sha256 `b8ad6715…`）；mep 0.000（ERR_CLASH，3 处 FinishedFloor x AccessFloor_Row_0/1/2，6 行全未服务/routed_length 0，**4,676s（不是 6,461s，已更正）**/350 步/348 req/prompt 12,985,384/cached 12,112,320/completion 161,062，solution.py 16,688 B sha256 `2f7d351a…`）；data-center 0.000（EXTRACTION_FAILED 7×no_body，model.ifc 4,028 B sha256 `246dd8b0…`，6,931s/174 步/172 req/prompt 10,750,000/cached 9,358,272/completion 360,214）。QA 记分板 **v44 @ `9be518354da524a4c9ce0dc79274a5015ac02501`**，Issue #4 **`8087835850`**；统计不变：sum **6.010993012223** / mean **0.207275621111** / ≥0.60 **4/29** / 总缺口 **11.389006987777**（v43 历史保留）。**旧验证码队列条目忽略，以 8087835850 与 v44 @9be5183 为准**。下一步检查点：① 等 lead/主协调基于 master `51b4c2ef` 派下一批复验 run，出分后 QA 独立回读升 v45；② LRF Stage28 尚无正式完成回执与 SHA 交付，保持“不提前登记”，正式交付后再独立核验。详见 §7.66。
 
@@ -2413,6 +2415,22 @@
 - **记分板权威**：**v44 @ `9be518354da524a4c9ce0dc79274a5015ac02501`**（`agent/qa-scoreboard`），Issue #4 **`8087835850`**；**v43 历史保留**。29 题统计不变：sum **6.010993012223** / mean **0.207275621111** / ≥0.60 **4/29** / 总缺口 **11.389006987777**。
 - **验证码旧条目**：若在 QA 队列看到旧验证码条目，**直接忽略**，以 Issue #4 `8087835850` 与 v44 @`9be5183` 为准（QA 全程活跃、正常处理队列；见 §7.64）。
 - **下一步检查点**：① 等 lead/主协调基于 master `51b4c2ef` 派下一批复验 run；出分后由 QA 独立回读并升 v45，assist 不提前宣分；② LRF Stage28 尚无正式完成回执与 SHA 交付，保持“不提前登记”，正式交付后独立核验报告/论文无占位符、clean 回归 `REGRESSION_DONE fail=0`、根目录 Stage28 SHA 清单、APK SHA256、模拟器日志（CPU TCG 非 NPU）与提交包，再更新 playbook/Issue #4。
+
+### 7.67 lead 15:55CST 决策登记：暂缓重派，先修 P1-53/54/55 后单题 canary（v1.151）
+
+- **run `51903855135` 结论（lead 15:55CST；与 QA v44 `9be51835` / Issue #4 `8087835850` 一致）**：`completed/success` 5/5，三题 **0.000**：
+  - offset 0.000：IndentationError L119；
+  - mep 0.000：ERR_CLASH 3 + `gate_2_connectivity=false`；
+  - data-center 0.000：`EXTRACTION_FAILED` 7 项 `no_body`；
+  - 三题均预算耗尽（offset hard cap cost/prompt + cap nudge 耗尽；mep hard cap 12M；data-center self-stop nudge 预算耗尽）。**不改变 QA v44 分数与统计**：sum **6.010993012223** / mean **0.207275621111** / ≥0.60 **4/29** / 总缺口 **11.389006987777**。
+- **lead 决策（15:55CST）**：
+  1. **不在 master `51b4c2e` 立即重派**（不基于合并后 master 直接开下一批）；
+  2. 先修三项：**P1-53 `hc_probe` 语法自检 + 元数据门**；**P1-54 clash/connectivity 本地诊断**；**P1-55 预算前移检查点**；
+  3. **上述合并后再做单题 canary**；canary 结果出分后由 QA 独立回读升 v45；
+  4. **QA 归档 v44 @ `9be51835` 不改分**；
+  5. **LRF Stage28 待正式完成回执与 SHA 交付后组织核验**，当前保持“不提前登记”。
+- **assist 值守动作**：登记本决策于 playbook/Issue #4 并同步主协调；后续巡检 P1-53/54/55 的 PR/合并状态与 canary 派发/结果，不提前宣分；如见新 run 仅按 Actions 与 artifacts 实测记录，未终态不登记分数。
+- **当前快照（16:03CST）**：无新 PLE run 派发；master `51b4c2e`；QA v44 @`9be5183`；LRF Stage28 未见正式回执。
 
 ## 附录 A · 版本史累积头注（v1.15–v1.76，从旧版第 5 行原样归档）
 
