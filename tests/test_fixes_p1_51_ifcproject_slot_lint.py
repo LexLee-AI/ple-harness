@@ -20,7 +20,7 @@ import serve  # noqa: E402
 _NS = {"__name__": "hc_ifc_run_test"}
 exec(compile(serve.HC_IFC_RUN_PY, "hc_ifc_run.py", "exec"), _NS)  # noqa: S102
 analyze_ifc = _NS["analyze_ifc"]
-assert len(serve.HC_IFC_RUN_PY.encode()) < 131072, len(serve.HC_IFC_RUN_PY.encode())
+assert len(serve.HC_IFC_RUN_PY.encode()) < 131072 - 256, len(serve.HC_IFC_RUN_PY.encode())
 
 IFC_OK = """ISO-10303-21;
 HEADER;
@@ -51,16 +51,14 @@ assert IFC_SWAPPED != IFC_OK
 
 def test_analyze_ifc_flags_swapped_slots():
     e = analyze_ifc(IFC_SWAPPED.encode())
-    assert e["ifc_project_slots_swapped_n"] == 1, e
-    first = e["ifc_project_slots_swapped_first"][0]
-    assert "#1" in first and "第8参=(#5)" in first and "第9参=#9" in first
+    first = e["ifc_project_slots_swapped_first"]
+    assert first == ["1|(#5)|#9"], e
     assert e["ifc_project_units_ok"] is False
 
 
 def test_correct_project_not_flagged():
     e = analyze_ifc(IFC_OK.encode())
-    assert e["ifc_project_slots_swapped_n"] == 0, e
-    assert e["ifc_project_slots_swapped_first"] == []
+    assert e["ifc_project_slots_swapped_first"] == [], e
     assert e["ifc_project_units_ok"] is True
 
 
@@ -70,8 +68,7 @@ def test_slot8_unit_slot9_context_is_flagged():
         "#1=IFCPROJECT('0CCCCCCCCCCCCCCCCCCCCC',$,'dcbim_p6_002',$,$,$,$,#5,#10);",
     )
     e = analyze_ifc(bad.encode())
-    assert e["ifc_project_slots_swapped_n"] == 1, e
-    assert "#1" in e["ifc_project_slots_swapped_first"][0]
+    assert e["ifc_project_slots_swapped_first"] == ["1|#5|#10"], e
 
 
 def test_defect_has_slot_order_template_and_python_fix():
