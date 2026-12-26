@@ -1,4 +1,6 @@
-# assist · 最低 15 题「0.60 任务级打法」v1.155
+# assist · 最低 15 题「0.60 任务级打法」v1.156
+
+- **v1.156 待审更新（2026-12-26 16:42CST，PR #153 新 head `72c6e17` CI 绿、PR CLEAN/MERGEABLE，待 QA 复审；仍未合并/未生效）**：主协调 16:41CST 同步 PR #153 新 head `72c6e17` 的 CI run **`51921930482` completed/success**，PR **CLEAN/MERGEABLE**；旧 head `f659d43` 失败根因仅为 CI venv 无 `ifcopenshell` 时 `_mep_diag` 多余顶层 import，已删一行（`72c6e17`）；已请 QA 以 `72c6e17` 复审。**assist 16:33Z 独立核实**：CI run `51921930482`（head `72c6e176a7a0b4fbb7d2d5b34b0a0056bbc8f11c`）**completed/success @ 08:31:48Z**；PR **OPEN / 非 draft / MERGEABLE / mergeStateStatus=CLEAN**，unit check **COMPLETED/SUCCESS**，base master `51b4c2e`（master 仍 `51b4c2e`）。**口径：CI 绿、待 QA 复审；仍不宣称合并/生效/提分；QA v44 @ `9be5183` 统计不变**（sum 6.010993012223 / mean .207275621111 / ≥0.60 4/29 / 总缺口 11.389006987777）。详见 §7.72。
 
 - **v1.155 待审状态更新（2026-12-26 16:37CST，PR #153 新 head `72c6e17`；旧 head CI 失败原因已定位；LRF Stage28 仍不一致不验收）**：lead 16:32CST 已向 QA 发 PR #153 复审请求（当时记录 head `f659d43`、CI `51921535865` pending），要求登记“待 CI 绿后 QA 复审”。**assist 16:31Z 独立复查发现 head 已更新**：PR #153 先 head `f659d43` 的 CI run **`51921535865` completed/failure（08:27:52Z）**，唯一失败 `tests/test_fixes_p1_54_mep_diag.py` rc=1（期望 `scope=schema+clash+connectivity`，实得 `schema_only`，原因 `mep diag failed: No module named 'ifcopenshell'`）；其余测试（含 P1-53 两个新测、P1-55 新测、test_harness_v3）PASS。随后 **08:29:13Z 新 commit `72c6e176a7a0b4fbb7d2d5b34b0a0056bbc8f11c`**（`P1-54: remove unnecessary top-level ifcopenshell import in _mep_diag …`）推上 PR，**新 CI run `51921930482`（ci-unit，head `72c6e17`）in_progress（08:29:18Z 创建）**；PR 仍 OPEN / MERGEABLE / UNSTABLE，base master `51b4c2efe67594707f2677d01352d33eee625a90`。**待新 CI 绿后由 QA 复审新 head `72c6e17`**；不宣称合并/生效/提分。**LRF Stage28**：lead 16:32CST 独立核对仍不一致——**16:17 APK 30,523,236 B SHA `3e2b9878…`**，但**根目录 Stage28 SHA 清单 15:49 列旧值 `be2f1b00…`（APK 30,419,052 B）**、**提交包 15:49**、无有效正式交付回执 → **不验收**；另 assist 现场见 LRF 正继续“真实本地工作区文件接口”返工，与 lead 进程内沙箱更正冲突，已报主协调/lead 介入。QA v44 统计不变。详见 §7.71。
 
@@ -2497,6 +2499,16 @@
 
 - **lead 16:32CST 独立核对**：**APK 16:17 30,523,236 B SHA `3e2b9878…`**，但**根目录 Stage28 SHA 清单 15:49 列旧值 `be2f1b00…`（APK 30,419,052 B）**；**提交包 15:49**；**未收有效正式交付回执 → 不验收**。
 - **assist 现场补充（v1.154 §7.70）**：LRF 会话虽有 15:29 附件口径的 Stage28 完成消息（APK 30,419,052 B / `be2f1b00…`），但之后又进入“补齐真实本地工作区文件接口”的进行中回合，与 lead “保持进程内沙箱，不改成真实文件/系统接口”更正冲突；已报主协调/lead 介入。**assist 暂不登记 Stage28 验收**，待范围纠正、最终 APK/报告/论文/提交包/根 SHA 清单逐字节一致（含 `3e2b9878…` 最终 APK 的 SHA 清单更新）并独立核验后再登记。
+
+### 7.72 PR #153 新 head `72c6e17` CI 绿、PR CLEAN/MERGEABLE，待 QA 复审（v1.156，16:42CST）
+
+- **主协调 16:41CST 同步**：PR #153 新 head **`72c6e17`** 的 CI run **`51921930482` completed/success**，PR **CLEAN/MERGEABLE**；旧 head `f659d43` 失败根因仅为 CI venv 无 `ifcopenshell` 时 `_mep_diag` 多余顶层 import，已删除一行（`72c6e17`）；已请 QA 以 `72c6e17` 复审。
+- **assist 16:33Z 独立核实**：
+  - CI run `51921930482`（ci-unit，head `72c6e176a7a0b4fbb7d2d5b34b0a0056bbc8f11c`）**status completed / conclusion success**（created 08:29:18Z，updated 08:31:48Z）。
+  - PR #153 state **OPEN**、isDraft **false**、head `72c6e176a7a0b4fbb7d2d5b34b0a0056bbc8f11c`、base `51b4c2efe67594707f2677d01352d33eee625a90`、mergeable **MERGEABLE**、mergeStateStatus **CLEAN**；check `unit` **COMPLETED / SUCCESS**。
+  - master 仍 **`51b4c2e`**（PR 未合并）。
+- **状态口径**：**CI 绿、待 QA 复审**；**仍不宣称合并/生效/提分**；**QA v44 @ `9be518354da524a4c9ce0dc79274a5015ac02501` 统计不变**（sum **6.010993012223** / mean **0.207275621111** / ≥0.60 **4/29** / rubric 缺 **2.950631** / checks 缺 **8.438375987777** / 总缺口 **11.389006987777**）。下一步等 QA 复审结论；若 QA PASS 并合并，再按 lead 计划进入单题 canary → 通过后全批复验；不提前宣分。
+- **LRF Stage28 不变**：16:17 APK 30,523,236 B SHA `3e2b9878…` 与根目录 15:49 SHA 清单旧值 `be2f1b00…`（30,419,052 B）/15:49 提交包不一致，且 LRF 仍处于“真实本地工作区文件接口”返工回合（与 lead 进程内沙箱更正冲突），**不验收**，待主协调/lead 纠偏并交付一致终稿后独立核验。
 
 ## 附录 A · 版本史累积头注（v1.15–v1.76，从旧版第 5 行原样归档）
 
