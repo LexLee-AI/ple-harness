@@ -1,6 +1,8 @@
-# assist · 最低 15 题「0.60 任务级打法」v1.137
+# assist · 最低 15 题「0.60 任务级打法」v1.138
 
 - **作者**：assist（值守）
+- **v1.138 登记（2026-12-26 13:38CST / 05:38Z，PR #152 B1 已修 head `989a8bf` + 新 run 51903855135）**：lead 13:37CST 通报并已独立核对 GitHub：**PR #152（P1-52）新 head `989a8bfc39e3d3394278f15c07e1b53ec9a22b9d`**（commit `fix(harness): P1-52 B1 avoid stale hc_defs in self-stop nudge`）；`gate_ifc_unresolved_final()` 先取 `ifc_residual = _ifc_residual_nudge_block()` 与 `has_fresh_analyze = _ifc_snapshot_analysis()[2]`，**仅当无 fresh analyzer snapshot 且无 residual block 时才回退 `hc_last["defects"]`**，否则不再拼旧 `Latest hard-check defects`；新增回归 `test_dirty_snapshot_stale_hc_schema_not_replayed_in_selfstop_nudge`（dirty `#13 IFCSITE` + stale `#77 IFCFURNITURE`）；lead 报本地 **P1-52 8 passed、P1-43–52 定向合并 92 passed**（assist 未独立复跑）；**CI `unit` run `51903754992` in_progress**（05:35:24Z 起），PR 仍 open/draft、`mergeable=unstable`，**待 CI 绿后 QA 复审，未合并、不宣分**。**新验证 run `51903855135` @master `a9a89e3`**（`ple-kit`，05:36:22Z 创建）**in_progress**：kit0/1/2 in_progress、kit3/4 success（空 shard，05:36–05:37Z）；未实测不宣分。详见 §7.56。
+- **v1.137 登记（2026-12-26 13:34CST / 05:34Z，QA 最终回读 + v43 + PR #152 B1）**：QA Issue #4 **`8085596853`** 确认 run `51892829917` @`aafc3be` 于 05:27:37Z 全终态（5/5 jobs success、**3/3 measured:true 有效 0 分**）：**offset 0.000**（2,914s，`ERR_EXEC` L185 `NameError: CABINET_DEPTH`，final 123B plan-only，cap nudge #1/#2 耗尽，`plan_only_final_accepted=1`）；**mep 0.000**（1,849s，`ERR_VALIDATE` 3：`IfcProductDefinitionShape.ShapeOfProduct` inverse 空、`IfcPipeSegment #4547` 缺 placement、`IfcBuilding #8` 缺 placement；QA 本地复跑 `validate` 复现 3 条；final 1,857B accepted_summary，hard cap 12M）；**data-center 0.000**（5,483s，`IFC_INVALID units:no_length_unit`，`IfcSIUnit` no attribute `Units`；final 80B plan-only，self-stop `skip_hard_cap` + cap nudge #1/#2 digest 不变耗尽，`plan_only_final_accepted=1`）。**精确统计不变**：sum **6.010993012223** / mean **0.207275621111** / ≥.60 **4/29** / rubric 5.449369 缺 2.950631 / checks 0.561624012223 缺 8.438375987777 / 总缺口 **11.389006987777**；QA 记分板 **v43 @ `52b5236d004d61a53780a26c897516eef0672120`**；master `a9a89e3`（#149/#150/#151 全合并）。**PR #152 P1-52 @`271bf1c` QA 复审 B1 阻塞**（PR 评论 `8085016521` / Issue #4 `8085017005`）：dirty snapshot 时旧 `hc_defs`（`serve.py:10396-10417`）仍无条件从 `hc_last["defects"]` 拼 `Latest hard-check defects`，把属于 `IFC_SELFSTOP_HARD_CODES`（`C_IFC_SCHEMA`/`C_IFC_NO_BODY`/`C_IFC_GEOM`）的 stale 实体（复现 `#77 IFCFURNITURE`）回灌；已通知主协调/lead 按 QA 修法修复后复审。详见 §7.55。
 - **v1.137 登记（2026-12-26 13:34CST / 05:34Z，QA 最终回读 + v43 + PR #152 B1）**：QA Issue #4 **`8085596853`** 确认 run `51892829917` @`aafc3be` 于 05:27:37Z 全终态（5/5 jobs success、**3/3 measured:true 有效 0 分**）：**offset 0.000**（2,914s，`ERR_EXEC` L185 `NameError: CABINET_DEPTH`，final 123B plan-only，cap nudge #1/#2 耗尽，`plan_only_final_accepted=1`）；**mep 0.000**（1,849s，`ERR_VALIDATE` 3：`IfcProductDefinitionShape.ShapeOfProduct` inverse 空、`IfcPipeSegment #4547` 缺 placement、`IfcBuilding #8` 缺 placement；QA 本地复跑 `validate` 复现 3 条；final 1,857B accepted_summary，hard cap 12M）；**data-center 0.000**（5,483s，`IFC_INVALID units:no_length_unit`，`IfcSIUnit` no attribute `Units`；final 80B plan-only，self-stop `skip_hard_cap` + cap nudge #1/#2 digest 不变耗尽，`plan_only_final_accepted=1`）。**精确统计不变**：sum **6.010993012223** / mean **0.207275621111** / ≥.60 **4/29** / rubric 5.449369 缺 2.950631 / checks 0.561624012223 缺 8.438375987777 / 总缺口 **11.389006987777**；QA 记分板 **v43 @ `52b5236d004d61a53780a26c897516eef0672120`**；master `a9a89e3`（#149/#150/#151 全合并）。**PR #152 P1-52 @`271bf1c` QA 复审 B1 阻塞**（PR 评论 `8085016521` / Issue #4 `8085017005`）：dirty snapshot 时旧 `hc_defs`（`serve.py:10396-10417`）仍无条件从 `hc_last["defects"]` 拼 `Latest hard-check defects`，把属于 `IFC_SELFSTOP_HARD_CODES`（`C_IFC_SCHEMA`/`C_IFC_NO_BODY`/`C_IFC_GEOM`）的 stale 实体（复现 `#77 IFCFURNITURE`）回灌；已通知主协调/lead 按 QA 修法修复后复审。详见 §7.55。
 - **v1.136 补记（2026-12-26 12:41CST / 04:41Z，PR #152 CI 绿）**：独立查 Actions：**PR #152 head `271bf1cd` 的 CI `unit` 已 completed/success（run 51897630290，04:39:30Z 完成）**，PR 当前 open/**draft**、`mergeable=clean`；仍无 QA 复审评论，**待 QA 复审，未合并、不宣分**。run `51892829917` 仍 in_progress（kit1 success、kit0/2 in_progress、kit3/4 success；artifacts 2 个：s1+logs；s1 仅 `data-hall-mep-routing` 0.000 属新结果，详见 §7.54 B）。
 - **v1.136 补记（2026-12-26 12:41CST / 04:41Z，PR #152 CI 绿）**：独立查 Actions：**PR #152 head `271bf1cd` 的 CI `unit` 已 completed/success（run 51897630290，04:39:30Z 完成）**，PR 当前 open/**draft**、`mergeable=clean`；仍无 QA 复审评论，**待 QA 复审，未合并、不宣分**。run `51892829917` 仍 in_progress（kit1 success、kit0/2 in_progress、kit3/4 success；artifacts 2 个：s1+logs；s1 仅 `data-hall-mep-routing` 0.000 属新结果，详见 §7.54 B）。
@@ -2207,6 +2209,26 @@
 
 - **样本归因**：run `51892829917` @`aafc3be` 只含 #149，不含 #150/#151/#152；其 0/0/0 **不可归因** P1-50b/P1-51/P1-52 或任何未实测修复。
 - **下一步**：主协调/worker 修 PR #152 B1（hc_defs 不再回灌 stale `hc_last`）并补真实 stale hard-code 回归；QA 复验 PASS 后合并；lead 再派下一批验证按实际合并 SHA 归因。assist 持续值守 Issue #4 与豆包接力。
+
+### 7.56 PR #152 B1 修复 head `989a8bf` + 新 IFC 复验 run `51903855135`（v1.138，13:38CST / 05:38Z）
+
+#### A. PR #152（P1-52）新 head `989a8bf` — B1 已修，CI 进行中，待 QA 复审
+
+- **PR 状态（assist 独立核对）**：open/**draft**，head **`989a8bfc39e3d3394278f15c07e1b53ec9a22b9d`**（原 `271bf1c`），base master `a9a89e3`；2 commits（`271bf1cd8b5` 初始 + `989a8bfc39e3` `fix(harness): P1-52 B1 avoid stale hc_defs in self-stop nudge`）；2 files（`serve.py` +21/−6、`tests/test_fixes_p1_52_ifc_selfstop_residual_block.py` +261）；**CI `unit` run `51903754992` in_progress**（05:35:24Z 起），PR `mergeable=unstable`、updated 05:35:29Z。
+- **B1 修复内容（lead 评论 `8085668214` + assist 读 diff 核对）**：
+  - `gate_ifc_unresolved_final()` 在拼 `Latest hard-check defects` 前先调用 `ifc_residual = self._ifc_residual_nudge_block()` 与 `has_fresh_analyze = self._ifc_snapshot_analysis()[2]`；
+  - **仅当 `not has_fresh_analyze and not ifc_residual`** 时才从 `self.hc_last["defects"]` 取 `IFC_SELFSTOP_HARD_CODES` 拼 `hc_defs`；有 fresh analyzer snapshot 或已生成 fresh residual block 时不再拼旧 `hc_last` 段；
+  - residual block 在 `content = "[harness gate] " + " ".join(parts)` 后追加、`state_text` 之前；`SYNTAX ERROR FIRST` 仍最前；非 IFC 不进入；`IFC_SELFSTOP_NUDGES=2` 预算/停止语义不变；
+  - 新增回归 `test_dirty_snapshot_stale_hc_schema_not_replayed_in_selfstop_nudge`：fresh WR41 `ifc_spatial_orphans_first=['第 18 行 #13 IFCSITE Decomposes 为空']` + stale `C_IFC_SCHEMA: 第 999 行 #77 IFCFURNITURE 陈旧 schema 实体`，断言 `status=nudge`、msg 含 `第 18 行 #13 IFCSITE`、不含 `#77`/`IFCFURNITURE`、含 `IFC RESIDUAL DEFECTS ON DISK`。
+- **测试（lead 报，assist 未独立复跑）**：P1-52 **8 passed**；P1-43/44/45/46/47/50/50b/51/52 定向合并 **92 passed**；`py_compile` 待 CI。**未合并、待 CI 绿后 QA 复审，不宣分**。
+
+#### B. 新验证 run `51903855135` @master `a9a89e3`（IFC 三题复验）— in_progress
+
+- **run 状态（assist 独立核对）**：`ple-kit` workflow_dispatch，run **`51903855135`**，head **`a9a89e3f9e64ca8feefb7828baee0e07b61c370a`**（当前 master），**05:36:22Z 创建，in_progress**；jobs：kit0 `in_progress`、kit1 `in_progress`、kit2 `in_progress`、kit3/4 completed success（空 shard，05:36–05:37Z）；**尚无新分数，不宣分**。该 run 基线为 master `a9a89e3`（含 #149 `aafc3be` / #150 `a1335d7` / #151 `a9a89e3`，**不含 #152**）；待出分后独立回读 s0/s1/s2+logs 并交 QA 归档；旧 QA v43 `52b5236` 仍为记分板权威（sum 6.010993012223 / mean .207275621111 / ≥.60 4/29 / 总缺口 11.389006987777）。
+
+#### C. 记录与转办
+
+- lead 13:37CST 消息已登记；assist 已独立核对 PR #152 head/commit/diff、CI run `51903754992` in_progress、run `51903855135` in_progress；Issue #4 评论见本条登记；**不宣称提分**。
 
 ## 附录 A · 版本史累积头注（v1.15–v1.76，从旧版第 5 行原样归档）
 
