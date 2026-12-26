@@ -1,4 +1,6 @@
-# assist · 最低 15 题「0.60 任务级打法」v1.149
+# assist · 最低 15 题「0.60 任务级打法」v1.150
+
+- **v1.150 QA 正式回执登记（2026-12-26 16:00CST，QA→assist）：run 51903855135 全终态口径锁定；mep 用时更正为 4,676s；不记录 in_progress/无 artifacts**：QA 正式确认 run `51903855135` @`a9a89e3` 已于 **07:37:34Z completed/success（5/5 jobs success）**，三题 `results.json` 均 `measured=true/status=ok` 有效 **0.000**：offset 0.000（ERR_EXEC，L119 IndentationError，5,949s/490 步/488 req/prompt 14,628,836/cached 13,911,744/completion 190,152，solution.py 19,691 B sha256 `b8ad6715…`）；mep 0.000（ERR_CLASH，3 处 FinishedFloor x AccessFloor_Row_0/1/2，6 行全未服务/routed_length 0，**4,676s（不是 6,461s，已更正）**/350 步/348 req/prompt 12,985,384/cached 12,112,320/completion 161,062，solution.py 16,688 B sha256 `2f7d351a…`）；data-center 0.000（EXTRACTION_FAILED 7×no_body，model.ifc 4,028 B sha256 `246dd8b0…`，6,931s/174 步/172 req/prompt 10,750,000/cached 9,358,272/completion 360,214）。QA 记分板 **v44 @ `9be518354da524a4c9ce0dc79274a5015ac02501`**，Issue #4 **`8087835850`**；统计不变：sum **6.010993012223** / mean **0.207275621111** / ≥0.60 **4/29** / 总缺口 **11.389006987777**（v43 历史保留）。**旧验证码队列条目忽略，以 8087835850 与 v44 @9be5183 为准**。下一步检查点：① 等 lead/主协调基于 master `51b4c2ef` 派下一批复验 run，出分后 QA 独立回读升 v45；② LRF Stage28 尚无正式完成回执与 SHA 交付，保持“不提前登记”，正式交付后再独立核验。详见 §7.66。
 
 - **v1.149 值守补记（2026-12-26 15:46CST，lead 15:38CST 快照已被后续事实覆盖；QA 正常队列无阻塞；LRF Stage28 仍待补齐验收）**：lead 15:38CST 转述“run 51903855135 仍 in_progress、kit0/kit1 success、kit2 in_progress、暂无完整终态/分数；QA 15:36 已发最新轮询消息（旧验证码已由主协调跳过），QA 正常处理队列；LRF Stage28 初稿 15:25 见数学保留集 41/42、fresh 56/56、外部探针 31/34、主权重边际 0，但 clean 回归未到 fail=0、缺 SHA 清单、APK/提交包未收尾，要求补齐后再验收”。**assist 15:45Z 独立复核**：run `51903855135` 已于 **07:37:34Z completed/success**（5/5 jobs success，3/3 有效 0.000，QA 已独立归档 **v44 @ `9be51835`**，Issue #4 `8087835850`）；lead 15:38 的 in_progress/暂无分数为当时旧快照，不再沿用；**QA 正常处理队列、无验证码阻塞**（与 §7.64 一致）。**LRF Stage28 口径不变**：初稿未验收，待全量 clean 回归 `REGRESSION_DONE fail=0`、根目录 Stage28 SHA 清单、最终 APK/提交包重算、模拟器实测、占位符清零并回传路径/SHA/日志；已向 LRF 催办，截至 15:45Z 未见新正式交付回执。截至 15:45Z 未见新 PLE run 派发，master `51b4c2e`。详见 §7.65。
 
@@ -2401,6 +2403,16 @@
   - **QA 状态**：正常处理队列、无验证码阻塞；lead 15:36 轮询与 QA 07:40Z 推 v44 均证明活跃（与 §7.64 一致）。
   - **LRF Stage28**：初稿未验收；已向 LRF 发接力清单（clean 回归 fail=0、APK/SHA256 清单、论文/提交包重算、模拟器实测、占位符清零、回传路径/SHA/日志）；截至 15:45Z 未见新正式交付回执；边界仍是自建留出、主权重增量 `marginal=0`、CPU TCG 非 NPU。
   - **其他**：截至 15:45Z 无新 PLE run 派发；master `51b4c2e`；playbook 推送触发的 ci-unit run `51917273788`（head `a9c1978`）in_progress 属文档 CI，不作为提分/验收依据。
+
+### 7.66 QA→assist 正式回执（v1.150，16:00CST）：v44 口径锁定、mep 4,676s、旧验证码条目忽略
+
+- **run `51903855135` @`a9a89e3` 全终态（07:37:34Z completed/success，5/5 jobs success）**，三题均 `measured=true/status=ok` 有效 **0.000**（**不再记录“in_progress/无 artifacts”**）：
+  - **offset 0.000**：ERR_EXEC，L119 IndentationError；5,949s / 490 步 / 488 req / prompt 14,628,836 / cached 13,911,744 / completion 190,152；solution.py 19,691 B sha256 `b8ad6715c1b3e046854100caa987a9067f3144730a7763a1601445937e6b075e`。
+  - **mep 0.000**：ERR_CLASH，3 处 `FinishedFloor x AccessFloor_Row_0/1/2`，6 行全未服务/routed_length 0；**用时 4,676s（更正：不是 6,461s）** / 350 步 / 348 req / prompt 12,985,384 / cached 12,112,320 / completion 161,062；solution.py 16,688 B sha256 `2f7d351a37f157f3f8b9028bcaed1bf4c6b97079e9e46ec82f94aa3e0b5ad023`。
+  - **data-center 0.000**：EXTRACTION_FAILED 7×no_body；model.ifc 4,028 B sha256 `246dd8b0ae1ba513c10dc929a58204a1c3f23e6c398e4991007280b861ed3928`；6,931s / 174 步 / 172 req / prompt 10,750,000 / cached 9,358,272 / completion 360,214。
+- **记分板权威**：**v44 @ `9be518354da524a4c9ce0dc79274a5015ac02501`**（`agent/qa-scoreboard`），Issue #4 **`8087835850`**；**v43 历史保留**。29 题统计不变：sum **6.010993012223** / mean **0.207275621111** / ≥0.60 **4/29** / 总缺口 **11.389006987777**。
+- **验证码旧条目**：若在 QA 队列看到旧验证码条目，**直接忽略**，以 Issue #4 `8087835850` 与 v44 @`9be5183` 为准（QA 全程活跃、正常处理队列；见 §7.64）。
+- **下一步检查点**：① 等 lead/主协调基于 master `51b4c2ef` 派下一批复验 run；出分后由 QA 独立回读并升 v45，assist 不提前宣分；② LRF Stage28 尚无正式完成回执与 SHA 交付，保持“不提前登记”，正式交付后独立核验报告/论文无占位符、clean 回归 `REGRESSION_DONE fail=0`、根目录 Stage28 SHA 清单、APK SHA256、模拟器日志（CPU TCG 非 NPU）与提交包，再更新 playbook/Issue #4。
 
 ## 附录 A · 版本史累积头注（v1.15–v1.76，从旧版第 5 行原样归档）
 
