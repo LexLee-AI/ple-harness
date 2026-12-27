@@ -15,6 +15,8 @@ wc = len(body.split())
 title, rest = body.split("\n", 1)
 assert title.startswith("# ")
 new_body = rest.lstrip("\n")
+desc = len(new_body.split())
+wc_sha = desc + 1
 
 p = open(os.path.join(HERE, "KAGGLE_PACK.md"), encoding="utf-8").read()
 a = p.index("<!-- BEGIN DESCRIPTION -->") + len("<!-- BEGIN DESCRIPTION -->")
@@ -22,5 +24,10 @@ b = p.index("<!-- END DESCRIPTION -->")
 p = p[:a] + "\n" + new_body + p[b:]
 p = re.sub(r"body = \d+ words", f"body = {wc} words", p)
 p = re.sub(r"our body is \d+ words", f"our body is {wc} words", p)
+p = re.sub(
+    r"body is \d+ words without the H1 / SHA line, \d+ with the SHA line, \d+ counting the H1",
+    f"body is {desc} words without the H1 / SHA line, {wc_sha} with the SHA line, {wc} counting the H1",
+    p,
+)
 open(os.path.join(HERE, "KAGGLE_PACK.md"), "w", encoding="utf-8").write(p)
-print(f"KAGGLE_PACK.md synced: body = {wc} words (limit 2000)")
+print(f"KAGGLE_PACK.md synced: body = {wc} words, desc = {desc}, desc+SHA = {wc_sha} (limit 2000)")
