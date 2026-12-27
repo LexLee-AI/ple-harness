@@ -240,6 +240,34 @@ def test_syntax_forced_repair_exhaustion_rejects_early():
     assert any("SYNTAX FORCED REPAIR" in m["content"] for m in a.messages)
 
 
+def test_syntax_rewrite_phase_grants_one_bounded_retry_when_time_remains():
+    """P1-61: with ample time left, exhaustion opens a 3-round rewrite phase
+    before the terminal reject, and only rejects if that also makes no progress."""
+    a = _agent()
+    a.session._left = 3600
+    statuses = [asyncio.run(a.syntax_repair_after_tool_round())]
+    # 3 stall rounds -> forced repair; 3 forced rounds -> rewrite phase (nudge)
+    for _ in range(6):
+        statuses.append(asyncio.run(a.syntax_repair_after_tool_round()))
+    assert statuses[-1] == "nudge", statuses
+    assert a._syntax_rewrite_granted is True
+    assert any("SYNTAX REWRITE PHASE" in m["content"] for m in a.messages)
+    # 3 more unchanged rewrite rounds -> terminal reject
+    for _ in range(3):
+        statuses.append(asyncio.run(a.syntax_repair_after_tool_round()))
+    assert statuses[-1] == "reject", statuses
+
+
+def test_syntax_rewrite_phase_not_given_when_time_short():
+    a = _agent()
+    a.session._left = 600
+    statuses = [asyncio.run(a.syntax_repair_after_tool_round())]
+    for _ in range(6):
+        statuses.append(asyncio.run(a.syntax_repair_after_tool_round()))
+    assert statuses[-1] == "reject", statuses
+    assert getattr(a, "_syntax_rewrite_granted", False) is False
+
+
 def test_syntax_bounce_budget_under_prompt_hard_cap():
     a = _agent()
     a.conv_hard_trigger = "prompt"
