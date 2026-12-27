@@ -132,7 +132,7 @@ Kaggle form checklist (all 6 must be green before *Submit* enables):
 - [ ] Subtitle (≤140, filled — 133 chars)
 - [ ] Card and Thumbnail Image (`writeup/cover_560x280.png`)
 - [ ] Submission Track (selected)
-- [ ] Project Description (pasted; the form counter must read ≤2,000 words — body is 1961 words without the H1 / SHA line, 1962 with the SHA line, 1974 counting the H1; Table 1 is the image `figures/run_table.png`, no markdown table in the text)
+- [ ] Project Description (pasted; the form counter must read ≤2,000 words — body is 1978 words without the H1 / SHA line, 1979 with the SHA line, 1991 counting the H1; Table 1 is the image `figures/run_table.png`, no markdown table in the text)
 - [ ] Project Links (`https://github.com/LexLee-AI/ple-harness`)
 
 Content checks before the lead presses Submit:
