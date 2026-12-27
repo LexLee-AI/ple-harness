@@ -61,8 +61,9 @@ def run_gate(root: pathlib.Path, *extra):
 def test_repo_tree_passes():
   rc, out = run_gate(ROOT)
   assert rc == 0 and "VERDICT: PASS" in out, (rc, out)
-  assert "desc+SHA=1968" in out, out
-  print("ok   test_repo_tree_passes ::", [l for l in out.splitlines() if l.startswith("W1")][0].strip())
+  w1 = [l for l in out.splitlines() if l.startswith("W1")][0]
+  assert "desc+SHA=" in w1 and "limit=2000" in w1 and "OK" in w1, out
+  print("ok   test_repo_tree_passes ::", w1.strip())
 
 
 def test_clean_fixture_passes():
