@@ -517,6 +517,21 @@ def _task_needs_review_coverage_hint(instruction: str) -> bool:
       r"respond\s+to\b[^.\n]{0,60}\b(?:comments?|letter|conditions?))\b", low))
 
 
+VERIFICATION_VERDICT_HINT = """Design/submittal verification rule - when the task asks you to verify a design, revision, or calculation against project records:
+- enumerate every check or claim in the submitted revision, then independently recompute or test each one against the governing records. Do not adopt the designer's conclusion: give the criterion, the record value, your working/calculation, and pass / fail / conditional for each check;
+- state which checks can be carried forward as they stand and which cannot. For each failing or unsupported check, identify the specific error, the governing limit or conflicting record, and what the designer must revise or produce;
+- trace the consequences to the permanent work and to the release or start decision; state exactly what documents/actions are prerequisites and who must produce them, with dates;
+- do not default to 'adequate', 'verified', or 'no issues'. If a claim lacks supporting evidence in the record, mark it unverified and name the missing evidence. Keep every section, heading and form field of the supplied memorandum form."""
+
+
+def _task_needs_verification_verdict_hint(instruction: str) -> bool:
+  """True for design-verification memos that must test claims against records."""
+  low = (instruction or "").lower()
+  return bool(re.search(
+      r"\b(?:verify|verification)\b[^.\n]{0,120}\b(?:against|submittal|design|revision|calculation|calculation basis)\b",
+      low))
+
+
 def _task_needs_template_edit_hint(instruction: str) -> bool:
   """True when the instruction asks to revise a supplied guide/template document."""
   low = (instruction or "").lower()
@@ -14806,6 +14821,8 @@ class Agent:
       out = out.rstrip() + "\n\n" + CATALOG_SELECTION_HINT
     if _task_needs_review_coverage_hint(instr):
       out = out.rstrip() + "\n\n" + REVIEW_COVERAGE_HINT
+    if _task_needs_verification_verdict_hint(instr):
+      out = out.rstrip() + "\n\n" + VERIFICATION_VERDICT_HINT
     return out
 
   async def hc_contract_check(self) -> tuple[list[str], dict[str, Any]]:
