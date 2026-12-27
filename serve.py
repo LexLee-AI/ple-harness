@@ -474,6 +474,25 @@ MCP_FIRST_HINT_DIRECT = """Calling convention (direct MCP tools): the task tools
 
 MCP_FIRST_HINT_CATALOG = """Calling convention (MCP catalog): call mcp_find with a short query to see the exact tool name and parameters, then call mcp_call with {"tool": "<server>__<tool>", "arguments": {...}} to run it. Never write a tool name, function signature, schema, example value or placeholder into a deliverable."""
 
+TEMPLATE_EDIT_HINT = """Supplied-template editing rule - when the workspace provides an existing guide specification, template, schedule, workbook, drawing, or baseline deliverable that the task asks you to revise, fill, update, or complete:
+- locate and inspect the supplied source file before writing the output (search the workspace, not only output/);
+- edit a copy of the supplied file (use python-docx for .docx, openpyxl for .xlsx, ezdxf for .dxf, etc.) and preserve its section/clause numbering, headings, notes, tables, and overall structure and length;
+- do NOT replace a supplied guide specification or template with a short newly written summary. Keep all supplied sections that the task did not explicitly tell you to remove or replace;
+- save the edited copy under the exact output path and filename required by the instruction."""
+
+
+def _task_needs_template_edit_hint(instruction: str) -> bool:
+  """True when the instruction asks to revise a supplied guide/template document."""
+  low = (instruction or "").lower()
+  if "guide specification" in low or "guide spec" in low:
+    return True
+  return bool(re.search(
+      r"(?:edit|revise|update|complete|fill(?:\s+in)?|customize|tailor)\b[^.\n]{0,90}"
+      r"\b(?:supplied|provided|existing|source|template|guide|boilerplate)\b"
+      r"|\b(?:supplied|provided|existing)\b[^.\n]{0,90}\b(?:template|guide specification|guide spec)\b",
+      low))
+
+
 SUMMARY_PROMPT = """The conversation is getting long, so the earlier turns will be removed. Write notes that let you \
 continue without them: what the task requires, what you found in the files, every file you created or changed (with \
 its path and state), the numbers and decisions so far, and what remains to do. Be specific."""
@@ -14698,6 +14717,8 @@ class Agent:
     hint = self.mcp_first_hint()
     if hint:
       out = out.rstrip() + "\n\n" + hint
+    if _task_needs_template_edit_hint(instr):
+      out = out.rstrip() + "\n\n" + TEMPLATE_EDIT_HINT
     return out
 
   async def hc_contract_check(self) -> tuple[list[str], dict[str, Any]]:
