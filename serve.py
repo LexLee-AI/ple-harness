@@ -633,6 +633,29 @@ VERIFY_INSPECT_FIRST = """You returned PASS without running any inspection comma
 use bash / read_file to open the deliverable files and check them against the grading contract, then give the \
 verdict again."""
 
+VERIFIER_REVIEW_COVERAGE_ADDENDUM = """
+Extra checks for this review/resubmittal/approval task — do these before any PASS:
+6. Scan EVERY supplied PDF, DOCX, XLSX, tracker and comment letter in the workspace for numbered conditions, \
+comments and review items (Condition 1..N, Comment 1..N, L-1.., C-1.., etc.). Extract the item IDs and text with \
+python3. For each item, confirm that the deliverable memo/report itself states the item's requirement, its \
+disposition and its effect on the decision. If any item is omitted, misstated, or answered with the wrong \
+disposition, FAIL and name the omitted item IDs and the controlling document.
+7. Treat the approving agency's written conditions as controlling. An applicant, consultant, contractor or lawyer \
+email cannot waive, amend or close an agency condition. If the deliverable says the project may proceed or commit \
+to a date before a required agency determination, approval or review is issued in writing, FAIL and quote the \
+condition and the missing agency decision."""
+
+
+def verifier_system_for(instruction: str, workdir: str, state: str, steps: int,
+                        budget: int) -> str:
+  content = VERIFIER_SYSTEM.format(
+      workdir=workdir, instruction=instruction, state=state, steps=steps,
+      budget=budget)
+  if _task_needs_review_coverage_hint(instruction or ""):
+    content += "\n" + VERIFIER_REVIEW_COVERAGE_ADDENDUM
+  return content
+
+
 VERIFY_WRAP_NOW = """You have used almost all of your verifier step budget. Do not start any new inspection: output the single-line JSON verdict now, based on the evidence you already have. A PASS must still include `checked` and a non-empty `recomputed` list; if you saw a defect, return FAIL."""
 
 # Verifier round that ran out of steps before emitting a JSON verdict.  This
@@ -15895,12 +15918,12 @@ class Agent:
     self.messages = [
         {
             "role": "system",
-            "content": VERIFIER_SYSTEM.format(
-                workdir=self.session.workdir,
-                instruction=instruction,
-                state=state,
-                steps=VERIFY_MAX_STEPS,
-                budget=VERIFY_BUDGET_SEC,
+            "content": verifier_system_for(
+                instruction,
+                self.session.workdir,
+                state,
+                VERIFY_MAX_STEPS,
+                VERIFY_BUDGET_SEC,
             ),
         },
         {
