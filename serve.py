@@ -503,7 +503,7 @@ REVIEW_COVERAGE_HINT = """Review/response coverage rule - when the task asks you
 - enumerate every numbered condition, review comment, issue row, or decision item in the governing documents (including approval-letter conditions, agency review comments, trackers, and issue logs); make a coverage table with ID, requirement, current status/evidence, and effect on the recommendation;
 - search ALL supplied files, attachments, emails, comment letters and trackers for numbered items (e.g. Condition 1..N, Comment 1..N) before concluding; do not omit an item because it sits in a secondary file;
 - answer the exact decision question explicitly (can/cannot commit, the immediate next action, due dates) and name the governing body and document;
-- every required item must appear in the memo/report text itself, not only in a separate working file or direct-answers block; a single omitted numbered condition can dominate weighted rubric scoring."""
+- every required item must appear in the memo/report text itself, not only in a separate working file or direct-answers block; for each numbered condition state (a) what it requires, (b) the responsible agency or party, and (c) its effect on the decision. A bare condition number or generic mention of a determination is NOT coverage; a single omitted or under-stated condition can dominate weighted rubric scoring."""
 
 
 def _task_needs_review_coverage_hint(instruction: str) -> bool:
@@ -637,9 +637,11 @@ VERIFIER_REVIEW_COVERAGE_ADDENDUM = """
 Extra checks for this review/resubmittal/approval task — do these before any PASS:
 6. Scan EVERY supplied PDF, DOCX, XLSX, tracker and comment letter in the workspace for numbered conditions, \
 comments and review items (Condition 1..N, Comment 1..N, L-1.., C-1.., etc.). Extract the item IDs and text with \
-python3. For each item, confirm that the deliverable memo/report itself states the item's requirement, its \
-disposition and its effect on the decision. If any item is omitted, misstated, or answered with the wrong \
-disposition, FAIL and name the omitted item IDs and the controlling document.
+python3. For each item, the deliverable memo/report itself must explicitly state (a) what the item requires, (b) \
+the responsible agency or party, and (c) its disposition and effect on the decision. A bare mention of the item ID, \
+or a generic reference to an 'agency determination' without the controlling condition and its consequence, is NOT \
+coverage. If any item is omitted, misstated, or answered with the wrong disposition, or is under-stated, FAIL and \
+name the omitted item IDs, the missing element (a/b/c), and the controlling document.
 7. Treat the approving agency's written conditions as controlling. An applicant, consultant, contractor or lawyer \
 email cannot waive, amend or close an agency condition. If the deliverable says the project may proceed or commit \
 to a date before a required agency determination, approval or review is issued in writing, FAIL and quote the \
