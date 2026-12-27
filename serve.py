@@ -11887,6 +11887,7 @@ class Agent:
     self._syntax_repair_stall_rounds = 0
     self._syntax_forced_repair = False
     self._syntax_forced_rounds = 0
+    self._syntax_rewrite_granted = False
     # Grant one real turn (up to 2 bounces total) even when the ordinary
     # convergence cap is already reached; never exceed conv_cap.
     if int(getattr(self, "conv_cap", 0) or 0) > 0:
@@ -11940,6 +11941,7 @@ class Agent:
         self._syntax_repair_stall_rounds = 0
         self._syntax_forced_repair = False
         self._syntax_forced_rounds = 0
+        self._syntax_rewrite_granted = False
         self._syntax_repair_error_sig = ""
         try:
           log = getattr(getattr(self, "session", None), "log", None)
@@ -12001,6 +12003,51 @@ class Agent:
           getattr(self, "_syntax_forced_rounds", 0) or 0) + 1
       self._syntax_repair_digest = digest or prev_digest
       if self._syntax_forced_rounds >= SYNTAX_REPAIR_FORCED_LIMIT:
+        try:
+          left = self.session.time_left() if hasattr(
+              getattr(self, "session", None), "time_left") else None
+        except Exception:  # pylint: disable=broad-except
+          left = None
+        if (not getattr(self, "_syntax_rewrite_granted", False)
+            and (left is None or left > 900)):
+          # P1-61: never end a multi-hour run at the first syntax stall when
+          # plenty of time remains.  Grant one bounded full-rewrite phase:
+          # 3 more rounds where only a direct write/edit of the failing script
+          # is allowed, with explicit instruction to replace the whole file
+          # if partial edits keep the file uncompilable.
+          self._syntax_rewrite_granted = True
+          self._syntax_forced_rounds = 0
+          self._syntax_repair_digest = digest or prev_digest
+          self._syntax_repair_error_sig = sig
+          block = self._syntax_error_nudge_block(syn)
+          try:
+            rewrite_state = self.state_line()
+          except Exception:  # pylint: disable=broad-except
+            rewrite_state = "[state]"
+          self.messages.append({
+              "role": "user",
+              "content": (
+                  block + "\n[harness gate] SYNTAX REWRITE PHASE: partial "
+                  "edits left the failing script unchanged or uncompilable. "
+                  f"You have 3 direct-edit rounds: replace the ENTIRE "
+                  f"`{syn.get('path', 'solution.py')}` with one coherent "
+                  "implementation via write_file (preserving the task logic "
+                  "you already worked out), or apply an edit_file patch that "
+                  f"makes line {syn.get('line', '?')} compile. Do not read "
+                  "other files and do not write metadata in this phase; "
+                  "confirm with `python3 -m py_compile` when allowed.\n"
+                  + rewrite_state
+              ),
+          })
+          try:
+            log = getattr(getattr(self, "session", None), "log", None)
+            if callable(log):
+              await log(
+                  "v4 hc: syntax_rewrite_phase ON "
+                  f"rounds=3 line={syn.get('line')} left={left}")
+          except Exception:  # pylint: disable=broad-except
+            pass
+          return "nudge"
         try:
           log = getattr(getattr(self, "session", None), "log", None)
           if callable(log):
