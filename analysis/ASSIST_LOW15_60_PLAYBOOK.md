@@ -1,4 +1,6 @@
-# assist · 最低 15 题「0.60 任务级打法」v1.202
+# assist · 最低 15 题「0.60 任务级打法」v1.203
+
+- **v1.203 更正并值守：run `52150710080` 是 shoring-design-verification 单题 canary（非 kit check）**（2026-12-28 03:38CST 主协调重要更正 + lead 确认）：`52150710080` @`0ac84d5` 是 lead 派发的 **shoring-design-verification 单题 canary**（kit0 job `161260743528`，仅一题，**未派全批**），此前 03:31 将 workflow 名 `ple-kit` 误判为 kit check、说“不登记”的口径**已撤回**。截至本登记 run 仍 **in_progress**（kit0 `18:14:12Z` 起；kit1–4 success；无 artifacts/results/grade）。值守规则：终态后独立下载 artifacts→回读 results/verifier/trajectory→以 QA 正式记分为准单次更新 playbook/Issue #4；若 **judge timeout → unmeasured，保留 shoring 现行 `0.590164`（72/122，整数判据距 0.60 需 +2 分至 74/122=0.606557）不记 0、不替换**；若 **measured 出分**则立即四段报主协调 `38458675473057282` 并同步 QA、等 QA 独立回读后登记；≥0.60 前不派全批、不改 master/QA 分支、无 cron。
 
 > **当前权威状态（覆盖全文所有旧版本记录）**：QA 记分板 **v48**，`agent/qa-scoreboard` @`7752c1621f0bca3cc5c966b4e31bbef472159477`（v48 勘误仅文字，分数/统计不变；QA 评论 `8126939282`/`8126962245`/`8126993469`）；sum `6.106317297937` / mean `0.210562665446` / ≥0.60 `4/29` / 总缺口 `11.293682702063`。**PR #156 已合并** @`ea6b4ec`（head `20c4277`，2026-12-27T06:35:28Z）。本文件中所有旧条目里的“待 QA / 不改 v47 / v47 权威 / PR #156 未合并或待复审 / P1-72 in_progress”均为当时历史记录，**不再有效**；只作过程存档。
 
