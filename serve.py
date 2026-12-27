@@ -16963,6 +16963,23 @@ class Agent:
           " (python3, unzip -l, ...)"
       )
     windowed = offset is not None or limit is not None
+    if not windowed and len(data) >= 24 * 1024:
+      # P1-63: whole-file reads of large scripts/documents repeatedly filled
+      # the context window (44 KB x hundreds of reads -> 12M prompt tokens),
+      # then compaction cleared the read cache and the model re-read the whole
+      # file in a loop. Return a bounded raw preview + explicit window pointer.
+      text = data.decode("utf-8", "replace")
+      lines = text.splitlines()
+      if len(lines) > 220:
+        preview = "\n".join(lines[:200])
+        return (
+            f"[large file: {len(data)} bytes, {len(lines)} lines; showing "
+            f"raw lines 1-200 only]\n"
+            + preview
+            + f"\n[truncated: call read_file(path={path!r}, offset=201, "
+            "limit=200) for the next window, and use explicit offset/limit "
+            "for other ranges]"
+        )
     if windowed:
       start = self._read_window_int(offset, "offset", 1)
       lim = self._read_window_int(limit, "limit", 200)
