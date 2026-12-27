@@ -3940,6 +3940,15 @@ def parse_contract_spec(instruction: str) -> dict[str, Any]:
     arc = _hc_archive_from_instruction(instruction or "")
     if arc:
       spec["archive"] = arc
+  if spec.get("archive"):
+    dirs: list[str] = []
+    for dm in re.finditer(r"`([^`\s]+/)`", block):
+      d = dm.group(1).strip().replace("\\", "/")
+      if (d and not d.startswith(("/", "http://", "https://"))
+          and d not in ("output/", "deliverables/", "outputs/")
+          and d not in dirs):
+        dirs.append(d)
+    spec["dirs"] = dirs
   paras = block.splitlines()
   entries: list[dict[str, Any]] = _hc_table_file_entries(block)
   # A table entry may be described further under a later filename heading
@@ -4797,6 +4806,19 @@ def validate_contract(spec: dict[str, Any], snap: dict[str, Any]) -> list[str]:
           f"C_BAD_ARCHIVE: `{arch}` 不是可读的 zip 压缩包（{str(arec.get('error') or 'zip_ok=False')[:100]}）"
       )
       return defects
+    members = [str(x).lstrip("./") for x in (arec.get("members") or [])]
+    for d in spec.get("dirs") or []:
+      key = d.rstrip("/") + "/"
+      if members and not any(x.startswith(key) or ("/" + key) in x
+                             for x in members):
+        docx_at_root = [x for x in members if "/" not in x and x.lower().endswith(".docx")]
+        if docx_at_root:
+          sample = docx_at_root[0]
+          defects.append(
+              f"C_WRONG_PATH: `{arch}` 中缺少 `{key}` 目录，且 section docx 位于 zip 根目录（如 `{sample}`）；"
+              f"grader 只按 `{key}<name>.docx` 读取，根目录的 docx 会被判 unparseable=not in {key.rstrip('/')}/。"
+              f"请重建 zip，把 docx 放入 `{key}` 下，工作簿/设计说明仍放 zip 根目录。"
+          )
   for f in spec.get("files") or []:
     name0 = f["name"]
     names = _hc_plant_variants(name0)
@@ -7369,11 +7391,13 @@ def main():
             continue
         if os.path.splitext(b)[1].lower() == ".zip":
             rec = {"base": b, "from": "loose:" + rp, "size": size, "ext": ".zip",
-                   "entries": 0, "zip_ok": False}
+                   "entries": 0, "zip_ok": False, "members": []}
             try:
                 z = zipfile.ZipFile(rp)
                 rec["zip_ok"] = True
                 for m in z.infolist():
+                    if not m.is_dir():
+                        rec["members"].append(str(m.filename).replace("\\", "/"))
                     if m.is_dir() or m.file_size > 8 * 1024 * 1024:
                         continue
                     mb = os.path.basename(m.filename.rstrip("/")).lower()
