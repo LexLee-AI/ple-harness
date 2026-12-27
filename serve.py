@@ -532,6 +532,25 @@ def _task_needs_verification_verdict_hint(instruction: str) -> bool:
       low))
 
 
+REVISION_DIFF_HINT = """Revision-change audit rule - when a design, calculation or submittal was revised or supplemented after an earlier sealed/original revision:
+- locate both the earlier revision and the current revision; list every changed input, assumption, load, member, analysis method, criterion or conclusion, and the reason the designer gives for each change;
+- test every changed value or condition against the underlying project record (groundwater, subsurface, survey, vendor data, test results). A designer's cover letter or revised calculation is a claim, not proof; do not carry a changed parameter forward unless the record supports it;
+- recompute each check the change affects, and state whether the earlier conclusion still holds, now fails, or is unsupported by the record;
+- call out any new risk the revision introduces (dewatering, uplift, heave, permanent-work interference, temporary support, access or construction equipment) and list every condition that must be met before the work can start."""
+
+
+def _task_needs_revision_diff_hint(instruction: str) -> bool:
+  """True when the task concerns a numbered revision or supplemented revision."""
+  low = (instruction or "").lower()
+  if re.search(
+      r"\brev(?:ision)?\.?\s*\d+\b"
+      r"|\bsupplement(?:ed|al)\b[^.\n]{0,120}\brev(?:ision)?\b"
+      r"|\brevised\s+(?:design|submittal|calculation|shoring|drawing)\b",
+      low):
+    return True
+  return False
+
+
 def _task_needs_template_edit_hint(instruction: str) -> bool:
   """True when the instruction asks to revise a supplied guide/template document."""
   low = (instruction or "").lower()
@@ -14823,6 +14842,8 @@ class Agent:
       out = out.rstrip() + "\n\n" + REVIEW_COVERAGE_HINT
     if _task_needs_verification_verdict_hint(instr):
       out = out.rstrip() + "\n\n" + VERIFICATION_VERDICT_HINT
+    if _task_needs_revision_diff_hint(instr):
+      out = out.rstrip() + "\n\n" + REVISION_DIFF_HINT
     return out
 
   async def hc_contract_check(self) -> tuple[list[str], dict[str, Any]]:
