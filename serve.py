@@ -548,6 +548,21 @@ def _task_needs_agency_condition_primacy_hint(instruction: str) -> bool:
       r"resubmittal|resubmit)\b", low))
 
 
+APPROVAL_INSTRUMENT_CHAIN_HINT = """Recorded-approval determination chain - for resubmittal, revision, or common-area/landscape review tasks:
+- BEFORE drafting, find and extract the recorded approval instrument itself, not only the plan-check comment letter, resubmittal tracker, email or consultant summary. Approval instruments often sit in files whose names contain Conditions_of_Approval, approval, conditions or determination (for example a tentative-map conditions-of-approval PDF); run find over the whole workspace and extract every such file with pdftotext/python. Search the extracted text for the proposed work (for example landscape, streetscape, common area, street trees) and read the matching numbered condition in full. A tracker row or comment letter does not substitute for reading the recorded conditions.
+- In the memo/report decision section itself (not only a coverage table), for the approval instrument that governs the proposed revision, explicitly state: (a) the instrument name, adoption/approval date and controlling condition number (for example `TM-22-500041`, dated `03/14/2022`, Condition 14); (b) what the condition covers and whether the proposed revision falls within it (for example common-area landscape and streetscape treatments, including street trees); (c) whether an agency determination, approval or review is required before staff-level action or resubmittal; (d) the exact deciding agency or body; (e) whether that determination has been issued in writing, and if not say explicitly that it is pending / not yet issued; and (f) the immediate next action is to obtain that written determination, and no resubmittal date can be committed until it issues.
+- Do not treat a target date, tracker deadline or applicant/consultant email as satisfying the required agency determination; state the consequence of proceeding without it."""
+
+
+def _task_needs_approval_instrument_chain_hint(instruction: str) -> bool:
+  """True for resubmittal/landscape tasks governed by recorded approval conditions."""
+  low = (instruction or "").lower()
+  return bool(re.search(
+      r"\b(?:resubmittal|resubmit|landscape\s+(?:sheets?|plan|revision|architect)|"
+      r"street\s+trees?|common[- ]area|conditions?\s+of\s+approval|approval\s+letter|"
+      r"significant[- ]change|tentative\s+map|plan\s+check|development\s+review)\b", low))
+
+
 REVISION_DIFF_HINT = """Revision-change audit rule - when a design, calculation or submittal was revised or supplemented after an earlier sealed/original revision:
 - locate both the earlier revision and the current revision; list every changed input, assumption, load, member, analysis method, criterion or conclusion, and the reason the designer gives for each change;
 - test every changed value or condition against the underlying project record (groundwater, subsurface, survey, vendor data, test results). A designer's cover letter or revised calculation is a claim, not proof; do not carry a changed parameter forward unless the record supports it;
@@ -645,7 +660,14 @@ name the omitted item IDs, the missing element (a/b/c), and the controlling docu
 7. Treat the approving agency's written conditions as controlling. An applicant, consultant, contractor or lawyer \
 email cannot waive, amend or close an agency condition. If the deliverable says the project may proceed or commit \
 to a date before a required agency determination, approval or review is issued in writing, FAIL and quote the \
-condition and the missing agency decision."""
+condition and the missing agency decision.
+8. Before PASS, independently locate and extract the recorded approval instrument itself (for example a \
+Conditions_of_Approval PDF, not only plan-check comments or tracker). The deliverable memo/report decision text \
+must explicitly state: the instrument name/date/controlling condition number; the condition's scope and whether \
+the revision falls within it; the exact deciding agency/body and whether its written determination/approval/review \
+has been issued; and, if not issued, that obtaining the written determination is the immediate next action and no \
+resubmittal date can be committed. If the approval instrument was never examined or any element is missing, FAIL \
+and name the missing element, condition and agency."""
 
 
 def verifier_system_for(instruction: str, workdir: str, state: str, steps: int,
@@ -14883,6 +14905,8 @@ class Agent:
       out = out.rstrip() + "\n\n" + REVIEW_COVERAGE_HINT
     if _task_needs_agency_condition_primacy_hint(instr):
       out = out.rstrip() + "\n\n" + AGENCY_CONDITION_PRIMACY_HINT
+    if _task_needs_approval_instrument_chain_hint(instr):
+      out = out.rstrip() + "\n\n" + APPROVAL_INSTRUMENT_CHAIN_HINT
     if _task_needs_verification_verdict_hint(instr):
       out = out.rstrip() + "\n\n" + VERIFICATION_VERDICT_HINT
     if _task_needs_revision_diff_hint(instr):
