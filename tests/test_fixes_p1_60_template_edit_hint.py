@@ -30,6 +30,8 @@ def test_hint_text_forbids_short_summary_replacement():
     assert "preserve its section/clause numbering" in serve.TEMPLATE_EDIT_HINT
     assert ".SEC" in serve.TEMPLATE_EDIT_HINT
     assert "fidelity and length" in serve.TEMPLATE_EDIT_HINT
+    assert "do NOT manually retype" in serve.TEMPLATE_EDIT_HINT
+    assert "ALL text nodes" in serve.TEMPLATE_EDIT_HINT
 
 
 if __name__ == "__main__":
