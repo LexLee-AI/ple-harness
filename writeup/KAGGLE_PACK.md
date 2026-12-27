@@ -1,6 +1,6 @@
 # Kaggle submission text pack — lex-ple-harness Writeup (v6.7)
 
-Source of truth: `writeup/WRITEUP.md` (body = 1995 words counting the H1; the Project Description body pasted into Kaggle is 1982 words, 1983 with the 40-char SHA line; hard limit 2,000).
+Source of truth: `writeup/WRITEUP.md` (body = 1981 words counting the H1; the Project Description body pasted into Kaggle is 1968 words, 1969 with the 40-char SHA line; hard limit 2,000).
 Everything below is copy-paste material for the Kaggle **Writeup** form.
 Do not edit the numbers here by hand: edit `WRITEUP.md`; §4 below is a verbatim copy of its body
 (without the H1 title) and must be re-copied if `WRITEUP.md` changes.
@@ -41,7 +41,7 @@ the captions keep the figure numbers used in the text (Figure 2 = failure decomp
 | (4) | `figures/run_table.png` | Table 1 — The 29-task dev sweep (numbers verbatim from RESULTS_S2.md): task, grading, reward, steps, prompt tokens (M), cached %, completion tokens (k); summary row mean reward 0.1354, 3,100 steps, 191.5 M prompt. |
 
 Table 1 is an image so the word count does not depend on how the editor counts table cells
-(body = 1995 words counting the H1; without H1 the pasted description body is 1982 words,
+(body = 1981 words counting the H1; without H1 the pasted description body is 1982 words,
 1983 with the 40-char SHA line).
 The older ablation figures stay in `figures/` as `ablation_*.png` (runs 1–13); they are not in the
 gallery and are referenced only through `RESULTS.md`.
@@ -110,9 +110,9 @@ Harbor's `trajectory.json` is a raw taskbridge trace, not a transcript of model-
 
 ## 6. Results
 
-**Latest QA dev scoreboard (v48).** 4/29 tasks reach ≥0.60, mean 0.2105627, sum 6.1063173 (gap 11.294); this is the current four-task count, not a claim that PLE is finished. The prior 29-task sweep (`9d3af53`) shipped usable artifacts for all 29 tasks with mean 0.1354 (rubric 0.2326, hard checks 0.0472, checks-judge 0.0350).
+**Latest QA dev scoreboard (v48, 2026-12-28, `agent/qa-scoreboard` @ `72f1608`; errata `7752c16`).** 4/29 tasks reach ≥0.60, mean 0.210562665446, sum 6.106317297937 (gap 11.293682702063); this is the current four-task count, not a claim that PLE is finished. The prior 29-task sweep (`9d3af53`) shipped usable artifacts for all 29 tasks with mean 0.1354 (rubric 0.2326, hard checks 0.0472, checks-judge 0.0350).
 
-**Latest completed canaries.** On the `48d94dd` batch (P1-64/65), landscape repeated 0.077922 (5.01 M prompt), roof-deck scored 0.107143, LV-cable 0.029610, foundation 0.000000 and division-26 0.000000 (all four guide specs rejected; 16,381 s). A data-center canary on `fd29b21` ended 0.000000 after 16,621 s (EXTRACTION_FAILED: no IfcBuilding; turn limit while repairing). P1-67 and P1-70 landscape canaries both stayed at 0.077922 (6/77) and never opened the Conditions of Approval PDF. The P1-71 landscape canary then scored **0.142857 (11/77)**: the audit forced the worker to add the Comprehensive Planning determination and sealed-planting-plan items (5 points), though Condition 14 remained under-covered. The P1-72 landscape canary on `0ac84d5` then scored **0.233766 (18/77)**, adding the application-window and next-available-ETAB items while losing one earlier 3-point item (net +7). Roof-deck (`4a21844`) fell to 0.057143 and MEP on the same line to 0.000000. The offset canary (`52086127193`) ended 0.0 with `ERR_EXEC` (`make_direction()` missing `rz`, 1,305 steps). Both P1-68 and P1-69 shoring canaries were unmeasured grader timeouts (judge timed out after 840 s, three gradings), not capability zeros; the final eor shard was likewise an unmeasured grader failure (2,958 s).
+**Latest completed canaries (QA v48).** On the `48d94dd` batch, landscape repeated 0.077922 (5.01 M prompt), foundation 0.000000 and division-26 0.000000 (four guide specs rejected; 16,381 s). A data-center canary on `fd29b21` ended 0.000000 (EXTRACTION_FAILED: no IfcBuilding; 16,621 s). P1-67/P1-70 landscape stayed 0.077922 (6/77) and never opened the Conditions of Approval PDF. P1-71 landscape scored **0.142857 (11/77)**: the audit added the Comprehensive Planning determination and sealed-planting-plan items (5 points), though Condition 14 remained under-covered. P1-72 landscape (`52139212062` @`0ac84d5`) scored **0.233766 (18/77)**: added idx7+8 for 10 points (application window closed 10/28/2026; next available ETAB 12/16/2026), lost idx12 for 3 points, net +7. v48 carries roof-deck 0.057143, LV-cable 0.029610, and retains shoring 0.590164 (72/122; needs 74/122 for ≥0.60) because both shoring canaries (`52092985257`/`52109645060`) were unmeasured grader timeouts (judge timed out after 840 s), not capability zeros. The offset canary (`52086127193`) ended 0.0 with `ERR_EXEC` (`make_direction()` missing `rz`, 1,305 steps); the final eor shard was also an unmeasured grader failure (2,958 s).
 
 **Controlled ablation.** Two arms share one harness tree (`e50f288`), worker, judge and four rubric tasks: on mean 0.491912 vs off 0.620108 (Δ −0.1282), 2/4 improved, 1 INVALID; rubric judge noise is ±0.05–0.15, so no causal layer effect is claimed before grid v2.
 
@@ -147,5 +147,5 @@ Content checks before the lead presses Submit:
 - [x] **Claim redlines** (lead 14:50Z #4 7868291097 / QA; do not write these anywhere in the submission text): (1) never cite run A footing **1.0** — it graded a 3.6 kB fallback stub, judge false positive 17/17; (2) the 0.3871 baseline is gemma worker + gemma judge while runs A/B/C are gemini worker + gemini judge — cross-model / cross-judge reference only, never present as a like-for-like delta; (3) the wrong A7 sentence ("900 psf exceeds … 1,900 psf") was worker-authored (the DA block mirrors the memo text verbatim); the harness only mirrored it and replaced the block at wrap-up — not a harness-written error; (4) 4-task × single-run is an underpowered design; G1 = FAIL stands (2/4, Δmean +0.0878), no "G1 passed" / "v4 effective" claim; §6 now reports the controlled grid v2 NO-SIGNAL readout (2/4 improved, 1 INVALID; lead 05:03Z directive); no positive v4 claim.
 - [ ] §5 kit-check log is from run 50277671015 under the pre-D-01 `gemma-4-26b` dev alias (annotated in the text); one `kit check` on the final tree showing the `gemini-4-neon` entry is still required (QA C2).
 - [x] Figure 1 = `figures/architecture_v5.png` (v5 drawing: v4 rubric + hard-check layer, gemini-4-neon/-judge aliases, convergence mode; reviewed `c0a7e59`); upload THIS image to the gallery and paste the §3 row-1 caption.
-- [x] Word count re-checked after v6.7 sync: 1982 words without H1, 1983 with the 40-char SHA line, 1995 counting the H1 (limit 2,000).
+- [x] Word count re-checked after v6.7 sync: 1968 words without H1, 1969 with the 40-char SHA line, 1981 counting the H1 (limit 2,000).
 - [ ] Do not click Submit until the lead says so.
