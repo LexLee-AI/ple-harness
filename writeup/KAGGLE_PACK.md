@@ -1,6 +1,6 @@
-# Kaggle submission text pack — lex-ple-harness Writeup (v6.5)
+# Kaggle submission text pack — lex-ple-harness Writeup (v6.6)
 
-Source of truth: `writeup/WRITEUP.md` (body = 1907 words counting the H1; the Project Description body pasted into Kaggle is 1894 words, 1895 with the 40-char SHA line; hard limit 2,000).
+Source of truth: `writeup/WRITEUP.md` (body = 1974 words counting the H1; the Project Description body pasted into Kaggle is 1961 words, 1962 with the 40-char SHA line; hard limit 2,000).
 Everything below is copy-paste material for the Kaggle **Writeup** form.
 Do not edit the numbers here by hand: edit `WRITEUP.md`; §4 below is a verbatim copy of its body
 (without the H1 title) and must be re-copied if `WRITEUP.md` changes.
@@ -41,8 +41,8 @@ the captions keep the figure numbers used in the text (Figure 2 = failure decomp
 | (4) | `figures/run_table.png` | Table 1 — The 29-task dev sweep (numbers verbatim from RESULTS_S2.md): task, grading, reward, steps, prompt tokens (M), cached %, completion tokens (k); summary row mean reward 0.1354, 3,100 steps, 191.5 M prompt. |
 
 Table 1 is an image so the word count does not depend on how the editor counts table cells
-(body = 1907 words counting the H1; without H1 the pasted description body is 1894 words,
-1895 with the 40-char SHA line).
+(body = 1974 words counting the H1; without H1 the pasted description body is 1961 words,
+1962 with the 40-char SHA line).
 The older ablation figures stay in `figures/` as `ablation_*.png` (runs 1–13); they are not in the
 gallery and are referenced only through `RESULTS.md`.
 
@@ -55,7 +55,7 @@ There are **no markdown tables** left in the text: if the editor only allows ima
 Gallery, upload `run_table.png` as a 4th gallery item and insert it inline from there.
 
 <!-- BEGIN DESCRIPTION -->
-**Team lex-ple-harness · v6.5 · Apache-2.0**
+**Team lex-ple-harness · v6.6 · Apache-2.0**
 
 **TL;DR.** PLE grades engineering deliverables, not chat answers. We first misread our own telemetry: raw taskbridge traces mix harness-internal state reads with model tool calls, so a naive count blamed 400–600 "model helper reads" that were mostly the harness reading its own helpers and ledger files. After separating the two, the actionable failures are different: early syntax death, retyping supplied guides instead of converting them, missing numbered conditions in memos, and inventing product combinations absent from the catalogue. We added harness-only guards around an unchanged ReAct worker: syntax-repair mode and rewrite phase, a large-read preview, a helper-source stub for model-visible reads, archive-contract checks, programmatic converter, exact-catalogue, and review-coverage hints. The latest QA dev scoreboard reaches **4/29 tasks ≥0.60**, mean **0.2073** (sum 6.011), up from the earlier full sweep's 0.1354; the shipped `artifacts/` are still that earlier sweep and are disclosed as such.
 
@@ -82,6 +82,7 @@ The starter harness was a bare ReAct loop (`bash`, `read_file`, `write_file`, `e
 - **Verification verdict hint** (P1-68): on design-verification memos, the worker is told to recompute every submitted check against the record, state what can and cannot be carried forward, trace consequences to the release decision, and not default to "adequate" or "verified" when evidence is missing.
 - **Revision-change audit hint** (P1-69): when a submittal has a numbered or supplemented revision, the worker must diff the prior and current revisions, test every changed value against the underlying record (a designer claim is not proof), recompute affected checks, and flag new dewatering, uplift, heave, permanent-work or temporary-support risks.
 - **Agency-condition primacy hint** (P1-70): on approval-letter, permit, development-standards or resubmittal tasks, written agency conditions control over applicant or consultant emails; a required agency determination stays pending until issued in writing.
+- **Verifier review-coverage audit** (P1-71): on review/resubmittal/approval tasks the independent verifier must scan all supplied PDFs/DOCX/XLSX for numbered conditions, check that each appears with a disposition in the deliverable, and fail if an applicant email overrides a pending agency determination.
 - **Archive contract check** (P1-59): when the instruction demands `specs/`, a root-level docx without `specs/` is reported as `C_WRONG_PATH`.
 
 **Budget.** An attempt is 21,600 s; a verifier round caps at 600 s and starts only with ≥600 s left; 180 s is held back for the final message.
@@ -110,13 +111,13 @@ Harbor's `trajectory.json` is a raw taskbridge trace, not a transcript of model-
 
 **Latest QA dev scoreboard (v47).** 4/29 tasks reach ≥0.60, mean 0.2072756, sum 6.0109930 (gap 11.389); this is the current four-task count, not a claim that PLE is finished. The prior 29-task sweep (`9d3af53`) shipped usable artifacts for all 29 tasks with mean 0.1354 (rubric 0.2326, hard checks 0.0472, checks-judge 0.0350).
 
-**Latest completed canaries.** On the `48d94dd` batch (P1-64/65), landscape repeated 0.077922 (5.01 M prompt), roof-deck scored 0.107143, LV-cable 0.029610, foundation 0.000000 and division-26 0.000000 (all four guide specs rejected; 16,381 s). A data-center canary on `fd29b21` ended 0.000000 after 16,621 s (EXTRACTION_FAILED: no IfcBuilding; turn limit while repairing). The P1-67 landscape canary on `7bbc879` again scored 0.077922 (12,924 s, 2.4 M prompt): the memo still answered YES to the 11/30 resubmittal without Condition 14, which P1-70 now addresses. Roof-deck (`4a21844`) fell to 0.057143 and MEP on the same line to 0.000000. On master through P1-66, the offset canary (`52086127193`) ended 0.0 with `ERR_EXEC`: `make_direction()` missing `rz` after 1,305 steps. The final eor shard was an unmeasured grader failure (judge unavailable, 2,958 s), not a capability zero. P1-68, P1-69 and P1-70 shoring/landscape canaries were still running; we report only completed runs.
+**Latest completed canaries.** On the `48d94dd` batch (P1-64/65), landscape repeated 0.077922 (5.01 M prompt), roof-deck scored 0.107143, LV-cable 0.029610, foundation 0.000000 and division-26 0.000000 (all four guide specs rejected; 16,381 s). A data-center canary on `fd29b21` ended 0.000000 after 16,621 s (EXTRACTION_FAILED: no IfcBuilding; turn limit while repairing). P1-67 and P1-70 landscape canaries both stayed at 0.077922 (6/77) and never opened the Conditions of Approval PDF. The P1-71 landscape canary then scored **0.142857 (11/77)**: the new verifier audit forced the worker to open that PDF and add the Comprehensive Planning written-determination and sealed-planting-plan items (5 more points); Condition 14 itself was still under-covered. Roof-deck (`4a21844`) fell to 0.057143 and MEP on the same line to 0.000000. On master through P1-66, the offset canary (`52086127193`) ended 0.0 with `ERR_EXEC`: `make_direction()` missing `rz` after 1,305 steps. Both P1-68 and P1-69 shoring canaries were unmeasured grader timeouts (judge timed out after 840 s, three gradings), not capability zeros; the final eor shard was likewise an unmeasured grader failure (2,958 s).
 
 **Controlled ablation.** Two arms share one harness tree (`e50f288`), worker, judge and four rubric tasks: on mean 0.491912 vs off 0.620108 (Δ −0.1282), 2/4 improved, 1 INVALID; rubric judge noise is ±0.05–0.15, so no causal layer effect is claimed before grid v2.
 
 ## 7. Compliance evidence and reproducibility
 
-Repo `LexLee-AI/ple-harness`: `serve.py`, `submission.yaml`, `tests/`, `.github/workflows/ple-kit.yml`, `RESULTS.md`, `RESULTS_S2.md`, and `writeup/`. `python3 -m kit validate ../ple-harness` reports `ok: lex-ple-harness, google-cloud/gemini-4-neon; egress none`; `kit artifacts` reads 29/29 usable tree entries (warnings disclose files differing from the export on four tasks). The shipped `artifacts/` remain the earlier sweep's trees (tree `9d3af53`, serve.py `68f39326`); the submitted tree adds the later guard lineage through `ce3650b` (P1-70), so the artifacts are transparently older than the harness and are not claimed as reproduced by it. The earlier container `kit check` (run `50277671015`) passed build, model, listen and smoke with the official egress allowlist; a current `kit check` is run via the workflow. The harness stays model-agnostic and uses only injected endpoint/key/id variables.
+Repo `LexLee-AI/ple-harness`: `serve.py`, `submission.yaml`, `tests/`, `.github/workflows/ple-kit.yml`, `RESULTS.md`, `RESULTS_S2.md`, and `writeup/`. `python3 -m kit validate ../ple-harness` reports `ok: lex-ple-harness, google-cloud/gemini-4-neon; egress none`; `kit artifacts` reads 29/29 usable tree entries (warnings disclose files differing from the export on four tasks). The shipped `artifacts/` remain the earlier sweep's trees (tree `9d3af53`, serve.py `68f39326`); the submitted tree adds the later guard lineage through `b84bded` (P1-71), so the artifacts are transparently older than the harness and are not claimed as reproduced by it. The earlier container `kit check` (run `50277671015`) passed build, model, listen and smoke with the official egress allowlist; a current `kit check` is run via the workflow. The harness stays model-agnostic and uses only injected endpoint/key/id variables.
 
 ## 8. Cost and efficiency
 
@@ -130,7 +131,7 @@ Kaggle form checklist (all 6 must be green before *Submit* enables):
 - [ ] Subtitle (≤140, filled — 133 chars)
 - [ ] Card and Thumbnail Image (`writeup/cover_560x280.png`)
 - [ ] Submission Track (selected)
-- [ ] Project Description (pasted; the form counter must read ≤2,000 words — body is 1894 words without the H1 / SHA line, 1895 with the SHA line, 1907 counting the H1; Table 1 is the image `figures/run_table.png`, no markdown table in the text)
+- [ ] Project Description (pasted; the form counter must read ≤2,000 words — body is 1961 words without the H1 / SHA line, 1962 with the SHA line, 1974 counting the H1; Table 1 is the image `figures/run_table.png`, no markdown table in the text)
 - [ ] Project Links (`https://github.com/LexLee-AI/ple-harness`)
 
 Content checks before the lead presses Submit:
@@ -145,5 +146,5 @@ Content checks before the lead presses Submit:
 - [x] **Claim redlines** (lead 14:50Z #4 7868291097 / QA; do not write these anywhere in the submission text): (1) never cite run A footing **1.0** — it graded a 3.6 kB fallback stub, judge false positive 17/17; (2) the 0.3871 baseline is gemma worker + gemma judge while runs A/B/C are gemini worker + gemini judge — cross-model / cross-judge reference only, never present as a like-for-like delta; (3) the wrong A7 sentence ("900 psf exceeds … 1,900 psf") was worker-authored (the DA block mirrors the memo text verbatim); the harness only mirrored it and replaced the block at wrap-up — not a harness-written error; (4) 4-task × single-run is an underpowered design; G1 = FAIL stands (2/4, Δmean +0.0878), no "G1 passed" / "v4 effective" claim; §6 now reports the controlled grid v2 NO-SIGNAL readout (2/4 improved, 1 INVALID; lead 05:03Z directive); no positive v4 claim.
 - [ ] §5 kit-check log is from run 50277671015 under the pre-D-01 `gemma-4-26b` dev alias (annotated in the text); one `kit check` on the final tree showing the `gemini-4-neon` entry is still required (QA C2).
 - [x] Figure 1 = `figures/architecture_v5.png` (v5 drawing: v4 rubric + hard-check layer, gemini-4-neon/-judge aliases, convergence mode; reviewed `c0a7e59`); upload THIS image to the gallery and paste the §3 row-1 caption.
-- [x] Word count re-checked after v6.5 patches: 1894 words without H1, 1895 with the 40-char SHA line, 1907 counting the H1 (limit 2,000).
+- [x] Word count re-checked after v6.6 patches: 1961 words without H1, 1962 with the 40-char SHA line, 1974 counting the H1 (limit 2,000).
 - [ ] Do not click Submit until the lead says so.
