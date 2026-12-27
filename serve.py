@@ -483,6 +483,22 @@ TEMPLATE_EDIT_HINT = """Supplied-guide editing rule - when the workspace provide
 - save the edited copy under the exact output path and filename required by the instruction (for archive deliverables, use the exact subdirectory inside the zip)."""
 
 
+CATALOG_SELECTION_HINT = """Supplied catalogue / product-selection rule - when the task provides a catalogue, product table, member schedule, template library, or manufacturer data:
+- every member, deck, joist, fastener, cable, breaker, equipment or model designation you choose must be an EXACT row/list entry from the supplied catalogue. Copy the exact designation and its fields; never invent a code/gage/pattern combination and never combine fields from different rows unless the table explicitly lists that combination;
+- before writing deliverables, script a lookup/assertion that every chosen combination exists in the catalogue table (join on the exact row keys); record the source row and file/sheet in your basis or register;
+- if no listed row satisfies a requirement, state the constraint conflict and pick the closest VALID listed row rather than fabricating one. An unlisted combination or nonexistent product fails the grader outright;
+- keep units and dimension conventions exactly as printed in the catalogue or schedule."""
+
+
+def _task_needs_catalog_selection_hint(instruction: str) -> bool:
+  """True when the task likely selects products from supplied tables."""
+  low = (instruction or "").lower()
+  return bool(re.search(
+      r"\b(?:catalog(?:ue)?|product data|product table|product family|"
+      r"manufacturer(?:'s)? (?:table|catalog(?:ue)?)|selection table|"
+      r"joist|joists|open-web|deck schedule|member schedule)\b", low))
+
+
 def _task_needs_template_edit_hint(instruction: str) -> bool:
   """True when the instruction asks to revise a supplied guide/template document."""
   low = (instruction or "").lower()
@@ -14768,6 +14784,8 @@ class Agent:
       out = out.rstrip() + "\n\n" + hint
     if _task_needs_template_edit_hint(instr):
       out = out.rstrip() + "\n\n" + TEMPLATE_EDIT_HINT
+    if _task_needs_catalog_selection_hint(instr):
+      out = out.rstrip() + "\n\n" + CATALOG_SELECTION_HINT
     return out
 
   async def hc_contract_check(self) -> tuple[list[str], dict[str, Any]]:
