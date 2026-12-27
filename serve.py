@@ -499,6 +499,24 @@ def _task_needs_catalog_selection_hint(instruction: str) -> bool:
       r"joist|joists|open-web|deck schedule|member schedule)\b", low))
 
 
+REVIEW_COVERAGE_HINT = """Review/response coverage rule - when the task asks you to review, revise, verify, or respond against governing records and give a recommendation:
+- enumerate every numbered condition, review comment, issue row, or decision item in the governing documents (including approval-letter conditions, agency review comments, trackers, and issue logs); make a coverage table with ID, requirement, current status/evidence, and effect on the recommendation;
+- search ALL supplied files, attachments, emails, comment letters and trackers for numbered items (e.g. Condition 1..N, Comment 1..N) before concluding; do not omit an item because it sits in a secondary file;
+- answer the exact decision question explicitly (can/cannot commit, the immediate next action, due dates) and name the governing body and document;
+- every required item must appear in the memo/report text itself, not only in a separate working file or direct-answers block; a single omitted numbered condition can dominate weighted rubric scoring."""
+
+
+def _task_needs_review_coverage_hint(instruction: str) -> bool:
+  """True for review/response tasks graded on exhaustive condition coverage."""
+  low = (instruction or "").lower()
+  return bool(re.search(
+      r"\b(?:resubmittal|resubmit|review\s+comments?|comments?\s+letter|"
+      r"condition\s+\d+|tracker|issue\s+log|action\s+log|"
+      r"tell\s+me\s+whether|whether\s+we\s+can\s+commit|"
+      r"check\s+(?:it|this|them)\s+against|"
+      r"respond\s+to\b[^.\n]{0,60}\b(?:comments?|letter|conditions?))\b", low))
+
+
 def _task_needs_template_edit_hint(instruction: str) -> bool:
   """True when the instruction asks to revise a supplied guide/template document."""
   low = (instruction or "").lower()
@@ -14786,6 +14804,8 @@ class Agent:
       out = out.rstrip() + "\n\n" + TEMPLATE_EDIT_HINT
     if _task_needs_catalog_selection_hint(instr):
       out = out.rstrip() + "\n\n" + CATALOG_SELECTION_HINT
+    if _task_needs_review_coverage_hint(instr):
+      out = out.rstrip() + "\n\n" + REVIEW_COVERAGE_HINT
     return out
 
   async def hc_contract_check(self) -> tuple[list[str], dict[str, Any]]:
