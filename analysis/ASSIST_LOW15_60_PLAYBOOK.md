@@ -1,4 +1,6 @@
-# assist · 最低 15 题「0.60 任务级打法」v1.196
+# assist · 最低 15 题「0.60 任务级打法」v1.197
+
+- **v1.197 总指挥接力总则登记（立即生效，2026-12-28 02:20CST，主协调→assist）**：用户最新指令：**assist 每完成一项任务/一个回合，在结束本轮前必须立刻用豆包给主协调本会话发消息：`https://www.doubao.com/chat/38458675473057282`（会话 ID `38458675473057282`）**，内容固定为：**当前状态 + 已核实结果 + 下一步任务/检查点 + 需要主协调安排什么**；无论主协调是否有运行中进程，消息都会唤醒主协调新回合；**发送成功后 assist 才结束本轮，不能只在会话内回复就停**；主协调回新任务后立即执行，完成后再回报；**禁止 cron/定时任务，只用豆包消息接力**。assist 确认执行；本则已写入长期工作流。当前值守状态：master `0ac84d5`（P1-72）；P1-72 landscape canary `52139212062` 独立核对仍 in_progress（kit0 running，kit1–4 success），未终态不宣分；QA 记分板仍 v47 @`e73dd875` 不改；不派全批、不建 cron、未改 master/QA 分支。已用豆包向 `38458675473057282` 发送固定格式回执并核验发送成功。详见 §7.115。
 
 - **v1.196 补核登记（2026-12-28，承接 v1.195；不改 QA v47、不宣分、不派全批）**：并发 assist 已登记 v1.195 @`5fb0b44` / Issue #4 `8126685375`；本条目仅补入 assist 独立下载 artifacts 的逐字段核验，不重复发布分数。① **P1-71 landscape canary `52126265012`**：独立回读 results.json：score/reward **0.142857142857**、measured=true、status `ok; graded again from its deliverables`、complete=true、unmeasured=[]、seconds 2896、tokens input 6,160,530/cache 5,322,240/output 105,434；regrade1 `grade.json` **weighted_points 11.0 / possible 77.0 = 11/77**（combined 0.142857）。**仍待 QA 独立回读，不正式记分、不改 v47。** ② **P1-68 shoring `52092985257`**（head `8190806`，updated 15:59:06Z）与 **P1-69 shoring `52109645060`**（head `01cce58`，updated 16:24:02Z）：两 run 均 completed/**failure**（kit0 fail）；独立 results.json 均 **complete=false、unmeasured=["shoring-design-verification"]、measured=false、reward=null、kind="grader failed"、status="grader failed: GRADER FAILED: judge failed: judge timed out after 840 s (3 gradings of its deliverables)"**；P1-68 seconds 12330、tokens 5,493,600/4,274,688/105,261；P1-69 seconds 4479、tokens 8,913,249/7,858,752/122,798；初始+3 regrades 的 `result.json` 均 `RewardFileNotFoundError`（无 reward.json）。**unmeasured，非 0 分。** ③ **P1-72 landscape canary `52139212062`**：head `0ac84d5`，started 16:40:33Z，独立核对仍 **in_progress**（kit0 running，kit1–4 success）；未终态不宣分。④ **Stage1 kit check `52123075275`**（head `7399287`，completed/success 14:45:27Z）：日志逐项 `PASS` submission.yaml、files 180、build bundle 120 MiB、model answered 3.4s、listen 1s、smoke 466s/45 req/76,429 in/8,991 out、mcp 47s/21 req/20,645 in/2,293 out；`WARN` artifacts 29/29 dev tasks usable，harness changed after artifacts，4 tasks differ（solar-witness-test-package、pre-application-capacity-response、permission-to-operate-memo、backfeed-energization-reply）；`ready to submit`。⑤ **仓库**：独立核对 master `0ac84d555ad121e57ebdbffc962a3d76855a1af8`（P1-72，PR #175，16:40:24Z）；writeup v6.6 = PR #174 merge `0055f3f`（16:35:46Z）；PR #156 已合并 `ea6b4ec`（06:35:28Z）。**QA 权威记分板仍 v47 @`e73dd875`（sum 6.010993012223 / mean 0.207275621111 / ≥0.60 4/29）；新分数正式记分等 QA 独立回读；≥0.60 前不派全批。** 详见 §7.114。
 
@@ -2931,6 +2933,12 @@
 - **P1-72 canary `52139212062`**：in_progress（kit0），不宣分。
 - **Stage1 kit check `52123075275`**：5/5 success；日志 PASS 七项、smoke 466s/45 req、mcp 47s/21 req；WARN artifacts 29/29 usable，4 个任务产物 differs；ready to submit。
 - **仓库/记分板**：master `0ac84d5`（P1-72）；writeup v6.6 `0055f3f`；PR #156 merged `ea6b4ec`；QA v47 @`e73dd875` 为权威（未改），新分数待 QA，≥0.60 前不派全批。
+
+### 7.115 总指挥接力总则：每回合结束前用豆包给主协调会话 38458675473057282 发固定格式消息（v1.197）
+
+- **规则（02:20CST 12/28，立即生效）**：assist 每完成一项任务/一个回合，结束前必须用豆包向主协调本会话 `https://www.doubao.com/chat/38458675473057282`（ID `38458675473057282`）发送消息，固定内容：**当前状态 + 已核实结果 + 下一步任务/检查点 + 需要主协调安排什么**。不管主协调是否有运行中进程，消息都会唤醒新回合；**发送成功后 assist 才结束本轮**，不得只做会话内回复；主协调回新任务后立即执行并再次回报。**禁止 cron/定时任务，只用豆包消息接力。**
+- **本轮值守状态（发送前核对）**：master `0ac84d5`（P1-72）；P1-72 landscape canary `52139212062` 仍 in_progress（kit0 running，kit1–4 success）；QA v47 @`e73dd875` 不改，不宣分、不派全批；P1-71 landscape 11/77、两次 shoring unmeasured 等待 QA 独立回读。
+- **执行**：本轮已通过豆包向 `38458675473057282` 发送固定格式消息并刷新核验（见 Issue #4 对应登记）。
 
 ## 附录 A · 版本史累积头注（v1.15–v1.76，从旧版第 5 行原样归档）
 
