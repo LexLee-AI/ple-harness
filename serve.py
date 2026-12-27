@@ -474,11 +474,12 @@ MCP_FIRST_HINT_DIRECT = """Calling convention (direct MCP tools): the task tools
 
 MCP_FIRST_HINT_CATALOG = """Calling convention (MCP catalog): call mcp_find with a short query to see the exact tool name and parameters, then call mcp_call with {"tool": "<server>__<tool>", "arguments": {...}} to run it. Never write a tool name, function signature, schema, example value or placeholder into a deliverable."""
 
-TEMPLATE_EDIT_HINT = """Supplied-template editing rule - when the workspace provides an existing guide specification, template, schedule, workbook, drawing, or baseline deliverable that the task asks you to revise, fill, update, or complete:
-- locate and inspect the supplied source file before writing the output (search the workspace, not only output/);
-- edit a copy of the supplied file (use python-docx for .docx, openpyxl for .xlsx, ezdxf for .dxf, etc.) and preserve its section/clause numbering, headings, notes, tables, and overall structure and length;
-- do NOT replace a supplied guide specification or template with a short newly written summary. Keep all supplied sections that the task did not explicitly tell you to remove or replace;
-- save the edited copy under the exact output path and filename required by the instruction."""
+TEMPLATE_EDIT_HINT = """Supplied-guide editing rule - when the workspace provides an existing guide specification, template, schedule, workbook, drawing, or baseline deliverable that the task asks you to revise, fill, update, or complete:
+- locate and inspect the supplied source file(s) BEFORE writing the output: list the relevant source directories recursively; supplied guide specifications often live in a directory such as 20_guide_specifications/ and may use unusual source formats (e.g. .SEC SpecsIntact XML, .xml, .txt, .md, legacy template, or .docx) rather than a ready-made .docx. Read the actual format (for XML parse the elements/text; for .SEC inspect its XML content) instead of assuming it is a .docx;
+- preserve fidelity and length: start from the actual supplied guide/source text (copy its full section/clause content and convert/import it into the required output format when needed), then apply the requested edits. The grader measures coverage of the guide's required text and a length ratio, so a newly invented or abbreviated summary fails even if nicely formatted;
+- preserve its section/clause numbering, headings, notes, tables, and overall structure; keep all supplied sections that the task did not explicitly tell you to remove or replace;
+- do NOT replace a supplied guide specification or template with a short newly written summary;
+- save the edited copy under the exact output path and filename required by the instruction (for archive deliverables, use the exact subdirectory inside the zip)."""
 
 
 def _task_needs_template_edit_hint(instruction: str) -> bool:
