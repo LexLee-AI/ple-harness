@@ -1,4 +1,6 @@
-# assist · 最低 15 题「0.60 任务级打法」v1.197
+# assist · 最低 15 题「0.60 任务级打法」v1.198
+
+- **v1.198 P1-72 landscape canary `52139212062` 独立回读登记（2026-12-28 02:25CST 主协调同步 + assist 下载 artifacts 核验；待 QA 独立回读，不改 QA v47、不宣分、不派全批）**：run **completed/success**，5/5 kits success（updated 2026-12-27T17:59:30Z，head `0ac84d555ad121e57ebdbffc962a3d76855a1af8` = P1-72）；独立回读 `results.json`：score/reward **0.233766**、measured=true、status `ok`、complete=true、unmeasured=[]、seconds **3930**、tokens **9,087,585 / cache 7,793,280 / output 197,785**；verifier `grade.json`：**weighted_points 18.0 / possible 77.0 = 18/77（0.233766233766）**，较 P1-71（11/77）**净 +7 分**。逐项核对：P1-72 通过 idx **7 (7分 application window closed 10/28/2026)、8 (3分 next available ETAB meeting 12/16/2026)**、13(1)、14(1)、15(2)、16(2)、17(2)，合计 18；**同时失去 P1-71 曾通过的 idx12（3分，Comprehensive Planning written determination 作为 immediate next action）**，即新增 +10、失 3、净 +7（主协调同步只列新增 7/8，未提丢失 idx12；本登记按 artifacts 如实记）。结论：**仅 assist 独立回读待 QA 正式回读/发布口径，不改变 QA v47（仍 29 题 sum 6.010993012223 / mean 0.207275621111 / ≥0.60 4/29）；≥0.60 前不派全批。** 详见 §7.116。
 
 - **v1.197 总指挥接力总则登记（立即生效，2026-12-28 02:20CST，主协调→assist）**：用户最新指令：**assist 每完成一项任务/一个回合，在结束本轮前必须立刻用豆包给主协调本会话发消息：`https://www.doubao.com/chat/38458675473057282`（会话 ID `38458675473057282`）**，内容固定为：**当前状态 + 已核实结果 + 下一步任务/检查点 + 需要主协调安排什么**；无论主协调是否有运行中进程，消息都会唤醒主协调新回合；**发送成功后 assist 才结束本轮，不能只在会话内回复就停**；主协调回新任务后立即执行，完成后再回报；**禁止 cron/定时任务，只用豆包消息接力**。assist 确认执行；本则已写入长期工作流。当前值守状态：master `0ac84d5`（P1-72）；P1-72 landscape canary `52139212062` 独立核对仍 in_progress（kit0 running，kit1–4 success），未终态不宣分；QA 记分板仍 v47 @`e73dd875` 不改；不派全批、不建 cron、未改 master/QA 分支。已用豆包向 `38458675473057282` 发送固定格式回执并核验发送成功。详见 §7.115。
 
@@ -2939,6 +2941,14 @@
 - **规则（02:20CST 12/28，立即生效）**：assist 每完成一项任务/一个回合，结束前必须用豆包向主协调本会话 `https://www.doubao.com/chat/38458675473057282`（ID `38458675473057282`）发送消息，固定内容：**当前状态 + 已核实结果 + 下一步任务/检查点 + 需要主协调安排什么**。不管主协调是否有运行中进程，消息都会唤醒新回合；**发送成功后 assist 才结束本轮**，不得只做会话内回复；主协调回新任务后立即执行并再次回报。**禁止 cron/定时任务，只用豆包消息接力。**
 - **本轮值守状态（发送前核对）**：master `0ac84d5`（P1-72）；P1-72 landscape canary `52139212062` 仍 in_progress（kit0 running，kit1–4 success）；QA v47 @`e73dd875` 不改，不宣分、不派全批；P1-71 landscape 11/77、两次 shoring unmeasured 等待 QA 独立回读。
 - **执行**：本轮已通过豆包向 `38458675473057282` 发送固定格式消息并刷新核验（见 Issue #4 对应登记）。
+
+### 7.116 P1-72 landscape canary `52139212062` 独立回读：18/77，净 +7 但丢失 idx12（v1.198）
+
+- **run**：completed/success，5/5 kits success，updated 2026-12-27T17:59:30Z，head `0ac84d5`（P1-72）；artifacts 已下载至 `/home/user/Doubao/chats/38461066147510018/watch_1212/52139212062`。
+- **results.json**：score 0.233766、reward 0.233766、measured=true、status ok、kind ok、complete=true、unmeasured=[]；seconds 3930；tokens input 9,087,585 / cache 7,793,280 / output 197,785；date 2026-12-27T17:59:25Z。
+- **grade.json**：combined_score/passed_score **0.23376623376623376**，weighted_points **18.0** / possible **77.0 (18/77)**；通过 idx 7（7分 application window closed 10/28/2026）、8（3分 next available ETAB meeting 12/16/2026）、13（1）、14（1）、15（2）、16（2）、17（2）。
+- **与 P1-71 52126265012 对比**：P1-71 11/77，通过 idx 12(3),13(1),14(1),15(2),16(2),17(2)；P1-72 新增 idx7(+7)、idx8(+3)，**失去 idx12(-3)**，净 **+7**（11→18）。主协调同步只提新增 idx7/8，assist 按 artifacts 如实补记失 idx12。
+- **口径**：待 QA 独立回读；不改 QA v47 @`e73dd875`（29 题统计不变），不宣分/不派全批；新分数正式记分等 QA 发布。
 
 ## 附录 A · 版本史累积头注（v1.15–v1.76，从旧版第 5 行原样归档）
 
