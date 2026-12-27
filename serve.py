@@ -10293,8 +10293,8 @@ class Agent:
     if HARDCHECK_ENABLED and HC_ROUNDS > 0:
       line += (
           f"; HELPERS READY: {self.state_path(HC_PROBE_SCRIPT)}, "
-          f"{self.state_path(HC_IFC_RUN_SCRIPT)} — DO NOT rewrite; "
-          "invoke directly"
+          f"{self.state_path(HC_IFC_RUN_SCRIPT)} — DO NOT rewrite or read helper "
+          "source; invoke directly"
       )
     if getattr(self, "_syntax_repair_mode", False):
       line += "; [syntax_repair_mode] ACTIVE — edit the failing script first"
@@ -16956,7 +16956,25 @@ class Agent:
       Decoded file contents, a numbered line window, or a notice if the file
       is binary or empty.
     """
-    data = await self.session.read_file(self.path(path))
+    resolved = self.path(path)
+    base = posixpath.basename(resolved)
+    if (
+        base in {HC_PROBE_SCRIPT, HC_IFC_RUN_SCRIPT, HC_MEP_SCRIPT}
+        and hasattr(self, "state_path")
+        and resolved == self.state_path(base)
+    ):
+      # P1-64: the agent repeatedly read the 92-130 KB helper sources (over
+      # 630 reads in one run), consuming the 12M prompt budget. The source is
+      # internal and never a deliverable; return a short invocation contract.
+      return (
+          f"[internal harness helper {base}: source is intentionally not "
+          "shown (reading it wastes context and it is read-only). Invoke it "
+          "directly via bash/exec with PLE_HC_IN=<JSON> python3 "
+          f"{resolved}; then read_file only its JSON output. "
+          "Use hc_ifc_run.py for IFC/MEP checks and hc_probe.py for the "
+          "generic snapshot.]"
+      )
+    data = await self.session.read_file(resolved)
     if b"\0" in data[:8192]:
       return (
           f"{path} is a binary file ({len(data)} bytes); inspect it with bash"
