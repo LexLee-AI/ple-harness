@@ -10708,6 +10708,7 @@ class Agent:
           if nudged:
             nudges, head = 0, ""
             continue
+          await self._log_p158_metrics_once()
           return text
 
   def _ifc_selfstop_hard_cap(self) -> tuple[bool, str]:
@@ -17198,7 +17199,13 @@ def analyze_canary_replay(
     model_counts[tool] = model_counts.get(tool, 0) + 1
     if tool == "write_file":
       pm = re.search(r'"path":\s*"([^"]+)"', line)
-      if pm and posixpath.basename(pm.group(1)) in helper_names:
+      if not pm:
+        # A truncated write_file line may have lost its path; its target is
+        # unknown, so it can neither be attributed to the model helper nor
+        # silently dropped from the unknown-bytes count.
+        model_helper_bytes_unknown += 1
+        continue
+      if posixpath.basename(pm.group(1)) in helper_names:
         model_helper_writes += 1
         raw = line.split("harness: write_file", 1)[1].strip()
         try:

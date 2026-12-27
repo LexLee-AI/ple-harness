@@ -228,6 +228,20 @@ def test_replay_counts_skipped_mcp_and_flags_truncated_helper_bytes():
     assert m["helper_internal_write_skipped_count"] == 1, m
 
 
+def test_replay_counts_pathless_truncated_write_file_as_unknown():
+    session_log = "\n".join([
+        'harness: write_file {"content": "cut',
+        'harness: write_file {"path": "/tmp/solution.py", "content": "ok"}',
+        'harness: write_file {"path": "/tmp/hc_probe.py", "content": "abc"}',
+    ])
+    m = serve.analyze_canary_replay({"steps": []}, session_log)
+    assert m["effective_model_tool_calls"] == 3, m
+    assert m["effective_model_tool_calls_by_tool"]["write_file"] == 3, m
+    assert m["helper_model_rewrite_count"] == 1, m
+    assert m["helper_model_write_bytes"] == 3, m
+    assert m["helper_model_write_bytes_unknown_count"] == 1, m
+
+
 def test_finish_does_not_emit_metrics_before_terminal_logging():
     a = serve.Agent.__new__(serve.Agent)
     a.messages = []
@@ -327,6 +341,84 @@ def test_real_agent_run_syntax_reject_logs_p158_metrics():
             result = asyncio.run(ag.run())
             assert "SyntaxError unresolved" in result, result
             assert calls["auto"] == 1, calls
+            metrics = [x for x in sess.logs if "P1_58_METRICS" in x]
+            assert len(metrics) == 1, sess.logs[-8:]
+            assert "effective_model_tool_calls=1" in metrics[0], metrics
+            assert ag._effective_model_tool_calls == 1
+        finally:
+            (serve.STATE_DIR, serve.HARDCHECK_ENABLED,
+             serve.HC_ROUNDS) = old_state, old_enabled, old_rounds
+
+
+def test_real_agent_run_convergence_cap_non_nudge_logs_p158_metrics():
+    import tempfile
+    old_state, old_enabled, old_rounds = (
+        serve.STATE_DIR, serve.HARDCHECK_ENABLED, serve.HC_ROUNDS)
+    with tempfile.TemporaryDirectory() as td:
+        os.makedirs(os.path.join(td, "output"))
+        with open(os.path.join(td, "output", "solution.py"), "w") as fh:
+            fh.write("print('clean')\n")
+        serve.STATE_DIR = os.path.join(td, "state")
+        os.makedirs(serve.STATE_DIR, exist_ok=True)
+        serve.HARDCHECK_ENABLED = True
+        serve.HC_ROUNDS = 1
+        try:
+            sess = _RunSession(td)
+            ag = serve.Agent(sess)
+            ag.rubric_layer = False
+            ag.grading_kind = "checks"
+            ag.final_selfcheck_done = True
+            ag.convergence = True
+            ag.conv_cap = 1
+            ag.conv_rounds = 0
+
+            async def no_helpers():
+                return None
+
+            def hard_cap_reason(*_a, **_k):
+                return ""
+
+            async def fake_run_tool(name, args):
+                ag._effective_model_tool_calls = int(
+                    getattr(ag, "_effective_model_tool_calls", 0) or 0) + 1
+                return "ok"
+
+            async def ok_status(*_a, **_k):
+                return "ok"
+
+            async def false_async(*_a, **_k):
+                return False
+
+            async def noop_async(*_a, **_k):
+                return None
+
+            async def finish_cap(why):
+                return "final at conv cap", False
+
+            ag.ensure_hc_helpers = no_helpers
+            ag._hc_hard_cap_reason = hard_cap_reason
+            ag.syntax_repair_after_tool_round = ok_status
+            ag.maybe_budget_checkpoint = noop_async
+            ag.nudge_deliverable = noop_async
+            ag.hc_conv_early_check = false_async
+            ag.wrap_up_gates = false_async
+            ag.save_hc_state = noop_async
+            ag.cap_fatal_repair = false_async
+            ag.finish_cap_with_nudge = finish_cap
+            ag.run_tool = fake_run_tool
+            calls = {"auto": 0}
+
+            async def complete(tool_choice=None, reserve=0, head=""):
+                calls["auto"] += 1
+                if tool_choice == "none":
+                    return _reply("should not reach final")
+                return _reply("", [("bash", {"command": "true"})])
+
+            ag.complete = complete
+            result = asyncio.run(ag.run())
+            assert result == "final at conv cap", result
+            assert calls["auto"] == 1, calls
+            assert ag.conv_rounds == 1, ag.conv_rounds
             metrics = [x for x in sess.logs if "P1_58_METRICS" in x]
             assert len(metrics) == 1, sess.logs[-8:]
             assert "effective_model_tool_calls=1" in metrics[0], metrics
