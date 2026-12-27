@@ -532,6 +532,22 @@ def _task_needs_verification_verdict_hint(instruction: str) -> bool:
       low))
 
 
+AGENCY_CONDITION_PRIMACY_HINT = """Governing-approval primacy rule - when a written approval, permit or development-standards document imposes conditions and emails, letters, applicants, consultants or lawyers discuss the same project:
+- the approving agency's written conditions control. A statement, email, lawyer's opinion or project-team summary cannot waive, amend, close or override an agency-imposed condition; check the condition against the agency's own approved record, not the applicant's interpretation;
+- if a condition requires an agency determination, approval or review (for example a significant-change determination, planning-commission design review or board action), treat it as pending and required until the agency issues the decision in writing. Do not say the project can commit to a date or proceed based on an applicant/consultant email;
+- answer the exact decision question with the controlling condition number, the agency that must act, what must happen first, and the dates computed from the official meeting/application rules rather than from the project team's preference."""
+
+
+def _task_needs_agency_condition_primacy_hint(instruction: str) -> bool:
+  """True for approval/permit condition or resubmittal decision tasks."""
+  low = (instruction or "").lower()
+  return bool(re.search(
+      r"\b(?:conditions?\s+of\s+approval|approval\s+letter|condition\s+\d+|"
+      r"development\s+standards|agency\s+(?:review|comment|approval|determination)|"
+      r"planning\s+commission|town\s+advisory\s+board|building\s+permit|"
+      r"resubmittal|resubmit)\b", low))
+
+
 REVISION_DIFF_HINT = """Revision-change audit rule - when a design, calculation or submittal was revised or supplemented after an earlier sealed/original revision:
 - locate both the earlier revision and the current revision; list every changed input, assumption, load, member, analysis method, criterion or conclusion, and the reason the designer gives for each change;
 - test every changed value or condition against the underlying project record (groundwater, subsurface, survey, vendor data, test results). A designer's cover letter or revised calculation is a claim, not proof; do not carry a changed parameter forward unless the record supports it;
@@ -14840,6 +14856,8 @@ class Agent:
       out = out.rstrip() + "\n\n" + CATALOG_SELECTION_HINT
     if _task_needs_review_coverage_hint(instr):
       out = out.rstrip() + "\n\n" + REVIEW_COVERAGE_HINT
+    if _task_needs_agency_condition_primacy_hint(instr):
+      out = out.rstrip() + "\n\n" + AGENCY_CONDITION_PRIMACY_HINT
     if _task_needs_verification_verdict_hint(instr):
       out = out.rstrip() + "\n\n" + VERIFICATION_VERDICT_HINT
     if _task_needs_revision_diff_hint(instr):
