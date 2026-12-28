@@ -3789,7 +3789,8 @@ HC_FATAL_CODES = (
     "C_IFC_NO_BODY", "C_IFC_NO_BUILDING", "C_SOLUTION_CRASH",
     "C_PY_SYNTAX", "C_MEP_CLASH", "C_MEP_CONNECTIVITY", "C_MEP_COVERAGE",
     "C_MEP_UNVERIFIED",
-    "C_MISSING_ARCHIVE", "C_MISSING_COLUMN", "C_BAD_DXF", "C_BAD_DOCX",
+    "C_MISSING_ARCHIVE", "C_MISSING_FILE", "C_WRONG_PATH", "C_ARCHIVE_NESTED",
+    "C_MISSING_COLUMN", "C_BAD_DXF", "C_BAD_DOCX",
     "T_NONFINITE",
 )
 # W1 (50496556187 data-hall-mep-routing): at the convergence round cap the
@@ -5406,6 +5407,7 @@ def validate_contract(spec: dict[str, Any], snap: dict[str, Any]) -> list[str]:
   if not spec:
     return defects
   arch = spec.get("archive")
+  members: list[str] = []
   if arch:
     arec = _hc_find_file(snap, arch)
     if arec is None:
@@ -5419,7 +5421,7 @@ def validate_contract(spec: dict[str, Any], snap: dict[str, Any]) -> list[str]:
           f"C_BAD_ARCHIVE: `{arch}` 不是可读的 zip 压缩包（{str(arec.get('error') or 'zip_ok=False')[:100]}）"
       )
       return defects
-    members = [str(x).lstrip("./") for x in (arec.get("members") or [])]
+    members = [str(x).replace("\\", "/").lstrip("./") for x in (arec.get("members") or [])]
     for d in spec.get("dirs") or []:
       key = d.rstrip("/") + "/"
       if members and not any(x.startswith(key) or ("/" + key) in x
@@ -5436,6 +5438,29 @@ def validate_contract(spec: dict[str, Any], snap: dict[str, Any]) -> list[str]:
     name0 = f["name"]
     names = _hc_plant_variants(name0)
     where = f"`{arch}` 中" if arch else "交付路径下"
+    # P1-77: when the archive contract has no required subdirectories, the
+    # grader reads every named deliverable at the ZIP root.  The probe indexes
+    # archive members by basename (for content checks), so a nested file such
+    # as CT_SCHEDULE/CT_SCHEDULE_CUP.dxf otherwise looks present to M6 while
+    # the grader reports "missing".  Flag the exact root-path mismatch.
+    if arch and members and not (spec.get("dirs") or []):
+      for nm in names:
+        if any(m == nm for m in members):
+          continue
+        nested = [m for m in members if m.rsplit("/", 1)[-1] == nm and "/" in m]
+        ci = [m for m in members if m.rsplit("/", 1)[-1].lower() == nm.lower()]
+        if nested:
+          defects.append(
+              f"C_ARCHIVE_NESTED: `{arch}` 中 `{nm}` 必须位于 ZIP 根目录；实际成员为 `{nested[0]}`（子目录内的同名文件不会被 grader 按根目录读取，判 missing），请重建 zip 并将 {', '.join(names)} 直接放在根目录。"
+          )
+        elif ci:
+          defects.append(
+              f"C_ARCHIVE_NESTED: `{arch}` 中 `{nm}` 大小写/路径不符；实际成员为 `{ci[0]}`，grader 只按根目录精确文件名 `{nm}` 读取。"
+          )
+        elif _hc_find_file(snap, nm) is not None:
+          defects.append(
+              f"C_ARCHIVE_NESTED: `{arch}` 中未找到成员 `{nm}`（同名文件只存在于 ZIP 外；grader 只读提交的 zip，会判 missing），请将 {', '.join(names)} 直接放入 ZIP 根目录。"
+          )
     missing = [nm for nm in names if _hc_find_file(snap, nm) is None]
     if missing:
       for nm in missing:
