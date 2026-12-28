@@ -1012,8 +1012,9 @@ def _solar_witness_contradicts_scope(s: str) -> bool:
   t = s or ""
   for m in _SOLAR_WITNESS_ALL_IN_SCOPE_RE.finditer(t):
     full = m.group(0)
-    prefix = t[max(0, m.start() - 25):m.start()]
-    post = t[m.end():m.end() + 90]
+    prefix = re.split(
+        r"[.!?;]", t[max(0, m.start() - 90):m.start()])[-1]
+    post = re.split(r"[.!?;]", t[m.end():m.end() + 90])[0]
     if re.search(r"\b(?:remaining|other|rest|leaving|only|subset|exception)\b",
                  full, re.I):
       continue
@@ -1022,9 +1023,9 @@ def _solar_witness_contradicts_scope(s: str) -> bool:
       continue
     if re.search(r"\bnot\s*$", prefix, re.I):
       continue
-    if re.search(r"\b(?:except|excluding|other\s+than|apart\s+from|"
-                 r"with\s+the\s+exception|save\s+for|but\s+not)\b",
-                 post, re.I):
+    if re.search(r"\b(?:except(?:\s+for)?|excluding|other\s+than|"
+                 r"apart\s+from|with\s+the\s+exception|save\s+for|"
+                 r"but\s+not)\b", prefix + " " + full + " " + post, re.I):
       continue
     return True
   return False

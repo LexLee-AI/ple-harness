@@ -411,6 +411,13 @@ def test_selfcheck_scope_handles_negation_exception_split_and_vague_quantifiers(
         "All six municipal arrays are no longer in scope.",
         "Not all six municipal arrays are in scope; five remain.",
         "All six municipal arrays are still in scope except the withdrawn array.",
+        "All six arrays except the withdrawn witness array are in scope.",
+        "All six arrays, excluding the withdrawn witness array, are in scope.",
+        "All six arrays apart from the withdrawn witness array are in scope.",
+        "All six arrays except one are in scope.",
+        "Except for the withdrawn witness array, all six arrays are in scope.",
+        "Excluding the withdrawn array, all six arrays are in scope.",
+        "Other than the withdrawn array, all six municipal arrays are in scope.",
     ):
         assert not serve._solar_witness_contradicts_scope(valid), valid
     for contradiction in (
