@@ -960,7 +960,8 @@ was were be been being and or not carried not-carried in-scope scope batch
 active eligible municipal listed subject withdrawn removed array arrays site
 sites project projects facility facilities installation installations school
 schools library libraries center centers remain remains staying stay total
-count number set
+count number set multiple various numerous countless dozens dozen scores
+plenty myriad handful couple majority minority
 """.split())
 
 
@@ -1007,11 +1008,23 @@ _SOLAR_WITNESS_ALL_IN_SCOPE_RE = re.compile(
 
 
 def _solar_witness_contradicts_scope(s: str) -> bool:
-  """Flag 'all N arrays ... in scope' claims for any count, not just answer."""
-  for m in _SOLAR_WITNESS_ALL_IN_SCOPE_RE.finditer(s or ""):
+  """Flag positive 'all N arrays ... in scope' claims for any count."""
+  t = s or ""
+  for m in _SOLAR_WITNESS_ALL_IN_SCOPE_RE.finditer(t):
     full = m.group(0)
+    prefix = t[max(0, m.start() - 25):m.start()]
+    post = t[m.end():m.end() + 90]
     if re.search(r"\b(?:remaining|other|rest|leaving|only|subset|exception)\b",
                  full, re.I):
+      continue
+    if re.search(r"\b(?:not|never|no\s+longer|cannot|can't|isn't|aren't|"
+                 r"excluded|removed)\b", full, re.I):
+      continue
+    if re.search(r"\bnot\s*$", prefix, re.I):
+      continue
+    if re.search(r"\b(?:except|excluding|other\s+than|apart\s+from|"
+                 r"with\s+the\s+exception|save\s+for|but\s+not)\b",
+                 post, re.I):
       continue
     return True
   return False
@@ -1186,7 +1199,13 @@ def solar_witness_package_selfcheck_defects(text: str) -> list[str]:
         "state which record governs the actual installed equipment and do "
         "not treat the cover-sheet tick as proof of carriage"
     )
-  if (not any(_solar_witness_match_scope_withdrawal(s) for s in sents)
+  scope_withdrawal_ok = any(
+      _solar_witness_match_scope_withdrawal(s) for s in sents)
+  if not scope_withdrawal_ok:
+    scope_withdrawal_ok = any(
+        _solar_witness_match_scope_withdrawal(sents[i] + " " + sents[i + 1])
+        for i in range(len(sents) - 1))
+  if (not scope_withdrawal_ok
       or any(_solar_witness_contradicts_scope(s) for s in sents)):
     defects.append(
         "C_SOLAR_WITNESS_SCOPE_WITHDRAWAL: apply withdrawals on or before the "

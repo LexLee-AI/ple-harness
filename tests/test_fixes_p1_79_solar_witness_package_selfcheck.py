@@ -405,6 +405,45 @@ def test_selfcheck_accepts_varied_explicit_counts_but_not_vague_scope():
     assert codes == ["C_SOLAR_WITNESS_SCOPE_WITHDRAWAL"], codes
 
 
+def test_selfcheck_scope_handles_negation_exception_split_and_vague_quantifiers():
+    for valid in (
+        "All six municipal arrays are not in scope.",
+        "All six municipal arrays are no longer in scope.",
+        "Not all six municipal arrays are in scope; five remain.",
+        "All six municipal arrays are still in scope except the withdrawn array.",
+    ):
+        assert not serve._solar_witness_contradicts_scope(valid), valid
+    for contradiction in (
+        "All six municipal arrays are still in scope.",
+        "All seven municipal arrays are still in scope.",
+        "The withdrawn array is excluded, but all eight municipal arrays are "
+        "still in scope.",
+    ):
+        assert serve._solar_witness_contradicts_scope(contradiction), contradiction
+
+    base = CLEAN_FINDINGS["C_SOLAR_WITNESS_SCOPE_WITHDRAWAL"]
+    split = (
+        "2. Scope: the withdrawn array was removed from the batch before the "
+        "record date. Five arrays remain in scope for the batch.")
+    assert serve._solar_witness_match_scope_withdrawal(split)
+    fixture = CLEAN_MEMO_FIXTURE.replace(base, split)
+    assert serve.solar_witness_package_selfcheck_defects(fixture) == []
+
+    for vague_word in ("multiple", "various", "numerous", "several",
+                       "countless", "dozens"):
+        vague = (
+            "2. Scope: the withdrawn array was removed from the batch; "
+            + vague_word + " arrays remain in scope.")
+        assert not serve._solar_witness_has_explicit_count(vague), vague_word
+        assert not serve._solar_witness_match_scope_withdrawal(vague), vague_word
+        fixture = CLEAN_MEMO_FIXTURE.replace(base, vague)
+        codes = [
+            d.split(":", 1)[0]
+            for d in serve.solar_witness_package_selfcheck_defects(fixture)
+        ]
+        assert codes == ["C_SOLAR_WITNESS_SCOPE_WITHDRAWAL"], (vague_word, codes)
+
+
 def test_selfcheck_rejects_conditional_closure_forms():
     base = CLEAN_FINDINGS["C_SOLAR_WITNESS_APP_STATE"]
     for bad in (
@@ -505,6 +544,7 @@ if __name__ == "__main__":
     test_selfcheck_filters_direct_answers_and_coverage_rows_without_headings()
     test_selfcheck_rejects_contradictory_count_claim_even_with_withdrawal()
     test_selfcheck_accepts_varied_explicit_counts_but_not_vague_scope()
+    test_selfcheck_scope_handles_negation_exception_split_and_vague_quantifiers()
     test_selfcheck_rejects_conditional_closure_forms()
     test_hc_solar_witness_selfcheck_method_is_task_limited()
     test_real_failed_artifact_if_available()
