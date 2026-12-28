@@ -611,13 +611,13 @@ def _task_needs_shoring_verification_selfcheck_hint(instruction: str) -> bool:
 FOOTING_SETTLEMENT_VERIFICATION_SELFCHECK_HINT = """Footing-settlement verification closure checklist - because this task asks you to verify a Block C spread-footing settlement verification item against the project record and issue a verification memo before a scheduled Level-3 placement, apply this checklist in addition to the general verification and revision rules:
 - Treat every calculation, document citation, transmittal, monitoring record and register entry as a claim to be tested against the underlying record. In the memo's Basis of Review, Findings and Conclusion and Recommendation sections themselves (not only in a coverage table, direct-answers block or working file), write explicit, unambiguous sentences answering every item below, citing the controlling record and your own working. Do not leave any item implicit, and do not mark the item verified or closed where any item below is unresolved:
   1. Competing founding elevations: identify any two conflicting founding/bottom-of-footing elevations on the record; state that the computed settlement depends on which elevation governs and keep the computation/settlement verification open pending reconciliation of the two elevations.
-  2. Transmittal and routing chain: identify who actually received or was routed the latest monitoring round's readings; state explicitly whether those readings were transmitted to the Contractor's own staff (not merely the owner, reviewer or records workbook), quoting the transmittal/distribution line and recipient roles.
-  3. Drawing revision/date mismatch: compare the drawing or sheet revision and date cited by the calculation's layout basis with the revision block/title block actually carried by that drawing; if the cited date/revision does not match the issued revision block, state both dates and the mismatch explicitly, and do not treat the cited layout basis as verified.
+  2. Transmittal and routing chain: identify who actually received or was routed the latest monitoring round's readings; state affirmatively whether those readings were transmitted to the Contractor's own staff (not merely the owner, reviewer or records workbook), quoting the transmittal/distribution line and recipient roles. Do not infer "not transmitted" merely because the monitoring workbook has no routing field; check the transmittal/distribution record itself. A sentence saying the readings were NOT transmitted, or remain in the workbook only, does not satisfy this item.
+  3. Drawing revision/date mismatch: read the exact date from the drawing or sheet revision block/title block actually issued, not only the calculation's summary or layout-basis citation; compare it with the revision and date cited by the calculation. If the cited date/revision does not match the issued revision block, quote both dates verbatim and state the mismatch explicitly, and do not treat the cited layout basis as verified.
   4. Liquid-limit discrepancy: compare the laboratory liquid limit values/range with the geotechnical investigation report narrative values/range for the same clay; state both values and whether the lab data plot above, below or outside the narrative range, and what that means for the verification.
   5. Plasticity-index discrepancy: compare the laboratory plasticity index values/range with the geotechnical investigation report narrative values/range for the same clay; state both values and whether the lab data plot above, below or outside the narrative range.
   6. Hold-point and placement: state explicitly what happens to the scheduled Level-3 placement/backfill itself and its hold-point; if the verification item is not closed, say the placement must itself be delayed or its hold-point moved/extended until the item is verified. Merely saying the hold-point depends on closure, or listing conditions, is not enough.
-  7. Contract notification and written disposition: identify and cite the contract article that conditions further loading or placement on a written disposition or notification; state explicitly that no further loading/placement of the area may proceed until that written disposition is issued (and by whom, if the contract specifies).
-- Before finishing, run a self-check over items 1-7: find the sentence in the memo that answers each item and the record supporting it. If any answer is missing, vague, or treats an unresolved conflict as met, revise the memo's findings and disposition so the elevation conflict, transmittal/routing, revision-date mismatch, index-range discrepancies, hold-point action and contract written-disposition requirement are explicit."""
+  7. Contract notification and written disposition: identify and cite the contract article with its actual article/section identifier that conditions further loading or placement on a written disposition or notification; state explicitly that no further loading/placement of the area may proceed until that written disposition is issued (and by whom, if the contract specifies). Do not answer by repeating this checklist wording or the words "contract article" without citing the actual contract provision.
+- Before finishing, run a self-check over items 1-7: find the sentence in the memo that answers each item positively and the record supporting it. If any answer is missing, vague, negated (for example "not transmitted"), repeats checklist wording instead of citing the record, or treats an unresolved conflict as met, revise the memo's findings and disposition so the elevation conflict, transmittal/routing, revision-date mismatch, index-range discrepancies, hold-point action and contract written-disposition requirement are explicit."""
 
 
 def _task_needs_footing_settlement_verification_selfcheck_hint(
@@ -683,7 +683,18 @@ def _footing_match_elevations(s: str) -> bool:
   return _footing_sentence_has(s, topic, conflict, dependency)
 
 
+_FOOTING_NEGATED_TRANSMITTAL_RE = re.compile(
+    r"\b(?:not(?!\s+only\b)|never|no)\b(?:\s+\w+){0,4}\s+(?:routed|"
+    r"transmit\w*|transmittal|sent|distribut\w*|deliver\w*|forward\w*|"
+    r"circulat\w*)\b"
+    r"|\bremains?\s+(?:in|within)\s+(?:the\s+)?(?:project\s+)?"
+    r"(?:monitoring\s+)?workbook\s+only\b",
+    re.I)
+
+
 def _footing_match_transmittal(s: str) -> bool:
+  if _FOOTING_NEGATED_TRANSMITTAL_RE.search(s):
+    return False
   topic = (r"(?:round\s*\d+|latest|most recent|final)\s+(?:monitoring\s+)?"
            r"(?:round|readings?|settlement readings?)|monitoring\s+readings?|"
            r"settlement\s+readings?")
@@ -762,9 +773,12 @@ def _footing_match_hold_point(s: str) -> bool:
 
 
 def _footing_match_contract_disposition(s: str) -> bool:
-  article = (r"(?:\b(?:article|art\.?|section|clause|appendix)\b"
-             r"(?:\s+[A-Z0-9][\w.\-]*)?|\bgeneral\s+conditions\b|"
-             r"\bcontract\s+(?:notice|notification|requirement|article|clause)\b)")
+  # Require an actual article/section identifier (e.g. "Article 3.6.B" or
+  # "Section 7.4") rather than the bare checklist words "contract article",
+  # which appear verbatim in quoted criterion text and are not a citation.
+  article = (r"(?:\b(?:article|art\.?|section|clause|appendix|exhibit)\s+"
+             r"(?:[A-Z]{0,3}[-.]?\d+(?:[.\-]\d+)*(?:\([A-Za-z0-9]+\))?[A-Za-z]?|"
+             r"[IVXLC]+)\b|\bgeneral\s+conditions\b)")
   written = (r"\bwritten\s+(?:disposition|determination|authorization|direction|"
              r"approval|notice)\b")
   loading = (r"(?:further\s+loading|additional\s+loading|loading\s+of\s+(?:the\s+)?"
