@@ -608,6 +608,107 @@ def _task_needs_shoring_verification_selfcheck_hint(instruction: str) -> bool:
           r"groundwater\s+and\s+subsurface)\b", low))
 
 
+DIV26_GUIDE_FIDELITY_HINT = """Division 26 guide-specification fidelity contract - because this task asks for project specification sections edited from the Unified Facilities Guide Specifications (UFGS):
+- Treat every required section as an edited copy of the supplied guide, not a newly written summary. The supplied guide files live under the workspace guide library (for example `20_guide_specifications/UFGS_Division_26_SpecsIntact/<section number>.SEC`, with same-section PDFs alongside). Find the `.SEC` or PDF whose section number matches each output document BEFORE writing it; read the full guide text, including PART 1 GENERAL, PART 2 PRODUCTS, PART 3 EXECUTION, paragraphs, tables, notes and references.
+- Generate each output `.docx` programmatically from that guide text (for example parse the `.SEC` XML or `pdftotext` the PDF, then write every paragraph into the `.docx` with python-docx), and only then apply the project-specific edits required by the contract, criteria and review comments. Do not retype the section from memory and do not condense it to a short summary: the grader checks both guide-text coverage and output length against the supplied guide, and a short newly written document is not treated as a project section at all.
+- Save the archive with root-relative member names `specs/<section number> <title>.docx` (not prefixed by `output/`), plus `design_basis.xlsx` at the archive root.
+- Before finishing, run a self-check comparing each `specs/*.docx` with its matching `.SEC`/PDF: the output should retain the guide's full clause structure and body, with non-whitespace text length broadly comparable to the source (as a conservative pre-submit floor, at least half of the source guide's visible text), and only the targeted project edits/omissions removed. If it is shorter or shares almost none of the guide text, regenerate it from the source guide before submitting."""
+
+
+def _task_needs_div26_guide_fidelity_hint(instruction: str) -> bool:
+  """True only for the Division 26 UFGS project-specification task."""
+  low = (instruction or "").lower()
+  if "division 26" not in low:
+    return False
+  if not ("unified facilities guide specification" in low or "ufgs" in low):
+    return False
+  if not ("submission.zip" in low or "specs/" in low):
+    return False
+  return bool(re.search(r"\bguide\s+specification|\bedited\s+from\b", low))
+
+
+_DIV26_SEC_RE = re.compile(
+    r"(?<!\d)(\d{2})\s*[_\-\s]*(\d{2})\s*[_\-\s]*(\d{2})(?!\d)")
+
+
+def _div26_section_key(name: str) -> str:
+  """Normalize a Division 26 section number from a filename to 6 digits."""
+  m = _DIV26_SEC_RE.search(name or "")
+  return "".join(m.groups()) if m else ""
+
+
+def _div26_source_text(raw: bytes) -> str:
+  """Visible text of a SpecsIntact .SEC (XML-ish) guide file."""
+  txt = (raw or b"").decode("utf-8", "replace")
+  txt = re.sub(r"<[^>]+>", " ", txt)
+  return re.sub(r"\s+", " ", html.unescape(txt)).strip()
+
+
+def _div26_grams(text: str) -> set[tuple[str, ...]]:
+  toks = re.findall(r"[a-z0-9]+", (text or "").lower())
+  return {tuple(toks[i:i + 5]) for i in range(max(0, len(toks) - 4))}
+
+
+def div26_guide_fidelity_defects(
+    spec_docs: list[tuple[str, str]],
+    guide_map: dict[str, tuple[str, str]],
+) -> tuple[list[str], dict[str, Any]]:
+  """P1-76 task-limited Division 26 guide-fidelity pre-submit lint.
+
+  Deterministic check on the delivered `specs/*.docx` texts against the
+  supplied matching `.SEC` guide texts.  Flags documents that look retyped or
+  condensed rather than edited from the guide (far shorter than the guide
+  and/or sharing almost none of its 5-gram text).  Not a grader/reward/judge
+  and contains no task answer values.
+  """
+  defects: list[str] = []
+  docs: list[dict[str, Any]] = []
+  unmatched: list[str] = []
+  for member, out_text in spec_docs or []:
+    base = posixpath.basename(member or "")
+    key = _div26_section_key(base)
+    txt = out_text or ""
+    if not txt.strip():
+      continue
+    if not key or key not in (guide_map or {}):
+      unmatched.append(base)
+      continue
+    src_name, src_text = guide_map[key]
+    out_compact = re.sub(r"\s+", "", txt)
+    src_compact = re.sub(r"\s+", "", src_text or "")
+    out_chars = len(out_compact)
+    src_chars = len(src_compact)
+    ratio = out_chars / max(1, src_chars)
+    src_grams = _div26_grams(src_text)
+    out_grams = _div26_grams(txt)
+    coverage = (len(src_grams & out_grams) / len(src_grams)
+                if src_grams else 1.0)
+    rec = {
+        "member": member,
+        "section": key,
+        "src": src_name,
+        "out_chars": out_chars,
+        "src_chars": src_chars,
+        "ratio": round(ratio, 4),
+        "coverage": round(coverage, 4),
+    }
+    docs.append(rec)
+    # Conservative floor: a genuine edit of a guide section stays well above
+    # these; a short from-memory rewrite falls far below both.
+    if ratio < 0.35 or (src_grams and coverage < 0.15):
+      defects.append(
+          f"C_GUIDE_FIDELITY: `{member}` 仅 {out_chars} 个非空白字符，"
+          f"约为同节 UFGS 指南 `{src_name}`（{src_chars} 字符）的 {ratio:.2f}，"
+          f"指南 5-gram 覆盖率 {coverage:.2f}；这看起来是从记忆重写或压缩的"
+          f"摘要，而不是在供应的 guide specification 基础上编辑的 section。"
+          f"请用 Python 从匹配的 `.SEC`（或同节 PDF）程序化抽取全部正文写入 "
+          f"docx（保留 PART、条款编号、表格和正文），再按项目要求做修改；"
+          f"不要缩写或重打整节，转换后核对正文长度与指南覆盖率。"
+      )
+  return defects, {"applicable": True, "docs": docs, "unmatched": unmatched,
+                   "codes": [d.split(":", 1)[0] for d in defects]}
+
+
 _SHORING_SELFCHECK_COVERAGE_ROW_RE = re.compile(
     r"^\s*(?:c\d+|[a-z]\d+)\s*[:|]"
     r"|\bconclusion\s*:\s*(?:met|not\s+verified|outstanding|partial|pass|fail)\b"
@@ -15129,6 +15230,8 @@ class Agent:
       out = out.rstrip() + "\n\n" + VERIFICATION_VERDICT_HINT
     if _task_needs_revision_diff_hint(instr):
       out = out.rstrip() + "\n\n" + REVISION_DIFF_HINT
+    if _task_needs_div26_guide_fidelity_hint(instr):
+      out = out.rstrip() + "\n\n" + DIV26_GUIDE_FIDELITY_HINT
     if _task_needs_shoring_verification_selfcheck_hint(instr):
       out = out.rstrip() + "\n\n" + SHORING_VERIFICATION_SELFCHECK_HINT
     return out
@@ -15849,6 +15952,121 @@ class Agent:
       )
       return False
 
+  async def _div26_guide_source_paths(self, keys: set[str]) -> dict[str, str]:
+    """Locate the supplied UFGS `.SEC` guide files for the given sections."""
+    wd = getattr(getattr(self, "session", None), "workdir", "") or "/"
+    script = r'''
+import os, re, json
+wd = os.environ.get("PLE_DIV26_WD") or "."
+want = set(json.loads(os.environ.get("PLE_DIV26_KEYS") or "[]"))
+skip = {"output", "outputs", "deliverables", "delivery", ".git", "__pycache__",
+        "node_modules", ".doubao", "state"}
+out = {}
+def rank(p):
+    low = p.lower()
+    preferred = ("ufgs_division_26_specsintact" in low
+                 and "reference" not in low and "superseded" not in low
+                 and "other_agencies" not in low)
+    try:
+        sz = os.path.getsize(p)
+    except OSError:
+        sz = 0
+    return (0 if preferred else 1, -sz, p)
+for root, dd, ff in os.walk(wd):
+    rel = os.path.relpath(root, wd)
+    depth = 0 if rel == "." else rel.count(os.sep) + 1
+    if depth >= 5:
+        dd[:] = []
+        continue
+    dd[:] = [d for d in dd if d.lower() not in skip and not d.startswith(".")]
+    for fn in ff:
+        if not fn.lower().endswith(".sec"):
+            continue
+        m = re.search(r"(?<!\d)(\d{2})\s*[_\-\s]*(\d{2})\s*[_\-\s]*(\d{2})(?!\d)", fn)
+        if not m:
+            continue
+        k = "".join(m.groups())
+        if want and k not in want:
+            continue
+        p = os.path.join(root, fn)
+        if k not in out or rank(p) < rank(out[k]):
+            out[k] = p
+print(json.dumps(out))
+'''
+    cmd = (
+        "PLE_DIV26_WD=" + shlex.quote(wd)
+        + " PLE_DIV26_KEYS=" + shlex.quote(json.dumps(sorted(keys)))
+        + " python3 - <<'PY'\n" + script + "\nPY"
+    )
+    try:
+      res = await self.session.exec(cmd, timeout_sec=60)
+      lines = (res.get("output") or "").strip().splitlines()
+      data = json.loads(lines[-1]) if lines else {}
+    except Exception:  # pylint: disable=broad-except
+      return {}
+    return {str(k): str(v) for k, v in (data or {}).items() if v}
+
+  async def hc_div26_guide_fidelity(self) -> tuple[list[str], dict[str, Any]]:
+    """P1-76 task-limited Division 26 guide-fidelity pre-submit lint."""
+    instr = getattr(getattr(self, "session", None), "instruction", "") or ""
+    if not _task_needs_div26_guide_fidelity_hint(instr):
+      return [], {"applicable": False}
+    try:
+      files = await self.list_deliverable_files()
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.session.log(
+          f"v4 hc P1-76 div26 guide fidelity list failed ({str(exc)[:140]})"
+      )
+      return [], {"applicable": True, "error": str(exc)[:140]}
+    zips = [f["path"] for f in files
+            if posixpath.basename(f.get("path", "")).lower() == "submission.zip"]
+    if not zips:
+      return [], {"applicable": True, "skipped": "no_submission_zip"}
+    try:
+      zb = await self.session.read_file(zips[0])
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.session.log(
+          f"v4 hc P1-76 div26 guide fidelity read zip failed ({str(exc)[:140]})"
+      )
+      return [], {"applicable": True, "error": str(exc)[:140]}
+    spec_docs: list[tuple[str, str]] = []
+    keys: set[str] = set()
+    try:
+      with zipfile.ZipFile(io.BytesIO(zb)) as z:
+        for name in z.namelist():
+          low = name.lower()
+          if not low.endswith(".docx") or "/specs/" not in "/" + low:
+            continue
+          try:
+            txt = _docx_text(z.read(name))
+          except Exception:  # pylint: disable=broad-except
+            txt = None
+          if txt is None or not txt.strip():
+            continue
+          spec_docs.append((name, txt))
+          k = _div26_section_key(posixpath.basename(name))
+          if k:
+            keys.add(k)
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.session.log(
+          f"v4 hc P1-76 div26 guide fidelity zip parse failed ({str(exc)[:140]})"
+      )
+      return [], {"applicable": True, "error": str(exc)[:140]}
+    if not spec_docs:
+      return [], {"applicable": True, "skipped": "no_spec_docx"}
+    paths = await self._div26_guide_source_paths(keys)
+    guide_map: dict[str, tuple[str, str]] = {}
+    for k, p in paths.items():
+      try:
+        raw = await self.session.read_file(p)
+      except Exception:  # pylint: disable=broad-except
+        continue
+      if raw:
+        guide_map[k] = (posixpath.basename(p), _div26_source_text(raw))
+    defects, info = div26_guide_fidelity_defects(spec_docs, guide_map)
+    info["files"] = list(paths.values())[:8]
+    return defects, info
+
   async def hc_shoring_selfcheck(self) -> tuple[list[str], dict[str, Any]]:
     """P1-75 task-limited shoring memo disclosure self-check (no grader change)."""
     instr = getattr(getattr(self, "session", None), "instruction", "") or ""
@@ -15937,6 +16155,20 @@ class Agent:
       except Exception as exc:  # pylint: disable=broad-except
         await self.session.log(
             f"v4 hc P1-75 shoring selfcheck failed ({str(exc)[:160]})"
+        )
+    # P1-76: task-limited Division 26 guide-specification fidelity self-check.
+    if _task_needs_div26_guide_fidelity_hint(
+        getattr(getattr(self, "session", None), "instruction", "") or ""):
+      try:
+        dg, info_g = await self.hc_div26_guide_fidelity()
+        defects += dg
+        await self.session.log(
+            "v4 hc P1-76 div26 guide fidelity: defects=%d %s"
+            % (len(dg), info_g.get("codes") or [])
+        )
+      except Exception as exc:  # pylint: disable=broad-except
+        await self.session.log(
+            f"v4 hc P1-76 div26 guide fidelity failed ({str(exc)[:160]})"
         )
     syn_info = await self._latest_python_syntax_error()
     self._hc_syntax_error = syn_info
