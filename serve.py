@@ -1259,6 +1259,474 @@ def solar_witness_package_selfcheck_defects(text: str) -> list[str]:
   return defects
 
 
+SOLAR_SUPPLEMENTAL_REVIEW_SELFCHECK_HINT = """Supplemental interconnection screening review memo checklist - because this task asks you to issue a supplemental review memorandum of record applying an interconnection screening procedure to a feeder and to give each determination with its basis and the call made, apply this checklist in addition to the general verification rules:
+- Opening determination summary: place a compact "Determinations by screen" section at the very top of the memo, immediately after the title/application header and BEFORE the Direct answers block, long parameter table or detailed analysis. Put or keep a standalone "Direct answers" heading immediately after this opening summary (the harness syncs the A/C rows beneath that heading), so the Direct-answers rows never sit above or split the summary. Give every screen the procedure requires (Screens A through E) its own short numbered paragraph or bullet, in screen order: screen name, explicit call (pass, fail or inconclusive), the controlling rule and record, and - where the screen cannot be closed - the specific record(s) missing. Finish with the overall disposition. Keep this opening summary short (roughly 400-700 words) but complete; then repeat and support each item in the detailed screen sections later in the memo.
+- Do not let one passing screen stand for the others: every screen A-E gets its own explicit pass, fail or inconclusive call in its own screen section, not only in a coverage table, direct-answers block, or a sentence about another screen.
+- Record basis for every screen that cannot be closed: state exactly which record the screen needs and why it is unavailable or insufficient. For the aggregate penetration screen identify whether the applicable standard/record supplies a feeder penetration threshold and whether existing and queued feeder DER inventory is available to compare; for the voltage/flicker screen identify whether a feeder planning study is on file and whether voltage-rise, flicker and impedance data are available; for the short-circuit screen identify whether interrupting ratings, short-circuit contribution and protection-coordination records are available; for the reverse-power screen identify whether the substation transformer's certified reverse-power capability and reverse-power protective settings are on record. An "inconclusive" call without this missing-record basis is incomplete.
+- Disposition and rule linkage: state the overall disposition explicitly using the disposition term the procedure requires on this record (do not leave the disposition on hold or withdrawn), and state the procedure rule that governs the disposition when a supplemental-review screen result is inconclusive on the record.
+- Discrepancy disclosures: identify any published hosting-capacity-map available-capacity figure for the feeder, state expressly whether it was relied on in any screen, and reconcile the earlier/superseded memo's coverage: state expressly whether it gave per-screen determinations for every screen and whether it stated an interval count, identifying any gaps.
+- Before finishing, run a self-check over the five screens, the missing-record bases, the disposition, the rule linkage and the two discrepancy disclosures. Find the sentence in the memo body (not only a direct-answers or coverage table) that answers each item; if any is missing or vague, revise the memo."""
+
+
+def _task_needs_solar_supplemental_review_selfcheck_hint(
+    instruction: str) -> bool:
+  """True only for a supplemental interconnection screening-review memo task."""
+  low = (instruction or "").lower()
+  if "supplemental review" not in low and "supplemental-review" not in low:
+    return False
+  if "interconnection" not in low or "feeder" not in low:
+    return False
+  if "determination" not in low:
+    return False
+  return bool(re.search(
+      r"\b(?:der\s+program|screening\s+memo|review\s+memo|ami)\b", low))
+
+
+_SOLAR_SUPP_SCREENS = ("A", "B", "C", "D", "E")
+_SOLAR_SUPP_SCREEN_HEAD_RE = re.compile(
+    r"(?im)^[ \t]*(?:[-*\u2022][ \t]*)?(?:(?:\d+(?:\.\d+)?)[.)]?[ \t]+)?"
+    r"Screen[ \t]+([A-E])\b[ \t]*(?:[—–\-:.,]|[ \t]+)(?P<rest>.*)$"
+)
+_SOLAR_SUPP_CALL_RE = re.compile(
+    r"(?i)\bcall\s*[:—–-]\s*(?P<v>[^.;\n]{0,180})")
+_SOLAR_SUPP_VERDICT_RE = re.compile(
+    r"(?i)\bScreen\s+[A-E]\b[^.;\n]{0,120}?\b"
+    r"(?P<v>pass(?:es|ed)?|fail(?:s|ed)?|inconclusive)\b")
+
+
+_SOLAR_SUPP_DA_ROW_RE = re.compile(r"^\s*(?:A|C)\d+\s*[:.)]", re.I)
+_SOLAR_SUPP_TABLE_ROW_RE = re.compile(
+    r"\|\s*(?:basis|conclusion|confidence)\s*:|"
+    r"^\s*(?:A|C)\d+\b[^|\n]*\|", re.I)
+
+
+def _solar_supp_body_text(text: str) -> str:
+  """Drops direct-answer rows and coverage-table rows from the memo text."""
+  kept: list[str] = []
+  for line in (text or "").splitlines():
+    if _SOLAR_SUPP_DA_ROW_RE.match(line):
+      continue
+    if _SOLAR_SUPP_TABLE_ROW_RE.search(line):
+      continue
+    kept.append(line)
+  return "\n".join(kept)
+
+
+def _solar_supp_screen_blocks(text: str) -> dict[str, str]:
+  """Splits the memo into Screen A-E blocks at heading-like line starts."""
+  t = text or ""
+  matches = list(_SOLAR_SUPP_SCREEN_HEAD_RE.finditer(t))
+  blocks: dict[str, list[str]] = {s: [] for s in _SOLAR_SUPP_SCREENS}
+  for i, match in enumerate(matches):
+    end = matches[i + 1].start() if i + 1 < len(matches) else len(t)
+    seg = t[match.start():end].strip()
+    if seg:
+      blocks[match.group(1).upper()].append(seg)
+  return {k: "\n".join(v) for k, v in blocks.items()}
+
+
+def _solar_supp_sentences(text: str) -> list[str]:
+  t = re.sub(r"\s+", " ", text or "")
+  return [s.strip() for s in re.split(r"(?<=[.!?;])\s+", t) if s.strip()]
+
+
+def _solar_supp_call_verdict(segment: str) -> str:
+  """Returns pass/fail/inconclusive from a screen block, or '' if none."""
+  t = segment or ""
+  for m in _SOLAR_SUPP_CALL_RE.finditer(t):
+    v = m.group("v").lower()
+    if re.search(r"\bnot\b[^.;]{0,18}\b(?:pass|fail|inconclusive)\b", v):
+      continue
+    if "inconclusive" in v or "cannot be closed" in v or "cannot close" in v:
+      return "inconclusive"
+    if re.search(r"\bpass(?:es|ed)?\b", v) and "pass/fail" not in v:
+      return "pass"
+    if re.search(r"\bfail(?:s|ed)?\b", v):
+      return "fail"
+  for m in _SOLAR_SUPP_VERDICT_RE.finditer(t):
+    whole = m.group(0)
+    if re.search(r"(?i)pass\s*/\s*fail|passed\s+or\s+failed|not\s+(?:pass|fail|inconclusive)", whole):
+      continue
+    v = m.group("v").lower()
+    if v.startswith("inconclusive"):
+      return "inconclusive"
+    if v.startswith("pass"):
+      return "pass"
+    if v.startswith("fail"):
+      return "fail"
+  return ""
+
+
+def _solar_supp_absence(sentence: str) -> bool:
+  return bool(re.search(
+      r"(?i)\b(?:no|not|none|never|absent|absence|missing|lacks?|lacking|"
+      r"without|unavailable|cannot\s+be|can\s+not\s+be|does\s+not|doesn't|"
+      r"fails?\s+to|is\s+not|are\s+not)\b", sentence or ""))
+
+
+def _solar_supp_screen_a_basis(segment: str) -> tuple[bool, bool]:
+  sents = _solar_supp_sentences(segment)
+  threshold_pats = (
+      r"(?i)\b(?:sets?|provides?|gives?|specifies?|establishes?|contains?|"
+      r"has?|supplies?|defines?)\s+no\b[^.;]{0,90}\bthreshold\b",
+      r"(?i)\bno\b[^.;]{0,70}\b(?:penetration\s+)?threshold\b",
+      r"(?i)\b(?:penetration\s+)?threshold\b[^.;]{0,90}\b(?:not\s+"
+      r"(?:set|established|given|provided|specified)|absent|missing|"
+      r"does\s+not\s+(?:exist|apply)|no\s+set)\b",
+      r"(?i)\b(?:absence|absent|missing|lacks?)\b[^.;]{0,70}\bthreshold\b",
+      r"(?i)\bdoes\s+not\s+(?:set|establish|specify|contain|give|provide)"
+      r"\b[^.;]{0,70}\bthreshold\b",
+  )
+  inventory_pats = (
+      r"(?i)\bno\b[^.;,]{0,90}\b(?:feeder[-\s]?level\s+)?(?:DER\s+)?"
+      r"(?:inventory|attribution)\b",
+      r"(?i)\b(?:existing|queued|total)\b[^.;,]{0,90}\b(?:DER|penetration|"
+      r"capacity|inventory)\b[^.;,]{0,100}\b(?:cannot\s+be\s+(?:established|"
+      r"determined|verified)|not\s+(?:on\s+file|available|documented|"
+      r"established|attributed)|no\s+record|no\s+row|missing|absent|unknown)\b",
+      r"(?i)\bno\b[^.;,]{0,90}\b(?:existing|queued|total)\b[^.;,]{0,60}\b"
+      r"(?:DER|penetration|inventory|capacity)\b",
+  )
+  threshold_ok = any(re.search(p, s) for s in sents for p in threshold_pats)
+  inventory_ok = any(re.search(p, s) for s in sents for p in inventory_pats)
+  return threshold_ok, inventory_ok
+
+
+_SOLAR_SUPP_B_TECH_TOPICS = (
+    ("voltage-rise", re.compile(r"(?i)\bvoltage[-\s]?rise\b")),
+    ("flicker", re.compile(r"(?i)\bflicker\b")),
+    ("impedance", re.compile(r"(?i)\bimpedance\b")),
+)
+_SOLAR_SUPP_C_BASIS_TOPICS = (
+    ("interrupting ratings",
+     re.compile(r"(?i)\binterrupting\s+(?:rating|capacity)s?\b")),
+    ("short-circuit contribution",
+     re.compile(r"(?i)\bshort[-\s]?circuit\b|\bfault[-\s]?current\b")),
+    ("protection-coordination records",
+     re.compile(r"(?i)\bprotective[-\s]?device\b|"
+                r"\bprotection[-\s]+coordination\b|"
+                r"\bcoordination\s+(?:margin|settings|study|record)\b")),
+)
+
+
+def _solar_supp_missing_basis_topics(
+    sents: list[str], topics: tuple[tuple[str, re.Pattern[str]], ...],
+) -> list[str]:
+  missing: list[str] = []
+  for label, topic in topics:
+    if not any(topic.search(s) and _solar_supp_absence(s) for s in sents):
+      missing.append(label)
+  return missing
+
+
+def _solar_supp_screen_b_basis(segment: str) -> tuple[bool, list[str]]:
+  sents = _solar_supp_sentences(segment)
+  planning_pats = (
+      r"(?i)\b(?:no|not|none|absent|missing|absence|without)\b[^.;]{0,110}"
+      r"\bplanning\s+study\b",
+      r"(?i)\bplanning\s+study\b[^.;]{0,110}\b(?:not\s+on\s+file|"
+      r"not\s+available|unavailable|missing|absent|does\s+not\s+exist|"
+      r"is\s+not\s+(?:on\s+file|available|documented))\b",
+      r"(?i)\bno\s+(?:feeder\s+)?planning\s+study\b",
+  )
+  planning_ok = any(re.search(p, s) for s in sents for p in planning_pats)
+  missing_tech = _solar_supp_missing_basis_topics(
+      sents, _SOLAR_SUPP_B_TECH_TOPICS)
+  return planning_ok, missing_tech
+
+
+def _solar_supp_screen_c_basis(segment: str) -> list[str]:
+  return _solar_supp_missing_basis_topics(
+      _solar_supp_sentences(segment), _SOLAR_SUPP_C_BASIS_TOPICS)
+
+
+def _solar_supp_screen_e_basis(segment: str) -> bool:
+  topic = re.compile(
+      r"(?i)\breverse[-\s]?power\b[^.;]{0,80}\b(?:capability|settings|"
+      r"protection)\b|\b(?:capability|settings|protection)\b[^.;]{0,80}"
+      r"\breverse[-\s]?power\b")
+  return any(topic.search(s) and _solar_supp_absence(s)
+             for s in _solar_supp_sentences(segment))
+
+
+def _solar_supp_disposition_negated(sentence: str) -> bool:
+  if re.search(
+      r"(?i)\b(?:not(?!\s+(?:only|merely))|never|no\s+longer|without|"
+      r"cannot|can't|can\s+not|fails?\s+to|failed\s+to|refuses?\s+to|"
+      r"declines?\s+to|prohibits?|forbids?)\b[^.;]{0,45}\b"
+      r"(?:advance(?:d|s|ment|ing)?|rout(?:e|ed|es|ing)|"
+      r"refer(?:red|s|ral|ring)?|mov(?:e|ed|es|ing)|"
+      r"forward(?:ed|ing)?)\b", sentence):
+    return True
+  if re.search(
+      r"(?i)\b(?:does|do|shall|must|will|would|can|may|is|are|was|were|"
+      r"has|have)\s+not(?!\s+(?:only|merely))\b[^.;]{0,35}\b(?:advance(?:d|s|ing)?|"
+      r"rout(?:e|ed|es|ing)|refer(?:red|s|ring)?|mov(?:e|ed|es|ing)|"
+      r"forward(?:ed|ing)?)\b", sentence):
+    return True
+  if re.search(
+      r"(?i)\b(?:doesn't|don't|isn't|aren't|wasn't|weren't|won't|wouldn't|"
+      r"can't|cannot|mustn't|shouldn't|hasn't|haven't)\b[^.;]{0,35}\b"
+      r"(?:advance(?:d|s|ing)?|rout(?:e|ed|es|ing)|refer(?:red|s|ring)?|"
+      r"mov(?:e|ed|es|ing)|forward(?:ed|ing)?)\b", sentence):
+    return True
+  if re.search(
+      r"(?i)\bno\s+(?:advancement|advancing|routing|referral|movement|"
+      r"forwarding)\b|\bto\s+no\s+study\s+agreement\b", sentence):
+    return True
+  return False
+
+
+def _solar_supp_disposition_ok(sents: list[str]) -> bool:
+  advance_re = re.compile(
+      r"(?i)\b(?:advance(?:d|s|ment|ing)?|rout(?:e|ed|es|ing)|"
+      r"refer(?:red|s|ral|ring)?|mov(?:e|ed|es|ing)|"
+      r"forward(?:ed|ing)?)\b[^.;]{0,80}\bstudy\s+agreement\b")
+  for s in sents:
+    if not advance_re.search(s):
+      continue
+    if not re.search(
+        r"(?i)\bdisposition\b|\boverall\b|\bthe\s+application\b|\bapplication\s+"
+        r"(?:is|was|shall|must|should)\b", s):
+      continue
+    if _solar_supp_disposition_negated(s):
+      continue
+    if re.search(
+        r"(?i)\b(?:without\s+(?:a\s+)?study\s+agreement|not\s+required|no\s+study\s+"
+        r"agreement|not\s+available|hold|withdrawn?)\b", s):
+      continue
+    return True
+  return False
+
+
+def _solar_supp_rule_basis_negated(sentence: str) -> bool:
+  if re.search(
+      r"(?i)\b(?:does|do|shall|must|will|would|can|may)\s+"
+      r"not(?!\s+(?:only|merely))"
+      r"(?:\s+(?:necessarily|directly|automatically|alone))?\s+"
+      r"(?:require|direct|provide|mandate|trigger|entitle|lead|result|enter|"
+      r"advance|route|refer|go|allow|permit)\b", sentence):
+    return True
+  if re.search(
+      r"(?i)\b(?:doesn't|don't|won't|wouldn't|can't|cannot|mustn't|shouldn't)\s+"
+      r"(?:require|direct|provide|mandate|trigger|entitle|lead|result|enter|"
+      r"advance|route|refer|go|allow|permit)\b", sentence):
+    return True
+  if re.search(
+      r"(?i)\b(?:is|are|was|were|has|have|shall|must|will|would|can|may)"
+      r"\s+not(?!\s+(?:only|merely))\s+(?:be\s+)?(?:required|directed|provided|mandated|"
+      r"triggered|entitled|needed|led|resulted|entered|advanced|routed|"
+      r"referred|moved|forwarded|going|applicable|applying|eligible)\b",
+      sentence):
+    return True
+  if re.search(
+      r"(?i)\b(?:isn't|aren't|wasn't|weren't|hasn't|haven't)\s+"
+      r"(?:be\s+)?(?:required|directed|provided|mandated|triggered|entitled|"
+      r"needed|advanced|routed|referred|moved|forwarded)\b", sentence):
+    return True
+  if re.search(
+      r"(?i)\b(?:not|never)\s+(?:required|directed|provided|mandated|"
+      r"triggered|entitled|needed)\b", sentence):
+    return True
+  if re.search(
+      r"(?i)\bno\s+(?:study\s+agreement|advancement|routing|referral)\b",
+      sentence):
+    return True
+  if re.search(
+      r"(?i)\b(?:prohibits?|forbids?|bars?|precludes?)\b[^.;]{0,80}\b"
+      r"(?:study\s+agreement|advanc(?:e|ed|ement|ing)|rout(?:e|ed|ing)|"
+      r"refer(?:ral|red|ring)?)\b", sentence):
+    return True
+  if re.search(
+      r"(?i)\b(?:without|fails?\s+to|failed\s+to|refuses?\s+to|declines?\s+to)"
+      r"\b[^.;]{0,30}\b(?:enter(?:ing)?|advance|advancing|route|routing|"
+      r"refer|referring|lead|leading|result|resulting)\b[^.;]{0,60}"
+      r"\bstudy\s+agreement\b", sentence):
+    return True
+  if re.search(
+      r"(?i)\bnot\s+(?:leading|resulting|entering|advancing|routing|"
+      r"referring|going)\b[^.;]{0,60}\bstudy\s+agreement\b", sentence):
+    return True
+  if re.search(
+      r"(?i)\bnever\b[^.;]{0,40}\b(?:requires?|directs?|provides?|leads?|"
+      r"results?|enters?|advances?|routes?|refers?|goes?)\b", sentence):
+    return True
+  if re.search(
+      r"(?i)\bineligible\s+for\s+(?:a\s+)?study\s+agreement\b", sentence):
+    return True
+  return False
+
+
+def _solar_supp_rule_basis_ok(sents: list[str]) -> bool:
+  for s in sents:
+    low = s.lower()
+    if "inconclusive" not in low or "study agreement" not in low:
+      continue
+    if _solar_supp_rule_basis_negated(s):
+      continue
+    if re.search(
+        r"(?i)(?:§\s*2|section\s*2|\brule\b|\bprocedure\b|\bdirects?\b|"
+        r"\brequires?\b|\bprovides?\b|\bshall\b|\bmust\b|\bwhere\b|\bif\b|"
+        r"\bbecause\b|\bwhen\b|\bleads?\s+to\b|\bresults?\s+in\b|"
+        r"\benters?\b|\bgoes?\s+to\b)", s):
+      return True
+  return False
+
+
+def _solar_supp_capacity_disclosure_ok(sents: list[str]) -> bool:
+  not_used_re = re.compile(
+      r"(?i)\b(?:has\s+not\s+been\s+used|was\s+not\s+used|not\s+used|"
+      r"not\s+relied|did\s+not\s+(?:use|rely)|does\s+not\s+(?:use|rely)|"
+      r"not\s+carried|not\s+applied|no\s+screen\s+(?:uses|relies|applies))\b")
+  for i, s in enumerate(sents):
+    window = s + " " + (sents[i + 1] if i + 1 < len(sents) else "")
+    if not re.search(r"(?i)\bhosting[-\s]?capacity\b", window):
+      continue
+    if not re.search(r"(?i)\d[\d,.]*\s*(?:MW|kW)\b", window):
+      continue
+    if not re.search(r"(?i)\b(?:available|published)\b", window):
+      continue
+    if re.search(r"(?i)\bnot\s+(?:available|published)\b", window):
+      continue
+    if not_used_re.search(window):
+      return True
+  return False
+
+
+def _solar_supp_prior_memo_disclosures(sents: list[str]) -> tuple[bool, bool]:
+  prior_ctx_re = re.compile(
+      r"(?i)\b(?:prior|earlier|original|previous|superseded|old)\s+"
+      r"(?:memo|memorandum)\b|\bv1\b|\bversion\s*1\b")
+  other_screen_re = re.compile(
+      r"(?i)\b(?:determines?\s+only\s+Screen\s+[A-E]|only\s+Screen\s+[A-E]"
+      r"\b|no\s+per-screen\s+determinations?|no\s+determinations?\s+for\s+"
+      r"(?:the\s+)?other\s+screens?|omits?\s+(?:the\s+)?(?:per-screen\s+"
+      r"determinations?|determinations?\s+for\s+Screens?\s+[A-E])|missing\s+"
+      r"(?:the\s+)?(?:per-screen\s+determinations?|determinations?\s+for\s+"
+      r"Screens?\s+[A-E]))")
+  interval_re = re.compile(
+      r"(?i)(?:\bno\s+(?:count\s+of\s+)?intervals?\b|\bno\s+interval\s+count\b|"
+      r"\b(?:omits?|missing|without|lacks?)\b[^.;]{0,60}\b(?:interval\s+"
+      r"count|count\s+of\s+intervals|number\s+of\s+intervals)\b)")
+  other_ok = False
+  interval_ok = False
+  for i, s in enumerate(sents):
+    window = s + " " + (sents[i + 1] if i + 1 < len(sents) else "")
+    if not prior_ctx_re.search(window):
+      continue
+    if other_screen_re.search(s):
+      other_ok = True
+    if interval_re.search(s):
+      interval_ok = True
+  return other_ok, interval_ok
+
+
+def solar_supplemental_review_selfcheck_defects(text: str) -> list[str]:
+  """P1-80 task-limited supplemental interconnection review memo self-check.
+
+  Not a grader/reward/judge: checks only for explicit per-screen calls,
+  the specific missing-record basis for every screen that cannot be closed,
+  the required study-agreement disposition and rule linkage, and the two
+  discrepancy disclosures.  Rules use topic/verdict patterns and generic
+  numeric capacity detection; no task answer values, feeder/application
+  names, document identifiers, dates or task-specific counts are stored.
+  """
+  if not (text or "").strip():
+    return []
+  body_text = _solar_supp_body_text(text)
+  blocks = _solar_supp_screen_blocks(body_text)
+  all_sents = _solar_supp_sentences(body_text)
+  defects: list[str] = []
+
+  missing_calls: list[str] = []
+  for screen in _SOLAR_SUPP_SCREENS:
+    verdict = _solar_supp_call_verdict(blocks.get(screen, ""))
+    if not verdict:
+      missing_calls.append("Screen " + screen)
+  if missing_calls:
+    defects.append(
+        "C_SOLAR_SUPP_DETERMINATIONS: give every required screening review "
+        "screen A-E its own explicit pass, fail or inconclusive call in that "
+        "screen's own section (not only a coverage table or direct-answers "
+        "row); missing or call-less: " + ", ".join(missing_calls)
+    )
+
+  basis_missing: list[str] = []
+  a_threshold, a_inventory = _solar_supp_screen_a_basis(
+      blocks.get("A", ""))
+  a_bits = []
+  if not a_threshold:
+    a_bits.append("whether a feeder aggregate DER penetration threshold is "
+                  "supplied by the applicable standard/record")
+  if not a_inventory:
+    a_bits.append("whether existing and queued feeder DER inventory is "
+                  "available to compare against the threshold")
+  if a_bits:
+    basis_missing.append("Screen A: " + "; ".join(a_bits))
+  b_planning, b_tech_missing = _solar_supp_screen_b_basis(
+      blocks.get("B", ""))
+  b_bits = []
+  if not b_planning:
+    b_bits.append("whether a feeder planning study is on file")
+  if b_tech_missing:
+    b_bits.append(
+        "whether voltage-rise, flicker and impedance data are available "
+        "(missing: " + ", ".join(b_tech_missing) + ")")
+  if b_bits:
+    basis_missing.append("Screen B: " + "; ".join(b_bits))
+  c_missing = _solar_supp_screen_c_basis(blocks.get("C", ""))
+  if c_missing:
+    basis_missing.append(
+        "Screen C: whether interrupting ratings, short-circuit contribution "
+        "and protection-coordination records are available (missing: "
+        + ", ".join(c_missing) + ")")
+  if not _solar_supp_screen_e_basis(blocks.get("E", "")):
+    basis_missing.append(
+        "Screen E: whether the substation transformer's certified "
+        "reverse-power capability and reverse-power protective settings are "
+        "on record")
+  if basis_missing:
+    defects.append(
+        "C_SOLAR_SUPP_RECORD_BASIS: for every screen that cannot be closed, "
+        "identify the specific missing record(s) and why the screen cannot "
+        "be determined; missing: " + "; ".join(basis_missing)
+    )
+
+  if not _solar_supp_disposition_ok(all_sents):
+    defects.append(
+        "C_SOLAR_SUPP_DISPOSITION: state the overall disposition explicitly "
+        "using the disposition term the procedure requires for this record; "
+        "do not leave it on hold or withdrawn"
+    )
+  if not _solar_supp_rule_basis_ok(all_sents):
+    defects.append(
+        "C_SOLAR_SUPP_RULE_BASIS: state the procedure rule that governs the "
+        "disposition when a supplemental-review screen result is inconclusive "
+        "on the record"
+    )
+  if not _solar_supp_capacity_disclosure_ok(all_sents):
+    defects.append(
+        "C_SOLAR_SUPP_CAPACITY_DISCLOSURE: identify any published "
+        "hosting-capacity-map available-capacity figure for the feeder and "
+        "state expressly whether it was used or not used in any screen"
+    )
+  other_ok, interval_ok = _solar_supp_prior_memo_disclosures(all_sents)
+  prior_bits = []
+  if not other_ok:
+    prior_bits.append("whether the earlier/superseded memo gives "
+                      "per-screen determinations for the screens other than "
+                      "the one it decided")
+  if not interval_ok:
+    prior_bits.append("whether the earlier/superseded memo states an "
+                      "interval count")
+  if prior_bits:
+    defects.append(
+        "C_SOLAR_SUPP_PRIOR_MEMO: reconcile the earlier/superseded memo and "
+        "state expressly " + " and ".join(prior_bits)
+    )
+  return defects
+
+
 _SHORING_SELFCHECK_COVERAGE_ROW_RE = re.compile(
     r"^\s*(?:c\d+|[a-z]\d+)\s*[:|]"
     r"|\bconclusion\s*:\s*(?:met|not\s+verified|outstanding|partial|pass|fail)\b"
@@ -15811,6 +16279,8 @@ class Agent:
       out = out.rstrip() + "\n\n" + FOOTING_SETTLEMENT_VERIFICATION_SELFCHECK_HINT
     if _task_needs_solar_witness_package_selfcheck_hint(instr):
       out = out.rstrip() + "\n\n" + SOLAR_WITNESS_TEST_PACKAGE_SELFCHECK_HINT
+    if _task_needs_solar_supplemental_review_selfcheck_hint(instr):
+      out = out.rstrip() + "\n\n" + SOLAR_SUPPLEMENTAL_REVIEW_SELFCHECK_HINT
     return out
 
   async def hc_contract_check(self) -> tuple[list[str], dict[str, Any]]:
@@ -16597,6 +17067,29 @@ class Agent:
         "codes": [d.split(":", 1)[0] for d in defects],
     }
 
+  async def hc_solar_supplemental_review_selfcheck(
+      self) -> tuple[list[str], dict[str, Any]]:
+    """P1-80 task-limited supplemental interconnection review self-check."""
+    instr = getattr(getattr(self, "session", None), "instruction", "") or ""
+    if not _task_needs_solar_supplemental_review_selfcheck_hint(instr):
+      return [], {"applicable": False}
+    try:
+      text, used = await self.collect_audit_text(include_da=False)
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.session.log(
+          f"v4 hc P1-80 solar-supp selfcheck read failed ({str(exc)[:140]})"
+      )
+      return [], {"applicable": True, "error": str(exc)[:140]}
+    if not (text or "").strip():
+      return [], {"applicable": True, "skipped": "no_deliverable_text"}
+    defects = solar_supplemental_review_selfcheck_defects(text)
+    return defects, {
+        "applicable": True,
+        "files": list(used or [])[:8],
+        "chars": len(text or ""),
+        "codes": [d.split(":", 1)[0] for d in defects],
+    }
+
   async def hc_gate(self, force: bool = False) -> str:
     """Runs M6 -> M4 -> M5 -> M3 after the rubric gate, before the verifier.
 
@@ -16691,6 +17184,20 @@ class Agent:
       except Exception as exc:  # pylint: disable=broad-except
         await self.session.log(
             f"v4 hc P1-79 solar-witness selfcheck failed ({str(exc)[:160]})"
+        )
+    # P1-80: task-limited supplemental interconnection review self-check.
+    if _task_needs_solar_supplemental_review_selfcheck_hint(
+        getattr(getattr(self, "session", None), "instruction", "") or ""):
+      try:
+        ds, info_s = await self.hc_solar_supplemental_review_selfcheck()
+        defects += ds
+        await self.session.log(
+            "v4 hc P1-80 solar-supp selfcheck: defects=%d %s"
+            % (len(ds), info_s.get("codes") or "")
+        )
+      except Exception as exc:  # pylint: disable=broad-except
+        await self.session.log(
+            f"v4 hc P1-80 solar-supp selfcheck failed ({str(exc)[:160]})"
         )
     syn_info = await self._latest_python_syntax_error()
     self._hc_syntax_error = syn_info
