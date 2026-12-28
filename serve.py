@@ -1392,7 +1392,34 @@ def _solar_supp_screen_a_basis(segment: str) -> tuple[bool, bool]:
   return threshold_ok, inventory_ok
 
 
-def _solar_supp_screen_b_basis(segment: str) -> tuple[bool, bool]:
+_SOLAR_SUPP_B_TECH_TOPICS = (
+    ("voltage-rise", re.compile(r"(?i)\bvoltage[-\s]?rise\b")),
+    ("flicker", re.compile(r"(?i)\bflicker\b")),
+    ("impedance", re.compile(r"(?i)\bimpedance\b")),
+)
+_SOLAR_SUPP_C_BASIS_TOPICS = (
+    ("interrupting ratings",
+     re.compile(r"(?i)\binterrupting\s+(?:rating|capacity)s?\b")),
+    ("short-circuit contribution",
+     re.compile(r"(?i)\bshort[-\s]?circuit\b|\bfault[-\s]?current\b")),
+    ("protection-coordination records",
+     re.compile(r"(?i)\bprotective[-\s]?device\b|"
+                r"\bprotection[-\s]+coordination\b|"
+                r"\bcoordination\s+(?:margin|settings|study|record)\b")),
+)
+
+
+def _solar_supp_missing_basis_topics(
+    sents: list[str], topics: tuple[tuple[str, re.Pattern[str]], ...],
+) -> list[str]:
+  missing: list[str] = []
+  for label, topic in topics:
+    if not any(topic.search(s) and _solar_supp_absence(s) for s in sents):
+      missing.append(label)
+  return missing
+
+
+def _solar_supp_screen_b_basis(segment: str) -> tuple[bool, list[str]]:
   sents = _solar_supp_sentences(segment)
   planning_pats = (
       r"(?i)\b(?:no|not|none|absent|missing|absence|without)\b[^.;]{0,110}"
@@ -1402,20 +1429,15 @@ def _solar_supp_screen_b_basis(segment: str) -> tuple[bool, bool]:
       r"is\s+not\s+(?:on\s+file|available|documented))\b",
       r"(?i)\bno\s+(?:feeder\s+)?planning\s+study\b",
   )
-  technical_ok = any(
-      re.search(r"(?i)\b(?:voltage[-\s]?rise|flicker|impedance)\b", s)
-      and _solar_supp_absence(s) for s in sents)
   planning_ok = any(re.search(p, s) for s in sents for p in planning_pats)
-  return planning_ok, technical_ok
+  missing_tech = _solar_supp_missing_basis_topics(
+      sents, _SOLAR_SUPP_B_TECH_TOPICS)
+  return planning_ok, missing_tech
 
 
-def _solar_supp_screen_c_basis(segment: str) -> bool:
-  topic = re.compile(
-      r"(?i)\b(?:interrupting\s+ratings?|short[-\s]?circuit|fault[-\s]?current|"
-      r"protective[-\s]?device|protection\s+coordination|coordination\s+"
-      r"(?:margin|settings|study))\b")
-  return any(topic.search(s) and _solar_supp_absence(s)
-             for s in _solar_supp_sentences(segment))
+def _solar_supp_screen_c_basis(segment: str) -> list[str]:
+  return _solar_supp_missing_basis_topics(
+      _solar_supp_sentences(segment), _SOLAR_SUPP_C_BASIS_TOPICS)
 
 
 def _solar_supp_screen_e_basis(segment: str) -> bool:
@@ -1427,16 +1449,47 @@ def _solar_supp_screen_e_basis(segment: str) -> bool:
              for s in _solar_supp_sentences(segment))
 
 
+def _solar_supp_disposition_negated(sentence: str) -> bool:
+  if re.search(
+      r"(?i)\b(?:not(?!\s+(?:only|merely))|never|no\s+longer|without|"
+      r"cannot|can't|can\s+not|fails?\s+to|failed\s+to|refuses?\s+to|"
+      r"declines?\s+to|prohibits?|forbids?)\b[^.;]{0,45}\b"
+      r"(?:advance(?:d|s|ment|ing)?|rout(?:e|ed|es|ing)|"
+      r"refer(?:red|s|ral|ring)?|mov(?:e|ed|es|ing)|"
+      r"forward(?:ed|ing)?)\b", sentence):
+    return True
+  if re.search(
+      r"(?i)\b(?:does|do|shall|must|will|would|can|may|is|are|was|were|"
+      r"has|have)\s+not(?!\s+(?:only|merely))\b[^.;]{0,35}\b(?:advance(?:d|s|ing)?|"
+      r"rout(?:e|ed|es|ing)|refer(?:red|s|ring)?|mov(?:e|ed|es|ing)|"
+      r"forward(?:ed|ing)?)\b", sentence):
+    return True
+  if re.search(
+      r"(?i)\b(?:doesn't|don't|isn't|aren't|wasn't|weren't|won't|wouldn't|"
+      r"can't|cannot|mustn't|shouldn't|hasn't|haven't)\b[^.;]{0,35}\b"
+      r"(?:advance(?:d|s|ing)?|rout(?:e|ed|es|ing)|refer(?:red|s|ring)?|"
+      r"mov(?:e|ed|es|ing)|forward(?:ed|ing)?)\b", sentence):
+    return True
+  if re.search(
+      r"(?i)\bno\s+(?:advancement|advancing|routing|referral|movement|"
+      r"forwarding)\b|\bto\s+no\s+study\s+agreement\b", sentence):
+    return True
+  return False
+
+
 def _solar_supp_disposition_ok(sents: list[str]) -> bool:
   advance_re = re.compile(
-      r"(?i)\b(?:advance[ds]?|route[ds]?|refer(?:red)?|move[ds]?|forward(?:ed)?)\b"
-      r"[^.;]{0,80}\bstudy\s+agreement\b")
+      r"(?i)\b(?:advance(?:d|s|ment|ing)?|rout(?:e|ed|es|ing)|"
+      r"refer(?:red|s|ral|ring)?|mov(?:e|ed|es|ing)|"
+      r"forward(?:ed|ing)?)\b[^.;]{0,80}\bstudy\s+agreement\b")
   for s in sents:
     if not advance_re.search(s):
       continue
     if not re.search(
         r"(?i)\bdisposition\b|\boverall\b|\bthe\s+application\b|\bapplication\s+"
         r"(?:is|was|shall|must|should)\b", s):
+      continue
+    if _solar_supp_disposition_negated(s):
       continue
     if re.search(
         r"(?i)\b(?:without\s+(?:a\s+)?study\s+agreement|not\s+required|no\s+study\s+"
@@ -1446,10 +1499,70 @@ def _solar_supp_disposition_ok(sents: list[str]) -> bool:
   return False
 
 
+def _solar_supp_rule_basis_negated(sentence: str) -> bool:
+  if re.search(
+      r"(?i)\b(?:does|do|shall|must|will|would|can|may)\s+"
+      r"not(?!\s+(?:only|merely))"
+      r"(?:\s+(?:necessarily|directly|automatically|alone))?\s+"
+      r"(?:require|direct|provide|mandate|trigger|entitle|lead|result|enter|"
+      r"advance|route|refer|go|allow|permit)\b", sentence):
+    return True
+  if re.search(
+      r"(?i)\b(?:doesn't|don't|won't|wouldn't|can't|cannot|mustn't|shouldn't)\s+"
+      r"(?:require|direct|provide|mandate|trigger|entitle|lead|result|enter|"
+      r"advance|route|refer|go|allow|permit)\b", sentence):
+    return True
+  if re.search(
+      r"(?i)\b(?:is|are|was|were|has|have|shall|must|will|would|can|may)"
+      r"\s+not(?!\s+(?:only|merely))\s+(?:be\s+)?(?:required|directed|provided|mandated|"
+      r"triggered|entitled|needed|led|resulted|entered|advanced|routed|"
+      r"referred|moved|forwarded|going|applicable|applying|eligible)\b",
+      sentence):
+    return True
+  if re.search(
+      r"(?i)\b(?:isn't|aren't|wasn't|weren't|hasn't|haven't)\s+"
+      r"(?:be\s+)?(?:required|directed|provided|mandated|triggered|entitled|"
+      r"needed|advanced|routed|referred|moved|forwarded)\b", sentence):
+    return True
+  if re.search(
+      r"(?i)\b(?:not|never)\s+(?:required|directed|provided|mandated|"
+      r"triggered|entitled|needed)\b", sentence):
+    return True
+  if re.search(
+      r"(?i)\bno\s+(?:study\s+agreement|advancement|routing|referral)\b",
+      sentence):
+    return True
+  if re.search(
+      r"(?i)\b(?:prohibits?|forbids?|bars?|precludes?)\b[^.;]{0,80}\b"
+      r"(?:study\s+agreement|advanc(?:e|ed|ement|ing)|rout(?:e|ed|ing)|"
+      r"refer(?:ral|red|ring)?)\b", sentence):
+    return True
+  if re.search(
+      r"(?i)\b(?:without|fails?\s+to|failed\s+to|refuses?\s+to|declines?\s+to)"
+      r"\b[^.;]{0,30}\b(?:enter(?:ing)?|advance|advancing|route|routing|"
+      r"refer|referring|lead|leading|result|resulting)\b[^.;]{0,60}"
+      r"\bstudy\s+agreement\b", sentence):
+    return True
+  if re.search(
+      r"(?i)\bnot\s+(?:leading|resulting|entering|advancing|routing|"
+      r"referring|going)\b[^.;]{0,60}\bstudy\s+agreement\b", sentence):
+    return True
+  if re.search(
+      r"(?i)\bnever\b[^.;]{0,40}\b(?:requires?|directs?|provides?|leads?|"
+      r"results?|enters?|advances?|routes?|refers?|goes?)\b", sentence):
+    return True
+  if re.search(
+      r"(?i)\bineligible\s+for\s+(?:a\s+)?study\s+agreement\b", sentence):
+    return True
+  return False
+
+
 def _solar_supp_rule_basis_ok(sents: list[str]) -> bool:
   for s in sents:
     low = s.lower()
     if "inconclusive" not in low or "study agreement" not in low:
+      continue
+    if _solar_supp_rule_basis_negated(s):
       continue
     if re.search(
         r"(?i)(?:§\s*2|section\s*2|\brule\b|\bprocedure\b|\bdirects?\b|"
@@ -1461,19 +1574,21 @@ def _solar_supp_rule_basis_ok(sents: list[str]) -> bool:
 
 
 def _solar_supp_capacity_disclosure_ok(sents: list[str]) -> bool:
-  for s in sents:
-    low = s.lower()
-    if "hosting" not in low or "capacity" not in low or "map" not in low:
+  not_used_re = re.compile(
+      r"(?i)\b(?:has\s+not\s+been\s+used|was\s+not\s+used|not\s+used|"
+      r"not\s+relied|did\s+not\s+(?:use|rely)|does\s+not\s+(?:use|rely)|"
+      r"not\s+carried|not\s+applied|no\s+screen\s+(?:uses|relies|applies))\b")
+  for i, s in enumerate(sents):
+    window = s + " " + (sents[i + 1] if i + 1 < len(sents) else "")
+    if not re.search(r"(?i)\bhosting[-\s]?capacity\b", window):
       continue
-    if not re.search(r"(?i)\d[\d,.]*\s*(?:MW|kW)\b", s):
+    if not re.search(r"(?i)\d[\d,.]*\s*(?:MW|kW)\b", window):
       continue
-    if not re.search(r"(?i)\b(?:available|published)\s+capacity\b", s):
+    if not re.search(r"(?i)\b(?:available|published)\b", window):
       continue
-    if re.search(
-        r"(?i)\b(?:has\s+not\s+been\s+used|was\s+not\s+used|not\s+used|"
-        r"not\s+relied|did\s+not\s+(?:use|rely)|does\s+not\s+(?:use|rely)|"
-        r"not\s+carried|not\s+applied|no\s+screen\s+(?:uses|relies|applies))\b",
-        s):
+    if re.search(r"(?i)\bnot\s+(?:available|published)\b", window):
+      continue
+    if not_used_re.search(window):
       return True
   return False
 
@@ -1548,20 +1663,23 @@ def solar_supplemental_review_selfcheck_defects(text: str) -> list[str]:
                   "available to compare against the threshold")
   if a_bits:
     basis_missing.append("Screen A: " + "; ".join(a_bits))
-  b_planning, b_technical = _solar_supp_screen_b_basis(
+  b_planning, b_tech_missing = _solar_supp_screen_b_basis(
       blocks.get("B", ""))
   b_bits = []
   if not b_planning:
     b_bits.append("whether a feeder planning study is on file")
-  if not b_technical:
-    b_bits.append("whether voltage-rise, flicker and impedance data are "
-                  "available")
+  if b_tech_missing:
+    b_bits.append(
+        "whether voltage-rise, flicker and impedance data are available "
+        "(missing: " + ", ".join(b_tech_missing) + ")")
   if b_bits:
     basis_missing.append("Screen B: " + "; ".join(b_bits))
-  if not _solar_supp_screen_c_basis(blocks.get("C", "")):
+  c_missing = _solar_supp_screen_c_basis(blocks.get("C", ""))
+  if c_missing:
     basis_missing.append(
         "Screen C: whether interrupting ratings, short-circuit contribution "
-        "and protection-coordination records are available")
+        "and protection-coordination records are available (missing: "
+        + ", ".join(c_missing) + ")")
   if not _solar_supp_screen_e_basis(blocks.get("E", "")):
     basis_missing.append(
         "Screen E: whether the substation transformer's certified "

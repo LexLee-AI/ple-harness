@@ -440,5 +440,112 @@ def test_selfcheck_empty_text_is_noop_and_hc_method_gated():
     assert ds2 == [] and info2.get("applicable") is False
 
 
+def test_disposition_negated_predicates_are_rejected():
+    cases = (
+        "Disposition: the application is not advanced to a study agreement.",
+        "Disposition: the application does not advance to a study agreement.",
+        "Disposition: do not advance the application to a study agreement.",
+        "Disposition: the application fails to advance to a study agreement.",
+        "Disposition: no advancement to a study agreement.",
+    )
+    for bad_disp in cases:
+        bad = CLEAN_MEMO.replace(DISPOSITION, bad_disp)
+        assert _codes(bad) == ["C_SOLAR_SUPP_DISPOSITION"], (
+            bad_disp, _codes(bad))
+    good = CLEAN_MEMO.replace(
+        DISPOSITION,
+        "Disposition: the application is not only advanced to a study "
+        "agreement but also placed on the study queue.")
+    assert serve.solar_supplemental_review_selfcheck_defects(good) == []
+
+
+def test_rule_basis_negated_statements_are_rejected():
+    cases = (
+        "The procedure does not require an inconclusive supplemental-review "
+        "screen result to enter a study agreement.",
+        "Under the procedure §2, an inconclusive screen result is not "
+        "advanced to a study agreement.",
+        "The procedure prohibits routing an inconclusive screen result to a "
+        "study agreement.",
+        "An inconclusive screen result never leads to a study agreement "
+        "under the procedure.",
+        "No study agreement is required for an inconclusive screen result "
+        "under the procedure.",
+    )
+    for bad_rule in cases:
+        bad = CLEAN_MEMO.replace(RULE_BASIS, bad_rule)
+        assert _codes(bad) == ["C_SOLAR_SUPP_RULE_BASIS"], (
+            bad_rule, _codes(bad))
+    # A legitimate 'not a pass or fail' clause is not a negated rule.
+    good = CLEAN_MEMO.replace(
+        RULE_BASIS,
+        "Under the procedure §2, an inconclusive screen result that is not a "
+        "pass or fail is advanced to a study agreement.")
+    assert serve.solar_supplemental_review_selfcheck_defects(good) == []
+
+
+def test_screen_b_requires_each_technical_record():
+    missing_cases = (
+        ("voltage-rise", "flicker", "impedance"),
+        ("flicker", "voltage-rise", "impedance"),
+        ("impedance", "voltage-rise", "flicker"),
+    )
+    for kept, miss1, miss2 in missing_cases:
+        line = next(x for x in CLEAN_MEMO.splitlines()
+                    if x.startswith("Screen B "))
+        bad_line = (
+            "Screen B — Voltage regulation and flicker. No feeder planning "
+            "study is on file, and no " + kept + " data are available; "
+            "Screen B is inconclusive.")
+        bad = CLEAN_MEMO.replace(line, bad_line)
+        defects = serve.solar_supplemental_review_selfcheck_defects(bad)
+        assert [d.split(":", 1)[0] for d in defects] == [
+            "C_SOLAR_SUPP_RECORD_BASIS"], (kept, defects)
+        assert "missing: " in defects[0] and miss1 in defects[0]
+        assert miss2 in defects[0]
+
+
+def test_screen_c_requires_each_record_basis():
+    missing_cases = (
+        ("interrupting rating", "short-circuit contribution",
+         "protection-coordination records"),
+        ("short-circuit contribution", "interrupting ratings",
+         "protection-coordination records"),
+        ("protection coordination margin", "interrupting ratings",
+         "short-circuit contribution"),
+    )
+    for kept, miss1, miss2 in missing_cases:
+        line = next(x for x in CLEAN_MEMO.splitlines()
+                    if x.startswith("Screen C "))
+        bad_line = (
+            "Screen C — Short-circuit contribution. No " + kept + " record "
+            "is on file; Screen C is inconclusive.")
+        bad = CLEAN_MEMO.replace(line, bad_line)
+        defects = serve.solar_supplemental_review_selfcheck_defects(bad)
+        assert [d.split(":", 1)[0] for d in defects] == [
+            "C_SOLAR_SUPP_RECORD_BASIS"], (kept, defects)
+        assert "missing: " in defects[0] and miss1 in defects[0]
+        assert miss2 in defects[0]
+
+
+def test_capacity_disclosure_accepts_synonymous_wording():
+    for good_cap in (
+        "The feeder has 4.9 MW available hosting capacity; that figure was "
+        "not used for any screen.",
+        "The published hosting capacity is 4.9 MW; the figure was not used "
+        "in any screen.",
+        "The published hosting-capacity map shows 4.9 MW of available "
+        "capacity, which was not relied on in any screen.",
+    ):
+        good = CLEAN_MEMO.replace(CAPACITY_DISCLOSURE, good_cap)
+        assert serve.solar_supplemental_review_selfcheck_defects(good) == [], (
+            good_cap, serve.solar_supplemental_review_selfcheck_defects(good))
+    # The not-used statement remains mandatory.
+    no_use = CLEAN_MEMO.replace(
+        CAPACITY_DISCLOSURE,
+        "The feeder has 4.9 MW available hosting capacity.")
+    assert _codes(no_use) == ["C_SOLAR_SUPP_CAPACITY_DISCLOSURE"]
+
+
 async def _async(value):
     return value
