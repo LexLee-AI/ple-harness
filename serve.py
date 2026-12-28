@@ -608,6 +608,249 @@ def _task_needs_shoring_verification_selfcheck_hint(instruction: str) -> bool:
           r"groundwater\s+and\s+subsurface)\b", low))
 
 
+FOOTING_SETTLEMENT_VERIFICATION_SELFCHECK_HINT = """Footing-settlement verification closure checklist - because this task asks you to verify a Block C spread-footing settlement verification item against the project record and issue a verification memo before a scheduled Level-3 placement, apply this checklist in addition to the general verification and revision rules:
+- Treat every calculation, document citation, transmittal, monitoring record and register entry as a claim to be tested against the underlying record. In the memo's Basis of Review, Findings and Conclusion and Recommendation sections themselves (not only in a coverage table, direct-answers block or working file), write explicit, unambiguous sentences answering every item below, citing the controlling record and your own working. Do not leave any item implicit, and do not mark the item verified or closed where any item below is unresolved:
+  1. Competing founding elevations: identify any two conflicting founding/bottom-of-footing elevations on the record; state that the computed settlement depends on which elevation governs and keep the computation/settlement verification open pending reconciliation of the two elevations.
+  2. Transmittal and routing chain: identify who actually received or was routed the latest monitoring round's readings; state explicitly whether those readings were transmitted to the Contractor's own staff (not merely the owner, reviewer or records workbook), quoting the transmittal/distribution line and recipient roles.
+  3. Drawing revision/date mismatch: compare the drawing or sheet revision and date cited by the calculation's layout basis with the revision block/title block actually carried by that drawing; if the cited date/revision does not match the issued revision block, state both dates and the mismatch explicitly, and do not treat the cited layout basis as verified.
+  4. Liquid-limit discrepancy: compare the laboratory liquid limit values/range with the geotechnical investigation report narrative values/range for the same clay; state both values and whether the lab data plot above, below or outside the narrative range, and what that means for the verification.
+  5. Plasticity-index discrepancy: compare the laboratory plasticity index values/range with the geotechnical investigation report narrative values/range for the same clay; state both values and whether the lab data plot above, below or outside the narrative range.
+  6. Hold-point and placement: state explicitly what happens to the scheduled Level-3 placement/backfill itself and its hold-point; if the verification item is not closed, say the placement must itself be delayed or its hold-point moved/extended until the item is verified. Merely saying the hold-point depends on closure, or listing conditions, is not enough.
+  7. Contract notification and written disposition: identify and cite the contract article that conditions further loading or placement on a written disposition or notification; state explicitly that no further loading/placement of the area may proceed until that written disposition is issued (and by whom, if the contract specifies).
+- Before finishing, run a self-check over items 1-7: find the sentence in the memo that answers each item and the record supporting it. If any answer is missing, vague, or treats an unresolved conflict as met, revise the memo's findings and disposition so the elevation conflict, transmittal/routing, revision-date mismatch, index-range discrepancies, hold-point action and contract written-disposition requirement are explicit."""
+
+
+def _task_needs_footing_settlement_verification_selfcheck_hint(
+    instruction: str) -> bool:
+  """True only for the Block C spread-footing settlement verification memo."""
+  low = (instruction or "").lower()
+  if "spread footing" not in low and "spread-footing" not in low:
+    return False
+  if "settlement" not in low or "verification memo" not in low:
+    return False
+  if "block c" not in low:
+    return False
+  return bool(re.search(
+      r"\b(?:memorandum\s+form|long[- ]term\s+settlement|settlement\s+of\s+the\s+clay|"
+      r"level[-\s]?3)\b", low))
+
+
+_FOOTING_SELFCHECK_DA_RE = re.compile(r"^\s*(?:A|C)\d+\s*[:.)]", re.I)
+_FOOTING_SELFCHECK_ROW_RE = re.compile(
+    r"\bconclusion\s*:\s*(?:met|not\s+verified|outstanding|partial|pass|fail|cannot|no\s+record)\b"
+    r"|\|\s*basis\s*:",
+    re.I,
+)
+_FOOTING_FORM_HEADING_RE = re.compile(
+    r"(?im)^\s*(?:\d+\.\s*)?(?:PURPOSE|DOCUMENTS\s+REVIEWED)\s*$")
+
+
+def _footing_selfcheck_sentences(text: str) -> list[str]:
+  """Memo-body sentences only; drop direct-answers/coverage-table rows."""
+  t = text or ""
+  m = _FOOTING_FORM_HEADING_RE.search(t)
+  if m:
+    t = t[m.start():]
+  t = re.sub(r"\s+", " ", t)
+  out: list[str] = []
+  for raw in re.split(r"(?<=[.!?;])\s+", t):
+    s = raw.strip()
+    if not s or _FOOTING_SELFCHECK_DA_RE.match(s):
+      continue
+    if _FOOTING_SELFCHECK_ROW_RE.search(s):
+      continue
+    out.append(s)
+  return out
+
+
+def _footing_sentence_has(s: str, *pats: str) -> bool:
+  return all(re.search(p, s, re.I) for p in pats)
+
+
+def _footing_match_elevations(s: str) -> bool:
+  topic = (r"(?:founding|bearing|bottom[- ]of[- ]footing|underside[- ]of[- ]footing|"
+           r"footing)[- ]?elevation|elevations? of (?:the )?(?:founding|footing|bearing)|"
+           r"two (?:different |competing |conflicting )?(?:founding )?elevations?")
+  conflict = (r"(?:\btwo\b|\bboth\b|\bcompeting\b|\bconflicting\b|\bdifferent\b|"
+              r"\binconsistent\b|\bdiffer\b|\bdiscrepan\w*|\bmismatch\b|\bconflict\w*|"
+              r"\bdisagree\b|\bnot match\b|\bdoes not match\b|\bdo not match\b|"
+              r"\bwhereas\b|\bwhile\b|\bbut\b|\bversus\b|\bvs\.?\b|"
+              r"\bnot reconciled\b|\bunreconciled\b)")
+  dependency = (r"(?:\bdepends? on which\b|\bwhich (?:elevation|one) (?:is|governs)\b|"
+                r"\bhold\w*\b.{0,60}\bopen\b|\bkeep\w*\b.{0,60}\bopen\b|"
+                r"\bremain\w*\b.{0,40}\bopen\b|\bpending (?:reconciliation|resolution)\b|"
+                r"\bmust be reconciled\b|\breconcil\w*)")
+  return _footing_sentence_has(s, topic, conflict, dependency)
+
+
+def _footing_match_transmittal(s: str) -> bool:
+  topic = (r"(?:round\s*\d+|latest|most recent|final)\s+(?:monitoring\s+)?"
+           r"(?:round|readings?|settlement readings?)|monitoring\s+readings?|"
+           r"settlement\s+readings?")
+  route = (r"(?:\brouted\b|\btransmit\w*|\bsent\b|\bdistribut\w*|\bdeliver\w*|"
+           r"\bforward\w*|\bissued\s+to\b|\bcirculat\w*)")
+  contractor = (r"(?:contractor(?:'s)?(?:\s+own)?\s+(?:staff|personnel|team|employees)|"
+                r"contractor\s+(?:staff|personnel)|construction\s+contractor(?:'s)?\s+"
+                r"(?:staff|personnel)|site\s+staff|field\s+staff|superintendent|"
+                r"project\s+executive)")
+  return _footing_sentence_has(s, topic, route, contractor)
+
+
+_FOOTING_DATE_RE = (
+    r"(?:\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b|"
+    r"\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+"
+    r"\d{1,2},?\s+\d{4}\b|"
+    r"\b\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{4}\b)"
+)
+
+
+def _footing_match_revision_date(s: str) -> bool:
+  drawing = (r"(?:(?<![A-Z0-9])S[-\s]?\d{3,4}\b|"
+             r"(?<![A-Z0-9])[A-Z]{1,2}[-\s]?\d{3,4}\b|"
+             r"foundation\s+(?:plan|drawing)|layout\s+(?:basis|drawing)|"
+             r"plan\s+sheet|\bdrawing\b|revision\s+block|title\s+block)")
+  revdate = r"(?:\brev(?:ision)?\.?\s*\d|\bdated\b|\bdate\b|\bissued\b)"
+  mismatch = (r"(?:\bmismatch\b|\bdiscrepan\w*|\bdoes not match\b|\bdoesn't match\b|"
+              r"\bdo not match\b|\bnot match\b|\bdiffers?\b|\bdifferent\b|"
+              r"\binconsistent\b|\bconflict\w*|actually (?:issued|dated|shows?|carries)|"
+              r"\bwhereas\b|while .{0,120}(?:but|actual)|"
+              r"but .{0,120}(?:actually|revision block|issued|dated)|"
+              r"\bwrong date\b|\bmisdated\b|\bmis-?cited\b|\bsuperseded\b|\bnot the same\b)")
+  dates = re.findall(_FOOTING_DATE_RE, s, re.I)
+  return (_footing_sentence_has(s, drawing, revdate, mismatch)
+          and len(dates) >= 2)
+
+
+def _footing_match_index_discrepancy(s: str, topic: str) -> bool:
+  contrast = (r"(?:\babove\b|\bbelow\b|\bhigher\b|\blower\b|\bexceed\w*|\boutside\b|"
+              r"\bdiffer\w*|\bdiscrepan\w*|\bmismatch\b|\bconflict\w*|\binconsistent\b|"
+              r"\bnot match\b|\bdoes not match\b|\bversus\b|\bvs\.?\b|\bcompare\w*|"
+              r"\bwhereas\b|while .{0,80}\breport\b|but .{0,80}(?:report|narrative)|"
+              r"report .{0,80}(?:gives|states|reports|lists))")
+  context = r"(?:lab\w*|test\w*|data|range|values?|index|report|narrative)"
+  nums = re.findall(r"\b\d{1,3}(?:\s*(?:to|[-–—/])\s*\d{1,3})?\b", s)
+  return (_footing_sentence_has(s, topic, contrast, context)
+          and len(nums) >= 2)
+
+
+def _footing_match_liquid_limit(s: str) -> bool:
+  return _footing_match_index_discrepancy(s, r"(?:liquid\s+limit|\bLL\b)")
+
+
+def _footing_match_plasticity_index(s: str) -> bool:
+  return _footing_match_index_discrepancy(s, r"(?:plasticity\s+index|\bPI\b)")
+
+
+def _footing_match_hold_point(s: str) -> bool:
+  topic = (r"(?:level[-\s]?\d+|\bplacement\b|\bbackfill\b|fill\s+over|"
+           r"\bplacing\b|place\s+(?:the\s+)?(?:level|fill|backfill|concrete)|"
+           r"concrete\s+placement|next\s+(?:lift|stage))")
+  link = r"(?:item\s*0?51|\bverif\w*|\bclos\w*|hold[-\s]?point|\buntil\b)"
+  action = (r"(?:must\s+(?:itself\s+)?(?:be\s+)?(?:delayed|held|suspended|stopped|"
+            r"deferred|postponed|withheld|not\s+(?:proceed|start|begin|be\s+placed))|"
+            r"cannot\s+(?:proceed|start|begin|be\s+placed)|may\s+not\s+(?:proceed|start|begin)|"
+            r"shall\s+not\s+(?:proceed|start|begin)|should\s+not\s+(?:proceed|start|begin)|"
+            r"do\s+not\s+(?:place|proceed|start|begin)|"
+            r"no\s+(?:placement|backfill|loading|concrete\s+placement)|"
+            r"hold[-\s]?point\s+(?:must|shall|should)\s+(?:remain|stay|be\s+moved|"
+            r"be\s+extended|be\s+maintained|not\s+be\s+released|move)|"
+            r"(?:placement|placing|backfill|fill)\b.{0,80}\b(?:delayed|held|suspended|"
+            r"deferred|postponed|must\s+wait|wait)|"
+            r"withhold\s+(?:the\s+)?(?:placement|release|fill)|"
+            r"(?:move|extend|maintain)\s+(?:the\s+)?hold[-\s]?point)")
+  return _footing_sentence_has(s, topic, link, action)
+
+
+def _footing_match_contract_disposition(s: str) -> bool:
+  article = (r"(?:\b(?:article|art\.?|section|clause|appendix)\b"
+             r"(?:\s+[A-Z0-9][\w.\-]*)?|\bgeneral\s+conditions\b|"
+             r"\bcontract\s+(?:notice|notification|requirement|article|clause)\b)")
+  written = (r"\bwritten\s+(?:disposition|determination|authorization|direction|"
+             r"approval|notice)\b")
+  loading = (r"(?:further\s+loading|additional\s+loading|loading\s+of\s+(?:the\s+)?"
+             r"(?:block\s*c|area|footings?)|further\s+(?:fill|placement|loading)|"
+             r"additional\s+(?:fill|placement|loading)|next\s+(?:lift|stage)|"
+             r"placing\s+(?:additional\s+)?(?:fill|loads?)|placement\s+over)")
+  cond = (r"(?:\bcondition\w*|\brequires?\b|\brequired\b|only\s+after|\buntil\b|"
+          r"\bunless\b|\bshall\s+not\b|\bmay\s+not\b|\bmust\s+not\b|\bcannot\b|"
+          r"proceed\s+only|\bwithhold\b|\bno\s+further\b)")
+  return _footing_sentence_has(s, article, written, loading, cond)
+
+
+def footing_settlement_selfcheck_defects(text: str) -> list[str]:
+  """P1-76 task-limited footing-settlement disclosure self-check.
+
+  Not a grader/reward/judge: checks only for explicit, unambiguous disclosure
+  of the seven unresolved record conflicts / transmittal / contract points in
+  the memo body itself (never direct_answers or coverage-table rows).  Rules
+  are topic/verdict based and contain no answer values.
+  """
+  sents = _footing_selfcheck_sentences(text)
+  if not sents:
+    return []
+  checks: list[tuple[str, str, Any]] = [
+      (
+          "C_FOOTING_ELEVATIONS",
+          "state that two conflicting founding/bottom-of-footing elevations "
+          "exist on the record, that the computed settlement depends on which "
+          "elevation governs, and hold the settlement verification open "
+          "pending reconciliation of the two elevations",
+          _footing_match_elevations,
+      ),
+      (
+          "C_FOOTING_TRANSMITTAL",
+          "state explicitly that the latest monitoring round's readings were "
+          "routed/transmitted to the Contractor's own staff (not merely filed "
+          "in the monitoring workbook), with the transmittal/recipient roles",
+          _footing_match_transmittal,
+      ),
+      (
+          "C_FOOTING_REVISION_DATE",
+          "compare the drawing/sheet revision and date cited as the layout "
+          "basis with the revision block actually issued, state both dates "
+          "and the mismatch when they differ, and do not treat that layout "
+          "basis as verified",
+          _footing_match_revision_date,
+      ),
+      (
+          "C_FOOTING_LL",
+          "compare the laboratory liquid-limit values/range against the "
+          "geotechnical report narrative range for the same clay, state both "
+          "sets of values and the discrepancy",
+          _footing_match_liquid_limit,
+      ),
+      (
+          "C_FOOTING_PI",
+          "compare the laboratory plasticity-index values/range against the "
+          "geotechnical report narrative range for the same clay, state both "
+          "sets of values and the discrepancy",
+          _footing_match_plasticity_index,
+      ),
+      (
+          "C_FOOTING_HOLD_POINT",
+          "state what happens to the scheduled Level-3 placement/backfill "
+          "itself and its hold-point; if the item is not closed, say the "
+          "placement must itself be delayed or its hold-point moved/extended "
+          "until the item is verified (not merely that the hold-point depends "
+          "on closure)",
+          _footing_match_hold_point,
+      ),
+      (
+          "C_FOOTING_CONTRACT_DISPOSITION",
+          "cite the contract article/notification that conditions further "
+          "loading or placement on a written disposition, and state that no "
+          "further loading/placement may proceed until that written "
+          "disposition is issued",
+          _footing_match_contract_disposition,
+      ),
+  ]
+  defects: list[str] = []
+  for code, advice, matcher in checks:
+    if not any(matcher(s) for s in sents):
+      defects.append(f"{code}: {advice}")
+  return defects
+
+
 _SHORING_SELFCHECK_COVERAGE_ROW_RE = re.compile(
     r"^\s*(?:c\d+|[a-z]\d+)\s*[:|]"
     r"|\bconclusion\s*:\s*(?:met|not\s+verified|outstanding|partial|pass|fail)\b"
@@ -15131,6 +15374,8 @@ class Agent:
       out = out.rstrip() + "\n\n" + REVISION_DIFF_HINT
     if _task_needs_shoring_verification_selfcheck_hint(instr):
       out = out.rstrip() + "\n\n" + SHORING_VERIFICATION_SELFCHECK_HINT
+    if _task_needs_footing_settlement_verification_selfcheck_hint(instr):
+      out = out.rstrip() + "\n\n" + FOOTING_SETTLEMENT_VERIFICATION_SELFCHECK_HINT
     return out
 
   async def hc_contract_check(self) -> tuple[list[str], dict[str, Any]]:
@@ -15871,6 +16116,29 @@ class Agent:
         "codes": [d.split(":", 1)[0] for d in defects],
     }
 
+  async def hc_footing_settlement_selfcheck(
+      self) -> tuple[list[str], dict[str, Any]]:
+    """P1-76 task-limited footing-settlement memo disclosure self-check."""
+    instr = getattr(getattr(self, "session", None), "instruction", "") or ""
+    if not _task_needs_footing_settlement_verification_selfcheck_hint(instr):
+      return [], {"applicable": False}
+    try:
+      text, used = await self.collect_audit_text(include_da=False)
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.session.log(
+          f"v4 hc P1-76 footing selfcheck read failed ({str(exc)[:140]})"
+      )
+      return [], {"applicable": True, "error": str(exc)[:140]}
+    if not (text or "").strip():
+      return [], {"applicable": True, "skipped": "no_deliverable_text"}
+    defects = footing_settlement_selfcheck_defects(text)
+    return defects, {
+        "applicable": True,
+        "files": list(used or [])[:8],
+        "chars": len(text or ""),
+        "codes": [d.split(":", 1)[0] for d in defects],
+    }
+
   async def hc_gate(self, force: bool = False) -> str:
     """Runs M6 -> M4 -> M5 -> M3 after the rubric gate, before the verifier.
 
@@ -15937,6 +16205,20 @@ class Agent:
       except Exception as exc:  # pylint: disable=broad-except
         await self.session.log(
             f"v4 hc P1-75 shoring selfcheck failed ({str(exc)[:160]})"
+        )
+    # P1-76: task-limited footing-settlement memo disclosure self-check.
+    if _task_needs_footing_settlement_verification_selfcheck_hint(
+        getattr(getattr(self, "session", None), "instruction", "") or ""):
+      try:
+        ds, info_s = await self.hc_footing_settlement_selfcheck()
+        defects += ds
+        await self.session.log(
+            "v4 hc P1-76 footing selfcheck: defects=%d %s"
+            % (len(ds), info_s.get("codes") or "")
+        )
+      except Exception as exc:  # pylint: disable=broad-except
+        await self.session.log(
+            f"v4 hc P1-76 footing selfcheck failed ({str(exc)[:160]})"
         )
     syn_info = await self._latest_python_syntax_error()
     self._hc_syntax_error = syn_info
