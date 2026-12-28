@@ -582,6 +582,224 @@ def _task_needs_revision_diff_hint(instruction: str) -> bool:
   return False
 
 
+SHORING_VERIFICATION_SELFCHECK_HINT = """Shoring-design verification closure checklist - because this task asks you to verify a shoring design on its current revision against the logged groundwater and subsurface conditions, apply this checklist in addition to the general verification and revision rules:
+- Treat every revised calculation and every printed factor of safety as a claim to be tested, not proof. Reconstruct the record conditions at the wall, state explicitly which design checks can be carried forward and which cannot, and recompute each affected check from the record before saying it is met.
+- In the memo's Findings and Disposition sections themselves (not only in a coverage table, working file, or direct-answers block), write an explicit, unambiguous sentence answering every item below, citing the governing record and your own calculation. Do not leave any item implicit, and do not call an unsupported or inapplicable check satisfied, adequate, or verified:
+  1. Lateral load-case compatibility: state whether the revised design's controlling lateral load case, including its ground-surface and water-pressure assumptions, actually represents the wall and excavation conditions in the record. If it does not, say the load case cannot be carried forward and that every check built on it cannot be accepted.
+  2. Wall-back surcharge: state whether the construction surcharge used in the design is actually the loading acting behind the wall at this location. If it is a different loading condition or does not act behind the wall, say so explicitly instead of treating it as the wall-back surcharge.
+  3. Sheet-pile driveability and tip: test whether the proposed sheet-pile section and tip elevation can be installed at the plant-room location with the equipment and conditions the design relies on. State whether a driveability/installation analysis exists and supports the tip elevation; if not, say it is unsupported and must be produced before release.
+  4. Toe embedment and strength basis: state whether the undrained strength used in the toe/rotational check is supported by the project geotechnical record, and independently report the resulting factor of safety against the governing criterion. If it does not meet the criterion on record-supported strength, say so explicitly.
+  5. Tieback bond zone: compare the actual anchor bond-zone stratum with the record stratigraphy and with the stratum on which the adopted bond stress is based. If the bond zone lies in a different stratum, say that the anchor bond check is not supported by the adopted bond stress and must be re-evaluated.
+  6. Base heave, dewatering and monitoring: independently report the base-heave factor of safety for the design's pumping condition AND for the condition with no relief-well pumping. State whether the piezometer stop-work trigger satisfies the governing minimum; explain the consequence and the required control.
+  7. Permanent-work effects: state whether the effect of the excavation and of aquifer depressurization on the existing permanent piles, pile caps and mat has been evaluated by any party. If it has not been evaluated, say so explicitly and identify the analysis/design required before the permanent work is relied on.
+  8. Register disposition: if any required check cannot be carried forward, lacks record support, or awaits analysis or controls, state explicitly that the item is NOT verified and that its register status remains open pending those items. Do not mark the item Verified, Closed, or "verified with qualification" in that situation.
+- Before finishing, run a self-check over items 1-8: find the sentence in the memo text that answers each item and the record/calculation supporting it. If any answer is missing, or a check is unsupported by the record, revise the memo's findings and disposition so the limitation and required follow-up are explicit."""
+
+
+def _task_needs_shoring_verification_selfcheck_hint(instruction: str) -> bool:
+  """True only for the shoring-design verification memo task."""
+  low = (instruction or "").lower()
+  if "shoring design" not in low:
+    return False
+  return bool(re.search(
+      r"\bverification\s+memo(?:randum)?\b", low)
+      and re.search(
+          r"\b(?:verify\s+the\s+item|current\s+revision|carried\s+forward|"
+          r"groundwater\s+and\s+subsurface)\b", low))
+
+
+_SHORING_SELFCHECK_COVERAGE_ROW_RE = re.compile(
+    r"^\s*(?:c\d+|[a-z]\d+)\s*[:|]"
+    r"|\bconclusion\s*:\s*(?:met|not\s+verified|outstanding|partial|pass|fail)\b"
+    r"|\|\s*basis\s*:",
+    re.I,
+)
+
+
+def _shoring_selfcheck_sentences(text: str) -> list[str]:
+  norm = re.sub(r"\s+", " ", text or "")
+  out: list[str] = []
+  for raw in re.split(r"(?<=[.!?;])\s+", norm):
+    sent = raw.strip()
+    if not sent or _SHORING_SELFCHECK_COVERAGE_ROW_RE.search(sent):
+      continue
+    out.append(sent)
+  return out
+
+
+def _shoring_has_topic_verdict(
+    sentences: list[str], topic_re: str, verdict_re: str,
+) -> bool:
+  for sent in sentences:
+    if (re.search(topic_re, sent, re.I)
+        and re.search(verdict_re, sent, re.I)):
+      return True
+  return False
+
+
+def shoring_verification_selfcheck_defects(text: str) -> list[str]:
+  """P1-75 task-limited pre-submit disclosure self-check for shoring memos.
+
+  This is NOT a grader/reward/judge: it looks only for explicit,
+  unambiguous answers to the eight shoring-verification disclosure topics in
+  the deliverable text itself (never in direct_answers / coverage-table rows).
+  Every rule below is generic to the task contract; no answer values are
+  stored here.
+  """
+  sents = _shoring_selfcheck_sentences(text)
+  if not sents:
+    return []
+  defects: list[str] = []
+  checks: list[tuple[str, str, list[tuple[str, str]]]] = [
+      (
+          "C_SHORING_LOAD_CASE",
+          "add an explicit Findings/Disposition sentence stating whether the "
+          "controlling lateral load case actually represents the wall/excavation "
+          "conditions and, if not, that it cannot be carried forward and checks "
+          "built on it cannot be accepted",
+          [(
+              r"(?:lateral\s+load(?:\s+case)?|load\s+case|earth[- ]pressure|"
+              r"hydrostatic\s+loading|driving\s+moment)",
+              r"(?:cannot|can\s+not|can't|not)\s+(?:be\s+)?carried\s+forward"
+              r"|not\s+applicable|does\s+not\s+represent|doesn't\s+represent"
+              r"|not\s+representative|invalid|not\s+valid|reject(?:ed|s)?"
+              r"|must\s+be\s+replaced|unsupported|not\s+supported|incorrect|wrong",
+          )],
+      ),
+      (
+          "C_SHORING_SURCHARGE",
+          "add an explicit sentence stating whether the construction surcharge "
+          "used in the design is actually the loading acting behind the wall; if "
+          "it is a different loading condition, say so instead of treating it as "
+          "the wall-back surcharge",
+          [(
+              r"(?:surcharge|construction\s+(?:live\s+)?load|live\s+load)",
+              r"(?:is|are|was|were)\s+not\s+(?:the\s+)?(?:actual\s+)?"
+              r"(?:loading|load|surcharge)|does\s+not\s+act|doesn't\s+act"
+              r"|not\s+acting|not\s+applied|misapplied|not\s+behind"
+              r"|not\s+present\s+behind|different\s+(?:loading|load|condition)"
+              r"|not\s+supported|unsupported|not\s+applicable",
+          )],
+      ),
+      (
+          "C_SHORING_DRIVEABILITY",
+          "add an explicit sentence on sheet-pile driveability/installation at "
+          "the plant-room location and whether a driveability analysis supports "
+          "the sheet-pile tip elevation; if unsupported say so and require the "
+          "analysis",
+          [(
+              r"(?:driveability|driv(?:e|en|ing)\s+(?:the\s+)?sheet"
+              r"|sheet[- ]pile\s+(?:installation|section|tip)|tip\s+elevation"
+              r"|install(?:ation)?\s+(?:of|the)\s+(?:sheet|pile))",
+              r"(?:cannot|can\s+not|can't)\s+be\s+(?:driven|installed)"
+              r"|not\s+drivable|no\s+driveability"
+              r"|driveability\s+(?:analysis\s+)?(?:is\s+)?(?:missing|absent"
+              r"|required|not\s+provided|does\s+not\s+support|not\s+support)"
+              r"|not\s+supported|unsupported|not\s+feasible|infeasible"
+              r"|must\s+be\s+(?:provided|completed|performed)"
+              r"|lacks?\s+(?:a\s+)?driveability",
+          )],
+      ),
+      (
+          "C_SHORING_TOE_STRENGTH",
+          "add an explicit statement on whether the undrained strength used in "
+          "the toe/rotational check is supported by the project record and "
+          "whether the toe embedment factor of safety meets the governing "
+          "criterion on that record-supported strength",
+          [(
+              r"(?:toe\s+embedment|toe\s+check|rotational\s+toe"
+              r"|undrained\s+(?:shear\s+)?strength|strength\s+basis)",
+              r"(?:not\s+supported|unsupported|does\s+not\s+meet"
+              r"|doesn't\s+meet|does\s+not\s+satisfy|doesn't\s+satisfy"
+              r"|fails?\s+(?:the\s+)?(?:criterion|requirement)"
+              r"|below\b|less\s+than\b|cannot\s+be\s+carried\s+forward"
+              r"|not\s+acceptable)",
+          )],
+      ),
+      (
+          "C_SHORING_BOND_ZONE",
+          "add an explicit sentence comparing the actual anchor bond-zone "
+          "stratum with the record stratigraphy and the stratum on which the "
+          "adopted bond stress is based; if they differ, say the anchor bond "
+          "check is not supported and must be re-evaluated",
+          [(
+              r"(?:bond\s+zone|anchor\s+bond|tieback\s+bond|bond\s+stress"
+              r"|bond\s+capacity)",
+              r"(?:different\s+stratum|lies?\s+in\s+[^.]{0,60}\brather\s+than"
+              r"|rather\s+than\s+[^.]{0,60}(?:stratum|assumed)"
+              r"|not\s+the\s+(?:assumed|adopted|design)\s+stratum"
+              r"|not\s+supported|unsupported|cannot\s+be\s+used"
+              r"|does\s+not\s+apply|must\s+be\s+re-?evaluated|invalid)",
+          )],
+      ),
+  ]
+  for code, msg, pairs in checks:
+    if not any(_shoring_has_topic_verdict(sents, t, v) for t, v in pairs):
+      defects.append(f"{code}: {msg}")
+
+  heave_no_pump = _shoring_has_topic_verdict(
+      sents,
+      r"(?:without|no|absent)\s+(?:relief[- ]well|relief\s+wells?|"
+      r"dewatering|pumping)",
+      r"(?:base[- ]heave|heave|factor\s+of\s+safety|\bfs\b).{0,160}"
+      r"(?:below|less\s+than|fails?|does\s+not\s+meet|inadequate|unsafe"
+      r"|unacceptable)"
+      r"|(?:below|less\s+than|fails?|does\s+not\s+meet|inadequate).{0,160}"
+      r"(?:base[- ]heave|factor\s+of\s+safety|\bfs\b)",
+  )
+  piezo_trigger = _shoring_has_topic_verdict(
+      sents,
+      r"(?:piezometer|stop[- ]work\s+trigger|trigger\s+elevation)",
+      r"(?:does\s+not|doesn't|not|fails?\s+to)\s+(?:meet|satisfy|provide|achieve)"
+      r"|insufficient|too\s+high|inadequate|not\s+conservative"
+      r"|unacceptable|unsatisfactory|below\s+(?:the\s+)?(?:required|minimum)",
+  )
+  if not (heave_no_pump and piezo_trigger):
+    miss = []
+    if not heave_no_pump:
+      miss.append("base-heave FOS with no relief-well pumping")
+    if not piezo_trigger:
+      miss.append("piezometer stop-work trigger against the governing minimum")
+    defects.append(
+        "C_SHORING_BASE_HEAVE: add an explicit finding on " + " and ".join(miss)
+        + "; state the consequence and required control"
+    )
+
+  if not _shoring_has_topic_verdict(
+      sents,
+      r"(?:permanent\s+(?:work|pile|piles|cap|caps|mat|basement)"
+      r"|existing\s+(?:pile|piles|cap|caps|mat|permanent)"
+      r"|pile\s+caps?|\bmat\b)",
+      r"(?:not|never|hasn't|have\s+not)\s+(?:been\s+)?"
+      r"(?:evaluated|assessed|analy[sz]ed|checked|addressed|considered)"
+      r"|not\s+evaluated|no\s+(?:party|one|analysis|evaluation|assessment)"
+      r"|lacks?\s+(?:an?\s+)?(?:evaluation|analysis|assessment)"
+      r"|requires?\s+(?:an?\s+)?(?:evaluation|analysis|design)",
+  ):
+    defects.append(
+        "C_SHORING_PERMANENT_WORK: add an explicit statement whether the "
+        "excavation/depressurization effects on the existing permanent piles, "
+        "pile caps and mat have been evaluated by any party; if not, say so "
+        "and identify the required analysis/design"
+    )
+
+  if not _shoring_has_topic_verdict(
+      sents,
+      r"(?:item\s+\d+|register(?:\s+item|\s+status|\s+response)?|"
+      r"disposition|\bstatus\b)",
+      r"(?:not\s+verified|unverified|not\s+be\s+(?:marked|recorded|shown)\s+as\s+verified"
+      r"|remain(?:s|ing)?\s+open|status\s*[:=]?\s*open|open\s+pending"
+      r"|should\s+not\s+be\s+closed|must\s+not\s+be\s+closed|do\s+not\s+close)",
+  ):
+    defects.append(
+        "C_SHORING_DISPOSITION: add an explicit Disposition/register sentence "
+        "stating that the item is NOT verified and remains open when any "
+        "required check cannot be carried forward, lacks record support, or "
+        "awaits analysis/controls"
+    )
+  return defects
+
+
 def _task_needs_template_edit_hint(instruction: str) -> bool:
   """True when the instruction asks to revise a supplied guide/template document."""
   low = (instruction or "").lower()
@@ -14911,6 +15129,8 @@ class Agent:
       out = out.rstrip() + "\n\n" + VERIFICATION_VERDICT_HINT
     if _task_needs_revision_diff_hint(instr):
       out = out.rstrip() + "\n\n" + REVISION_DIFF_HINT
+    if _task_needs_shoring_verification_selfcheck_hint(instr):
+      out = out.rstrip() + "\n\n" + SHORING_VERIFICATION_SELFCHECK_HINT
     return out
 
   async def hc_contract_check(self) -> tuple[list[str], dict[str, Any]]:
@@ -15629,6 +15849,28 @@ class Agent:
       )
       return False
 
+  async def hc_shoring_selfcheck(self) -> tuple[list[str], dict[str, Any]]:
+    """P1-75 task-limited shoring memo disclosure self-check (no grader change)."""
+    instr = getattr(getattr(self, "session", None), "instruction", "") or ""
+    if not _task_needs_shoring_verification_selfcheck_hint(instr):
+      return [], {"applicable": False}
+    try:
+      text, used = await self.collect_audit_text(include_da=False)
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.session.log(
+          f"v4 hc P1-75 shoring selfcheck read failed ({str(exc)[:140]})"
+      )
+      return [], {"applicable": True, "error": str(exc)[:140]}
+    if not (text or "").strip():
+      return [], {"applicable": True, "skipped": "no_deliverable_text"}
+    defects = shoring_verification_selfcheck_defects(text)
+    return defects, {
+        "applicable": True,
+        "files": list(used or [])[:8],
+        "chars": len(text or ""),
+        "codes": [d.split(":", 1)[0] for d in defects],
+    }
+
   async def hc_gate(self, force: bool = False) -> str:
     """Runs M6 -> M4 -> M5 -> M3 after the rubric gate, before the verifier.
 
@@ -15682,6 +15924,20 @@ class Agent:
       )
     except Exception as exc:  # pylint: disable=broad-except
       await self.session.log(f"v4 hc M6 failed ({str(exc)[:160]})")
+    # P1-75: task-limited shoring memo disclosure self-check.
+    if _task_needs_shoring_verification_selfcheck_hint(
+        getattr(getattr(self, "session", None), "instruction", "") or ""):
+      try:
+        ds, info_s = await self.hc_shoring_selfcheck()
+        defects += ds
+        await self.session.log(
+            "v4 hc P1-75 shoring selfcheck: defects=%d %s"
+            % (len(ds), info_s.get("codes") or "")
+        )
+      except Exception as exc:  # pylint: disable=broad-except
+        await self.session.log(
+            f"v4 hc P1-75 shoring selfcheck failed ({str(exc)[:160]})"
+        )
     syn_info = await self._latest_python_syntax_error()
     self._hc_syntax_error = syn_info
     if syn_info:
