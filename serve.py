@@ -639,9 +639,9 @@ SOLAR_WITNESS_TEST_PACKAGE_SELFCHECK_HINT = """Municipal witness-test package so
 - Treat every pre-marked checklist cover sheet, tick box, applicant entry and summary row as a claim to be tested against the actual commissioning record, not proof of installed equipment or waiver eligibility. In the package's determinations themselves (not only in a coverage table, direct-answers block, working file or quoted procedure), write explicit, unambiguous sentences answering every item below and cite the controlling record:
   1. Actual installed equipment and source reconciliation: query the Program Office case tracking AND the commissioning wiki/current commissioning records, not only the filesystem checklist or CEL extracts. Reconcile any later equipment-substitution, change-order or commissioning record against the checklist cover sheet and the CEL body; state which record governs the actual installed inverter or power-conversion equipment and any conflict with the cover sheet. Do not adopt a pre-marked "waiver eligible" tick as the carriage finding.
   2. In-scope set after withdrawals: apply withdrawals on or before the record date; identify any withdrawn array, remove it from the in-scope count and from the package/batch determinations, and state the resulting in-scope set and count explicitly.
-  3. Release list and Standards Engineering authority: do not equate telemetry readiness or your own technical carriage finding with authorization for the System Operations Center to release. Check the record for a signed Standards Engineering waiver disposition for each array; where none is signed on the record, state that the release list is empty and that the waiver disposition remains with Standards Engineering.
-  4. Complete package for every array found not carried: for every such in-scope array state (a) the tests to be performed, (b) the basis for those tests, (c) who performs them, (d) who witnesses them, and (e) the records that must be on file before the test.
-  5. App-state reconciliation: after finalizing the document, check and record the actual case-tracking and document-store state: exactly one scheduling item for each array the package marks not carried and none for an array it marks carried; a batch determination/journal entry covering every in-scope array matching the package; the case set to Closed only when the package arrays and scheduling items agree; and the Word document filed in the Program Office's municipal/commissioning folder and linked to the delivered file. Do not leave closure as "may be closed" or pending when the reconciliation is complete.
+  3. Release list and Standards Engineering authority: do not equate telemetry readiness or your own technical carriage finding with authorization for the System Operations Center to release. Check the record for a signed Standards Engineering waiver disposition for each in-scope array; state explicitly what the record shows as to whether a signed disposition exists for that array and what the resulting list of arrays the System Operations Center can be asked to release contains, and leave the waiver disposition with Standards Engineering.
+  4. Complete package in each not-carried array's own determination section: for every in-scope array the package determines is not carried, state in that array's own section (a) the tests to be performed, (b) the basis for those tests, (c) who performs them, (d) who witnesses them, and (e) the records that must be on file before the test.
+  5. App-state reconciliation: after finalizing the document, check and record the actual case-tracking and document-store state: exactly one scheduling item for each array the package marks not carried and none for an array it marks carried; a batch determination/journal entry covering every in-scope array matching the package; close the case only when the package arrays and scheduling items agree; and file the Word document in the Program Office's municipal/commissioning folder and linked to the delivered file. State the actual recorded case status and do not describe a conditional or pending closure as completed.
 - Before finishing, run a self-check over items 1-5: find the sentence in the package that answers each item and the record/state supporting it. If any answer is missing, vague, conditional, or repeats a pre-marked checklist conclusion, revise the package and the case-tracking records so the actual equipment, scope, release list, witness-test details and app state agree."""
 
 
@@ -902,8 +902,8 @@ _SOLAR_WITNESS_BODY_HEADING_RE = re.compile(
     r"Batch\s+Determination)\s*$")
 
 
-def _solar_witness_selfcheck_sentences(text: str) -> list[str]:
-  """Memo-body sentences only; drop direct-answers and coverage-table rows."""
+def _solar_witness_selfcheck_body_text(text: str) -> str:
+  """Filtered package-body text: drop direct answers and coverage rows."""
   t = text or ""
   m = _SOLAR_WITNESS_BODY_HEADING_RE.search(t)
   if m:
@@ -918,13 +918,18 @@ def _solar_witness_selfcheck_sentences(text: str) -> list[str]:
     if _SOLAR_WITNESS_SELFCHECK_ROW_RE.search(s):
       continue
     kept.append(s)
-  t = re.sub(r"\s+", " ", " ".join(kept))
+  return "\n".join(kept)
+
+
+def _solar_witness_selfcheck_sentences(text: str) -> list[str]:
+  """Memo-body sentences only; drop direct-answers and coverage-table rows."""
+  body = _solar_witness_selfcheck_body_text(text)
+  t = re.sub(r"\s+", " ", " ".join(body.splitlines()))
   out: list[str] = []
   for raw in re.split(r"(?<=[.!?])\s+", t):
     s = raw.strip()
-    if not s:
-      continue
-    out.append(s)
+    if s:
+      out.append(s)
   return out
 
 
@@ -945,26 +950,80 @@ def _solar_witness_match_source_reconciliation(s: str) -> bool:
   return _solar_witness_sentence_has(s, topic, record, action)
 
 
-def _solar_witness_match_scope_withdrawal(s: str) -> bool:
-  if not _solar_witness_sentence_has(
-      s,
-      r"\bwithdr(?:aw|ew|awn)\b",
-      r"\bin[-\s]?scope\b",
-      r"\b(?:one|two|three|four|five|six|\d+|remaining|remain|only|set|count)\b",
-  ):
+# Generic count vocabulary helpers: no task-specific count word is stored.
+_SOLAR_WITNESS_COUNT_STOPWORDS = frozenset("""
+a an the this that these those it its their our your my
+all any each every no none some several many few most more less
+other others another remaining rest only just about around approximately
+over under at least than of in on at to for with without by from as is are
+was were be been being and or not carried not-carried in-scope scope batch
+active eligible municipal listed subject withdrawn removed array arrays site
+sites project projects facility facilities installation installations school
+schools library libraries center centers remain remains staying stay total
+count number set
+""".split())
+
+
+def _solar_witness_valid_count_token(tok: str) -> bool:
+  t = (tok or "").strip().lower().strip("-")
+  if not t:
     return False
-  return not re.search(
-      r"\bsix\b[^.!?]{0,180}\b(?:all\s+)?(?:still\s+)?in[-\s]?scope\b",
-      s, re.I)
+  if t.isdigit():
+    return int(t) > 0
+  return t.isalpha() and t not in _SOLAR_WITNESS_COUNT_STOPWORDS
+
+
+_SOLAR_WITNESS_COUNT_BEFORE_ARRAY_RE = re.compile(
+    r"(?P<n>\d+|[A-Za-z]+(?:-[A-Za-z]+)?)(?=\s+"
+    r"(?:(?:[A-Za-z][A-Za-z-]*)\s+){0,4}?"
+    r"(?:arrays?|sites?|projects?|facilit(?:y|ies)|installations?|schools?|"
+    r"libraries?|centers?)\b)", re.I)
+_SOLAR_WITNESS_COUNT_REMAIN_RE = re.compile(
+    r"\b(?P<n>\d+|[A-Za-z]+)\s+remain(?:s)?\b", re.I)
+_SOLAR_WITNESS_COUNT_ONLY_RE = re.compile(
+    r"\b(?:only|exactly)\s+(?P<n>\d+|[A-Za-z]+)\b", re.I)
+_SOLAR_WITNESS_COUNT_LABEL_RE = re.compile(
+    r"\b(?:count|number|total|set)\b([^.!?]{0,45})", re.I)
+
+
+def _solar_witness_has_explicit_count(s: str) -> bool:
+  for pat in (_SOLAR_WITNESS_COUNT_BEFORE_ARRAY_RE,
+              _SOLAR_WITNESS_COUNT_REMAIN_RE,
+              _SOLAR_WITNESS_COUNT_ONLY_RE):
+    for m in pat.finditer(s or ""):
+      if _solar_witness_valid_count_token(m.group("n")):
+        return True
+  for m in _SOLAR_WITNESS_COUNT_LABEL_RE.finditer(s or ""):
+    for tok in re.findall(r"\d+|[A-Za-z]+(?:-[A-Za-z]+)?", m.group(1)):
+      if _solar_witness_valid_count_token(tok):
+        return True
+  return False
+
+
+_SOLAR_WITNESS_ALL_IN_SCOPE_RE = re.compile(
+    r"\ball\b(?P<mid>[^.!?]{0,90}?)\b(?:arrays?|sites?|projects?|"
+    r"facilit(?:y|ies)|installations?|schools?|libraries?|centers?)\b"
+    r"[^.!?]{0,90}?\bin[-\s]?scope\b", re.I)
 
 
 def _solar_witness_contradicts_scope(s: str) -> bool:
-  if not re.search(
-      r"\b(?:all\s+)?six\b[^.!?]{0,220}\b(?:are|remain|stay)\b"
-      r"[^.!?]{0,40}\b(?:still\s+)?in[-\s]?scope\b", s, re.I):
+  """Flag 'all N arrays ... in scope' claims for any count, not just answer."""
+  for m in _SOLAR_WITNESS_ALL_IN_SCOPE_RE.finditer(s or ""):
+    full = m.group(0)
+    if re.search(r"\b(?:remaining|other|rest|leaving|only|subset|exception)\b",
+                 full, re.I):
+      continue
+    return True
+  return False
+
+
+def _solar_witness_match_scope_withdrawal(s: str) -> bool:
+  if not _solar_witness_sentence_has(
+      s, r"\bwithdr(?:aw|ew|awn)\b", r"\bin[-\s]?scope\b"):
     return False
-  return not re.search(
-      r"\b(?:leaving|only|except|after|not)\b|\bfive\b", s, re.I)
+  if _solar_witness_contradicts_scope(s):
+    return False
+  return _solar_witness_has_explicit_count(s)
 
 
 def _solar_witness_match_release_disposition(s: str) -> bool:
@@ -1003,39 +1062,120 @@ def _solar_witness_match_case_closed(s: str) -> bool:
 _SOLAR_WITNESS_PACKAGE_ELEMENTS = (
     (
         "tests to be performed",
-        r"\btests?\s+to\s+be\s+performed\b|"
-        r"\btests?\s+(?:shall|will|must)\s+be\s+performed\b",
+        r"\brequired\s+tests?\b|\btests?\s+to\s+be\s+performed\b|"
+        r"\btests?\s+(?:shall|will|must)\s+(?:be\s+performed|include)\b",
     ),
     ("test basis", r"\bbasis\b"),
     (
         "who performs",
         r"\b(?:who\s+performs?|performed\s+by|performer|"
-        r"commissioning\s+agent)\b",
+        r"performance\s*:)\b",
     ),
     (
         "who witnesses",
         r"\b(?:who\s+witness(?:es)?|witnessed\s+by|witness\s+engineer|"
-        r"witness)\b",
+        r"witness\s*:)\b",
     ),
     (
         "records on file",
-        r"\bon\s+file\b|\brecords?\s+(?:required|needed)\s+before\b",
+        r"\bon\s+file\b|\brecords?\s+(?:required|needed|that\s+must\s+be)\b",
     ),
 )
+
+_SOLAR_WITNESS_NEGATED_ELEMENT_RE = re.compile(
+    r"\b(?:no|none|nobody|never|without)\b|"
+    r"\bnot\s+(?:be\s+)?(?:performed|witnessed|on\s+file|available|required|"
+    r"provided|given|stated|included|omitted|missing)\b", re.I)
+
+
+def _solar_witness_element_in_text(segment: str, pat: str) -> bool:
+  for sent in re.split(r"(?<=[.!?;])\s+|\n+", segment or ""):
+    if (re.search(pat, sent, re.I)
+        and not _SOLAR_WITNESS_NEGATED_ELEMENT_RE.search(sent)):
+      return True
+  return False
+
+
+_SOLAR_WITNESS_ARRAY_HEADING_RE = re.compile(
+    r"(?m)^\s*(?:[A-Z]\.|\d+[.)])\s+(?P<name>[^\n:]{2,110}?"
+    r"(?:Array|Facility|Center|School|Library|Site|Project|Station))\s*$")
+_SOLAR_WITNESS_INLINE_ARRAY_RE = re.compile(
+    r"(?P<name>(?:[A-Z][A-Za-z0-9&.'()-]*\s+){1,7}"
+    r"(?:Array|Facility|Center|School|Library|Site|Project|Station))\b")
+_SOLAR_WITNESS_NOT_CARRIED_RE = re.compile(
+    r"\bnot\s+carried\b|\bnot\s+(?:listed|on)\s+(?:the\s+)?current\b|"
+    r"\boutside\s+the\s+current\b|\bnot\s+on\s+CEL\b", re.I)
+_SOLAR_WITNESS_BLOCK_END_RE = re.compile(
+    r"(?m)^\s*(?:Case\s+Tracking\s+and\s+Batch\s+Determination|"
+    r"Batch\s+Determination|List\s+of\s+Arrays|Summary\s+of\s+Determinations|"
+    r"Detailed\s+Determinations)\b[^\n]*$", re.I)
+
+
+def _solar_witness_norm_array_name(name: str) -> str:
+  cleaned = re.sub(r"[^a-z0-9 ]+", " ", (name or "").lower())
+  return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _solar_witness_not_carried_segments(
+    body_text: str) -> list[tuple[str, str]]:
+  """Return (array name, section text) for arrays the package says not carried."""
+  heads = list(_SOLAR_WITNESS_ARRAY_HEADING_RE.finditer(body_text or ""))
+  segments: list[tuple[str, str]] = []
+  seen: list[str] = []
+  for i, m in enumerate(heads):
+    stop = heads[i + 1].start() if i + 1 < len(heads) else len(body_text)
+    tail = body_text[m.start():stop]
+    after = tail[len(m.group(0)):]
+    endm = _SOLAR_WITNESS_BLOCK_END_RE.search(after)
+    if endm:
+      tail = tail[:len(m.group(0)) + endm.start()]
+    name = " ".join(m.group("name").split())
+    if _SOLAR_WITNESS_NOT_CARRIED_RE.search(tail):
+      segments.append((name, tail))
+      seen.append(_solar_witness_norm_array_name(name))
+  # Fallback for packages that state non-carriage inline without lettered blocks.
+  sents = []
+  for raw in re.split(r"(?<=[.!?])\s+|\n+", body_text or ""):
+    s = raw.strip()
+    if s:
+      sents.append(s)
+  for idx, sent in enumerate(sents):
+    if not _SOLAR_WITNESS_NOT_CARRIED_RE.search(sent):
+      continue
+    mn = _SOLAR_WITNESS_INLINE_ARRAY_RE.search(sent)
+    if not mn:
+      continue
+    name = " ".join(mn.group("name").split())
+    norm = _solar_witness_norm_array_name(name)
+    if any(norm in old or old in norm for old in seen):
+      continue
+    window = [sent]
+    for nxt in sents[idx + 1:idx + 9]:
+      if _SOLAR_WITNESS_BLOCK_END_RE.match(nxt):
+        break
+      mn2 = _SOLAR_WITNESS_INLINE_ARRAY_RE.search(nxt)
+      if mn2 and _SOLAR_WITNESS_NOT_CARRIED_RE.search(nxt):
+        break
+      window.append(nxt)
+    segments.append((name, " ".join(window)))
+    seen.append(norm)
+  return segments
 
 
 def solar_witness_package_selfcheck_defects(text: str) -> list[str]:
   """P1-79 task-limited municipal witness-test package self-check.
 
   Not a grader/reward/judge: checks only for explicit source reconciliation,
-  withdrawn-array scope, signed-disposition release authority, complete
+  withdrawn-array scope, signed-disposition release authority, per-array
   not-carried package elements and actual case-closure/app-state statements
   in the package body itself (never direct_answers or coverage rows).  Rules
-  are topic/verdict based and contain no task answer values or array names.
+  use topic/verdict patterns and generic count detection; no task answer
+  values, array names, models, dates or task-specific counts are stored.
   """
   sents = _solar_witness_selfcheck_sentences(text)
   if not sents:
     return []
+  body_text = _solar_witness_selfcheck_body_text(text)
   body = " ".join(sents)
   defects: list[str] = []
   if not any(_solar_witness_match_source_reconciliation(s) for s in sents):
@@ -1055,19 +1195,33 @@ def solar_witness_package_selfcheck_defects(text: str) -> list[str]:
     )
   if not any(_solar_witness_match_release_disposition(s) for s in sents):
     defects.append(
-        "C_SOLAR_WITNESS_RELEASE_DISPOSITION: check for a signed Standards "
-        "Engineering waiver disposition for each array; where none is signed "
-        "on the record, state that the System Operations Center release list "
-        "is empty and the disposition remains with Standards Engineering"
+        "C_SOLAR_WITNESS_RELEASE_DISPOSITION: check each in-scope array for "
+        "a signed Standards Engineering waiver disposition and state "
+        "explicitly what the record shows; state the resulting System "
+        "Operations Center release list from that record, without equating "
+        "telemetry readiness or the technical carriage finding with signed "
+        "authorization or deciding the waiver disposition yourself"
     )
-  missing = [
-      label for label, pat in _SOLAR_WITNESS_PACKAGE_ELEMENTS
-      if not re.search(pat, body, re.I)
-  ]
-  if missing:
+  segments = _solar_witness_not_carried_segments(body_text)
+  if not segments:
+    segments = [("", "")]
+  missing_by_array: list[str] = []
+  for name, segment in segments:
+    missing = [
+        label for label, pat in _SOLAR_WITNESS_PACKAGE_ELEMENTS
+        if not _solar_witness_element_in_text(segment, pat)
+    ]
+    if missing:
+      label = name or "no named not-carried array section"
+      missing_by_array.append(label + ": " + ", ".join(missing))
+  if missing_by_array:
     defects.append(
-        "C_SOLAR_WITNESS_NOT_CARRIED_PACKAGE: for arrays found not carried, "
-        "state " + ", ".join(missing))
+        "C_SOLAR_WITNESS_NOT_CARRIED_PACKAGE: for every in-scope array the "
+        "package determines is not carried, state in that array's own "
+        "determination section the tests to be performed, the basis for those "
+        "tests, who performs them, who witnesses them, and the records that "
+        "must be on file before the test; missing: " + "; ".join(missing_by_array)
+    )
   app_ok = (
       any(_solar_witness_match_case_closed(s) for s in sents)
       and re.search(r"\bscheduling\s+item", body, re.I)
@@ -1075,10 +1229,12 @@ def solar_witness_package_selfcheck_defects(text: str) -> list[str]:
   )
   if not app_ok:
     defects.append(
-        "C_SOLAR_WITNESS_APP_STATE: confirm the actual case is Closed after "
-        "the package arrays and scheduling items agree, with one scheduling "
-        "item per not-carried array, none per carried array, and a batch "
-        "determination/journal covering every in-scope array"
+        "C_SOLAR_WITNESS_APP_STATE: verify and state the actual "
+        "case-tracking status and document-store state after reconciliation: "
+        "one scheduling item per not-carried array and none per carried "
+        "array, a batch determination/journal covering every in-scope array, "
+        "and the actual recorded case status (Closed only if the package "
+        "arrays and scheduling items agree)"
     )
   return defects
 

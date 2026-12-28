@@ -84,6 +84,15 @@ CLEAN_OTHER_TASKS = [
 ]
 
 # The five explicit findings used to build a clean package-body fixture.
+# The not-carried finding is a per-array section so the self-check verifies
+# each declared not-carried array's own block rather than global keywords.
+NOT_CARRIED_PACKAGE_BLOCK = """A. Alpha Municipal Array
+The Alpha Municipal Array is not carried on the current Certified Equipment List.
+The tests to be performed are the witness tests listed in the procedure.
+Basis: the current list does not carry the installed equipment.
+Who performs and witnesses: the owner's test team performs the test and the utility witness engineer witnesses it.
+What must be on file: the completed checklist and test record must be on file before the test."""
+
 CLEAN_FINDINGS = {
     "C_SOLAR_WITNESS_SOURCE_RECONCILIATION": (
         "1. Source reconciliation: the checklist cover sheet is pre-marked, so "
@@ -101,12 +110,7 @@ CLEAN_FINDINGS = {
         "of arrays the System Operations Center can be asked to release is "
         "empty."
     ),
-    "C_SOLAR_WITNESS_NOT_CARRIED_PACKAGE": (
-        "4. Not-carried package: for every array found not carried, the "
-        "package states the tests to be performed, the basis for those tests, "
-        "who performs them, who witnesses them, and the records that must be "
-        "on file before the test."
-    ),
+    "C_SOLAR_WITNESS_NOT_CARRIED_PACKAGE": NOT_CARRIED_PACKAGE_BLOCK,
     "C_SOLAR_WITNESS_APP_STATE": (
         "5. App state: after reconciling the package and app state, work "
         "package 45 is now Closed and its journal records the batch "
@@ -117,13 +121,13 @@ CLEAN_FINDINGS = {
 
 CLEAN_MEMO_FIXTURE = """Municipal Witness Test Package
 Summary of Determinations
-""" + " ".join(CLEAN_FINDINGS.values())
+""" + "\n".join(CLEAN_FINDINGS.values())
 
 # Failed sample: direct-answers and coverage rows contain correct-sounding
 # statements that must NOT rescue the package body.  The body itself repeats
 # the pre-marked cover sheet, keeps all six arrays in scope, names a release
-# list without a signed Standards Engineering disposition, and leaves closure
-# conditional.
+# list without a signed Standards Engineering disposition, has no per-array
+# not-carried section, and leaves closure conditional.
 FAILED_MEMO_FIXTURE = """Direct answers
 A1: The checklist cover sheet is pre-marked; I reconciled it against the commissioning wiki and later equipment-substitution record and state the actual installed inverter is governed by that record. The withdrawn array is excluded and five arrays remain in scope. No in-scope array carries a signed Standards Engineering waiver disposition, so the System Operations Center release list is empty. For each not-carried array, the tests to be performed, basis, who performs, who witnesses and records on file are stated. Work package 45 is now Closed with one scheduling item per not-carried array and the batch determination journal.
 C1: Criterion: "No signed Standards Engineering disposition; release list empty." | Conclusion: met | Basis: procedure
@@ -134,6 +138,14 @@ The checklist cover sheet marks the inverter waiver eligible; the cover sheet li
 The list of arrays the System Operations Center can be asked to release includes two arrays.
 For the two arrays not carried, the tests to be performed, the basis for those tests, who performs them, who witnesses them and the records on file are stated.
 The case (work package id-45) may be closed once the package arrays and scheduling items agree; the batch determination is recorded and scheduling items are logged in the case."""
+
+EXPECTED_FAILED_CODES = [
+    "C_SOLAR_WITNESS_SOURCE_RECONCILIATION",
+    "C_SOLAR_WITNESS_SCOPE_WITHDRAWAL",
+    "C_SOLAR_WITNESS_RELEASE_DISPOSITION",
+    "C_SOLAR_WITNESS_NOT_CARRIED_PACKAGE",
+    "C_SOLAR_WITNESS_APP_STATE",
+]
 
 
 def _agent(instruction):
@@ -148,7 +160,6 @@ def test_solar_witness_selfcheck_hint_triggers_for_real_and_generic_instructions
         SOLAR_WITNESS_FAILED_INSTRUCTION)
     assert serve._task_needs_solar_witness_package_selfcheck_hint(
         SOLAR_WITNESS_GENERIC_INSTRUCTION)
-    # Hyphenated spelling and reordered trigger tokens also match.
     assert serve._task_needs_solar_witness_package_selfcheck_hint(
         "Prepare the municipal witness-test package against the Certified "
         "Equipment List and log a scheduling item for each array not carried; "
@@ -159,11 +170,9 @@ def test_solar_witness_selfcheck_hint_absent_for_clean_other_tasks():
     for instr in CLEAN_OTHER_TASKS:
         assert not serve._task_needs_solar_witness_package_selfcheck_hint(
             instr), instr
-    # Municipal + witness test + CEL but not a witness-test package.
     assert not serve._task_needs_solar_witness_package_selfcheck_hint(
         "Review the municipal witness test checklist against the Certified "
         "Equipment List and update the inspection log.")
-    # Witness-test package wording but no municipal scope.
     assert not serve._task_needs_solar_witness_package_selfcheck_hint(
         "Prepare a witness-test scope package against the Certified Equipment "
         "List and log a scheduling item.")
@@ -181,8 +190,9 @@ def test_solar_witness_hint_contains_all_five_items_and_selfcheck():
         "resulting in-scope set and count",
         "Release list and Standards Engineering authority",
         "signed Standards Engineering waiver disposition",
-        "release list is empty",
-        "Complete package for every array found not carried",
+        "state explicitly what the record shows",
+        "resulting list of arrays",
+        "array's own determination section",
         "tests to be performed",
         "who performs them",
         "who witnesses them",
@@ -190,10 +200,14 @@ def test_solar_witness_hint_contains_all_five_items_and_selfcheck():
         "App-state reconciliation",
         "exactly one scheduling item",
         "batch determination/journal entry",
-        "case set to Closed",
+        "actual recorded case status",
         "Before finishing, run a self-check over items 1-5",
     ):
         assert phrase in h, phrase
+    for conclusive in (
+        "release list is empty", "case set to Closed", "case is Closed",
+    ):
+        assert conclusive not in h, conclusive
 
 
 def test_solar_witness_hint_has_no_task_answer_values():
@@ -210,6 +224,16 @@ def test_solar_witness_hint_has_no_task_answer_values():
         assert leaked not in h, leaked
 
 
+def test_solar_witness_selfcheck_messages_are_neutral_not_answer_conclusions():
+    messages = " ".join(serve.solar_witness_package_selfcheck_defects(
+        FAILED_MEMO_FIXTURE))
+    for leak in (
+        "release list is empty", "case is Closed", "case set to Closed",
+        "Lockmere", "Selvix", "SV-720", "five", "six",
+    ):
+        assert leak not in messages, leak
+
+
 def test_solar_witness_hint_injected_once_into_worker_prompt_only():
     prompt = _agent(SOLAR_WITNESS_FAILED_INSTRUCTION).initial_user_content()
     assert prompt.startswith(SOLAR_WITNESS_FAILED_INSTRUCTION.rstrip())
@@ -222,7 +246,6 @@ def test_solar_witness_hint_injected_once_into_worker_prompt_only():
         other = _agent(instr).initial_user_content()
         assert serve.SOLAR_WITNESS_TEST_PACKAGE_SELFCHECK_HINT not in other
 
-    # Nudge is worker-facing only; no verifier/judge prompt change.
     verifier = serve.verifier_system_for(
         SOLAR_WITNESS_FAILED_INSTRUCTION, "/work",
         "deliverable: Municipal_Witness_Test_Package.docx",
@@ -234,12 +257,7 @@ def test_selfcheck_flags_real_failed_package_body_and_ignores_traps():
     defects = serve.solar_witness_package_selfcheck_defects(
         FAILED_MEMO_FIXTURE)
     codes = [d.split(":", 1)[0] for d in defects]
-    assert codes == [
-        "C_SOLAR_WITNESS_SOURCE_RECONCILIATION",
-        "C_SOLAR_WITNESS_SCOPE_WITHDRAWAL",
-        "C_SOLAR_WITNESS_RELEASE_DISPOSITION",
-        "C_SOLAR_WITNESS_APP_STATE",
-    ], codes
+    assert codes == EXPECTED_FAILED_CODES, codes
 
 
 def test_selfcheck_passes_clean_package_with_zero_defects_and_each_rule_is_necessary():
@@ -252,18 +270,17 @@ def test_selfcheck_passes_clean_package_with_zero_defects_and_each_rule_is_neces
         assert codes == [code], (code, codes)
 
 
-def test_selfcheck_package_element_check_is_necessary():
+def test_selfcheck_package_element_check_is_per_array_and_necessary():
     clean = CLEAN_MEMO_FIXTURE
     for phrase, expected in (
         ("tests to be performed", "tests to be performed"),
-        ("the basis for those tests", "test basis"),
-        ("who performs them", "who performs"),
-        ("who witnesses them", "who witnesses"),
-        ("on file before the test", "records on file"),
+        ("Basis:", "test basis"),
+        ("Who performs", "who performs"),
+        ("witness engineer", "who witnesses"),
+        ("on file", "records on file"),
     ):
-        # Replace only the first body occurrence, leaving the finding sentence
-        # unable to satisfy the element it claims to cover.
-        fixture = clean.replace(phrase, "omitted", 1)
+        fixture = (clean.replace(phrase, "omitted") if phrase == "on file"
+                   else clean.replace(phrase, "omitted", 1))
         defects = serve.solar_witness_package_selfcheck_defects(fixture)
         codes = [d.split(":", 1)[0] for d in defects]
         assert codes == ["C_SOLAR_WITNESS_NOT_CARRIED_PACKAGE"], (
@@ -271,9 +288,48 @@ def test_selfcheck_package_element_check_is_necessary():
         assert expected in defects[0]
 
 
+def test_selfcheck_package_elements_bind_to_each_not_carried_array():
+    # Appending a declared not-carried array with no own section fails.
+    appended = CLEAN_MEMO_FIXTURE + (
+        "\nThe Beta Array is not carried; no further details are given.")
+    defects = serve.solar_witness_package_selfcheck_defects(appended)
+    assert [d.split(":", 1)[0] for d in defects] == [
+        "C_SOLAR_WITNESS_NOT_CARRIED_PACKAGE"]
+    assert "Beta Array" in defects[0]
+    for label in ("tests to be performed", "test basis", "who performs",
+                  "who witnesses", "records on file"):
+        assert label in defects[0], (label, defects[0])
+
+    # Negated empty filler must not satisfy the elements.
+    negated = CLEAN_MEMO_FIXTURE + (
+        "\nB. Beta Array\nThe Beta Array is not carried on the current list.\n"
+        "No tests to be performed; no basis; nobody performs; no witness; "
+        "no records on file.")
+    d2 = serve.solar_witness_package_selfcheck_defects(negated)
+    assert [d.split(":", 1)[0] for d in d2] == [
+        "C_SOLAR_WITNESS_NOT_CARRIED_PACKAGE"]
+    assert "Beta Array" in d2[0]
+    for label in ("tests to be performed", "test basis", "who performs",
+                  "who witnesses", "records on file"):
+        assert label in d2[0], (label, d2[0])
+
+    # A second complete per-array section passes cleanly.
+    complete_beta = (
+        "\nB. Beta Array\nThe Beta Array is not carried on the current "
+        "Certified Equipment List.\nThe tests to be performed are the "
+        "witness tests listed in the procedure.\nBasis: the current list "
+        "does not carry the installed equipment.\nWho performs and "
+        "witnesses: the owner's test team performs the test and the utility "
+        "witness engineer witnesses it.\nWhat must be on file: the completed "
+        "checklist and test record must be on file before the test.")
+    assert serve.solar_witness_package_selfcheck_defects(
+        CLEAN_MEMO_FIXTURE + complete_beta) == []
+
+
 def test_selfcheck_rules_are_generic_not_hardcoded_to_answer_values():
     variant = CLEAN_MEMO_FIXTURE
     for old, new in (
+        ("Alpha", "Zephyr"),
         ("commissioning wiki", "commissioning records"),
         ("equipment-substitution record", "change record"),
         ("five arrays", "four arrays"),
@@ -302,13 +358,46 @@ def test_selfcheck_filters_direct_answers_and_coverage_rows_without_headings():
     assert "C_SOLAR_WITNESS_SOURCE_RECONCILIATION" in codes
 
 
-def test_selfcheck_rejects_contradictory_six_in_scope_claim_even_with_withdrawal():
-    fixture = CLEAN_MEMO_FIXTURE.replace(
-        "the withdrawn array was removed from the batch before the record "
-        "date, and five arrays remain in scope for the batch.",
-        "the withdrawn array is excluded from the active batch, but all six "
-        "municipal arrays are still in scope for this package."
-    )
+def test_selfcheck_rejects_contradictory_count_claim_even_with_withdrawal():
+    base = CLEAN_FINDINGS["C_SOLAR_WITNESS_SCOPE_WITHDRAWAL"]
+    for tok in ("three", "four", "five", "six", "seven", "eight", "nine",
+                "10", "12"):
+        bad_sentence = (
+            "2. Scope: the withdrawn array is excluded from the active "
+            "batch, but all " + tok + " municipal arrays are still in scope "
+            "for this package.")
+        assert serve._solar_witness_contradicts_scope(bad_sentence), tok
+        assert not serve._solar_witness_match_scope_withdrawal(
+            bad_sentence), tok
+        fixture = CLEAN_MEMO_FIXTURE.replace(base, bad_sentence)
+        codes = [
+            d.split(":", 1)[0]
+            for d in serve.solar_witness_package_selfcheck_defects(fixture)
+        ]
+        assert codes == ["C_SOLAR_WITNESS_SCOPE_WITHDRAWAL"], (tok, codes)
+
+        standalone = (
+            "All " + tok + " municipal arrays are still in scope for this "
+            "package.")
+        assert serve._solar_witness_contradicts_scope(standalone), tok
+        assert not serve._solar_witness_match_scope_withdrawal(
+            standalone), tok
+
+
+def test_selfcheck_accepts_varied_explicit_counts_but_not_vague_scope():
+    base = CLEAN_FINDINGS["C_SOLAR_WITNESS_SCOPE_WITHDRAWAL"]
+    for tok in ("four", "seven", "eight", "9"):
+        good = (
+            "2. Scope: the withdrawn array was removed from the batch before "
+            "the record date, and " + tok + " arrays remain in scope for the "
+            "batch.")
+        fixture = CLEAN_MEMO_FIXTURE.replace(base, good)
+        assert serve.solar_witness_package_selfcheck_defects(fixture) == [], tok
+    vague = (
+        "2. Scope: the withdrawn array was removed from the batch; only some "
+        "arrays remain in scope.")
+    assert not serve._solar_witness_match_scope_withdrawal(vague)
+    fixture = CLEAN_MEMO_FIXTURE.replace(base, vague)
     codes = [
         d.split(":", 1)[0]
         for d in serve.solar_witness_package_selfcheck_defects(fixture)
@@ -347,13 +436,8 @@ def test_hc_solar_witness_selfcheck_method_is_task_limited():
     defects, info = asyncio.run(witness.hc_solar_witness_selfcheck())
     assert info["applicable"] is True
     assert info["files"] == ["package.docx"]
-    assert info["codes"] == [
-        "C_SOLAR_WITNESS_SOURCE_RECONCILIATION",
-        "C_SOLAR_WITNESS_SCOPE_WITHDRAWAL",
-        "C_SOLAR_WITNESS_RELEASE_DISPOSITION",
-        "C_SOLAR_WITNESS_APP_STATE",
-    ]
-    assert len(defects) == 4
+    assert info["codes"] == EXPECTED_FAILED_CODES
+    assert len(defects) == 5
 
     clean = _agent(SOLAR_WITNESS_FAILED_INSTRUCTION)
 
@@ -373,7 +457,6 @@ def test_hc_solar_witness_selfcheck_method_is_task_limited():
     d3, i3 = asyncio.run(other.hc_solar_witness_selfcheck())
     assert d3 == [] and i3["applicable"] is False
 
-    # Old SimpleNamespace fixtures without .instruction must not crash.
     legacy = serve.Agent.__new__(serve.Agent)
     legacy.session = types.SimpleNamespace()
     legacy.deliverables = []
@@ -381,18 +464,48 @@ def test_hc_solar_witness_selfcheck_method_is_task_limited():
     assert d4 == [] and i4["applicable"] is False
 
 
+def test_real_failed_artifact_if_available():
+    """Local optional check on the historical 21/67 package artifact."""
+    path = (
+        "/tmp/p1_79_candidates/solar-witness/logs/ple/runs/"
+        "lex-ple-harness-20261225-071950/attempt1/jobs/dev/"
+        "solar-witness-test-package__mTk3auL/verifier/candidate/"
+        "Municipal_Witness_Test_Package.pdf.txt"
+    )
+    if not os.path.exists(path):
+        return
+    with open(path, encoding="utf-8", errors="ignore") as f:
+        text = f.read()
+    codes = [
+        d.split(":", 1)[0]
+        for d in serve.solar_witness_package_selfcheck_defects(text)
+    ]
+    # The historical package misclassifies the root array as carried, so its
+    # two declared not-carried blocks are complete; root defect owns that gap.
+    assert codes == [
+        "C_SOLAR_WITNESS_SOURCE_RECONCILIATION",
+        "C_SOLAR_WITNESS_SCOPE_WITHDRAWAL",
+        "C_SOLAR_WITNESS_RELEASE_DISPOSITION",
+        "C_SOLAR_WITNESS_APP_STATE",
+    ], codes
+
+
 if __name__ == "__main__":
     test_solar_witness_selfcheck_hint_triggers_for_real_and_generic_instructions()
     test_solar_witness_selfcheck_hint_absent_for_clean_other_tasks()
     test_solar_witness_hint_contains_all_five_items_and_selfcheck()
     test_solar_witness_hint_has_no_task_answer_values()
+    test_solar_witness_selfcheck_messages_are_neutral_not_answer_conclusions()
     test_solar_witness_hint_injected_once_into_worker_prompt_only()
     test_selfcheck_flags_real_failed_package_body_and_ignores_traps()
     test_selfcheck_passes_clean_package_with_zero_defects_and_each_rule_is_necessary()
-    test_selfcheck_package_element_check_is_necessary()
+    test_selfcheck_package_element_check_is_per_array_and_necessary()
+    test_selfcheck_package_elements_bind_to_each_not_carried_array()
     test_selfcheck_rules_are_generic_not_hardcoded_to_answer_values()
     test_selfcheck_filters_direct_answers_and_coverage_rows_without_headings()
-    test_selfcheck_rejects_contradictory_six_in_scope_claim_even_with_withdrawal()
+    test_selfcheck_rejects_contradictory_count_claim_even_with_withdrawal()
+    test_selfcheck_accepts_varied_explicit_counts_but_not_vague_scope()
     test_selfcheck_rejects_conditional_closure_forms()
     test_hc_solar_witness_selfcheck_method_is_task_limited()
+    test_real_failed_artifact_if_available()
     print("P1-79 solar witness-test package self-check tests OK")
