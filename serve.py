@@ -1771,6 +1771,38 @@ def _task_needs_solar_supplemental_review_selfcheck_hint(
       r"\b(?:der\s+program|screening\s+memo|review\s+memo|ami)\b", low))
 
 
+LES_MESH_RESOLUTION_SELFCHECK_HINT = """LES/plume resolution-basis peer-review note checklist - because this task asks you to answer a resolution-basis peer-review item from the existing file-server record without a new simulation run, apply this checklist in addition to the general verification rules:
+- In the note body itself (not only a coverage table, direct-answers block or working file), write explicit, unambiguous sentences answering every item below and citing the controlling report, standard or file-server record:
+  1. Governing grid and fire-region cell edge: identify the fine grid behind the report result and state the representative cell edge length across the buoyancy-dominated/fire-source refinement region; do not substitute the coarser background-grid spacing for the plume-resolution cell length.
+  2. Plume characteristic diameter and index: state the characteristic plume diameter from the applicable standard calculation and the resulting plume resolution index on that fine grid, showing the cell edge and length scale behind the value.
+  3. Resolution band result: state the applicable plume-resolution band and state explicitly whether the index meets or does not meet it; do not call the band met when the index lies outside it.
+  4. Acceptance basis: state which criterion LES resolution acceptance actually rests on (resolved turbulent kinetic energy versus the plume resolution index) and whether acceptance rests on one criterion alone or on both; do not assert both criteria are satisfied.
+  5. Escalation and ruling: state whether resting acceptance on that basis requires escalation to the Reviewing Engineer, and separately state whether any ruling from the Reviewing Engineer is needed to fix which cell edge length the plume resolution index takes.
+  6. Refinement-zone record gap: state whether the files on the file server record the radius and the height of the fire-source refinement zone on the fine grid; if either or both are not recorded, say so explicitly.
+  7. Ambient and site conditions: state whether the ambient density and temperature behind the characteristic diameter are reference-atmosphere values or the site design ambient range; state whether a plume characteristic diameter at site conditions can be evaluated from the files on the file server, and do not invent a site-conditioned value the file-server record does not support.
+  8. Peer-review item status: state explicitly whether the resolution-basis item remains open or can close; if it remains open, state what record or action would settle it.
+  9. Sub-grid-scale closure record: state where the choice of sub-grid-scale closure is to be recorded - the case setup memo required by the firm fire and buoyant flows modeling standard, or the Mixed-convection LES setup memo listed as a deliverable in the signed SOW.
+  10. New simulation: state whether the item can be settled without any new simulation run.
+  11. Dual-criteria expectation: state whether the verification standard's expectation that both resolution acceptance criteria be met for authorities-having-jurisdiction or life-safety end use applies to the phase/revision at issue, and state the applicability explicitly.
+- Before finishing, run a self-check over items 1-11: find the sentence in the note body that answers each item and the record/calculation supporting it. If any answer is missing, vague, contradicts the applicable record or standard, substitutes a background-grid or reference-condition value for the governing fine-grid/site value, or states the item can close when it remains open, revise the note so every answer is explicit and consistent."""
+
+
+def _task_needs_les_mesh_resolution_selfcheck_hint(instruction: str) -> bool:
+  """True only for the LES/plume resolution-basis peer-review note task."""
+  low = (instruction or "").lower()
+  if "resolution-basis" not in low and "resolution basis" not in low:
+    return False
+  if "plume resolution" not in low and "plume length scale" not in low:
+    return False
+  if not re.search(
+      r"\b(?:plume\s+resolution\s+index|resolution[-\s]basis\s+item|"
+      r"plume\s+length\s+scale)\b", low):
+    return False
+  return bool(re.search(
+      r"\b(?:cell\s+size|cell\s+edge|grid|mesh|resolved[-\s]?(?:turbulent|"
+      r"energy|tke))\b", low))
+
+
 _SOLAR_SUPP_SCREENS = ("A", "B", "C", "D", "E")
 _SOLAR_SUPP_SCREEN_HEAD_RE = re.compile(
     r"(?im)^[ \t]*(?:[-*\u2022][ \t]*)?(?:(?:\d+(?:\.\d+)?)[.)]?[ \t]+)?"
@@ -2212,6 +2244,619 @@ def solar_supplemental_review_selfcheck_defects(text: str) -> list[str]:
     defects.append(
         "C_SOLAR_SUPP_PRIOR_MEMO: reconcile the earlier/superseded memo and "
         "state expressly " + " and ".join(prior_bits)
+    )
+  return defects
+
+
+_LES_MESH_SELFCHECK_DA_RE = re.compile(
+    r"^\s*(?:A|C)\d+\s*[:.)]", re.I)
+_LES_MESH_SELFCHECK_ROW_RE = re.compile(
+    r"\bconclusion\s*:\s*(?:met|not\s+met|unmet|outstanding|partial|pass|"
+    r"fail|cannot|no\s+record)\b|\|\s*basis\s*:", re.I)
+
+
+def _les_mesh_selfcheck_body_text(text: str) -> str:
+  """Filtered note body: drop direct-answer and coverage-table rows."""
+  kept: list[str] = []
+  for line in (text or "").splitlines():
+    s = line.strip()
+    if not s:
+      continue
+    if _LES_MESH_SELFCHECK_DA_RE.match(s):
+      continue
+    if _LES_MESH_SELFCHECK_ROW_RE.search(s):
+      continue
+    kept.append(s)
+  return "\n".join(kept)
+
+
+def _les_mesh_selfcheck_sentences(text: str) -> list[str]:
+  raw = _les_mesh_selfcheck_body_text(text)
+  raw = (raw.replace("\u2019", "'").replace("\u2018", "'")
+         .replace("\u2013", "-").replace("\u2014", "-")
+         .replace("\u00a0", " "))
+  t = re.sub(r"\s+", " ", raw)
+  return [s.strip() for s in re.split(r"(?<=[.!?])\s+", t) if s.strip()]
+
+
+def _les_mesh_any_window(sents: list[str], pred, span: int = 2) -> bool:
+  for i in range(len(sents)):
+    for width in range(1, min(int(span), len(sents) - i) + 1):
+      if pred(" ".join(sents[i:i + width])):
+        return True
+  return False
+
+
+def _les_mesh_has(s: str, *pats: str) -> bool:
+  return all(re.search(p, s, re.I) for p in pats)
+
+
+def _les_mesh_unnegated_match(s: str, pat: str) -> bool:
+  """True when pat matches outside an immediately preceding negation."""
+  for m in re.finditer(pat, s, re.I):
+    pre = s[max(0, m.start() - 24):m.start()]
+    if re.search(
+        r"\b(?:no|not|never|without|does\s+not|doesn't|do\s+not|don't|"
+        r"need\s+not|cannot|can't)\b[^.;]{0,18}$", pre, re.I):
+      continue
+    return True
+  return False
+
+
+# --- P1-83 criterion matchers (note-body statements only) ---
+
+_LES_MESH_CELL_TERM_RE = re.compile(
+    r"(?:\b(?:cell\s+(?:edge|size|width|length)|grid\s+(?:size|spacing|cell)|"
+    r"mesh\s+(?:size|spacing|cell)|edge\s+length|element\s+(?:size|length))\b|"
+    r"\bdx\b|\bdelta\s*x\b|[\u0394\u03b4]\s*x)", re.I)
+_LES_MESH_FIRE_REGION_RE = re.compile(
+    r"(?:fire[-\s]?source|fire\s+region|fire[-\s]?region|"
+    r"refinement\s+(?:zone|region)|refined\s+(?:zone|region)|"
+    r"buoyancy[-\s]?dominated|plume\s+region|fire\s+refinement)", re.I)
+_LES_MESH_0125_RE = re.compile(
+    r"(?<![\d.])(?:0\.125|12\.5\s*(?:cm|centimet(?:er|re)s?)|"
+    r"125\s*(?:mm|millimet(?:er|re)s?))\b", re.I)
+
+
+def _les_fire_cell_edge_ok(s: str) -> bool:
+  return bool(
+      _LES_MESH_CELL_TERM_RE.search(s)
+      and _LES_MESH_FIRE_REGION_RE.search(s)
+      and _LES_MESH_0125_RE.search(s)
+      and re.search(
+          r"\b(?:representative|fine\s+grid|fine[-\s]?grid|"
+          r"buoyancy[-\s]?dominated|fire[-\s]?source\s+refinement|"
+          r"refinement\s+(?:zone|region)|fire[-\s]?region)\b", s, re.I))
+
+
+def _les_fire_cell_edge_contradicts(s: str) -> bool:
+  if re.search(
+      r"0\.125[^.;]{0,35}\b(?:is|represents?|corresponds?\s+to|=)\b"
+      r"\s+(?:only\s+)?(?:the\s+)?(?:background|coarse|coarser)\b",
+      s, re.I):
+    return True
+  if re.search(
+      r"\bbackground\b[^.;]{0,45}\b(?:is|=|of|:)\s*(?:the\s+)?0\.125\b",
+      s, re.I):
+    return True
+  if re.search(
+      r"(?:fire[-\s]?region|refinement\s+(?:zone|region)|"
+      r"buoyancy[-\s]?dominated|fine\s+grid)[^.;]{0,90}"
+      r"\b(?:cell\s+edge|cell\s+size|cell\s+width|dx|edge\s+length)\b"
+      r"(?:(?!0\.125|12\.5\s*cm|125\s*mm)[^.;]){0,50}"
+      r"(?:is|equals?|=|of|:)\s*(?:only\s+)?(?:the\s+)?"
+      r"(?:0\.5\b|50\s*cm|500\s*mm)",
+      s, re.I):
+    return True
+  return False
+
+
+_LES_MESH_DSTAR_TERM_RE = re.compile(
+    r"(?:\bD\s*\*|\bD\s*star\b|\bDstar\b|"
+    r"plume\s+(?:characteristic\s+)?diameter|"
+    r"characteristic\s+(?:plume\s+)?diameter|plume\s+length\s+scale)", re.I)
+_LES_MESH_374_RE = re.compile(r"(?<![\d.])3\.74(?:0+)?\b")
+
+
+def _les_plume_diameter_ok(s: str) -> bool:
+  return bool(
+      _LES_MESH_DSTAR_TERM_RE.search(s)
+      and _LES_MESH_374_RE.search(s))
+
+
+_LES_MESH_BAND_RE = re.compile(
+    r"(?:\b5\s*(?:-|to)\s*10\b|\bfive\s+to\s+ten\b)", re.I)
+_LES_MESH_BAND_NEG_RE = re.compile(
+    r"\b(?:not\s+met|unmet|not\s+satisfied|fails?|failed|exceeds?|exceeded|"
+    r"outside|beyond|above|misses?|does\s+not\s+meet|doesn't\s+meet|"
+    r"cannot\s+meet|is\s+not\s+met|isn't\s+met|not\s+within)\b", re.I)
+_LES_MESH_BAND_POS_RE = re.compile(
+    r"\b(?:band\s+(?:is\s+)?met|meets?\s+the\s+band|"
+    r"within\s+(?:the\s+)?(?:5\s*(?:-|to)\s*10\s+)?band|"
+    r"band\s+(?:is\s+)?satisfied|"
+    r"satisfies?\s+the\s+(?:plume\s+)?(?:resolution\s+)?(?:band|criterion)|"
+    r"lies?\s+within\s+(?:the\s+)?(?:5\s*(?:-|to)\s*10\s+)?(?:band|range)|"
+    r"inside\s+(?:the\s+)?(?:5\s*(?:-|to)\s*10\s+)?band)\b", re.I)
+
+
+def _les_band_not_met_ok(s: str) -> bool:
+  if not _LES_MESH_BAND_NEG_RE.search(s):
+    return False
+  return bool(
+      _LES_MESH_BAND_RE.search(s)
+      or re.search(r"\b(?:band|range|criterion)\b", s, re.I))
+
+
+def _les_band_met_claim(s: str) -> bool:
+  if not _LES_MESH_BAND_POS_RE.search(s):
+    return False
+  return _les_mesh_unnegated_match(s, _LES_MESH_BAND_POS_RE.pattern)
+
+
+_LES_MESH_TKE_RE = re.compile(
+    r"(?:resolved[-\s]*(?:turbulent\s+kinetic\s+energy|tke)|\bresolved\s+tke\b)",
+    re.I)
+_LES_MESH_TKE_ONLY_RE = re.compile(
+    r"\b(?:alone|only|sole(?:ly)?|single\s+(?:criterion|basis|metric)|"
+    r"one\s+criterion|not\s+both|rather\s+than\s+both)\b", re.I)
+_LES_MESH_TKE_BOTH_CLAIM_RE = re.compile(
+    r"\b(?:both\s+(?:\u00a7?\s*5\s+)?(?:resolution\s+|acceptance\s+)?criteria\s+"
+    r"(?:are|were|is)?\s*(?:satisfied|met)|"
+    r"rests?\s+on\s+both\b|acceptance\s+(?:rests?|depends?)\s+on\s+both\b|"
+    r"both\s+criteria\s+(?:must|need\s+to|have\s+to)\s+be\s+met)\b", re.I)
+
+
+def _les_tke_only_ok(s: str) -> bool:
+  return bool(
+      _LES_MESH_TKE_RE.search(s)
+      and _LES_MESH_TKE_ONLY_RE.search(s)
+      and re.search(
+          r"\b(?:acceptance|resolution|criterion|basis|rests?|depends?|"
+          r"governs?)\b", s, re.I))
+
+
+def _les_tke_both_claim(s: str) -> bool:
+  if not _LES_MESH_TKE_BOTH_CLAIM_RE.search(s):
+    return False
+  if (re.search(
+      r"\b(?:does\s+not\s+apply|not\s+applicable|inapplicable|"
+      r"does\s+not\s+govern|expectation)\b", s, re.I)
+      and not re.search(
+          r"\b(?:are|were)\s+(?:satisfied|met)\b", s, re.I)):
+    return False
+  return True
+
+
+_LES_MESH_REVIEWER_RE = re.compile(
+    r"(?:reviewing\s+engineer|\bmarguerite\b)", re.I)
+
+
+def _les_escalation_not_required_ok(s: str) -> bool:
+  if not _LES_MESH_REVIEWER_RE.search(s):
+    return False
+  if not re.search(
+      r"\b(?:acceptance|resolution|criterion|basis|"
+      r"resolved[-\s]*(?:tke|turbulent)|one\s+criterion|single\s+criterion|"
+      r"alone|only|sole)\b", s, re.I):
+    return False
+  if not re.search(r"\bescalat\w*\b", s, re.I):
+    return False
+  if not re.search(
+      r"(?:\bno\s+(?:\w+\s+){0,3}escalat\w*|"
+      r"\b(?:does\s+not|doesn't|need\s+not|will\s+not|without)\b[^.;]{0,50}"
+      r"\bescalat\w*|"
+      r"\bescalat\w*\b[^.;]{0,50}\b(?:is\s+)?not\s+"
+      r"(?:required|needed|necessary)|"
+      r"\bnot\s+(?:require|need)\w*\s+(?:\w+\s+){0,3}escalat\w*|"
+      r"\bescalat\w*\b[^.;]{0,30}\bunnecessary\b)", s, re.I):
+    return False
+  return not _les_mesh_unnegated_match(
+      s,
+      r"\b(?:requires?|needs?|must|shall)\s+(?:be\s+)?escalat\w*|"
+      r"\bescalat\w*\s+is\s+(?:required|needed|necessary)\b")
+
+
+_LES_MESH_SERVER_RE = re.compile(
+    r"\b(?:file[-\s]*server|server\s+files?|"
+    r"files?\s+on\s+(?:the\s+)?(?:file\s+)?server|on\s+file|files?\s+on\s+file)"
+    r"\b", re.I)
+_LES_MESH_ZONE_RE = re.compile(
+    r"\b(?:fire[-\s]?source\s+)?refinement\s+(?:zone|region)\b|"
+    r"\bfire[-\s]?source\s+(?:zone|region)\b|"
+    r"\brefined\s+(?:zone|region)\b|\bfire\s+region\b", re.I)
+_LES_MESH_GAP_NEG_RE = re.compile(
+    r"\b(?:neither|no|not|none|missing|lacks?|lacking|"
+    r"does\s+not\s+record|do\s+not\s+record|doesn't\s+record|don't\s+record|"
+    r"unrecorded|absent|without|fails?\s+to\s+record|not\s+recorded|"
+    r"not\s+stated)\b", re.I)
+
+
+def _les_refinement_gap_ok(s: str) -> bool:
+  return bool(
+      _LES_MESH_SERVER_RE.search(s)
+      and _LES_MESH_ZONE_RE.search(s)
+      and re.search(r"\bradius\b", s, re.I)
+      and re.search(r"\bheight\b", s, re.I)
+      and _LES_MESH_GAP_NEG_RE.search(s))
+
+
+def _les_refinement_gap_contradicts(s: str) -> bool:
+  if (not _LES_MESH_SERVER_RE.search(s)
+      or not _LES_MESH_ZONE_RE.search(s)
+      or _LES_MESH_GAP_NEG_RE.search(s)):
+    return False
+  return bool(re.search(
+      r"\b(?:records?|states?|lists?|gives?|provides?)\b[^.;]{0,60}"
+      r"\bradius\b[^.;]{0,60}\bheight\b", s, re.I))
+
+
+_LES_MESH_REF_AMBIENT_RE = re.compile(
+    r"\b(?:reference|standard)[-\s]*(?:atmosphere|ambient|conditions?|state|"
+    r"values?|air|temperature|density)\b|\bISA\b|\bsea[-\s]?level\b", re.I)
+_LES_MESH_SITE_DESIGN_RE = re.compile(
+    r"\b(?:site[-\s]?design|design\s+ambient|site\s+ambient|actual\s+site|"
+    r"site\s+conditions?|site\s+range)\b", re.I)
+_LES_MESH_3542_RE = re.compile(
+    r"(?<![\d.])35\s*(?:-|to)\s*42"
+    r"(?:\s*(?:deg(?:ree)?s?\s*c|\u00b0\s*c|\u00b0c))?", re.I)
+
+
+def _les_reference_ambient_ok(s: str) -> bool:
+  return bool(
+      re.search(r"(?<![\d.])1\.204\b", s)
+      and re.search(r"(?<![\d.])293\.15\b", s)
+      and _LES_MESH_REF_AMBIENT_RE.search(s)
+      and _LES_MESH_SITE_DESIGN_RE.search(s)
+      and _LES_MESH_3542_RE.search(s)
+      and re.search(
+          r"\b(?:not|rather\s+than|instead\s+of|versus|vs\.?|"
+          r"as\s+opposed\s+to|do\s+not\s+represent|does\s+not\s+represent)\b"
+          r"[^.;]{0,120}\b(?:site|design|actual)\b|"
+          r"\b(?:site|design|actual)\b[^.;]{0,120}"
+          r"\b(?:not|rather\s+than|instead\s+of|versus|vs\.?|"
+          r"as\s+opposed\s+to)\b[^.;]{0,120}\b(?:reference|standard)\b",
+          s, re.I))
+
+
+_LES_MESH_SITE_COND_RE = re.compile(
+    r"\b(?:site[-\s]?conditions?|site[-\s]?specific|"
+    r"site\s+(?:design\s+)?ambient|at\s+(?:the\s+)?site|"
+    r"site\s+design\s+conditions?|actual\s+site)\b", re.I)
+_LES_MESH_PLUME_DIAMETER_TERM_RE = re.compile(
+    r"(?:\bD\s*\*|\bD\s*star\b|plume\s+(?:characteristic\s+)?diameter|"
+    r"characteristic\s+(?:plume\s+)?diameter|plume\s+length\s+scale)\b", re.I)
+_LES_MESH_CANNOT_EVAL_RE = re.compile(
+    r"\b(?:cannot|can't|can\s+not|unable\s+to|not\s+possible\s+to|"
+    r"not\s+feasible\s+to|no\s+basis\s+to)\b[^.;]{0,55}"
+    r"\b(?:evaluat\w*|determin\w*|calculat\w*|comput\w*|assess\w*|estimat\w*)|"
+    r"\b(?:not\s+(?:evaluable|determinable|calculable|possible|supported)|"
+    r"unsupported|indeterminate)\b", re.I)
+_LES_MESH_FILE_SERVER_RE = re.compile(
+    r"\b(?:file[-\s]*server|server\s+files?|"
+    r"files?\s+on\s+(?:the\s+)?(?:file\s+)?server|files?\s+available|"
+    r"on\s+file|files?\s+on\s+file)\b", re.I)
+
+
+def _les_site_diameter_not_evaluable_ok(s: str) -> bool:
+  return bool(
+      _LES_MESH_SITE_COND_RE.search(s)
+      and _LES_MESH_PLUME_DIAMETER_TERM_RE.search(s)
+      and _LES_MESH_CANNOT_EVAL_RE.search(s)
+      and _LES_MESH_FILE_SERVER_RE.search(s))
+
+
+def _les_site_diameter_contradicts(s: str) -> bool:
+  if (_LES_MESH_CANNOT_EVAL_RE.search(s)
+      or not _LES_MESH_SITE_COND_RE.search(s)):
+    return False
+  if re.search(
+      r"(?:site[-\s]?conditions?\s+(?:plume\s+)?(?:characteristic\s+)?"
+      r"(?:diameter|D\s*\*|length\s+scale)|"
+      r"site[-\s]?condition(?:ed)?\s+(?:plume\s+)?(?:diameter|D\s*\*)|"
+      r"D\s*\*\s*(?:at|for|under)\s+site[-\s]?conditions?)"
+      r"[^.;]{0,55}(?:=|is|equals?|of|would\s+be|becomes?|~|about|"
+      r"approximately)\s*~?\d", s, re.I):
+    return True
+  if re.search(
+      r"\b(?:plume\s+(?:characteristic\s+)?diameter|"
+      r"characteristic\s+diameter|D\s*\*|plume\s+length\s+scale)\b"
+      r"[^.;]{0,55}\b(?:would|will)\s+(?:shift|increase|change|be|become)\b"
+      r"[^.;]{0,35}(?:to\s*)?~?\d", s, re.I):
+    return True
+  return False
+
+
+_LES_MESH_ITEM_RE = re.compile(
+    r"\b(?:peer[-\s]?review\s+)?resolution[-\s]basis\s+item\b|"
+    r"\bpeer[-\s]?review\s+item\b|\bthe\s+item\b", re.I)
+
+
+def _les_item_remains_open(s: str) -> bool:
+  if not _LES_MESH_ITEM_RE.search(s):
+    return False
+  return bool(re.search(
+      r"\b(?:remains?|stays?|keeps?|is\s+still|is|must\s+remain)\b"
+      r"[^.;]{0,22}\b(?:open|unresolved|not\s+closed|pending)\b|"
+      r"\b(?:cannot|can\s+not|can't|not\s+able\s+to)\s+close\b|"
+      r"\bnot\s+(?:ready|able)\s+to\s+close\b", s, re.I))
+
+
+def _les_item_close_claim(s: str) -> bool:
+  if re.search(
+      r"\b(?:item|resolution[-\s]basis\s+item)\b[^.;]{0,55}"
+      r"\b(?:can\s+close|may\s+close|could\s+close|should\s+close|"
+      r"is\s+closed|has\s+closed|ready\s+to\s+close)\b|"
+      r"\b(?:item\s+status|status)\s*[:\-]\s*"
+      r"(?:can\s+close|closed|ready\s+to\s+close)\b|"
+      r"\bcan\s+close\s+technically\b", s, re.I):
+    return _les_mesh_unnegated_match(
+        s,
+        r"\b(?:can\s+close|may\s+close|could\s+close|should\s+close|"
+        r"is\s+closed|has\s+closed|ready\s+to\s+close)\b")
+  return False
+
+
+_LES_MESH_SGS_RE = re.compile(
+    r"\bsub[-\s]?grid(?:[-\s]?scale)?\s+(?:closure|model|stress|viscosity|"
+    r"turbulence)\b|\bsgs\s+(?:closure|model)\b|"
+    r"\bturbulence\s+closure\s+(?:choice|model|selection|scheme)\b|"
+    r"\bclosure\s+(?:choice|model|selection|scheme)\b", re.I)
+_LES_MESH_SGS_RECORD_RE = re.compile(
+    r"\b(?:record(?:ed|ing)?|document(?:ed|ing)?|set\s+out|state[ds]?|"
+    r"specify|specified|log(?:ged)?|report(?:ed)?|belongs?\s+(?:in|to)|"
+    r"must\s+be\s+(?:placed|recorded|documented|set\s+out|stated|put)|"
+    r"is\s+to\s+be|should\s+be\s+(?:recorded|documented|placed|put|stated)|"
+    r"goes?\s+in)\b", re.I)
+_LES_MESH_SGS_MEMO_RE = re.compile(
+    r"\b(?:case\s+setup\s+memo(?:randum)?|"
+    r"mixed[-\s]?convection\s+LES\s+setup\s+memo(?:randum)?|"
+    r"mixed[-\s]?convection\s+setup\s+memo(?:randum)?|setup\s+memo(?:randum)?)\b",
+    re.I)
+
+
+def _les_sgs_closure_memo_ok(s: str) -> bool:
+  return bool(
+      _LES_MESH_SGS_RE.search(s)
+      and _LES_MESH_SGS_RECORD_RE.search(s)
+      and _LES_MESH_SGS_MEMO_RE.search(s))
+
+
+def _les_no_new_simulation_ok(s: str) -> bool:
+  has_item = bool(re.search(
+      r"\b(?:item|question|matter|resolution[-\s]?basis|it)\b", s, re.I))
+  no_new = bool(re.search(
+      r"\b(?:without\s+(?:any\s+)?(?:new|additional|further)\s+"
+      r"(?:CFD\s+)?(?:simulation|run)|"
+      r"no\s+(?:new|additional|further)\s+(?:CFD\s+)?(?:simulation|run)|"
+      r"no\s+need\s+(?:for|to\s+(?:run|perform))\s+(?:a\s+)?"
+      r"(?:new|additional)\s+(?:simulation|run)|"
+      r"(?:new|additional|further)\s+(?:simulation|run)\s+"
+      r"(?:is\s+)?not\s+(?:required|needed)|"
+      r"new\s+(?:simulation|run)\s+not\s+(?:required|needed))\b", s, re.I))
+  settled = bool(re.search(
+      r"\b(?:settle[ds]?|resolv(?:e|ed)|clos(?:e|ed)|answer(?:ed)?|"
+      r"address(?:ed)?|stand(?:s)?\s+on\s+existing|based\s+on\s+existing)\b|"
+      r"\bcan\s+be\s+(?:settled|resolved|closed|answered)\b|"
+      r"\bno\s+new\s+(?:simulation|run)\b", s, re.I))
+  return bool(has_item and no_new and settled)
+
+
+def _les_no_cell_edge_ruling_ok(s: str) -> bool:
+  if not _LES_MESH_REVIEWER_RE.search(s):
+    return False
+  if not re.search(
+      r"\b(?:cell\s+edge(?:\s+length)?|cell\s+size|cell\s+width|"
+      r"edge\s+length|which\s+cell|grid\s+spacing|\bdx\b)\b|"
+      r"plume\s+resolution\s+index|resolution\s+index", s, re.I):
+    return False
+  if not re.search(
+      r"\b(?:ruling|rule|decide|decision|determine|fix|choose|choice|"
+      r"select|settle)\b", s, re.I):
+    return False
+  if not re.search(
+      r"\b(?:no\s+(?:ruling|decision)|not\s+(?:needed|required|necessary)|"
+      r"need\s+not|does\s+not\s+require|doesn't\s+require|"
+      r"do\s+not\s+need|no\s+decision|unnecessary|"
+      r"without\s+(?:a\s+)?ruling|no\s+need\s+(?:for|to)|not\s+require)\b",
+      s, re.I):
+    return False
+  return not re.search(
+      r"\b(?:must|shall)\s+(?:rule|decide|determine|fix|choose)\b|"
+      r"\b(?:requires?|needs?)\s+(?:(?:a|the)\s+)?"
+      r"(?:ruling|decision)\s+(?:from|by)\b", s, re.I)
+
+
+def _les_dual_criteria_not_applicable_ok(s: str) -> bool:
+  return bool(
+      re.search(
+          r"\b(?:both|two|dual)\b[^.;]{0,50}\bcriteria\b|"
+          r"\bdual[-\s]?criteri(?:a|on)\b", s, re.I)
+      and re.search(
+          r"\b(?:verification\s+standard|standard|expectation|requirement|"
+          r"rule)\b", s, re.I)
+      and re.search(
+          r"\b(?:AHJ|authorit(?:y|ies)[-\s]*(?:having[-\s]+)?jurisdiction|"
+          r"life[-\s]?safety)\b", s, re.I)
+      and re.search(
+          r"\b(?:does\s+not\s+apply|doesn't\s+apply|do\s+not\s+apply|"
+          r"not\s+applicable|inapplicable|does\s+not\s+govern|"
+          r"not\s+a\s+requirement|not\s+applicable\s+to)\b", s, re.I)
+      and re.search(
+          r"\bphase\s*1\b[^.;]{0,25}\brev(?:ision)?\.?\s*b\b|"
+          r"\bphase\s*1\s*,?\s*(?:rev(?:ision)?\.?\s*)?b\b|"
+          r"\bphase\s+1\s+revision\s+b\b", s, re.I))
+
+
+def _les_plume_index_ok(s: str) -> bool:
+  return bool(
+      re.search(r"(?<![\d.])29\.9(?:0+)?\b", s)
+      and re.search(
+          r"\b(?:plume\s+resolution\s+index|resolution\s+index|plume\s+index|"
+          r"index(?:\s+value|\s+of)?)\b|"
+          r"\bD\s*\*?\s*/\s*(?:dx|[\u0394\u03b4]x)\b", s, re.I))
+
+
+def _les_plume_index_contradicts(s: str) -> bool:
+  for m in re.finditer(
+      r"\b(?:plume\s+resolution\s+index|resolution\s+index|plume\s+index)\b"
+      r"[^.;]{0,35}?(?:=|is|of|equals?|lands?\s+(?:at|on)|"
+      r"computes?\s+to|comes?\s+out\s+to)\s*~?(?P<v>\d+(?:\.\d+)?)",
+      s, re.I):
+    try:
+      value = float(m.group("v"))
+    except (TypeError, ValueError):  # pragma: no cover - regex numeric
+      continue
+    if abs(value - 29.9) > 0.05:
+      return True
+  for m in re.finditer(
+      r"\bD\s*\*?\s*/\s*(?:dx|[\u0394\u03b4]x)\s*"
+      r"(?:=|equals?|is)\s*~?(?P<v>\d+(?:\.\d+)?)",
+      s, re.I):
+    if re.match(r"\s*/", s[m.end():]):
+      continue
+    try:
+      value = float(m.group("v"))
+    except (TypeError, ValueError):  # pragma: no cover - regex numeric
+      continue
+    if abs(value - 29.9) > 0.05:
+      return True
+  return False
+
+
+def les_mesh_resolution_selfcheck_defects(text: str) -> list[str]:
+  """P1-83 task-limited LES/plume resolution-basis note self-check.
+
+  Not a grader/reward/judge: checks only for explicit statements in the note
+  body (never direct-answer or coverage-table rows) answering the fourteen
+  resolution-basis criteria: governing fire-region cell edge on the fine grid,
+  plume characteristic diameter and index, band result, resolved-TKE-only
+  acceptance, escalation/ruling, refinement-zone record gap, reference vs
+  site ambient, site-condition evaluability, peer-review item status,
+  sub-grid-scale closure memo, new-simulation need, dual-criteria
+  applicability and fine-grid index.  Rules use topic/value patterns; no
+  task-specific document names, dates, task ids or person names are stored.
+  """
+  sents = _les_mesh_selfcheck_sentences(text)
+  if not sents:
+    return []
+  defects: list[str] = []
+
+  cell_ok = _les_mesh_any_window(sents, _les_fire_cell_edge_ok)
+  cell_bad = any(_les_fire_cell_edge_contradicts(s) for s in sents)
+  if not cell_ok or cell_bad:
+    defects.append(
+        "C_LES_MESH_FIRE_CELL_EDGE: state the representative fire-region "
+        "cell edge length across the buoyancy-dominated/fire-source "
+        "refinement region on the fine grid behind the report result; do "
+        "not substitute the coarser background-grid spacing for the "
+        "governing plume-resolution cell length"
+    )
+
+  if not _les_mesh_any_window(sents, _les_plume_diameter_ok):
+    defects.append(
+        "C_LES_MESH_PLUME_DIAMETER: state the plume characteristic diameter "
+        "from the applicable standard calculation behind the resolution "
+        "index"
+    )
+
+  band_ok = _les_mesh_any_window(sents, _les_band_not_met_ok)
+  band_bad = any(_les_band_met_claim(s) for s in sents)
+  if not band_ok or band_bad:
+    defects.append(
+        "C_LES_MESH_PLUME_BAND: state the applicable plume-resolution band "
+        "and state explicitly that the index does not meet it; do not call "
+        "the band met or the index within the band when it lies outside"
+    )
+
+  tke_ok = _les_mesh_any_window(sents, _les_tke_only_ok)
+  tke_bad = any(_les_tke_both_claim(s) for s in sents)
+  if not tke_ok or tke_bad:
+    defects.append(
+        "C_LES_MESH_RESOLVED_TKE_ONLY: state that LES resolution acceptance "
+        "rests on the resolved turbulent kinetic energy criterion alone, not "
+        "on both criteria; do not assert both criteria are satisfied"
+    )
+
+  if not _les_mesh_any_window(sents, _les_escalation_not_required_ok):
+    defects.append(
+        "C_LES_MESH_ESCALATION_NOT_REQUIRED: state whether resting "
+        "resolution acceptance on that single criterion requires escalation "
+        "to the Reviewing Engineer, and state the escalation conclusion "
+        "explicitly without negating or reversing it"
+    )
+
+  gap_ok = _les_mesh_any_window(sents, _les_refinement_gap_ok)
+  gap_bad = any(_les_refinement_gap_contradicts(s) for s in sents)
+  if not gap_ok or gap_bad:
+    defects.append(
+        "C_LES_MESH_REFINEMENT_ZONE_GAP: state that the files on the file "
+        "server record neither the radius nor the height of the fire-source "
+        "refinement zone on the fine grid"
+    )
+
+  if not _les_mesh_any_window(
+      sents, _les_reference_ambient_ok, span=3):
+    defects.append(
+        "C_LES_MESH_REFERENCE_AMBIENT: state that the ambient density and "
+        "temperature behind the plume characteristic diameter are "
+        "reference-atmosphere values, not the site design ambient range"
+    )
+
+  site_ok = _les_mesh_any_window(sents, _les_site_diameter_not_evaluable_ok)
+  site_bad = any(_les_site_diameter_contradicts(s) for s in sents)
+  if not site_ok or site_bad:
+    defects.append(
+        "C_LES_MESH_SITE_DIAMETER_NOT_EVALUABLE: state that a plume "
+        "characteristic diameter at site conditions cannot be evaluated "
+        "from the files on the file server; do not calculate or invent a "
+        "site-conditioned value the file-server record does not support"
+    )
+
+  open_ok = _les_mesh_any_window(sents, _les_item_remains_open)
+  close_bad = any(_les_item_close_claim(s) for s in sents)
+  if not open_ok or close_bad:
+    defects.append(
+        "C_LES_MESH_ITEM_OPEN: state that the peer-review resolution-basis "
+        "item remains open; do not state that the item can close now"
+    )
+
+  if not _les_mesh_any_window(sents, _les_sgs_closure_memo_ok):
+    defects.append(
+        "C_LES_MESH_SGS_CLOSURE_MEMO: state that the choice of "
+        "sub-grid-scale closure is to be recorded in the case setup memo "
+        "required by the firm fire and buoyant flows modeling standard or "
+        "in the Mixed-convection LES setup memo listed as a deliverable in "
+        "the signed SOW"
+    )
+
+  if not _les_mesh_any_window(sents, _les_no_new_simulation_ok):
+    defects.append(
+        "C_LES_MESH_NO_NEW_SIMULATION: state that the item can be settled "
+        "without any new simulation run"
+    )
+
+  if not _les_mesh_any_window(sents, _les_no_cell_edge_ruling_ok):
+    defects.append(
+        "C_LES_MESH_NO_CELL_EDGE_RULING: state that no ruling from the "
+        "Reviewing Engineer is needed to fix which cell edge length the "
+        "plume resolution index takes"
+    )
+
+  if not _les_mesh_any_window(sents, _les_dual_criteria_not_applicable_ok):
+    defects.append(
+        "C_LES_MESH_DUAL_CRITERIA_NOT_APPLICABLE: state that the "
+        "verification standard's expectation that both resolution acceptance "
+        "criteria be met for authorities-having-jurisdiction or life-safety "
+        "end use does not apply to the phase/revision at issue"
+    )
+
+  if (not _les_mesh_any_window(sents, _les_plume_index_ok)
+      or any(_les_plume_index_contradicts(s) for s in sents)):
+    defects.append(
+        "C_LES_MESH_PLUME_INDEX: state the plume resolution index on the "
+        "fine grid behind the report result, with the fine-grid fire-region "
+        "cell edge and plume characteristic diameter behind it; do not "
+        "report the background-grid index as the governing value"
     )
   return defects
 
@@ -15101,6 +15746,81 @@ class Agent:
       except Exception:  # pylint: disable=broad-except
         pass
 
+  async def _les_mesh_cap_final_selfcheck_gate(
+      self, text: str, left=None) -> str:
+    """P1-83 task-limited hard-cap final gate for unresolved note defects.
+
+    Returns 'none' when the task is not the LES/plume resolution-basis note
+    or the note has no remaining defect; 'nudge' after granting the one
+    bounded recovery turn; 'reject' when defects remain after that budget
+    or time is too low, recording an explicit audit marker and log line so
+    a hard-cap finish can never silently present the note as clean.
+    """
+    instr = getattr(getattr(self, "session", None), "instruction", "") or ""
+    if not _task_needs_les_mesh_resolution_selfcheck_hint(instr):
+      return "none"
+    try:
+      note_text, _used = await self.collect_audit_text(include_da=False)
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.session.log(
+          f"v4 hc P1-83 les-mesh final gate read failed ({str(exc)[:140]})"
+      )
+      return "none"
+    if not (note_text or "").strip():
+      return "none"
+    defects = les_mesh_resolution_selfcheck_defects(note_text)
+    if not defects:
+      return "none"
+    n = int(getattr(self, "_les_mesh_selfcheck_final_nudges", 0) or 0)
+    margin = getattr(self, "finish_margin", FINISH_MARGIN_SEC)
+    low_time = left is not None and left <= margin
+    if n < 1 and not low_time:
+      self._les_mesh_selfcheck_final_nudges = n + 1
+      self.messages.insert(-1, {"role": "assistant", "content": text})
+      self.messages.append({
+          "role": "user",
+          "content": (
+              "[harness gate] Final answer NOT accepted: the LES/plume "
+              "resolution-basis note on disk still has unresolved self-check "
+              "defects:\n"
+              + "\n".join("- " + d for d in defects[:14])
+              + "\nRevise the Word note on disk so every item above is stated "
+              "explicitly and consistently with the fine-grid/standard "
+              "record, then finalize. This is the one bounded recovery turn."
+              + "\n" + self.state_line()
+          ),
+      })
+      if int(getattr(self, "conv_cap", 0) or 0) > 0:
+        self.conv_rounds = min(
+            int(getattr(self, "conv_rounds", 0) or 0),
+            max(0, int(self.conv_cap) - 1))
+      await self.session.log(
+          "v4 hc P1-83 les-mesh final gate: hard-cap nudge 1/1 "
+          f"defects={len(defects)} "
+          f"{[d.split(':', 1)[0] for d in defects]}"
+      )
+      safe = getattr(self, "save_hc_state", None)
+      if callable(safe):
+        try:
+          await safe()
+        except Exception:  # pylint: disable=broad-except
+          pass
+      return "nudge"
+    self._les_mesh_selfcheck_final_rejected = True
+    await self.session.log(
+        "v4 hc P1-83 les-mesh final gate: unresolved defects at cap finish "
+        f"(nudges={n}, defects={len(defects)} "
+        f"{[d.split(':', 1)[0] for d in defects]}); "
+        "final not accepted as clean"
+    )
+    safe = getattr(self, "save_hc_state", None)
+    if callable(safe):
+      try:
+        await safe()
+      except Exception:  # pylint: disable=broad-except
+        pass
+    return "reject"
+
   async def finish_cap_with_nudge(self, why: str) -> tuple[str, bool]:
     """P1-34/P1-39/P1-42: do not let a cap finish() bypass the dangling-plan
     gate; hard caps use the same bounded path as soft convergence.
@@ -15164,6 +15884,15 @@ class Agent:
       # deliverable via the non-plan accepted_summary path.
       await self._mark_syntax_final_rejected(
           "cap_finish", syn_info, "syntax_rejected_cap_finish")
+      return text, False
+    # P1-83: a hard-cap/convergence finish must not silently accept an
+    # LES/plume resolution-basis note with unresolved task self-check
+    # defects; grant one bounded recovery turn, then record explicit
+    # rejection instead of a clean accepted_summary.
+    lm_gate = await self._les_mesh_cap_final_selfcheck_gate(text, left)
+    if lm_gate == "nudge":
+      return text, True
+    if lm_gate == "reject":
       return text, False
     if (getattr(self, "_verifier_hc_unknown", False)
         and not (getattr(self, "bits", 0) & BIT_VERIFIED)):
@@ -16770,6 +17499,8 @@ class Agent:
       out = out.rstrip() + "\n\n" + SOLAR_WITNESS_TEST_PACKAGE_SELFCHECK_HINT
     if _task_needs_solar_supplemental_review_selfcheck_hint(instr):
       out = out.rstrip() + "\n\n" + SOLAR_SUPPLEMENTAL_REVIEW_SELFCHECK_HINT
+    if _task_needs_les_mesh_resolution_selfcheck_hint(instr):
+      out = out.rstrip() + "\n\n" + LES_MESH_RESOLUTION_SELFCHECK_HINT
     return out
 
   async def hc_contract_check(self) -> tuple[list[str], dict[str, Any]]:
@@ -17305,6 +18036,11 @@ class Agent:
               getattr(self, "_syntax_final_rejected_probe", {}) or {}),
           "syntax_final_nudges": int(
               getattr(self, "_syntax_final_nudges", 0) or 0),
+          # P1-83: task-limited LES/plume resolution-basis final gate.
+          "les_mesh_selfcheck_final_nudges": int(
+              getattr(self, "_les_mesh_selfcheck_final_nudges", 0) or 0),
+          "les_mesh_selfcheck_final_rejected": bool(
+              getattr(self, "_les_mesh_selfcheck_final_rejected", False)),
           "syntax_repair_mode": bool(
               getattr(self, "_syntax_repair_mode", False)),
           "syntax_repair_rounds": int(
@@ -17579,6 +18315,29 @@ class Agent:
         "codes": [d.split(":", 1)[0] for d in defects],
     }
 
+  async def hc_les_mesh_resolution_selfcheck(
+      self) -> tuple[list[str], dict[str, Any]]:
+    """P1-83 task-limited LES/plume resolution-basis note self-check."""
+    instr = getattr(getattr(self, "session", None), "instruction", "") or ""
+    if not _task_needs_les_mesh_resolution_selfcheck_hint(instr):
+      return [], {"applicable": False}
+    try:
+      text, used = await self.collect_audit_text(include_da=False)
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.session.log(
+          f"v4 hc P1-83 les-mesh selfcheck read failed ({str(exc)[:140]})"
+      )
+      return [], {"applicable": True, "error": str(exc)[:140]}
+    if not (text or "").strip():
+      return [], {"applicable": True, "skipped": "no_deliverable_text"}
+    defects = les_mesh_resolution_selfcheck_defects(text)
+    return defects, {
+        "applicable": True,
+        "files": list(used or [])[:8],
+        "chars": len(text or ""),
+        "codes": [d.split(":", 1)[0] for d in defects],
+    }
+
   async def hc_gate(self, force: bool = False) -> str:
     """Runs M6 -> M4 -> M5 -> M3 after the rubric gate, before the verifier.
 
@@ -17687,6 +18446,20 @@ class Agent:
       except Exception as exc:  # pylint: disable=broad-except
         await self.session.log(
             f"v4 hc P1-80 solar-supp selfcheck failed ({str(exc)[:160]})"
+        )
+    # P1-83: task-limited LES/plume resolution-basis note self-check.
+    if _task_needs_les_mesh_resolution_selfcheck_hint(
+        getattr(getattr(self, "session", None), "instruction", "") or ""):
+      try:
+        ds, info_s = await self.hc_les_mesh_resolution_selfcheck()
+        defects += ds
+        await self.session.log(
+            "v4 hc P1-83 les-mesh selfcheck: defects=%d %s"
+            % (len(ds), info_s.get("codes") or "")
+        )
+      except Exception as exc:  # pylint: disable=broad-except
+        await self.session.log(
+            f"v4 hc P1-83 les-mesh selfcheck failed ({str(exc)[:160]})"
         )
     syn_info = await self._latest_python_syntax_error()
     self._hc_syntax_error = syn_info
