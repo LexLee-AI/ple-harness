@@ -2270,11 +2270,27 @@ def _les_mesh_selfcheck_body_text(text: str) -> str:
   return "\n".join(kept)
 
 
+_LES_MESH_CONTRACTIONS = {
+    "isn't": "is not", "aren't": "are not", "wasn't": "was not",
+    "weren't": "were not", "doesn't": "does not", "don't": "do not",
+    "didn't": "did not", "can't": "cannot", "couldn't": "could not",
+    "won't": "will not", "wouldn't": "would not",
+    "shouldn't": "should not", "hasn't": "has not",
+    "haven't": "have not", "hadn't": "had not", "mustn't": "must not",
+    "needn't": "need not",
+}
+_LES_MESH_CONTRACTION_RE = re.compile(
+    r"\b(?:" + "|".join(re.escape(k) for k in _LES_MESH_CONTRACTIONS) + r")\b",
+    re.I)
+
+
 def _les_mesh_selfcheck_sentences(text: str) -> list[str]:
   raw = _les_mesh_selfcheck_body_text(text)
   raw = (raw.replace("\u2019", "'").replace("\u2018", "'")
          .replace("\u2013", "-").replace("\u2014", "-")
          .replace("\u00a0", " "))
+  raw = _LES_MESH_CONTRACTION_RE.sub(
+      lambda m: _LES_MESH_CONTRACTIONS[m.group(0).lower()], raw)
   t = re.sub(r"\s+", " ", raw)
   return [s.strip() for s in re.split(r"(?<=[.!?])\s+", t) if s.strip()]
 
@@ -2292,13 +2308,13 @@ _LES_MESH_CLAIM_FALSE_RE = re.compile(
 
 
 def _les_mesh_outer_negation_inner(s: str) -> str:
-  """Return the inner claim of an outer-negation construction, else ''."""
+  """Return the clause scoped by an outer-negation construction, else ''."""
   m = _LES_MESH_OUTER_NEG_RE.search(s)
   if m:
-    return s[m.end():].strip()
+    return re.split(r";", s[m.end():], 1)[0].strip()
   m = _LES_MESH_CLAIM_FALSE_RE.search(s)
   if m:
-    return m.group(1).strip()
+    return re.split(r";", m.group(1), 1)[0].strip()
   return ""
 
 
@@ -2306,7 +2322,8 @@ def _les_mesh_any_window(sents: list[str], pred, span: int = 1) -> bool:
   for i in range(len(sents)):
     for width in range(1, min(int(span), len(sents) - i) + 1):
       window = " ".join(sents[i:i + width])
-      if _les_mesh_outer_negation_inner(window):
+      inner = _les_mesh_outer_negation_inner(window)
+      if inner and pred(inner):
         continue
       if pred(window):
         return True
@@ -2350,18 +2367,23 @@ def _les_mesh_value_negated(s: str, m, lookback: int = 70) -> bool:
   clause = re.split(r"[.;]", post)[0]
   head = re.match(
       r"^\s*(?:(?:m|met(?:er|re)s?|cm|mm|kg/m3|k|"
-      r"deg(?:ree)?s?\s*c|°\s*c)\s*)?(?:is|are|was|were)?\s*",
-      clause, re.I)
+      r"deg(?:ree)?s?\s*c|°\s*c)\s*)?", clause, re.I)
   rem = clause[head.end():] if head else clause
-  if re.match(r"^(?:(?:incorrect|wrong|false|untrue|invalid)\b)",
-              rem, re.I):
+  if re.match(
+      r"^(?:(?:is|are|was|were)\s+)?"
+      r"(?:incorrect|wrong|false|untrue|invalid)\b", rem, re.I):
+    return True
+  if re.match(
+      r"^(?:,\s*)?(?:which|that)\s+(?:is|was)\s+"
+      r"(?:incorrect|wrong|false|untrue|invalid)\b", rem, re.I):
     return True
   neg = re.match(
       r"^(?P<lead>,?\s*(?:which|that)\s+)?"
-      r"(?:not|no\s+longer)\b\s*(?P<rest>.*)$", rem, re.I)
+      r"(?:(?:is|are|was|were|does|do|did|will|would|should|must)\s+not|"
+      r"cannot|can\s+not|no\s+longer)\b\s*(?P<rest>.*)$", rem, re.I)
   if neg:
     rest = neg.group("rest").strip()
-    if re.match(r"(?:only|just|merely|simply|\d)", rest, re.I):
+    if re.match(r"(?:only|just|merely|simply|(?:be\s+)?\d)", rest, re.I):
       return False
     return bool(re.search(
         r"\b(?:governing|correct|representative|applicable|actual|"
@@ -2543,6 +2565,11 @@ _LES_MESH_BAND_POS_RE = re.compile(
 
 def _les_band_not_met_ok(s: str) -> bool:
   if not _LES_MESH_BAND_NEG_RE.search(s):
+    outer = _les_mesh_outer_negation_inner(s)
+    if (outer and _les_band_met_claim(outer)
+        and (_LES_MESH_BAND_RE.search(s)
+             or re.search(r"\b(?:band|range|criterion)\b", s, re.I))):
+      return True
     return False
   return bool(
       _LES_MESH_BAND_RE.search(s)
@@ -2633,6 +2660,11 @@ def _les_escalation_not_required_ok(s: str) -> bool:
     return False
   if not re.search(r"\bescalat\w*\b", s, re.I):
     return False
+  outer = _les_mesh_outer_negation_inner(s)
+  if outer and re.search(
+      r"\b(?:requires?|needs?|must|shall|is\s+required|is\s+needed|"
+      r"is\s+necessary)\b", outer, re.I):
+    return True
   if not re.search(
       r"(?:\bno\s+(?:\w+\s+){0,3}escalat\w*|"
       r"\b(?:does\s+not|doesn't|need\s+not|will\s+not|without)\b[^.;]{0,50}"
@@ -2808,6 +2840,9 @@ _LES_MESH_ITEM_RE = re.compile(
 def _les_item_remains_open(s: str) -> bool:
   if not _LES_MESH_ITEM_RE.search(s):
     return False
+  outer = _les_mesh_outer_negation_inner(s)
+  if outer and _les_item_close_claim(outer):
+    return True
   if _les_mesh_unnegated_match(
       s,
       r"\b(?:remains?|stays?|keeps?|is\s+still|is|must\s+remain)\b"
@@ -2829,6 +2864,9 @@ def _les_item_remains_open(s: str) -> bool:
 
 
 def _les_item_close_claim(s: str) -> bool:
+  outer = _les_mesh_outer_negation_inner(s)
+  if outer and _les_item_close_claim(outer):
+    return False
   if re.search(
       r"\b(?:item|resolution[-\s]basis\s+item)\b[^.;]{0,55}"
       r"\b(?:can\s+close|may\s+close|could\s+close|should\s+close|"
@@ -2929,6 +2967,13 @@ def _les_no_cell_edge_ruling_ok(s: str) -> bool:
       r"\b(?:ruling|rule|decide|decision|determine|fix|choose|choice|"
       r"select|settle)\b", s, re.I):
     return False
+  outer = _les_mesh_outer_negation_inner(s)
+  if outer and re.search(
+      r"\b(?:must|shall|has\s+to|have\s+to|requires?|needs?)\s+"
+      r"(?:to\s+)?(?:rule|decide|determine|fix|choose|settle)\b|"
+      r"\b(?:ruling|decision)\s+(?:is\s+)?(?:required|needed|necessary)\b",
+      outer, re.I):
+    return True
   if not re.search(
       r"\b(?:no\s+(?:ruling|decision)|not\s+(?:needed|required|necessary)|"
       r"need\s+not|does\s+not\s+(?:require|need)|doesn't\s+(?:require|need)|"
@@ -2949,6 +2994,13 @@ def _les_no_cell_edge_ruling_ok(s: str) -> bool:
 
 
 def _les_no_cell_edge_ruling_contradicts(s: str) -> bool:
+  outer = _les_mesh_outer_negation_inner(s)
+  if outer and re.search(
+      r"\b(?:must|shall|has\s+to|have\s+to|requires?|needs?)\s+"
+      r"(?:to\s+)?(?:rule|decide|determine|fix|choose|settle)\b|"
+      r"\b(?:ruling|decision)\s+(?:is\s+)?(?:required|needed|necessary)\b",
+      outer, re.I):
+    return False
   return _les_mesh_unnegated_match(
       s,
       r"\b(?:must|shall|has\s+to|have\s+to)\s+"
@@ -2963,6 +3015,11 @@ def _les_escalation_contradicts(s: str) -> bool:
   if not _LES_MESH_REVIEWER_RE.search(s):
     return False
   if not re.search(r"\bescalat\w*\b", s, re.I):
+    return False
+  outer = _les_mesh_outer_negation_inner(s)
+  if outer and re.search(
+      r"\b(?:requires?|needs?|must|shall|is\s+required|is\s+needed|"
+      r"is\s+necessary)\b", outer, re.I):
     return False
   return _les_mesh_unnegated_match(
       s,
@@ -3002,6 +3059,11 @@ def _les_dual_criteria_contradicts(s: str) -> bool:
       r"\b(?:does\s+not\s+apply|do\s+not\s+apply|doesn't\s+apply|"
       r"not\s+applicable|inapplicable|does\s+not\s+govern)\b", s, re.I):
     return False
+  outer = _les_mesh_outer_negation_inner(s)
+  if outer and re.search(
+      r"\bapplies?\s+to\b|\b(?:is|are)\s+required\b|"
+      r"\bmust\s+be\s+met\b", outer, re.I):
+    return False
   return bool(re.search(
       r"\bapplies?\s+to\b|\b(?:is|are)\s+required\b|"
       r"\bmust\s+be\s+met\b|\b(?:are|were)\s+(?:met|satisfied)\b", s, re.I))
@@ -3021,7 +3083,9 @@ def _les_dual_criteria_not_applicable_ok(s: str) -> bool:
       and re.search(
           r"\b(?:does\s+not\s+apply|doesn't\s+apply|do\s+not\s+apply|"
           r"not\s+applicable|inapplicable|does\s+not\s+govern|"
-          r"not\s+a\s+requirement|not\s+applicable\s+to)\b", s, re.I)
+          r"not\s+a\s+requirement|not\s+applicable\s+to|"
+          r"it\s+is\s+not\s+the\s+case\s+that\b[^.;]{0,260}"
+          r"\bapplies?\s+to)\b", s, re.I)
       and re.search(
           r"\bphase\s*1\b[^.;]{0,25}\brev(?:ision)?\.?\s*b\b|"
           r"\bphase\s*1\s*,?\s*(?:rev(?:ision)?\.?\s*)?b\b|"

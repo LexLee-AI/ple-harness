@@ -232,6 +232,99 @@ B2_CLEAN_VARIANTS = [
         "and is not the plume-resolution length",
         "is 0.125 m; it is not the background grid spacing",
     ),
+    (
+        "outer_reference_ambient",
+        "The ambient density of 1.204 kg/m3 and temperature of 293.15 K "
+        "behind D* are reference-atmosphere values, not the site design "
+        "ambient of 35 to 42 deg C.",
+        "It is not true that the ambient density of 1.204 kg/m3 and "
+        "temperature of 293.15 K behind D* are site design ambient values; "
+        "they are reference-atmosphere values rather than the site design "
+        "ambient of 35 to 42 deg C.",
+    ),
+    (
+        "outer_dual_not_applicable",
+        "The verification standard's expectation that both resolution "
+        "acceptance criteria be met for authorities-having-jurisdiction or "
+        "life-safety end use does not apply to Phase 1 rev B.",
+        "It is not the case that the verification standard's expectation "
+        "that both resolution acceptance criteria be met for "
+        "authorities-having-jurisdiction or life-safety end use applies to "
+        "Phase 1 rev B.",
+    ),
+    (
+        "outer_band_not_met",
+        "an index of 29.9 exceeds that band, so the band is not met",
+        "it is not true that the band is met",
+    ),
+    (
+        "outer_item_open",
+        "The peer-review resolution-basis item remains open.",
+        "It is not true that the peer-review resolution-basis item can "
+        "close now.",
+    ),
+    (
+        "outer_escalation",
+        "Resting resolution acceptance on one criterion requires no "
+        "escalation to Marguerite as Reviewing Engineer.",
+        "It is not the case that resting resolution acceptance on one "
+        "criterion requires escalation to Marguerite as Reviewing Engineer.",
+    ),
+    (
+        "outer_ruling",
+        "No ruling from Marguerite as Reviewing Engineer is needed to fix "
+        "which cell edge length the plume resolution index takes.",
+        "It is not the case that Marguerite as Reviewing Engineer must rule "
+        "on which cell edge length the plume resolution index takes.",
+    ),
+]
+
+B1_CONTRACTION_CASES = [
+    (
+        "C_LES_MESH_FIRE_CELL_EDGE",
+        "On that fine grid, the representative fire-region cell edge length "
+        "across the buoyancy-dominated region is 0.125 m; the 0.5 m value "
+        "is only the background grid spacing and is not the "
+        "plume-resolution length.",
+        "On that fine grid, 0.125 m isn't the representative fire-region "
+        "cell edge; it is 0.5 m.",
+    ),
+    (
+        "C_LES_MESH_FIRE_CELL_EDGE",
+        "On that fine grid, the representative fire-region cell edge length "
+        "across the buoyancy-dominated region is 0.125 m; the 0.5 m value "
+        "is only the background grid spacing and is not the "
+        "plume-resolution length.",
+        "On that fine grid, 0.125 m doesn't represent the representative "
+        "fire-region cell edge; it is 0.5 m.",
+    ),
+    (
+        "C_LES_MESH_FIRE_CELL_EDGE",
+        "On that fine grid, the representative fire-region cell edge length "
+        "across the buoyancy-dominated region is 0.125 m; the 0.5 m value "
+        "is only the background grid spacing and is not the "
+        "plume-resolution length.",
+        "On that fine grid, 0.125 m can't be the representative "
+        "fire-region cell edge; it is 0.5 m.",
+    ),
+    (
+        "C_LES_MESH_PLUME_INDEX",
+        "gives a plume resolution index of 29.9",
+        "29.9 isn't the governing fine-grid plume resolution index; it is "
+        "7.5",
+    ),
+    (
+        "C_LES_MESH_PLUME_INDEX",
+        "gives a plume resolution index of 29.9",
+        "29.9 doesn't give the governing fine-grid plume resolution index; "
+        "it is 7.5",
+    ),
+    (
+        "C_LES_MESH_NO_NEW_SIMULATION",
+        "The item can be settled without any new simulation run.",
+        "It isn't true that the item can be settled without any new "
+        "simulation run.",
+    ),
 ]
 
 B1_POSTPOSED_OUTER_CASES = [
@@ -811,6 +904,13 @@ def test_b1_outer_negation_variants_are_flagged():
         else:
             mutated = CLEAN_NOTE.replace(old, prefix + old)
         assert "C_LES_MESH_PLUME_DIAMETER" in _codes(mutated), (prefix, _codes(mutated))
+
+
+def test_b1_contraction_negations_are_flagged():
+    for expected, old, new in B1_CONTRACTION_CASES:
+        assert old in CLEAN_NOTE, expected
+        mutated = CLEAN_NOTE.replace(old, new)
+        assert _codes(mutated) == [expected], (expected, _codes(mutated))
 
 
 def test_b1_early_finish_path_marks_rejected():
