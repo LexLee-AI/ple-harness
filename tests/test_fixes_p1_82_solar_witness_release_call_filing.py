@@ -225,6 +225,20 @@ def test_one_explicit_carriage_call_per_array_section():
     clean_then_closure = single + "\nCase Closure\nDetermination: CARRIED.\n"
     assert serve._solar_witness_duplicate_call_arrays(
         serve._solar_witness_selfcheck_body_text(clean_then_closure)) == []
+    # A per-array "Release list:" line is internal section prose, not a global
+    # block end; it must not hide the later Determination verdict.
+    with_release_line = single.replace(
+        "Determination: NOT CARRIED.\n",
+        "CEL-2025-Q2 carriage: NOT CARRIED \u2014 listed as unlisted.\n"
+        "Release list: no array on the current list may be released.\n"
+        "Determination: NOT CARRIED.\n")
+    assert serve._solar_witness_duplicate_call_arrays(
+        serve._solar_witness_selfcheck_body_text(with_release_line)) == [
+            "Alpha Municipal Array"]
+    fixture = base.CLEAN_MEMO_FIXTURE.replace(
+        base.CLEAN_FINDINGS["C_SOLAR_WITNESS_NOT_CARRIED_PACKAGE"],
+        with_release_line)
+    assert "C_SOLAR_WITNESS_SINGLE_CARRIAGE_CALL" in _codes(fixture)
 
 
 def test_duplicate_call_check_does_not_fire_on_single_prose_verdict():

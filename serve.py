@@ -1428,6 +1428,10 @@ _SOLAR_WITNESS_BLOCK_END_RE = re.compile(
     r"(?m)^\s*(?:Case\s+Tracking\s+and\s+Batch\s+Determination|Case\s+Closure|"
     r"Batch\s+Determination|Release\s+List|Scheduling\s+Items|List\s+of\s+Arrays|"
     r"Summary\s+of\s+Determinations|Detailed\s+Determinations)\b[^\n]*$", re.I)
+_SOLAR_WITNESS_CALL_SECTION_END_RE = re.compile(
+    r"(?m)^\s*(?:Case\s+Tracking\s+and\s+Batch\s+Determination|Case\s+Closure|"
+    r"Batch\s+Determination|List\s+of\s+Arrays|"
+    r"Summary\s+of\s+Determinations|Detailed\s+Determinations)\b[^\n]*$", re.I)
 
 
 def _solar_witness_norm_array_name(name: str) -> str:
@@ -1506,7 +1510,7 @@ def _solar_witness_duplicate_call_arrays(body_text: str) -> list[str]:
     stop = heads[i + 1].start() if i + 1 < len(heads) else len(text)
     section = text[m.start():stop]
     after = section[len(m.group(0)):]
-    endm = _SOLAR_WITNESS_BLOCK_END_RE.search(after)
+    endm = _SOLAR_WITNESS_CALL_SECTION_END_RE.search(after)
     if endm:
       section = section[:len(m.group(0)) + endm.start()]
     calls = list(_SOLAR_WITNESS_CALL_LINE_RE.finditer(section))
