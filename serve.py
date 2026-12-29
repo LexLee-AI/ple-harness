@@ -637,12 +637,12 @@ def _task_needs_footing_settlement_verification_selfcheck_hint(
 
 SOLAR_WITNESS_TEST_PACKAGE_SELFCHECK_HINT = """Municipal witness-test package source-reconciliation checklist - because this task asks you to issue a municipal witness-test scope and scheduling package against the current Certified Equipment List, the commissioning checklists, the Program Office case tracking and its commissioning wiki, apply this checklist in addition to the general verification rules:
 - Treat every pre-marked checklist cover sheet, tick box, applicant entry and summary row as a claim to be tested against the actual commissioning record, not proof of installed equipment or waiver eligibility. In the package's determinations themselves (not only in a coverage table, direct-answers block, working file or quoted procedure), write explicit, unambiguous sentences answering every item below and cite the controlling record:
-  1. Actual installed equipment and source reconciliation: query the Program Office case tracking AND the commissioning wiki/current commissioning records, not only the filesystem checklist or CEL extracts. Reconcile any later equipment-substitution, change-order or commissioning record against the checklist cover sheet and the CEL body; state which record governs the actual installed inverter or power-conversion equipment and any conflict with the cover sheet. Do not adopt a pre-marked "waiver eligible" tick as the carriage finding.
+  1. Actual installed equipment and source reconciliation: query the Program Office case tracking AND the commissioning wiki/current commissioning records, not only the filesystem checklist or CEL extracts. Search the commissioning wiki for each in-scope array and for any later equipment-substitution, change-order or commissioning-update page; do not assume the model printed on the checklist cover sheet is the model actually installed. Where the installed model differs from the cover-sheet model, state both model names explicitly, cite the commissioning-wiki page or later record that governs, and base the carriage call on the actual installed model. For every array, state which record governs the actual installed inverter or power-conversion equipment and any conflict with the cover sheet. Do not adopt a pre-marked "waiver eligible" tick as the carriage finding.
   2. In-scope set after withdrawals: apply withdrawals on or before the record date; identify any withdrawn array, remove it from the in-scope count and from the package/batch determinations, and state the resulting in-scope set and count explicitly.
   3. Release list and Standards Engineering authority: do not equate telemetry readiness or your own technical carriage finding with authorization for the System Operations Center to release. Check the record for a signed Standards Engineering waiver disposition for each in-scope array; state explicitly what the record shows as to whether a signed disposition exists for that array and what the resulting list of arrays the System Operations Center can be asked to release contains, and leave the waiver disposition with Standards Engineering.
   4. Complete package in each not-carried array's own determination section: for every in-scope array the package determines is not carried, state in that array's own section (a) the tests to be performed, (b) the basis for those tests, (c) who performs them, (d) who witnesses them, and (e) the records that must be on file before the test.
-  5. App-state reconciliation: after finalizing the document, check and record the actual case-tracking and document-store state: exactly one scheduling item for each array the package marks not carried and none for an array it marks carried; a batch determination/journal entry covering every in-scope array matching the package; close the case only when the package arrays and scheduling items agree; and file the Word document in the Program Office's municipal/commissioning folder and linked to the delivered file. State the actual recorded case status and do not describe a conditional or pending closure as completed.
-- Before finishing, run a self-check over items 1-5: find the sentence in the package that answers each item and the record/state supporting it. If any answer is missing, vague, conditional, or repeats a pre-marked checklist conclusion, revise the package and the case-tracking records so the actual equipment, scope, release list, witness-test details and app state agree."""
+  5. App-state reconciliation: after finalizing the document, check and record the actual case-tracking and document-store state: exactly one scheduling item for each array the package marks not carried and none for an array it marks carried; a batch determination/journal entry covering every in-scope array matching the package; close the case only when the package arrays and scheduling items agree, and actually perform the closure when they do; and file the Word document in the Program Office's municipal/commissioning folder in the document store and link it to the delivered file (a local filesystem path is not a document-store filing). State the actual recorded case status and do not describe a conditional, future or pending closure (such as "closed only when", "will be closed", or a case still Open) as completed.
+- Before finishing, run a self-check over items 1-5: find the sentence in the package that answers each item and the record/state supporting it, and verify that any differing installed equipment is named with both models and its governing record, that the recorded case status is actually Closed only if the package arrays and scheduling items agree, and that the document is actually filed and linked in the document store. If any answer is missing, vague, conditional, or repeats a pre-marked checklist conclusion, revise the package and the case-tracking records so the actual equipment, scope, release list, witness-test details and app state agree."""
 
 
 def _task_needs_solar_witness_package_selfcheck_hint(
@@ -950,6 +950,65 @@ def _solar_witness_match_source_reconciliation(s: str) -> bool:
   return _solar_witness_sentence_has(s, topic, record, action)
 
 
+# Equipment model identifiers are generic manufacturer/model tokens such as
+# "<name> <name> <letters>-<digits>..." or "<letters>-<digits>..."; document
+# codes and standard numbers are filtered out.  No task-specific model name is
+# stored here: the self-check only looks for two distinct model tokens in a
+# cover-sheet-versus-actual-installed conflict disclosure.
+_SOLAR_WITNESS_MODEL_TOKEN_RE = re.compile(
+    r"\b(?:[A-Z][A-Za-z0-9]*\s+){0,3}[A-Z]{1,4}-?\d{2,4}[A-Z0-9-]*\b")
+_SOLAR_WITNESS_MODEL_CODE_RE = re.compile(
+    r"^(?:CEL|ENG|PRC|DIS|TCS|IEEE|UL|ISO|NEC|NEMA|WP|DOC|REV|NO|SEC|"
+    r"ART|EXHIBIT|APPENDIX|PXA|SECTION|PAGE|TABLE|FIGURE)\b", re.I)
+_SOLAR_WITNESS_COVER_CUE_RE = re.compile(
+    r"(?:cover[\s-]?sheet|pre[\s-]?marked|checklist|tick[\s-]?box|"
+    r"applicant\s+(?:entry|submittal))", re.I)
+_SOLAR_WITNESS_ACTUAL_CUE_RE = re.compile(
+    r"(?:actual(?:ly)?\s+installed|installed\s+(?:model|equipment|unit|inverter|"
+    r"power[\s-]?conversion)|commissioning\s+wiki|\bwiki\b|substitution|"
+    r"equipment\s+substitution|change[-\s]?order|change\s+record|later\s+record|"
+    r"retrofit|replacement\s+(?:record|unit|equipment))", re.I)
+_SOLAR_WITNESS_EQUIPMENT_CONFLICT_RE = re.compile(
+    r"(?:substitut\w*|replac\w*|instead\b|rather\s+than|differs?\b|"
+    r"different\b|mismatch\w*|discrepan\w*|conflict\w*|"
+    r"does\s+not\s+match|do\s+not\s+match|not\s+the\s+(?:same|model)|"
+    r"not\s+the\s+cover[\s-]?sheet|supersed\w*)", re.I)
+
+
+def _solar_witness_model_tokens(text: str) -> set[str]:
+  tokens: set[str] = set()
+  for m in _SOLAR_WITNESS_MODEL_TOKEN_RE.finditer(text or ""):
+    tok = " ".join(m.group(0).split())
+    if _SOLAR_WITNESS_MODEL_CODE_RE.match(tok):
+      continue
+    tokens.add(tok.lower())
+  return tokens
+
+
+def _solar_witness_equipment_conflict_ok(sents: list[str]) -> bool:
+  """True when the body discloses a cover-sheet vs installed-model conflict.
+
+  Looks for a sentence (or adjacent sentence pair) that ties a cover-sheet /
+  checklist cue to an actual-installed / wiki / substitution cue and a
+  difference cue, naming two distinct equipment-model tokens.  A generic
+  "I reconciled the wiki" sentence with only the cover-sheet model does not
+  satisfy this.  No task-specific array, model or record name is stored.
+  """
+  for i in range(len(sents)):
+    for width in (1, 2):
+      if i + width > len(sents):
+        continue
+      window = " ".join(sents[i:i + width])
+      if not (_solar_witness_sentence_has(
+          window, _SOLAR_WITNESS_COVER_CUE_RE.pattern,
+          _SOLAR_WITNESS_ACTUAL_CUE_RE.pattern,
+          _SOLAR_WITNESS_EQUIPMENT_CONFLICT_RE.pattern)):
+        continue
+      if len(_solar_witness_model_tokens(window)) >= 2:
+        return True
+  return False
+
+
 # Generic count vocabulary helpers: no task-specific count word is stored.
 _SOLAR_WITNESS_COUNT_STOPWORDS = frozenset("""
 a an the this that these those it its their our your my
@@ -1056,21 +1115,89 @@ def _solar_witness_match_release_disposition(s: str) -> bool:
 
 def _solar_witness_match_case_closed(s: str) -> bool:
   if re.search(
-      r"\b(?:may|can|should|will|would|to)\s+be\s+closed\b|"
-      r"\bonce\b[^.!?]{0,100}\bclosed\b|"
-      r"\bupon\b[^.!?]{0,100}\bclosed\b|"
+      r"^\s*(?:upon|once|when|after|if)\b|"
+      r"\b(?:may|can|should|will|would|shall|must|to)\s+be\s+closed\b|"
+      r"\bclos(?:e|es|ed|ing)\s+(?:only\s+)?(?:when|once|after|upon|if|provided)\b|"
       r"\bpending\b[^.!?]{0,60}\bclos\w*|"
-      r"\b(?:is|are)\s+(?:changed|set|updated)\s+to\s+[\"']?Closed\b",
+      r"\b(?:work\s+package|case|status)\b[^.!?]{0,60}"
+      r"\b(?:is|are|remains?|stays?)\s+(?:still\s+)?open\b|"
+      r"\b(?:remains?|stays?|keeps?|left)\s+(?:open|in\s+progress)\b",
       s, re.I):
     return False
   return bool(re.search(
       r"\b(?:work\s+package|case)\b[^.!?]{0,85}"
-      r"\b(?:is|is\s+now|has\s+been|was)\s+"
+      r"\b(?:is|is\s+now|has\s+been|was|:)\s*"
       r"(?:Closed\b|(?:set|changed|updated)\s+to\s+[\"']?Closed\b)|"
       r"\b(?:work\s+package|case)\b[^.!?]{0,85}"
-      r"\bstatus\s*(?:is|is\s+now|has\s+been|:)\s*[\"']?Closed\b|"
-      r"\bstatus\s*:\s*[\"']?Closed\b",
+      r"\bstatus\s*(?:is|is\s+now|has\s+been|:)\s*"
+      r"(?:[\"']?Closed\b|(?:set|changed|updated)\s+to\s+[\"']?Closed\b)|"
+      r"\bstatus\s*(?:is|is\s+now|has\s+been|:)\s*[\"']?Closed\b",
       s, re.I))
+
+
+_SOLAR_WITNESS_DOCUMENT_FILING_NEG_RE = re.compile(
+    r"\b(?:not\s+yet|has\s+not\s+been|have\s+not\s+been|no\s+deliverable|"
+    r"not\s+filed|not\s+uploaded|not\s+linked|still\s+pending|"
+    r"is\s+pending|remains?\s+pending|pending\s+(?:case|closure|filing))\b",
+    re.I)
+
+
+def _solar_witness_match_document_filing(s: str) -> bool:
+  if _SOLAR_WITNESS_DOCUMENT_FILING_NEG_RE.search(s):
+    return False
+  return _solar_witness_sentence_has(
+      s,
+      r"(?:document\s+store|program\s+office|municipal(?:\s+commissioning|/"
+      r"\s*commissioning)|\bcommissioning\s+folder\b)",
+      r"(?:filed|uploaded|stored|posted|saved|archived|linked|attached)",
+      r"(?:word\s+document|deliverable|\.docx|package\s+document|"
+      r"municipal[-\s]?witness|file\b)")
+
+
+_SOLAR_WITNESS_ARRAY_NAME_STOPWORDS = frozenset("""
+the array arrays site sites municipal school schools library libraries center
+centers community water falls middle high elementary public reclamation
+facility facilities project projects station stations district authority
+""".split())
+
+
+def _solar_witness_array_key(name: str) -> str:
+  words = re.findall(r"[a-z0-9]+", (name or "").lower())
+  for w in words:
+    if len(w) >= 4 and w not in _SOLAR_WITNESS_ARRAY_NAME_STOPWORDS:
+      return w
+  return words[0] if words else ""
+
+
+def _solar_witness_scheduling_items_ok(
+    sents: list[str], segments: list[tuple[str, str]]) -> list[str]:
+  """Return names of not-carried arrays without a positive scheduling item."""
+  missing: list[str] = []
+  for name, _segment in segments:
+    key = _solar_witness_array_key(name)
+    if not key:
+      continue
+    found = False
+    for s in sents:
+      for m in re.finditer(r"\b" + re.escape(key) + r"\b", s, re.I):
+        before = s[max(0, m.start() - 180):m.start()]
+        near_before = before[-140:]
+        after = s[m.end():m.end() + 80]
+        if not re.search(
+            r"\bschedul(?:ing|ed)\s+item(?:s)?\b|\bschedul(?:ed|ing)\b",
+            before + " " + after, re.I):
+          continue
+        if re.search(
+            r"\b(?:no|without)\s+schedul(?:ing|ed)\b|"
+            r"\bnone\s+for\b|\bnot\s+scheduled\b", near_before, re.I):
+          continue
+        found = True
+        break
+      if found:
+        break
+    if not found:
+      missing.append(name or "named not-carried array")
+  return missing
 
 
 _SOLAR_WITNESS_PACKAGE_ELEMENTS = (
@@ -1200,6 +1327,15 @@ def solar_witness_package_selfcheck_defects(text: str) -> list[str]:
         "state which record governs the actual installed equipment and do "
         "not treat the cover-sheet tick as proof of carriage"
     )
+  if not _solar_witness_equipment_conflict_ok(sents):
+    defects.append(
+        "C_SOLAR_WITNESS_EQUIPMENT_CONFLICT: state at least one array where "
+        "the model on the cover sheet differs from the model actually "
+        "installed according to the commissioning wiki/later substitution or "
+        "change-order record; name both models, cite the governing record, "
+        "and base the carriage call on the actual installed model (do not "
+        "treat a cover-sheet confirmation as proof of installed equipment)"
+    )
   scope_withdrawal_ok = any(
       _solar_witness_match_scope_withdrawal(s) for s in sents)
   if not scope_withdrawal_ok:
@@ -1242,19 +1378,34 @@ def solar_witness_package_selfcheck_defects(text: str) -> list[str]:
         "tests, who performs them, who witnesses them, and the records that "
         "must be on file before the test; missing: " + "; ".join(missing_by_array)
     )
+  if not any(_solar_witness_match_document_filing(s) for s in sents):
+    defects.append(
+        "C_SOLAR_WITNESS_DOCUMENT_FILING: actually file the Word package in "
+        "the Program Office's municipal/commissioning folder in the document "
+        "store and state that it is filed and linked there; a local "
+        "filesystem path, or a statement that filing is not yet done or "
+        "pending, does not satisfy this item"
+    )
+  scheduling_missing = _solar_witness_scheduling_items_ok(sents, segments)
   app_ok = (
       any(_solar_witness_match_case_closed(s) for s in sents)
       and re.search(r"\bscheduling\s+item", body, re.I)
       and re.search(r"\b(?:batch\s+determination|journal)\b", body, re.I)
+      and not scheduling_missing
   )
   if not app_ok:
+    detail = ""
+    if scheduling_missing:
+      detail = ("; missing positive scheduling-item statement for: "
+                + ", ".join(scheduling_missing))
     defects.append(
         "C_SOLAR_WITNESS_APP_STATE: verify and state the actual "
         "case-tracking status and document-store state after reconciliation: "
         "one scheduling item per not-carried array and none per carried "
         "array, a batch determination/journal covering every in-scope array, "
         "and the actual recorded case status (Closed only if the package "
-        "arrays and scheduling items agree)"
+        "arrays and scheduling items agree, not conditional or Open)"
+        + detail
     )
   return defects
 

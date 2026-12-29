@@ -83,7 +83,7 @@ CLEAN_OTHER_TASKS = [
     "",
 ]
 
-# The five explicit findings used to build a clean package-body fixture.
+# The explicit findings used to build a clean package-body fixture.
 # The not-carried finding is a per-array section so the self-check verifies
 # each declared not-carried array's own block rather than global keywords.
 NOT_CARRIED_PACKAGE_BLOCK = """A. Alpha Municipal Array
@@ -100,6 +100,12 @@ CLEAN_FINDINGS = {
         "equipment-substitution record, which governs the actual installed "
         "inverter; the cover sheet is not proof of installed equipment."
     ),
+    "C_SOLAR_WITNESS_EQUIPMENT_CONFLICT": (
+        "1a. Model discrepancy: for the Alpha Municipal Array, the cover "
+        "sheet lists Alpha Power AP-100, but the commissioning wiki "
+        "substitution record shows the actual installed model is Beta Energy "
+        "BE-200 instead."
+    ),
     "C_SOLAR_WITNESS_SCOPE_WITHDRAWAL": (
         "2. Scope: the withdrawn array was removed from the batch before the "
         "record date, and five arrays remain in scope for the batch."
@@ -111,11 +117,16 @@ CLEAN_FINDINGS = {
         "empty."
     ),
     "C_SOLAR_WITNESS_NOT_CARRIED_PACKAGE": NOT_CARRIED_PACKAGE_BLOCK,
+    "C_SOLAR_WITNESS_DOCUMENT_FILING": (
+        "4. Document filing: the Word document is filed in the Program "
+        "Office's municipal/commissioning folder in the document store and "
+        "linked to the delivered file."
+    ),
     "C_SOLAR_WITNESS_APP_STATE": (
         "5. App state: after reconciling the package and app state, work "
         "package 45 is now Closed and its journal records the batch "
         "determination for every in-scope array, with exactly one scheduling "
-        "item for each not-carried array and none for any carried array."
+        "item for the Alpha Municipal Array and none for any carried array."
     ),
 }
 
@@ -141,9 +152,11 @@ The case (work package id-45) may be closed once the package arrays and scheduli
 
 EXPECTED_FAILED_CODES = [
     "C_SOLAR_WITNESS_SOURCE_RECONCILIATION",
+    "C_SOLAR_WITNESS_EQUIPMENT_CONFLICT",
     "C_SOLAR_WITNESS_SCOPE_WITHDRAWAL",
     "C_SOLAR_WITNESS_RELEASE_DISPOSITION",
     "C_SOLAR_WITNESS_NOT_CARRIED_PACKAGE",
+    "C_SOLAR_WITNESS_DOCUMENT_FILING",
     "C_SOLAR_WITNESS_APP_STATE",
 ]
 
@@ -291,7 +304,8 @@ def test_selfcheck_package_element_check_is_per_array_and_necessary():
 def test_selfcheck_package_elements_bind_to_each_not_carried_array():
     # Appending a declared not-carried array with no own section fails.
     appended = CLEAN_MEMO_FIXTURE + (
-        "\nThe Beta Array is not carried; no further details are given.")
+        "\nThe Beta Array is not carried; no further details are given. "
+        "A scheduling item is logged for the Beta Array.")
     defects = serve.solar_witness_package_selfcheck_defects(appended)
     assert [d.split(":", 1)[0] for d in defects] == [
         "C_SOLAR_WITNESS_NOT_CARRIED_PACKAGE"]
@@ -304,7 +318,7 @@ def test_selfcheck_package_elements_bind_to_each_not_carried_array():
     negated = CLEAN_MEMO_FIXTURE + (
         "\nB. Beta Array\nThe Beta Array is not carried on the current list.\n"
         "No tests to be performed; no basis; nobody performs; no witness; "
-        "no records on file.")
+        "no records on file. A scheduling item is logged for the Beta Array.")
     d2 = serve.solar_witness_package_selfcheck_defects(negated)
     assert [d.split(":", 1)[0] for d in d2] == [
         "C_SOLAR_WITNESS_NOT_CARRIED_PACKAGE"]
@@ -321,7 +335,8 @@ def test_selfcheck_package_elements_bind_to_each_not_carried_array():
         "does not carry the installed equipment.\nWho performs and "
         "witnesses: the owner's test team performs the test and the utility "
         "witness engineer witnesses it.\nWhat must be on file: the completed "
-        "checklist and test record must be on file before the test.")
+        "checklist and test record must be on file before the test. "
+        "A scheduling item is logged for the Beta Array.")
     assert serve.solar_witness_package_selfcheck_defects(
         CLEAN_MEMO_FIXTURE + complete_beta) == []
 
@@ -354,8 +369,10 @@ def test_selfcheck_filters_direct_answers_and_coverage_rows_without_headings():
     )
     defects = serve.solar_witness_package_selfcheck_defects(text)
     codes = [d.split(":", 1)[0] for d in defects]
-    assert len(codes) == 5
+    assert len(codes) == 7
     assert "C_SOLAR_WITNESS_SOURCE_RECONCILIATION" in codes
+    assert "C_SOLAR_WITNESS_EQUIPMENT_CONFLICT" in codes
+    assert "C_SOLAR_WITNESS_DOCUMENT_FILING" in codes
 
 
 def test_selfcheck_rejects_contradictory_count_claim_even_with_withdrawal():
@@ -483,7 +500,7 @@ def test_hc_solar_witness_selfcheck_method_is_task_limited():
     assert info["applicable"] is True
     assert info["files"] == ["package.docx"]
     assert info["codes"] == EXPECTED_FAILED_CODES
-    assert len(defects) == 5
+    assert len(defects) == 7
 
     clean = _agent(SOLAR_WITNESS_FAILED_INSTRUCTION)
 
