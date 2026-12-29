@@ -582,6 +582,19 @@ def test_release_conditional_line_breaks_and_variants():
         "release the Beta Facility.",
     ):
         assert codes_for(school_clean) == []
+    # Proper-noun objects must not hide approval/execution/condition cues.
+    for disguised_object in (
+        "the Alpha Approval Array.",
+        "the Alpha Ratification Array.",
+        "the Alpha On Ratification Array.",
+        "the Alpha Before Approval Array.",
+        "the Alpha On Execution Array.",
+    ):
+        assert codes_for(
+            "3. Release list: After the signed Standards Engineering waiver "
+            "disposition, the System Operations Center can release "
+            + disguised_object
+        ) == ["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
 
 
 def test_one_explicit_carriage_call_per_array_section():

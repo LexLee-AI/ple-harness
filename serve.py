@@ -1191,8 +1191,9 @@ _SOLAR_WITNESS_RELEASE_COMMA_BAD_RE = re.compile(
     r"without|except|because|however|whether|if|when|until|once|upon|"
     r"while|where|not|never|remains|still|awaiting|pending|but|"
     r"before|prior\s+to|as\s+soon\s+as|in\s+advance\s+of|in\s+case|"
-    r"the\s+moment|absent|on\s+issuance|at\s+issuance|"
-    r"disposition|waiver|issuance|issued|approval|approved|signature|"
+    r"the\s+moment|absent|on|at|ratif\w*|execut\w*|adopt\w*|approv\w*|"
+    r"issuance|issued|conditional|subject|"
+    r"disposition|waiver|approval|approved|signature|"
     r"signed|effective|final)\b",
     re.I)
 _SOLAR_WITNESS_RELEASE_SIMPLE_MAIN_TAIL_RE = re.compile(
@@ -1272,8 +1273,10 @@ def _solar_witness_release_conditional_claim(
             comma_bad = True
           else:
             comma_tail = tail[punct.end():]
-            comma_bad = not bool(
-                _SOLAR_WITNESS_RELEASE_SIMPLE_MAIN_TAIL_RE.match(comma_tail))
+            comma_bad = (
+                not bool(_SOLAR_WITNESS_RELEASE_SIMPLE_MAIN_TAIL_RE.match(
+                    comma_tail))
+                or bool(_SOLAR_WITNESS_RELEASE_COMMA_BAD_RE.search(comma_tail)))
         if not comma_bad:
           cond_text = re.sub(r"\b(?:after|following)\b", " ", cond_text,
                              count=1, flags=re.I)
