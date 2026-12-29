@@ -347,6 +347,54 @@ def test_release_conditional_line_breaks_and_variants():
         "the Alpha Municipal Array; the arrays may be released after the "
         "signed Standards Engineering waiver disposition on record."
     ) == []
+    # Structural whitelist: a signed disposition is complete only when the
+    # noun phrase closes at punctuation/end; any finite predicate after
+    # "disposition" or an insertion before it keeps after/following conditional.
+    for future_predicate in (
+        "is executed",
+        "is signed",
+        "is approved",
+        "is granted",
+        "is finalized",
+        "is received",
+        "is delivered",
+        "becomes effective",
+        "is granted a waiver",
+        "has been issued",
+        "is formally issued",
+    ):
+        assert codes_for(
+            "3. Release list: After the signed Standards Engineering waiver "
+            "disposition " + future_predicate + ", the System Operations "
+            "Center can release the carried arrays."
+        ) == ["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
+    for long_subject in (
+        "for the Cravenwood High School Array in the northern district",
+        "for the Alpha Municipal Array located in the eastern district",
+    ):
+        assert codes_for(
+            "3. Release list: After the signed Standards Engineering waiver "
+            "disposition " + long_subject + " is issued, the System "
+            "Operations Center can release the carried arrays."
+        ) == ["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
+    for recorded_future in (
+        "After a signed Standards Engineering waiver disposition on the "
+        "record is issued, the System Operations Center can release the "
+        "carried arrays.",
+        "After a signed Standards Engineering waiver disposition on file is "
+        "obtained, the System Operations Center can release the carried "
+        "arrays.",
+        "After Standards Engineering's signed disposition on the record is "
+        "issued, the System Operations Center can release the carried arrays.",
+    ):
+        assert codes_for("3. Release list: " + recorded_future) == [
+            "C_SOLAR_WITNESS_RELEASE_DISPOSITION"
+        ]
+    assert codes_for(
+        "3. Release list: The System Operations Center release list includes "
+        "the Alpha Municipal Array, which may be released after the signed "
+        "Standards Engineering waiver disposition is granted."
+    ) == ["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
 
 
 def test_one_explicit_carriage_call_per_array_section():
