@@ -1188,7 +1188,11 @@ _SOLAR_WITNESS_RELEASE_COMPLETED_SIGNED_RE = re.compile(
 _SOLAR_WITNESS_RELEASE_COMMA_BAD_RE = re.compile(
     r"(?:which|that|who|whom|whose|unless|although|though|despite|"
     r"without|except|because|however|whether|if|when|until|once|upon|"
-    r"while|where|not|never|remains|still|awaiting|pending|but)\b",
+    r"while|where|not|never|remains|still|awaiting|pending|but|"
+    r"before|prior\s+to|as\s+soon\s+as|in\s+advance\s+of|in\s+case|"
+    r"the\s+moment|absent|on\s+issuance|at\s+issuance|"
+    r"disposition|waiver|issuance|issued|approval|approved|signature|"
+    r"signed|effective|final)\b",
     re.I)
 _SOLAR_WITNESS_RELEASE_PROHIBITION_RE = re.compile(
     r"\b(?:no\s+(?:in[-\s]?scope\s+)?arrays?|no\s+array|none|nothing|"

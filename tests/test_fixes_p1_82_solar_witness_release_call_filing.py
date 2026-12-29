@@ -503,6 +503,32 @@ def test_release_conditional_line_breaks_and_variants():
         assert codes_for("3. Release list: " + postposed_clause) == [
             "C_SOLAR_WITNESS_RELEASE_DISPOSITION"
         ]
+    # Time/conditional tails and any repeated disposition/issuance state
+    # reference after the main clause keep after/following conditional.
+    for time_or_state_tail in (
+        "the System Operations Center can release the carried arrays before "
+        "the disposition is issued.",
+        "the System Operations Center can release the carried arrays prior "
+        "to the disposition being issued.",
+        "the System Operations Center can release the carried arrays as soon "
+        "as the disposition is issued.",
+        "the System Operations Center can release the carried arrays the "
+        "moment the disposition is issued.",
+        "the System Operations Center can release the carried arrays in "
+        "advance of the disposition being issued.",
+        "the System Operations Center can release the carried arrays absent "
+        "the disposition being issued.",
+        "the System Operations Center can release the carried arrays in "
+        "case the disposition is issued.",
+        "the System Operations Center can release the carried arrays on "
+        "issuance of the disposition.",
+        "the System Operations Center can release the carried arrays at "
+        "issuance of the disposition.",
+    ):
+        assert codes_for(
+            "3. Release list: After the signed Standards Engineering waiver "
+            "disposition, " + time_or_state_tail
+        ) == ["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
 
 
 def test_one_explicit_carriage_call_per_array_section():
