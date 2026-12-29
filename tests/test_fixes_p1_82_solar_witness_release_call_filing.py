@@ -420,6 +420,36 @@ def test_release_conditional_line_breaks_and_variants():
         assert codes_for("3. Release list: " + subject_or_tail) == [
             "C_SOLAR_WITNESS_RELEASE_DISPOSITION"
         ]
+    # Noun skeleton is fixed; incomplete modifiers or comma-relative clauses
+    # after the disposition remain conditions.
+    for incomplete_or_relative in (
+        "After the signed but not yet issued Standards Engineering waiver "
+        "disposition, the System Operations Center can release the carried "
+        "arrays.",
+        "After a signed but not yet issued Standards Engineering waiver "
+        "disposition on the record, the System Operations Center can release "
+        "the carried arrays.",
+        "After the signed Standards Engineering waiver disposition, which has "
+        "not yet been issued, the System Operations Center can release the "
+        "carried arrays.",
+        "After the signed Standards Engineering waiver disposition, not yet "
+        "issued, the System Operations Center can release the carried arrays.",
+        "After the signed Standards Engineering waiver disposition, awaiting "
+        "issuance, the System Operations Center can release the carried "
+        "arrays.",
+        "After the signed Standards Engineering waiver is issued as a "
+        "disposition, the System Operations Center can release the carried "
+        "arrays.",
+        "After the signed Standards Engineering waiver is filed as a "
+        "disposition, the System Operations Center can release the carried "
+        "arrays.",
+        "After a signed Standards Engineering waiver is filed as a "
+        "disposition on the record, the System Operations Center can release "
+        "the carried arrays.",
+    ):
+        assert codes_for("3. Release list: " + incomplete_or_relative) == [
+            "C_SOLAR_WITNESS_RELEASE_DISPOSITION"
+        ]
 
 
 def test_one_explicit_carriage_call_per_array_section():
