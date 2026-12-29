@@ -1160,12 +1160,16 @@ _SOLAR_WITNESS_RELEASE_FUTURE_COND_RE = re.compile(
     r"\b(?:once|when|upon|subject\s+to|provided(?!\s+by\b)|"
     r"on\s+(?:the\s+)?condition\s+that|contingent\s+on|assuming|only\s+if|"
     r"so\s+long\s+as|as\s+long\s+as|in\s+the\s+event\s+that|depending\s+on|"
-    r"pending|until|if)\b|"
-    r"\b(?:after|following)\s+(?![^.!?]{0,80}\b"
-    r"(?:signed|executed|completed|issued)\b)|"
+    r"pending|until|if|after|following)\b|"
     r"(?:^|[;,])\s*(?:(?:however|and|but|yet)\s*,?\s*)?"
     r"(?:should\s+\w+|were\s+[^.;]{1,80}\bto\b)|"
     r"\b(?:signature|to-be-signed|future|conditional)\b", re.I)
+_SOLAR_WITNESS_RELEASE_COMPLETED_SIGNED_RE = re.compile(
+    r"\b(?:after|following)\s+(?:the\s+|a\s+|an\s+)?"
+    r"(?:signed|executed|completed|issued)\b[^.!?]{0,70}"
+    r"\b(?:waiver\s+)?disposition\b|"
+    r"\b(?:after|following)\s+[^.!?]{0,60}?\b(?:signed|executed|completed|issued)"
+    r"\s+(?:the\s+)?(?:waiver\s+)?disposition\b", re.I)
 _SOLAR_WITNESS_RELEASE_PROHIBITION_RE = re.compile(
     r"\b(?:no\s+(?:in[-\s]?scope\s+)?arrays?|no\s+array|none|nothing|"
     r"not\s+any\s+array)\b[^.;]{0,95}\b(?:may|can|will|shall|could|is|are)\b"
@@ -1187,7 +1191,9 @@ _SOLAR_WITNESS_RELEASE_POSITIVE_DISPOSITION_RE = re.compile(
     r"\bsigned\s+(?:waiver\s+)?disposition\b[^.!?;]{0,70}"
     r"\b(?:Standards\s+Engineering|\bSE\b)\b|"
     r"\b(?:Standards\s+Engineering|\bSE\b)\b[^.!?;]{0,55}"
-    r"\bsigned\b[^.!?;]{0,35}\b(?:waiver\s+)?disposition\b", re.I)
+    r"\bsigned\b[^.!?;]{0,35}\b(?:waiver\s+)?disposition\b|"
+    r"\b(?:waiver\s+)?disposition\s+(?:\w+\s+){0,3}signed\s+by\s+"
+    r"(?:Standards\s+Engineering|\bSE\b)\b", re.I)
 _SOLAR_WITNESS_RELEASE_POSITIVE_LIST_RE = re.compile(
     r"\b(?:release\s+list|System\s+Operations\s+Center|\bSOC\b)\b"
     r"[^.!?;]{0,120}\b(?:contains?|includes?|lists?|has|holds?)\b"
@@ -1223,7 +1229,11 @@ def _solar_witness_release_conditional_claim(
         continue
       if _SOLAR_WITNESS_RELEASE_ACTION_RE.search(c):
         actions.append(c)
-      if _SOLAR_WITNESS_RELEASE_FUTURE_COND_RE.search(c):
+      cond_text = c
+      if _SOLAR_WITNESS_RELEASE_COMPLETED_SIGNED_RE.search(cond_text):
+        cond_text = re.sub(r"\b(?:after|following)\b", " ", cond_text,
+                           count=1, flags=re.I)
+      if _SOLAR_WITNESS_RELEASE_FUTURE_COND_RE.search(cond_text):
         cond = True
       if _SOLAR_WITNESS_RELEASE_CONDITIONAL_ARRAY_RE.search(c):
         cond_array = True

@@ -293,6 +293,34 @@ def test_release_conditional_line_breaks_and_variants():
         "on the record, the System Operations Center can release the Alpha "
         "Municipal Array."
     ) == []
+    # after/following + ordinary completed/issued events remain conditions;
+    # only a completed signed disposition is excluded from future conditions.
+    for after_tail in (
+        "The System Operations Center can release the carried arrays after "
+        "the review is completed.",
+        "After the review is completed, the System Operations Center can "
+        "release the carried arrays.",
+        "The System Operations Center can release the carried arrays after "
+        "the notice is issued.",
+        "After the application is executed, the System Operations Center can "
+        "release the carried arrays.",
+        "Following the review is completed, the System Operations Center can "
+        "release the carried arrays.",
+        "The System Operations Center can release the carried arrays after "
+        "the inspection is completed.",
+        "The System Operations Center can release the carried arrays after "
+        "the review is completed and Standards Engineering signs a "
+        "disposition.",
+    ):
+        assert codes_for(
+            "3. Release list: no in-scope array has a signed Standards "
+            "Engineering waiver disposition. " + after_tail
+        ) == ["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
+    assert codes_for(
+        "3. Release list: the Alpha Municipal Array has a disposition signed "
+        "by Standards Engineering on the record and appears on the System "
+        "Operations Center release list."
+    ) == []
 
 
 def test_one_explicit_carriage_call_per_array_section():
