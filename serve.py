@@ -1185,6 +1185,12 @@ _SOLAR_WITNESS_RELEASE_COMPLETED_SIGNED_RE = re.compile(
     r"(?:the\s+)?(?:waiver\s+)?disposition\b"
     r"(?:\s+on\s+(?:(?:the\s+)?record|file)|\s+already)?"
     r"(?=\s*(?:[,.;:]|$))", re.I)
+_SOLAR_WITNESS_RELEASE_COMMA_BAD_RE = re.compile(
+    r"(?:which|that|who|whom|whose|unless|not|never|remains|still|"
+    r"awaiting|pending|if|when|until|without|subject|provided|although|"
+    r"though|however|whether|once|upon|where|while|as|since|because|"
+    r"before|after|following|despite|except|including|excluding|but)\b",
+    re.I)
 _SOLAR_WITNESS_RELEASE_PROHIBITION_RE = re.compile(
     r"\b(?:no\s+(?:in[-\s]?scope\s+)?arrays?|no\s+array|none|nothing|"
     r"not\s+any\s+array)\b[^.;]{0,95}\b(?:may|can|will|shall|could|is|are)\b"
@@ -1245,9 +1251,17 @@ def _solar_witness_release_conditional_claim(
       if _SOLAR_WITNESS_RELEASE_ACTION_RE.search(c):
         actions.append(c)
       cond_text = c
-      if _SOLAR_WITNESS_RELEASE_COMPLETED_SIGNED_RE.search(cond_text):
-        cond_text = re.sub(r"\b(?:after|following)\b", " ", cond_text,
-                           count=1, flags=re.I)
+      completed_match = _SOLAR_WITNESS_RELEASE_COMPLETED_SIGNED_RE.search(
+          cond_text)
+      if completed_match:
+        comma_bad = False
+        tail = cond_text[completed_match.end():]
+        if re.match(r"\s*,", tail):
+          tail = tail.lstrip()[1:].lstrip()
+          comma_bad = bool(_SOLAR_WITNESS_RELEASE_COMMA_BAD_RE.match(tail))
+        if not comma_bad:
+          cond_text = re.sub(r"\b(?:after|following)\b", " ", cond_text,
+                             count=1, flags=re.I)
       if _SOLAR_WITNESS_RELEASE_FUTURE_COND_RE.search(cond_text):
         cond = True
       if _SOLAR_WITNESS_RELEASE_CONDITIONAL_ARRAY_RE.search(cond_text):

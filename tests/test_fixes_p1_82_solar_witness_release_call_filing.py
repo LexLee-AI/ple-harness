@@ -450,6 +450,22 @@ def test_release_conditional_line_breaks_and_variants():
         assert codes_for("3. Release list: " + incomplete_or_relative) == [
             "C_SOLAR_WITNESS_RELEASE_DISPOSITION"
         ]
+    # Fail-closed after a disposition comma: clause introducers/negation
+    # cannot be treated as the main clause.
+    for comma_clause in (
+        "which has not been issued",
+        "which has not been approved",
+        "which is not final",
+        "which is not on file",
+        "which remains unsigned",
+        "which was never issued",
+        "unless it is approved",
+    ):
+        assert codes_for(
+            "3. Release list: After the signed Standards Engineering waiver "
+            "disposition, " + comma_clause + ", the System Operations Center "
+            "can release the carried arrays."
+        ) == ["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
 
 
 def test_one_explicit_carriage_call_per_array_section():
