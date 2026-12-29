@@ -1186,10 +1186,9 @@ _SOLAR_WITNESS_RELEASE_COMPLETED_SIGNED_RE = re.compile(
     r"(?:\s+on\s+(?:(?:the\s+)?record|file)|\s+already)?"
     r"(?=\s*(?:[,.;:]|$))", re.I)
 _SOLAR_WITNESS_RELEASE_COMMA_BAD_RE = re.compile(
-    r"(?:which|that|who|whom|whose|unless|not|never|remains|still|"
-    r"awaiting|pending|if|when|until|without|subject|provided|although|"
-    r"though|however|whether|once|upon|where|while|as|since|because|"
-    r"before|after|following|despite|except|including|excluding|but)\b",
+    r"(?:which|that|who|whom|whose|unless|although|though|despite|"
+    r"without|except|because|however|whether|if|when|until|once|upon|"
+    r"while|where|not|never|remains|still|awaiting|pending|but)\b",
     re.I)
 _SOLAR_WITNESS_RELEASE_PROHIBITION_RE = re.compile(
     r"\b(?:no\s+(?:in[-\s]?scope\s+)?arrays?|no\s+array|none|nothing|"
@@ -1238,7 +1237,7 @@ def _solar_witness_release_conditional_claim(
   paragraph/section, independent of sentence distance and clause order, and
   without letting an unrelated negation hide the claim."""
   def clauses(s: str) -> list[str]:
-    return [c.strip() for c in re.split(r";\s*", s or "") if c.strip()]
+    return [c.strip() for c in re.split(r"(?<=;)\s*", s or "") if c.strip()]
 
   def state(s: str) -> tuple[list[str], bool, bool]:
     cs = clauses(s)
@@ -1256,9 +1255,14 @@ def _solar_witness_release_conditional_claim(
       if completed_match:
         comma_bad = False
         tail = cond_text[completed_match.end():]
-        if re.match(r"\s*,", tail):
-          tail = tail.lstrip()[1:].lstrip()
-          comma_bad = bool(_SOLAR_WITNESS_RELEASE_COMMA_BAD_RE.match(tail))
+        punct = re.match(r"\s*([,;:])", tail)
+        if punct:
+          if punct.group(1) in ";:":
+            comma_bad = True
+          else:
+            comma_tail = tail[punct.end():]
+            comma_bad = bool(
+                _SOLAR_WITNESS_RELEASE_COMMA_BAD_RE.search(comma_tail))
         if not comma_bad:
           cond_text = re.sub(r"\b(?:after|following)\b", " ", cond_text,
                              count=1, flags=re.I)

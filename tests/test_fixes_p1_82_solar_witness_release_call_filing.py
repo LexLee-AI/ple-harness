@@ -466,6 +466,43 @@ def test_release_conditional_line_breaks_and_variants():
             "disposition, " + comma_clause + ", the System Operations Center "
             "can release the carried arrays."
         ) == ["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
+    # Whole-tail search and fail-closed semicolon/colon: postposed clauses
+    # and cross-clause relations remain conditional.
+    for postposed_clause in (
+        "After the signed Standards Engineering waiver disposition, the "
+        "System Operations Center can release the carried arrays, although "
+        "it has not been issued.",
+        "After the signed Standards Engineering waiver disposition, the "
+        "System Operations Center can release the carried arrays, which has "
+        "not been approved.",
+        "After the signed Standards Engineering waiver disposition, the "
+        "System Operations Center can release the carried arrays unless the "
+        "disposition has not been issued.",
+        "After the signed Standards Engineering waiver disposition, the "
+        "System Operations Center can release the carried arrays despite "
+        "the disposition not being issued.",
+        "After the signed Standards Engineering waiver disposition, the "
+        "System Operations Center can release the carried arrays without "
+        "the disposition having been issued.",
+        "After the signed Standards Engineering waiver disposition, the "
+        "System Operations Center can release the carried arrays except "
+        "where the disposition has not been issued.",
+        "After the signed Standards Engineering waiver disposition, the "
+        "System Operations Center can release the carried arrays because "
+        "the disposition has not been issued.",
+        "After the signed Standards Engineering waiver disposition, the "
+        "System Operations Center, which has not approved it, can release "
+        "the carried arrays.",
+        "After the signed Standards Engineering waiver disposition; the "
+        "Board has not issued it; the System Operations Center can release "
+        "the carried arrays.",
+        "After the signed Standards Engineering waiver disposition: which "
+        "has not been issued; the System Operations Center can release the "
+        "carried arrays.",
+    ):
+        assert codes_for("3. Release list: " + postposed_clause) == [
+            "C_SOLAR_WITNESS_RELEASE_DISPOSITION"
+        ]
 
 
 def test_one_explicit_carriage_call_per_array_section():
