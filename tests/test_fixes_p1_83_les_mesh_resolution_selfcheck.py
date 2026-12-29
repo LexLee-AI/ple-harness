@@ -1,8 +1,11 @@
 """P1-83: task-limited LES/plume resolution-basis note self-check."""
 import asyncio
+import html
 import os
+import re
 import sys
 import types
+import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -129,6 +132,81 @@ EXPECTED_CODES = [
     "C_LES_MESH_DUAL_CRITERIA_NOT_APPLICABLE",
     "C_LES_MESH_PLUME_INDEX",
 ]
+
+B1_NEGATION_CASES = [
+    (
+        "C_LES_MESH_FIRE_CELL_EDGE",
+        "is 0.125 m; the 0.5 m value is only the background grid spacing "
+        "and is not the plume-resolution length",
+        "is not 0.125 m; it is 0.5 m, the background grid spacing",
+    ),
+    (
+        "C_LES_MESH_PLUME_DIAMETER",
+        "D* is 3.74 m",
+        "D* is not 3.74 m; it is 3.76 m",
+    ),
+    (
+        "C_LES_MESH_PLUME_INDEX",
+        "gives a plume resolution index of 29.9",
+        "does not give a plume resolution index of 29.9; it is 7.5",
+    ),
+    (
+        "C_LES_MESH_RESOLVED_TKE_ONLY",
+        "Large-eddy resolution acceptance rests on the resolved turbulent "
+        "kinetic energy criterion alone, not on the plume resolution index; "
+        "the resolved-TKE criterion is the sole acceptance criterion.",
+        "Resolution acceptance does not rest on the resolved turbulent "
+        "kinetic energy criterion alone.",
+    ),
+    (
+        "C_LES_MESH_NO_NEW_SIMULATION",
+        "The item can be settled without any new simulation run.",
+        "The item cannot be settled without any new simulation run.",
+    ),
+    (
+        "C_LES_MESH_REFINEMENT_ZONE_GAP",
+        "The files on the file server record neither the radius nor the "
+        "height of the fire-source refinement zone on the fine grid.",
+        "The files on the file server record the radius but not the height "
+        "of the fire-source refinement zone on the fine grid.",
+    ),
+]
+
+B2_CLEAN_VARIANTS = [
+    (
+        "ruling",
+        "No ruling from Marguerite as Reviewing Engineer is needed to fix "
+        "which cell edge length the plume resolution index takes.",
+        "The Reviewing Engineer does not need to rule on which cell edge "
+        "length the plume resolution index takes.",
+    ),
+    (
+        "ambient_unit",
+        "35 to 42 deg C",
+        "35 °C to 42 °C",
+    ),
+    (
+        "coarse_contrast",
+        "Dividing D* by the 0.125 m fine-grid fire-region cell edge gives "
+        "a plume resolution index of 29.9.",
+        "The fine-grid calculation gives a fine-grid plume resolution index "
+        "of 29.9; on the coarse background grid the plume resolution index "
+        "is 7.5.",
+    ),
+    (
+        "dual_expectation",
+        "The verification standard's expectation that both resolution "
+        "acceptance criteria be met for authorities-having-jurisdiction or "
+        "life-safety end use does not apply to Phase 1 rev B.",
+        "Although the standard expects that both criteria are met for "
+        "life-safety end use, that expectation does not apply to Phase 1 "
+        "rev B.",
+    ),
+]
+
+OLD_ARTIFACT_REL = os.path.join(
+    "artifacts", "les-mesh-resolution", "files", "filesystem",
+    "CFDME-2025-041_resolution_note_revA.docx")
 
 # Each mutation replaces a clean-note statement with a wrong/omitted answer
 # and must isolate exactly that criterion's defect code.
@@ -354,6 +432,13 @@ def _cap_agent(note_holder, instruction=LES_MESH_INSTRUCTION):
     a.save_hc_state = save
     a._hc_hard_cap_status = lambda: (True, "prompt hard cap")
     a.logs = logs
+    a._verifier_hc_unknown = False
+    a.incomplete_final_candidate = lambda _text: ""
+
+    async def _metrics():
+        return None
+
+    a._log_p158_metrics_once = _metrics
     return a
 
 
@@ -601,6 +686,78 @@ def test_hard_cap_finish_nudges_then_records_unresolved_rejection():
         instruction="Verify the shoring design and issue the verification memo.")
     verdict2 = asyncio.run(other._les_mesh_cap_final_selfcheck_gate("summary", 600))
     assert verdict2 == "none"
+
+
+def test_b1_direct_negation_phrases_are_flagged():
+    for expected, old, new in B1_NEGATION_CASES:
+        assert old in CLEAN_NOTE, expected
+        mutated = CLEAN_NOTE.replace(old, new)
+        assert _codes(mutated) == [expected], (expected, _codes(mutated))
+
+
+def test_b1_cross_sentence_band_and_old_artifact_replay():
+    t = "The plume resolution band is 5 to 10. The probe sits above the source."
+    assert "C_LES_MESH_PLUME_BAND" in _codes(t)
+
+    artifact = os.path.join(ROOT, OLD_ARTIFACT_REL)
+    assert os.path.isfile(artifact), artifact
+    with zipfile.ZipFile(artifact) as zf:
+        xml = zf.read("word/document.xml").decode("utf-8")
+    xml = re.sub(r"</w:p>", "\n", xml)
+    text = html.unescape(re.sub(r"<[^>]+>", "", xml))
+    codes = _codes(text)
+    assert "C_LES_MESH_PLUME_BAND" in codes, codes
+    assert "C_LES_MESH_RESOLVED_TKE_ONLY" in codes, codes
+    assert "C_LES_MESH_PLUME_INDEX" in codes, codes
+    assert "C_LES_MESH_FIRE_CELL_EDGE" in codes, codes
+
+
+def test_b2_false_positive_phrasings_pass_clean():
+    for name, old, new in B2_CLEAN_VARIANTS:
+        assert old in CLEAN_NOTE, name
+        mutated = CLEAN_NOTE.replace(old, new)
+        assert serve.les_mesh_resolution_selfcheck_defects(mutated) == [], (
+            name, _codes(mutated))
+
+
+def test_b1_early_finish_path_marks_rejected():
+    dirty = _cap_agent({"text": FAILED_NOTE})
+    out = asyncio.run(dirty.finish_with_plan_only_marker(
+        "Time is almost up.", "run_finish_time_low"))
+    assert out == "Delivered the resolution note."
+    assert getattr(dirty, "_les_mesh_selfcheck_final_rejected", False) is True
+    joined = "\n".join(dirty.logs)
+    assert "unresolved defects at early finish" in joined
+    assert "final not accepted as clean" in joined
+    assert "run_finish_time_low" in joined
+
+    clean = _cap_agent({"text": CLEAN_NOTE})
+    asyncio.run(clean.finish_with_plan_only_marker(
+        "Time is almost up.", "run_finish_time_low"))
+    assert getattr(clean, "_les_mesh_selfcheck_final_rejected", False) is False
+
+
+def test_b1_read_failure_and_empty_note_fail_closed():
+    async def boom(include_da=False):
+        raise RuntimeError("docx corrupt")
+
+    broken = _cap_agent({"text": "placeholder"})
+    broken.collect_audit_text = boom
+    v1 = asyncio.run(
+        broken._les_mesh_cap_final_selfcheck_gate("summary", 600))
+    assert v1 == "nudge", (v1, broken.logs)
+    assert "C_LES_MESH_NOTE_READ_FAILED" in broken.messages[-1]["content"]
+    v2 = asyncio.run(
+        broken._les_mesh_cap_final_selfcheck_gate("summary", 600))
+    assert v2 == "reject", (v2, broken.logs)
+    assert broken._les_mesh_selfcheck_final_rejected is True
+
+    empty = _cap_agent({"text": "   "})
+    v3 = asyncio.run(
+        empty._les_mesh_cap_final_selfcheck_gate("summary", 10))
+    assert v3 == "reject", (v3, empty.logs)
+    assert empty._les_mesh_selfcheck_final_rejected is True
+    assert any("C_LES_MESH_NOTE_EMPTY" in x for x in empty.logs)
 
 
 if __name__ == "__main__":
