@@ -321,6 +321,32 @@ def test_release_conditional_line_breaks_and_variants():
         "by Standards Engineering on the record and appears on the System "
         "Operations Center release list."
     ) == []
+    # Future/passive signed dispositions after after/following remain
+    # conditions; bare indefinite "a signed ... disposition" is not a
+    # completed-disposition record.
+    for future_after in (
+        "After a signed Standards Engineering waiver disposition is "
+        "obtained, the System Operations Center can release the carried "
+        "arrays.",
+        "After a signed Standards Engineering waiver disposition is issued, "
+        "the System Operations Center can release the carried arrays.",
+        "Following a signed Standards Engineering waiver disposition, the "
+        "System Operations Center can release the carried arrays.",
+        "After the signed Standards Engineering waiver disposition is "
+        "obtained, the System Operations Center can release the carried "
+        "arrays.",
+        "After the signed Standards Engineering waiver disposition is "
+        "issued, the System Operations Center can release the carried "
+        "arrays.",
+    ):
+        assert codes_for("3. Release list: " + future_after) == [
+            "C_SOLAR_WITNESS_RELEASE_DISPOSITION"
+        ]
+    assert codes_for(
+        "3. Release list: The System Operations Center release list includes "
+        "the Alpha Municipal Array; the arrays may be released after the "
+        "signed Standards Engineering waiver disposition on record."
+    ) == []
 
 
 def test_one_explicit_carriage_call_per_array_section():

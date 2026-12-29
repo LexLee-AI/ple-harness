@@ -1165,11 +1165,28 @@ _SOLAR_WITNESS_RELEASE_FUTURE_COND_RE = re.compile(
     r"(?:should\s+\w+|were\s+[^.;]{1,80}\bto\b)|"
     r"\b(?:signature|to-be-signed|future|conditional)\b", re.I)
 _SOLAR_WITNESS_RELEASE_COMPLETED_SIGNED_RE = re.compile(
-    r"\b(?:after|following)\s+(?:the\s+|a\s+|an\s+)?"
+    r"\b(?:after|following)\s+the\s+(?:signed|executed|completed|issued)\b"
+    r"(?:(?!\b(?:is\s+(?:obtained|issued|pending|required|awaited|"
+    r"to\s+be|not\s+yet)|has\s+not\s+been|becomes\s+available|"
+    r"will\s+be|remains)\b)[^.!?]){0,70}"
+    r"\b(?:waiver\s+)?disposition\b"
+    r"(?![^.!?]{0,40}\b(?:is\s+(?:obtained|issued|pending|required|"
+    r"awaited|to\s+be|not\s+yet)|has\s+not\s+been|have\s+not\s+been|"
+    r"becomes\s+available|will\s+be|remains)\b)|"
+    r"\b(?:after|following)\s+[^.!?]{0,50}\b"
+    r"(?:signed|executed|completed|issued)\s+the\s+(?:waiver\s+)?"
+    r"disposition\b"
+    r"(?![^.!?]{0,40}\b(?:is\s+(?:obtained|issued|pending|required|"
+    r"awaited|to\s+be|not\s+yet)|has\s+not\s+been|becomes\s+available|"
+    r"will\s+be|remains)\b)|"
+    r"\b(?:after|following)\s+[^.!?]{0,50}(?:'s|’s)\s+"
+    r"(?:signed|executed|completed|issued)\s+(?:the\s+)?"
+    r"(?:waiver\s+)?disposition\b\s*(?:,)?\s*(?:on\s+the\s+record|"
+    r"on\s+file|already\b)|"
+    r"\b(?:after|following)\s+(?:a|an)\s+"
     r"(?:signed|executed|completed|issued)\b[^.!?]{0,70}"
-    r"\b(?:waiver\s+)?disposition\b|"
-    r"\b(?:after|following)\s+[^.!?]{0,60}?\b(?:signed|executed|completed|issued)"
-    r"\s+(?:the\s+)?(?:waiver\s+)?disposition\b", re.I)
+    r"\b(?:waiver\s+)?disposition\b\s*(?:,)?\s*"
+    r"(?:on\s+the\s+record|on\s+file|already\b)", re.I)
 _SOLAR_WITNESS_RELEASE_PROHIBITION_RE = re.compile(
     r"\b(?:no\s+(?:in[-\s]?scope\s+)?arrays?|no\s+array|none|nothing|"
     r"not\s+any\s+array)\b[^.;]{0,95}\b(?:may|can|will|shall|could|is|are)\b"
@@ -1235,7 +1252,7 @@ def _solar_witness_release_conditional_claim(
                            count=1, flags=re.I)
       if _SOLAR_WITNESS_RELEASE_FUTURE_COND_RE.search(cond_text):
         cond = True
-      if _SOLAR_WITNESS_RELEASE_CONDITIONAL_ARRAY_RE.search(c):
+      if _SOLAR_WITNESS_RELEASE_CONDITIONAL_ARRAY_RE.search(cond_text):
         cond_array = True
     return actions, cond, cond_array
 
