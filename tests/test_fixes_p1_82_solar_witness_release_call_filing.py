@@ -567,6 +567,21 @@ def test_release_conditional_line_breaks_and_variants():
             "disposition, the System Operations Center can release "
             + embedded_object_tail
         ) == ["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
+    # School/Facility clean forms must pass both the tail whitelist and the
+    # positive current-list check.
+    for school_clean in (
+        "3. Release list: After the signed Standards Engineering waiver "
+        "disposition, the System Operations Center can release the Alpha School.",
+        "3. Release list: After the signed Standards Engineering waiver "
+        "disposition, the System Operations Center can release the Beta Facility.",
+        "3. Release list: the Alpha School has a signed Standards Engineering "
+        "waiver disposition on the record and appears on the System Operations "
+        "Center release list.",
+        "3. Release list: the Beta Facility has a signed Standards Engineering "
+        "waiver disposition on the record, so the System Operations Center can "
+        "release the Beta Facility.",
+    ):
+        assert codes_for(school_clean) == []
 
 
 def test_one_explicit_carriage_call_per_array_section():

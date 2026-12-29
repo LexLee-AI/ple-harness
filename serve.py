@@ -1228,13 +1228,13 @@ _SOLAR_WITNESS_RELEASE_POSITIVE_DISPOSITION_RE = re.compile(
 _SOLAR_WITNESS_RELEASE_POSITIVE_LIST_RE = re.compile(
     r"\b(?:release\s+list|System\s+Operations\s+Center|\bSOC\b)\b"
     r"[^.!?;]{0,120}\b(?:contains?|includes?|lists?|has|holds?)\b"
-    r"[^.!?;]{0,100}\b(?:arrays?|array)\b|"
-    r"\b(?:arrays?|array)\b[^.!?;]{0,140}"
+    r"[^.!?;]{0,100}\b(?:arrays?|schools?|facilit(?:y|ies))\b|"
+    r"\b(?:arrays?|schools?|facilit(?:y|ies))\b[^.!?;]{0,140}"
     r"\b(?:appears?\s+on|is\s+(?:listed|included)\s+on|is\s+on)\b"
     r"[^.!?;]{0,80}\b(?:release\s+list|System\s+Operations\s+Center|\bSOC\b)\b|"
     r"\b(?:release\s+list|System\s+Operations\s+Center|\bSOC\b)\b"
     r"[^.!?;]{0,80}\b(?:can|may|will)\s+(?:ask\s+to\s+)?release\b"
-    r"[^.!?;]{0,80}\b(?:arrays?|array)\b", re.I)
+    r"[^.!?;]{0,80}\b(?:arrays?|schools?|facilit(?:y|ies))\b", re.I)
 
 
 def _solar_witness_release_clauses(s: str) -> list[str]:
