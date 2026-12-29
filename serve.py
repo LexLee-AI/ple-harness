@@ -1161,9 +1161,10 @@ _SOLAR_WITNESS_RELEASE_FUTURE_COND_RE = re.compile(
     r"on\s+(?:the\s+)?condition\s+that|contingent\s+on|assuming|only\s+if|"
     r"so\s+long\s+as|as\s+long\s+as|in\s+the\s+event\s+that|depending\s+on|"
     r"pending|until|if)\b|"
-    r"\b(?:after|following)\s+(?!(?:the\s+|a\s+)?"
+    r"\b(?:after|following)\s+(?![^.!?]{0,80}\b"
     r"(?:signed|executed|completed|issued)\b)|"
-    r"(?:^|;\s*)(?:should\s+\w+|were\s+[^.;]{1,80}\bto\b)|"
+    r"(?:^|[;,])\s*(?:(?:however|and|but|yet)\s*,?\s*)?"
+    r"(?:should\s+\w+|were\s+[^.;]{1,80}\bto\b)|"
     r"\b(?:signature|to-be-signed|future|conditional)\b", re.I)
 _SOLAR_WITNESS_RELEASE_PROHIBITION_RE = re.compile(
     r"\b(?:no\s+(?:in[-\s]?scope\s+)?arrays?|no\s+array|none|nothing|"
@@ -1184,7 +1185,9 @@ _SOLAR_WITNESS_RELEASE_POSITIVE_DISPOSITION_RE = re.compile(
     r"\bsigned\b[^.!?;]{0,110}\b(?:Standards\s+Engineering|\bSE\b)\b"
     r"[^.!?;]{0,55}\b(?:waiver\s+)?disposition\b|"
     r"\bsigned\s+(?:waiver\s+)?disposition\b[^.!?;]{0,70}"
-    r"\b(?:Standards\s+Engineering|\bSE\b)\b", re.I)
+    r"\b(?:Standards\s+Engineering|\bSE\b)\b|"
+    r"\b(?:Standards\s+Engineering|\bSE\b)\b[^.!?;]{0,55}"
+    r"\bsigned\b[^.!?;]{0,35}\b(?:waiver\s+)?disposition\b", re.I)
 _SOLAR_WITNESS_RELEASE_POSITIVE_LIST_RE = re.compile(
     r"\b(?:release\s+list|System\s+Operations\s+Center|\bSOC\b)\b"
     r"[^.!?;]{0,120}\b(?:contains?|includes?|lists?|has|holds?)\b"
@@ -1236,11 +1239,28 @@ def _solar_witness_release_conditional_claim(
       any_cond = any_cond or cond
     return any_action and any_cond
 
-  if body_text:
-    for para in re.split(r"\n+", body_text):
-      para = para.strip()
-      if not para:
+  def release_paragraphs(text: str) -> list[str]:
+    paragraphs: list[str] = []
+    current: list[str] = []
+    for raw in text.splitlines():
+      line = raw.strip()
+      if not line:
         continue
+      starts_item = bool(re.match(
+          r"^(?:\d+[.)]|[A-Z][.)])\s+|^(?:Case\s+Tracking|Case\s+Closure|"
+          r"Batch\s+Determination|List\s+of\s+Arrays|Release\s+List|"
+          r"Scheduling\s+Items|Summary\s+of\s+Determinations|"
+          r"Detailed\s+Determinations)\b", line, re.I))
+      if starts_item and current:
+        paragraphs.append(" ".join(current))
+        current = []
+      current.append(line)
+    if current:
+      paragraphs.append(" ".join(current))
+    return paragraphs
+
+  if body_text:
+    for para in release_paragraphs(body_text):
       para_sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", para)
                     if s.strip()]
       if paragraph_has_claim([state(s) for s in para_sents]):

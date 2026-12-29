@@ -230,6 +230,71 @@ def test_release_conditional_cross_clause_and_positive_signed():
     ) == []
 
 
+def test_release_conditional_line_breaks_and_variants():
+    release = base.CLEAN_FINDINGS["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
+
+    def codes_for(statement):
+        fixture = base.CLEAN_MEMO_FIXTURE.replace(release, statement)
+        return _codes(fixture)
+
+    assert codes_for(
+        "3. Release list: no in-scope array has a signed Standards Engineering "
+        "waiver disposition. The System Operations Center can release the "
+        "carried arrays.\nThis is subject to Standards Engineering signing a "
+        "waiver disposition."
+    ) == ["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
+    assert codes_for(
+        "3. Release list: no in-scope array has a signed Standards Engineering "
+        "waiver disposition. The System Operations Center can be asked to "
+        "release the carried\narrays. This is subject to Standards Engineering "
+        "signing a waiver disposition."
+    ) == ["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
+    assert codes_for(
+        "3. Release list: no in-scope array has a signed Standards Engineering "
+        "waiver disposition. The System Operations Center can release the "
+        "carried\narrays. Note one. Note two. Note three.\nThis is subject to "
+        "Standards Engineering signing a waiver disposition."
+    ) == ["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
+    assert codes_for(
+        "3. Release list: no in-scope array has a signed Standards Engineering "
+        "waiver disposition. Once Standards Engineering signs a disposition.\n"
+        "The System Operations Center can release the carried arrays."
+    ) == ["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
+    assert codes_for(
+        "3. Release list: no in-scope array has a signed Standards Engineering "
+        "waiver disposition. The System Operations Center can release the "
+        "carried arrays\nprovided Standards Engineering signs a disposition."
+    ) == ["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
+    assert codes_for(
+        "3. Release list: no in-scope array has a signed Standards Engineering "
+        "waiver disposition. The System Operations Center can release the "
+        "carried arrays.\n\nThis is subject to Standards Engineering signing a "
+        "waiver disposition."
+    ) == ["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
+    assert codes_for(
+        "3. Release list: no in-scope array has a signed Standards Engineering "
+        "waiver disposition. The System Operations Center can release the "
+        "carried arrays; however, should Standards Engineering sign a "
+        "disposition, the release may proceed."
+    ) == ["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
+    assert codes_for(
+        "3. Release list: no in-scope array has a signed Standards Engineering "
+        "waiver disposition. The System Operations Center can release the "
+        "carried arrays, and, should Standards Engineering sign a disposition, "
+        "the release may proceed."
+    ) == ["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
+    assert codes_for(
+        "3. Release list: After Standards Engineering signed the disposition "
+        "on the record, the System Operations Center can release the Alpha "
+        "Municipal Array."
+    ) == []
+    assert codes_for(
+        "3. Release list: Following Standards Engineering's signed disposition "
+        "on the record, the System Operations Center can release the Alpha "
+        "Municipal Array."
+    ) == []
+
+
 def test_one_explicit_carriage_call_per_array_section():
     # A single dedicated Determination line is clean.
     single = (
@@ -349,6 +414,7 @@ if __name__ == "__main__":
     test_clean_fixture_still_passes()
     test_release_list_must_state_current_empty_list_not_conditional()
     test_release_conditional_cross_clause_and_positive_signed()
+    test_release_conditional_line_breaks_and_variants()
     test_one_explicit_carriage_call_per_array_section()
     test_duplicate_call_check_does_not_fire_on_single_prose_verdict()
     test_hint_names_new_contract_without_answer_leakage()
