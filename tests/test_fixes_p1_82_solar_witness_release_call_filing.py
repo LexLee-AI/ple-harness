@@ -55,6 +55,67 @@ def test_release_list_must_state_current_empty_list_not_conditional():
         base.CLEAN_MEMO_FIXTURE.replace(release, clean)) == []
 
 
+def test_release_conditional_cross_clause_and_positive_signed():
+    release = base.CLEAN_FINDINGS["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
+
+    def codes_for(statement):
+        fixture = base.CLEAN_MEMO_FIXTURE.replace(release, statement)
+        return _codes(fixture)
+
+    # Conditions before the action, in the same sentence (B1-1).
+    assert codes_for(
+        "3. Release list: Once a signed Standards Engineering disposition is "
+        "issued, the arrays may be released by the System Operations Center."
+    ) == ["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
+    assert codes_for(
+        "3. Release list: Although no disposition has yet been signed, the "
+        "System Operations Center release list can include the Alpha Municipal "
+        "Array after signature."
+    ) == ["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
+    assert codes_for(
+        "3. Release list: No signed disposition is currently on file; once "
+        "signed, the System Operations Center can ask to release the Alpha "
+        "Municipal Array."
+    ) == ["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
+    # Action and condition split by semicolon, sentence boundary, or phrasing.
+    assert codes_for(
+        "3. Release list: no in-scope array has a signed Standards Engineering "
+        "waiver disposition. The System Operations Center can be asked to "
+        "release the carried arrays; this is subject to Standards Engineering "
+        "signing a waiver disposition."
+    ) == ["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
+    assert codes_for(
+        "3. Release list: no in-scope array has a signed Standards Engineering "
+        "waiver disposition. The System Operations Center can be asked to "
+        "release the carried arrays. This is subject to Standards Engineering "
+        "signing a waiver disposition."
+    ) == ["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
+    assert codes_for(
+        "3. Release list: no in-scope array has a signed Standards Engineering "
+        "waiver disposition. The System Operations Center can release the "
+        "carried arrays, provided that Standards Engineering signs a "
+        "disposition."
+    ) == ["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
+    assert codes_for(
+        "3. Release list: no in-scope array has a signed Standards Engineering "
+        "waiver disposition. The System Operations Center can release the "
+        "carried arrays, contingent on Standards Engineering signing a "
+        "disposition."
+    ) == ["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
+    # Non-empty current list backed by a signed disposition must stay clean
+    # (B2-1); bare "signed" must not be treated as a future condition.
+    assert codes_for(
+        "3. Release list: the Alpha Municipal Array has a signed Standards "
+        "Engineering waiver disposition on the record and appears on the "
+        "System Operations Center release list."
+    ) == []
+    assert codes_for(
+        "3. Release list: the Alpha Municipal Array has a signed Standards "
+        "Engineering waiver disposition on the record, so the System "
+        "Operations Center can release the Alpha Municipal Array."
+    ) == []
+
+
 def test_one_explicit_carriage_call_per_array_section():
     # A single dedicated Determination line is clean.
     single = (
@@ -159,6 +220,7 @@ def test_hint_keeps_old_contract_phrases():
 if __name__ == "__main__":
     test_clean_fixture_still_passes()
     test_release_list_must_state_current_empty_list_not_conditional()
+    test_release_conditional_cross_clause_and_positive_signed()
     test_one_explicit_carriage_call_per_array_section()
     test_duplicate_call_check_does_not_fire_on_single_prose_verdict()
     test_hint_names_new_contract_without_answer_leakage()

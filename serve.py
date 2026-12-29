@@ -1157,8 +1157,9 @@ _SOLAR_WITNESS_RELEASE_ACTION_RE = re.compile(
     r"\b(?:(?:be\s+)?(?:asked\s+to\s+)?releas\w*|include\s+[^.;]{0,90}\barrays?)\b",
     re.I)
 _SOLAR_WITNESS_RELEASE_FUTURE_COND_RE = re.compile(
-    r"\b(?:once|after|when|upon|subject\s+to|pending|following|until|if)\b|"
-    r"\b(?:signature|signed|to-be-signed|future|conditional)\b", re.I)
+    r"\b(?:once|after|when|upon|subject\s+to|provided\s+that|"
+    r"contingent\s+on|assuming|only\s+if|pending|following|until|if)\b|"
+    r"\b(?:signature|to-be-signed|future|conditional)\b", re.I)
 _SOLAR_WITNESS_RELEASE_PROHIBITION_RE = re.compile(
     r"\b(?:no\s+(?:in[-\s]?scope\s+)?arrays?|no\s+array|none|nothing|"
     r"not\s+any\s+array)\b[^.;]{0,95}\b(?:may|can|will|shall|could|is|are)\b"
@@ -1169,7 +1170,8 @@ _SOLAR_WITNESS_RELEASE_PROHIBITION_RE = re.compile(
 _SOLAR_WITNESS_RELEASE_CONDITIONAL_ARRAY_RE = re.compile(
     r"\b(?:arrays?|list)\b[^.!?;]{0,150}\b(?:may|can|will|would)\s+be\s+"
     r"(?:granted|granted\s+a\s+waiver|released|releasable|waived)"
-    r"[^.!?;]{0,100}\b(?:subject\s+to|once|after|upon|pending|until)\b",
+    r"[^.!?;]{0,100}\b(?:subject\s+to|provided\s+that|contingent\s+on|"
+    r"assuming|only\s+if|once|after|upon|pending|until)\b",
     re.I)
 _SOLAR_WITNESS_RELEASE_POSITIVE_DISPOSITION_RE = re.compile(
     r"\bsigned\b[^.!?;]{0,110}\b(?:Standards\s+Engineering|\bSE\b)\b"
@@ -1179,7 +1181,13 @@ _SOLAR_WITNESS_RELEASE_POSITIVE_DISPOSITION_RE = re.compile(
 _SOLAR_WITNESS_RELEASE_POSITIVE_LIST_RE = re.compile(
     r"\b(?:release\s+list|System\s+Operations\s+Center|\bSOC\b)\b"
     r"[^.!?;]{0,120}\b(?:contains?|includes?|lists?|has|holds?)\b"
-    r"[^.!?;]{0,100}\b(?:arrays?|array)\b", re.I)
+    r"[^.!?;]{0,100}\b(?:arrays?|array)\b|"
+    r"\b(?:arrays?|array)\b[^.!?;]{0,140}"
+    r"\b(?:appears?\s+on|is\s+(?:listed|included)\s+on|is\s+on)\b"
+    r"[^.!?;]{0,80}\b(?:release\s+list|System\s+Operations\s+Center|\bSOC\b)\b|"
+    r"\b(?:release\s+list|System\s+Operations\s+Center|\bSOC\b)\b"
+    r"[^.!?;]{0,80}\b(?:can|may|will)\s+(?:ask\s+to\s+)?release\b"
+    r"[^.!?;]{0,80}\b(?:arrays?|array)\b", re.I)
 
 
 def _solar_witness_release_clauses(s: str) -> list[str]:
@@ -1188,16 +1196,38 @@ def _solar_witness_release_clauses(s: str) -> list[str]:
 
 
 def _solar_witness_release_conditional_claim(sentences: list[str]) -> bool:
-  """Flag clauses that present arrays as releasable under a future/conditional
-  signed disposition, independent of where the condition appears in the
-  sentence and without letting an unrelated negation hide the claim."""
-  for s in sentences:
-    for clause in _solar_witness_release_clauses(s):
-      if _SOLAR_WITNESS_RELEASE_PROHIBITION_RE.search(clause):
+  """Flag clauses/sentences that present arrays as releasable under a
+  future/conditional signed disposition, independent of where the condition
+  appears (same clause, semicolon-separated clause, or adjacent sentence) and
+  without letting an unrelated negation hide the claim."""
+  def clauses(s: str) -> list[str]:
+    return [c.strip() for c in re.split(r";\s*", s or "") if c.strip()]
+
+  def state(s: str) -> tuple[list[str], bool, bool]:
+    cs = clauses(s)
+    actions = []
+    cond = False
+    cond_array = False
+    for c in cs:
+      if _SOLAR_WITNESS_RELEASE_PROHIBITION_RE.search(c):
         continue
-      if (_SOLAR_WITNESS_RELEASE_CONDITIONAL_ARRAY_RE.search(clause)
-          or (_SOLAR_WITNESS_RELEASE_ACTION_RE.search(clause)
-              and _SOLAR_WITNESS_RELEASE_FUTURE_COND_RE.search(clause))):
+      if _SOLAR_WITNESS_RELEASE_ACTION_RE.search(c):
+        actions.append(c)
+      if _SOLAR_WITNESS_RELEASE_FUTURE_COND_RE.search(c):
+        cond = True
+      if _SOLAR_WITNESS_RELEASE_CONDITIONAL_ARRAY_RE.search(c):
+        cond_array = True
+    return actions, cond, cond_array
+
+  states = [state(s) for s in sentences]
+  for i, (actions, cond, cond_array) in enumerate(states):
+    if cond_array:
+      return True
+    if actions and cond:
+      return True
+    if i + 1 < len(states):
+      next_actions, next_cond, _ = states[i + 1]
+      if (actions and next_cond) or (next_actions and cond):
         return True
   return False
 
