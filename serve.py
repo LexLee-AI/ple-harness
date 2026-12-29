@@ -960,6 +960,9 @@ _SOLAR_WITNESS_MODEL_TOKEN_RE = re.compile(
 _SOLAR_WITNESS_MODEL_CODE_RE = re.compile(
     r"^(?:CEL|ENG|PRC|DIS|TCS|IEEE|UL|ISO|NEC|NEMA|WP|DOC|REV|NO|SEC|"
     r"ART|EXHIBIT|APPENDIX|PXA|SECTION|PAGE|TABLE|FIGURE)\b", re.I)
+_SOLAR_WITNESS_MODEL_CODE_ANY_RE = re.compile(
+    r"\b(?:CEL|ENG|PRC|DIS|TCS|IEEE|UL|ISO|NEC|NEMA|WP|DOC|REV|NO|SEC|"
+    r"ART|EXHIBIT|APPENDIX|PXA|SECTION|PAGE|TABLE|FIGURE)[-\s]?\d", re.I)
 _SOLAR_WITNESS_COVER_CUE_RE = re.compile(
     r"(?:cover[\s-]?sheet|pre[\s-]?marked|checklist|tick[\s-]?box|"
     r"applicant\s+(?:entry|submittal))", re.I)
@@ -981,7 +984,8 @@ def _solar_witness_model_tokens(text: str) -> set[str]:
   tokens: set[str] = set()
   for m in _SOLAR_WITNESS_MODEL_TOKEN_RE.finditer(text or ""):
     tok = " ".join(m.group(0).split())
-    if _SOLAR_WITNESS_MODEL_CODE_RE.match(tok):
+    if (_SOLAR_WITNESS_MODEL_CODE_RE.match(tok)
+        or _SOLAR_WITNESS_MODEL_CODE_ANY_RE.search(tok)):
       continue
     tokens.add(tok.lower())
   return tokens
@@ -1167,7 +1171,9 @@ def _solar_witness_match_document_filing(s: str) -> bool:
   filed = bool(re.search(
       r"\b(?:filed|uploaded|stored|posted|saved|archived)\b", s, re.I))
   linked = bool(re.search(
-      r"\b(?:linked|attached)\b", s, re.I))
+      r"\b(?:linked|attached)\b[^.;]{0,80}\b(?:delivered\s+file|"
+      r"deliverable|package\s+document|municipal[-\s]?witness|"
+      r"word\s+document|\.docx)\b", s, re.I))
   return destination and filed and linked
 
 

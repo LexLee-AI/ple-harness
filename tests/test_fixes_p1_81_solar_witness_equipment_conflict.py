@@ -48,6 +48,15 @@ def test_conflict_rule_requires_two_distinct_models_and_conflict_cue():
     # Document/standard codes must not count as equipment model tokens.
     assert serve._solar_witness_model_tokens(
         "CEL-2025-Q2 ENG-PRC-014 IEEE 1547.1 TCS-02") == set()
+    assert serve._solar_witness_model_tokens(
+        "Certified Equipment List CEL-2025-Q2 and Section 1.3") == set()
+    # A prose lead-in must not turn a document code into a second model.
+    assert not serve._solar_witness_equipment_conflict_ok([
+        "The commissioning record states Model listed on Certified Equipment "
+        "List CEL-2025-Q2 with Pass — but the CEL-2025-Q2 body does not list "
+        "Alpha Power AP-100 anywhere in the Inverters sheet.",
+        "The actual installed equipment (Alpha Power AP-100) is governed by "
+        "the CEL-2025-Q2 body, which does not carry it."])
 
 
 def test_conditional_open_closure_and_pending_filing_are_flagged():
@@ -93,6 +102,12 @@ def test_document_filing_requires_store_folder_filing_and_link():
         "4. Document Filing: The Word document is to be filed in the "
         "Program Office's municipal/commissioning folder in the document "
         "store and linked to the delivered file.",
+        "4. Document Filing: The Word document is filed in the Program "
+        "Office's municipal/commissioning folder in the document store and "
+        "linked to the case journal.",
+        "4. Document Filing: The Word document is filed in the Program "
+        "Office's municipal/commissioning folder in the document store. "
+        "The case journal is linked to the case.",
     ):
         fixture = base.CLEAN_MEMO_FIXTURE.replace(filing, bad)
         assert _codes(fixture) == ["C_SOLAR_WITNESS_DOCUMENT_FILING"], bad
