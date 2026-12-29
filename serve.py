@@ -978,6 +978,11 @@ _SOLAR_WITNESS_EQUIPMENT_CONFLICT_RE = re.compile(
     r"not\s+the\s+cover[\s-]?sheet|supersed\w*|"
     r"\bbut\b|\bwhile\b|\bwhereas\b|\bhowever\b|\bversus\b|\bvs\.?\b)",
     re.I)
+_SOLAR_WITNESS_EQUIPMENT_STRONG_CONFLICT_RE = re.compile(
+    r"(?:substitut\w*|replac\w*|instead\b|rather\s+than|differs?\b|"
+    r"different\b|mismatch\w*|discrepan\w*|conflict\w*|"
+    r"does\s+not\s+match|do\s+not\s+match|not\s+the\s+(?:same|model)|"
+    r"not\s+the\s+cover[\s-]?sheet|supersed\w*)", re.I)
 
 
 def _solar_witness_model_tokens(text: str) -> set[str]:
@@ -994,21 +999,26 @@ def _solar_witness_model_tokens(text: str) -> set[str]:
 def _solar_witness_equipment_conflict_ok(sents: list[str]) -> bool:
   """True when the body discloses a cover-sheet vs installed-model conflict.
 
-  Looks for a sentence (or adjacent sentence pair) that ties a cover-sheet /
-  checklist cue to an actual-installed / wiki / substitution cue and a
-  difference cue, naming two distinct equipment-model tokens.  A generic
-  "I reconciled the wiki" sentence with only the cover-sheet model does not
-  satisfy this.  No task-specific array, model or record name is stored.
+  Looks for a sentence that ties a cover-sheet / checklist cue to an
+  actual-installed / wiki / substitution cue and a difference cue, naming two
+  distinct equipment-model tokens.  Adjacent-sentence windows require a
+  strong difference/substitution cue (weak conjunctions such as "but" only
+  count within one sentence), so two arrays' models cannot accidentally
+  satisfy the rule across sentence boundaries.  A generic "I reconciled the
+  wiki" sentence with only the cover-sheet model does not satisfy this.
+  No task-specific array, model or record name is stored.
   """
   for i in range(len(sents)):
     for width in (1, 2):
       if i + width > len(sents):
         continue
       window = " ".join(sents[i:i + width])
+      conflict_pat = (
+          _SOLAR_WITNESS_EQUIPMENT_CONFLICT_RE.pattern if width == 1
+          else _SOLAR_WITNESS_EQUIPMENT_STRONG_CONFLICT_RE.pattern)
       if not (_solar_witness_sentence_has(
           window, _SOLAR_WITNESS_COVER_CUE_RE.pattern,
-          _SOLAR_WITNESS_ACTUAL_CUE_RE.pattern,
-          _SOLAR_WITNESS_EQUIPMENT_CONFLICT_RE.pattern)):
+          _SOLAR_WITNESS_ACTUAL_CUE_RE.pattern, conflict_pat)):
         continue
       if len(_solar_witness_model_tokens(window)) >= 2:
         return True

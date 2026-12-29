@@ -45,6 +45,11 @@ def test_conflict_rule_requires_two_distinct_models_and_conflict_cue():
     assert serve._solar_witness_equipment_conflict_ok([
         "The cover sheet lists Alpha Power AP-100, but the commissioning wiki "
         "shows Beta Energy BE-200."])
+    # A weak conjunction across two sentences must not join two models.
+    assert not serve._solar_witness_equipment_conflict_ok([
+        "The cover sheet lists Alpha Power AP-100.",
+        "The actual installed unit is Beta Energy BE-200, but the wiki "
+        "does not list its waiver."])
     # Document/standard codes must not count as equipment model tokens.
     assert serve._solar_witness_model_tokens(
         "CEL-2025-Q2 ENG-PRC-014 IEEE 1547.1 TCS-02") == set()
