@@ -1,0 +1,144 @@
+"""P1-82: tighten solar-witness self-check for the current SOC release list,
+single unambiguous carriage call per array, wiki-page-list truncation and
+case/journal/document-store reconciliation."""
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import serve  # noqa: E402
+import test_fixes_p1_79_solar_witness_package_selfcheck as base  # noqa: E402
+
+
+def _codes(text):
+    return [d.split(":", 1)[0]
+            for d in serve.solar_witness_package_selfcheck_defects(text)]
+
+
+def test_clean_fixture_still_passes():
+    assert serve.solar_witness_package_selfcheck_defects(
+        base.CLEAN_MEMO_FIXTURE) == []
+
+
+def test_release_list_must_state_current_empty_list_not_conditional():
+    release = base.CLEAN_FINDINGS["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
+    # P1-81-like failure: no explicit current empty list, instead a
+    # conditional releasable bucket for arrays awaiting a future signature.
+    bad = (
+        "3. Release list: no in-scope array has a signed Standards Engineering "
+        "waiver disposition. The System Operations Center can be asked to "
+        "release the Alpha Municipal Array once it bears a signed Standards "
+        "Engineering waiver disposition."
+    )
+    fixture = base.CLEAN_MEMO_FIXTURE.replace(release, bad)
+    assert _codes(fixture) == ["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
+    # Even if an empty-list sentence is present, a separate conditional
+    # releasable statement contradicts it and must be flagged.
+    extra = (
+        " Arrays that are carried on the current list and for which a waiver "
+        "may be granted (subject to Standards Engineering disposition) include "
+        "the Alpha Municipal Array."
+    )
+    fixture = base.CLEAN_MEMO_FIXTURE.replace(
+        release, release + extra)
+    assert _codes(fixture) == ["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
+    # A negative statement ("no arrays may be released ... until ...") is not
+    # a conditional releasable claim and must remain clean.
+    clean = (
+        "3. Release list: no in-scope array carries a signed Standards "
+        "Engineering waiver disposition; the System Operations Center release "
+        "list is empty and no arrays may be released by the System Operations "
+        "Center until signed waiver dispositions are obtained."
+    )
+    assert serve.solar_witness_package_selfcheck_defects(
+        base.CLEAN_MEMO_FIXTURE.replace(release, clean)) == []
+
+
+def test_one_explicit_carriage_call_per_array_section():
+    # A single dedicated Determination line is clean.
+    single = (
+        "A. Alpha Municipal Array\n"
+        "Determination: NOT CARRIED.\n"
+        "The tests to be performed are the witness tests listed in the "
+        "procedure.\nBasis: the current list does not carry the installed "
+        "equipment.\nWho performs and witnesses: the owner's test team "
+        "performs the test and the utility witness engineer witnesses it.\n"
+        "What must be on file: the completed checklist and test record must "
+        "be on file before the test."
+    )
+    assert serve.solar_witness_package_selfcheck_defects(
+        base.CLEAN_MEMO_FIXTURE.replace(
+            base.CLEAN_FINDINGS["C_SOLAR_WITNESS_NOT_CARRIED_PACKAGE"],
+            single)) == []
+    # A carriage row plus a Determination row repeats the verdict and must be
+    # flagged (P1-81 failure).
+    duplicate = single.replace(
+        "Determination: NOT CARRIED.\n",
+        "CEL-2025-Q2 carriage: NOT CARRIED \u2014 listed as unlisted.\n"
+        "Determination: NOT CARRIED.\n")
+    fixture = base.CLEAN_MEMO_FIXTURE.replace(
+        base.CLEAN_FINDINGS["C_SOLAR_WITNESS_NOT_CARRIED_PACKAGE"], duplicate)
+    defects = serve.solar_witness_package_selfcheck_defects(fixture)
+    assert _codes(fixture) == ["C_SOLAR_WITNESS_SINGLE_CARRIAGE_CALL"]
+    assert "Alpha Municipal Array" in defects[0]
+    assert serve._solar_witness_duplicate_call_arrays(
+        serve._solar_witness_selfcheck_body_text(duplicate)) == [
+            "Alpha Municipal Array"]
+
+
+def test_duplicate_call_check_does_not_fire_on_single_prose_verdict():
+    assert serve._solar_witness_duplicate_call_arrays(
+        "A. Alpha Municipal Array\n"
+        "The Alpha Municipal Array is not carried on the current Certified "
+        "Equipment List.\n") == []
+
+
+def test_hint_names_new_contract_without_answer_leakage():
+    h = serve.SOLAR_WITNESS_TEST_PACKAGE_SELFCHECK_HINT
+    for phrase in (
+        "truncated wiki page list",
+        "complete page inventory",
+        "pages not visible in the first listing",
+        "as-built, revision or replacement pages",
+        "current list contains no arrays",
+        "subject to a future, conditional or to-be-signed disposition",
+        "new journal note/comment",
+        "Preserve the case's existing subject/title exactly",
+        "re-list the document-store municipal/commissioning folder",
+        "One unambiguous carriage call per array",
+        "single dedicated line",
+        "no duplicate verdict line",
+    ):
+        assert phrase.lower() in h.lower(), phrase
+    for leaked in (
+        "Lockmere", "Selvix", "SV-720", "Torvane", "TE-180K",
+        "Cravenwood", "Darnwick", "Holcott", "Marden", "Tresbay",
+        "Arvexa", "PV-750", "SM-215", "SM-245", "07/14/2025",
+        "CEL-2025-Q2", "Municipal_Witness_Test_Package.docx",
+        "five", "six", "release list is empty", "case is Closed",
+    ):
+        assert leaked not in h, leaked
+
+
+def test_hint_keeps_old_contract_phrases():
+    h = serve.SOLAR_WITNESS_TEST_PACKAGE_SELFCHECK_HINT
+    for phrase in (
+        "Search the commissioning wiki for each in-scope array",
+        "do not assume the model printed on the checklist cover sheet",
+        "state both model names explicitly",
+        "base the carriage call on the actual installed model",
+        "a local filesystem path is not a document-store filing",
+        "Before finishing, run a self-check over items 1-5",
+    ):
+        assert phrase in h, phrase
+
+
+if __name__ == "__main__":
+    test_clean_fixture_still_passes()
+    test_release_list_must_state_current_empty_list_not_conditional()
+    test_one_explicit_carriage_call_per_array_section()
+    test_duplicate_call_check_does_not_fire_on_single_prose_verdict()
+    test_hint_names_new_contract_without_answer_leakage()
+    test_hint_keeps_old_contract_phrases()
+    print("P1-82 solar witness release/call/filing self-check tests OK")

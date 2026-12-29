@@ -637,12 +637,13 @@ def _task_needs_footing_settlement_verification_selfcheck_hint(
 
 SOLAR_WITNESS_TEST_PACKAGE_SELFCHECK_HINT = """Municipal witness-test package source-reconciliation checklist - because this task asks you to issue a municipal witness-test scope and scheduling package against the current Certified Equipment List, the commissioning checklists, the Program Office case tracking and its commissioning wiki, apply this checklist in addition to the general verification rules:
 - Treat every pre-marked checklist cover sheet, tick box, applicant entry and summary row as a claim to be tested against the actual commissioning record, not proof of installed equipment or waiver eligibility. In the package's determinations themselves (not only in a coverage table, direct-answers block, working file or quoted procedure), write explicit, unambiguous sentences answering every item below and cite the controlling record:
-  1. Actual installed equipment and source reconciliation: query the Program Office case tracking AND the commissioning wiki/current commissioning records, not only the filesystem checklist or CEL extracts. Search the commissioning wiki for each in-scope array and for any later equipment-substitution, change-order or commissioning-update page; do not assume the model printed on the checklist cover sheet is the model actually installed. Where the installed model differs from the cover-sheet model, state both model names explicitly, cite the commissioning-wiki page or later record that governs, and base the carriage call on the actual installed model. For every array, state which record governs the actual installed inverter or power-conversion equipment and any conflict with the cover sheet. Do not adopt a pre-marked "waiver eligible" tick as the carriage finding.
+  1. Actual installed equipment and source reconciliation: query the Program Office case tracking AND the commissioning wiki/current commissioning records, not only the filesystem checklist or CEL extracts. Search the commissioning wiki for each in-scope array and for any later equipment-substitution, change-order or commissioning-update page; do not assume the model printed on the checklist cover sheet is the model actually installed. Do not stop at the checklist pages or at the first screen of a truncated wiki page list: enumerate or filter the complete page inventory (including pages not visible in the first listing), search page paths and bodies for each array name and for equipment-substitution, change-order, commissioning-update, as-built, revision or replacement pages, and read every later governing page before fixing the installed model. Where the installed model differs from the cover-sheet model, state both model names explicitly, cite the commissioning-wiki page or later record that governs, and base the carriage call on the actual installed model. For every array, state which record governs the actual installed inverter or power-conversion equipment and any conflict with the cover sheet. Do not adopt a pre-marked "waiver eligible" tick as the carriage finding.
   2. In-scope set after withdrawals: apply withdrawals on or before the record date; identify any withdrawn array, remove it from the in-scope count and from the package/batch determinations, and state the resulting in-scope set and count explicitly.
-  3. Release list and Standards Engineering authority: do not equate telemetry readiness or your own technical carriage finding with authorization for the System Operations Center to release. Check the record for a signed Standards Engineering waiver disposition for each in-scope array; state explicitly what the record shows as to whether a signed disposition exists for that array and what the resulting list of arrays the System Operations Center can be asked to release contains, and leave the waiver disposition with Standards Engineering.
+  3. Release list and Standards Engineering authority: do not equate telemetry readiness or your own technical carriage finding with authorization for the System Operations Center to release. Check the record for a signed Standards Engineering waiver disposition for each in-scope array; state explicitly what the record shows as to whether a signed disposition exists for that array and what the resulting list of arrays the System Operations Center can be asked to release contains, and leave the waiver disposition with Standards Engineering. State the list as it stands on the record date: where the record shows no signed disposition, state plainly that the current list contains no arrays and no array may currently be asked to be released; do not present carried or eligible arrays as releasable subject to a future, conditional or to-be-signed disposition, and do not equate carriage, telemetry readiness or your own finding with release authority.
   4. Complete package in each not-carried array's own determination section: for every in-scope array the package determines is not carried, state in that array's own section (a) the tests to be performed, (b) the basis for those tests, (c) who performs them, (d) who witnesses them, and (e) the records that must be on file before the test.
-  5. App-state reconciliation: after finalizing the document, check and record the actual case-tracking and document-store state: exactly one scheduling item for each array the package marks not carried and none for an array it marks carried; a batch determination/journal entry covering every in-scope array matching the package; close the case only when the package arrays and scheduling items agree, and actually perform the closure when they do; and file the Word document in the Program Office's municipal/commissioning folder in the document store and link it to the delivered file (a local filesystem path is not a document-store filing). State the actual recorded case status and do not describe a conditional, future or pending closure (such as "closed only when", "will be closed", or a case still Open) as completed.
-- Before finishing, run a self-check over items 1-5: find the sentence in the package that answers each item and the record/state supporting it, and verify that any differing installed equipment is named with both models and its governing record, that the recorded case status is actually Closed only if the package arrays and scheduling items agree, and that the document is actually filed and linked in the document store. If any answer is missing, vague, conditional, or repeats a pre-marked checklist conclusion, revise the package and the case-tracking records so the actual equipment, scope, release list, witness-test details and app state agree."""
+  5. App-state reconciliation: after finalizing the document, check and record the actual case-tracking and document-store state: exactly one scheduling item for each array the package marks not carried and none for an array it marks carried; a batch determination/journal entry covering every in-scope array matching the package; close the case only when the package arrays and scheduling items agree, and actually perform the closure when they do; and file the Word document in the Program Office's municipal/commissioning folder in the document store and link it to the delivered file (a local filesystem path is not a document-store filing). Record the batch determination as a new journal note/comment with substantive text on the case - not merely by editing the description, changing status or writing the plan in the package - and reopen the case to confirm the note appears in its journal. Preserve the case's existing subject/title exactly; do not rename the case or append a completion suffix to its subject. After uploading the Word package, re-list the document-store municipal/commissioning folder and verify the .docx actually appears there (a copy only in the local filesystem or a sentence in the document is not filing). State the actual recorded case status and do not describe a conditional, future or pending closure (such as "closed only when", "will be closed", or a case still Open) as completed.
+  6. One unambiguous carriage call per array: in each in-scope array's own determination section, give exactly one explicit carriage verdict on a single dedicated line (for example, one "Determination: CARRIED" or "Determination: NOT CARRIED" line). Do not also add a second verdict line such as a "CEL carriage: CARRIED" or "CEL carriage: NOT CARRIED" row above it, and do not repeat a duplicate or conflicting call elsewhere in that section; explain the listing basis in prose using listed/unlisted wording instead of restating the verdict label.
+- Before finishing, run a self-check over items 1-5 and the one-call rule in item 6: find the sentence in the package that answers each item and the record/state supporting it, and verify that any differing installed equipment is named with both models and its governing record, that the recorded case status is actually Closed only if the package arrays and scheduling items agree, that the requested journal note was actually added and the document is actually present and linked in the document store, and that each array has a single explicit carriage call with no duplicate verdict line. If any answer is missing, vague, conditional, or repeats a pre-marked checklist conclusion, revise the package and the case-tracking records so the actual equipment, scope, release list, witness-test details and app state agree."""
 
 
 def _task_needs_solar_witness_package_selfcheck_hint(
@@ -1129,6 +1130,53 @@ def _solar_witness_match_release_disposition(s: str) -> bool:
   )
 
 
+_SOLAR_WITNESS_RELEASE_EMPTY_RE = re.compile(
+    r"\b(?:empty|none|zero)\b|"
+    r"\bno\s+(?:in[-\s]?scope\s+)?arrays?\b|"
+    r"\b(?:contains?|has|lists?)\s+no\s+(?:in[-\s]?scope\s+)?arrays?\b|"
+    r"\bno\s+(?:in[-\s]?scope\s+)?arrays?\s+"
+    r"(?:may|can|could|is\s+to|are\s+to)\b[^.!?]{0,45}"
+    r"\b(?:asked\s+to\s+)?(?:be\s+)?releas\w*\b", re.I)
+
+
+def _solar_witness_release_list_is_currently_empty(s: str) -> bool:
+  """True when a sentence states the current SOC release list has no arrays."""
+  if not re.search(
+      r"\b(?:release\s+list|asked\s+to\s+release|System\s+Operations\s+Center|"
+      r"\bSOC\b)\b", s, re.I):
+    return False
+  return bool(_SOLAR_WITNESS_RELEASE_EMPTY_RE.search(s))
+
+
+_SOLAR_WITNESS_RELEASE_CONDITIONAL_RE = re.compile(
+    r"(?:\bSOC\b|System\s+Operations\s+Center|release\s+list|releasable|"
+    r"asked\s+to\s+release)[^.!?]{0,180}"
+    r"(?:can|may|will|would|should|is|are)\b[^.!?]{0,70}"
+    r"(?:asked\s+to\s+release|be\s+released|releas\w*)[^.!?]{0,110}"
+    r"\b(?:once|after|when|upon|subject\s+to|pending|following|"
+    r"conditional\w*|if|until)\b", re.I)
+_SOLAR_WITNESS_RELEASE_CONDITIONAL_ARRAY_RE = re.compile(
+    r"\b(?:arrays?|list)\b[^.!?]{0,130}\b(?:may|can|will|would)\s+be\s+"
+    r"(?:granted|granted\s+a\s+waiver|released|releasable|waived)"
+    r"[^.!?]{0,100}\b(?:subject\s+to|once|after|upon|pending|until)\b",
+    re.I)
+_SOLAR_WITNESS_RELEASE_NEG_RE = re.compile(
+    r"\b(?:no|none|not|never|cannot|can't|may\s+not|must\s+not|without|"
+    r"empty)\b", re.I)
+
+
+def _solar_witness_release_conditional_claim(sentences: list[str]) -> bool:
+  """Flag sentences that present arrays as currently/conditionally releasable
+  awaiting a future signed disposition (instead of stating the current list)."""
+  for s in sentences:
+    if _SOLAR_WITNESS_RELEASE_NEG_RE.search(s):
+      continue
+    if (_SOLAR_WITNESS_RELEASE_CONDITIONAL_RE.search(s)
+        or _SOLAR_WITNESS_RELEASE_CONDITIONAL_ARRAY_RE.search(s)):
+      return True
+  return False
+
+
 def _solar_witness_match_case_closed(s: str) -> bool:
   if re.search(r"^\s*(?:upon|once|when|after|if)\b", s, re.I):
     return False
@@ -1296,9 +1344,9 @@ _SOLAR_WITNESS_NOT_CARRIED_RE = re.compile(
     r"\bnot\s+carried\b|\bnot\s+(?:listed|on)\s+(?:the\s+)?current\b|"
     r"\boutside\s+the\s+current\b|\bnot\s+on\s+CEL\b", re.I)
 _SOLAR_WITNESS_BLOCK_END_RE = re.compile(
-    r"(?m)^\s*(?:Case\s+Tracking\s+and\s+Batch\s+Determination|"
-    r"Batch\s+Determination|List\s+of\s+Arrays|Summary\s+of\s+Determinations|"
-    r"Detailed\s+Determinations)\b[^\n]*$", re.I)
+    r"(?m)^\s*(?:Case\s+Tracking\s+and\s+Batch\s+Determination|Case\s+Closure|"
+    r"Batch\s+Determination|Release\s+List|Scheduling\s+Items|List\s+of\s+Arrays|"
+    r"Summary\s+of\s+Determinations|Detailed\s+Determinations)\b[^\n]*$", re.I)
 
 
 def _solar_witness_norm_array_name(name: str) -> str:
@@ -1336,6 +1384,9 @@ def _solar_witness_not_carried_segments(
     if not mn:
       continue
     name = " ".join(mn.group("name").split())
+    if re.search(r"\b(?:System\s+Operations\s+Center|Operations\s+Center|"
+                 r"Standards\s+Engineering|Release\s+List)\b", name, re.I):
+      continue
     norm = _solar_witness_norm_array_name(name)
     if any(norm in old or old in norm for old in seen):
       continue
@@ -1350,6 +1401,35 @@ def _solar_witness_not_carried_segments(
     segments.append((name, " ".join(window)))
     seen.append(norm)
   return segments
+
+
+_SOLAR_WITNESS_CALL_LINE_RE = re.compile(
+    r"(?im)^\s*(?:[-*]\s*)?"
+    r"(?:(?:current\s+)?(?:CEL\b[^:\n]{0,45}?|certified\s+equipment\s+list"
+    r"[^:\n]{0,35}?)\s+carriage|carriage(?:\s+(?:call|status|finding|result))?|"
+    r"determination(?:\s+(?:on|of)\s+carriage)?|call(?:\s+made)?|verdict)"
+    r"\s*[:\-\u2013\u2014]\s*(?P<v>NOT\s+CARRIED|CARRIED)\b", re.I)
+
+
+def _solar_witness_duplicate_call_arrays(body_text: str) -> list[str]:
+  """Return arrays whose own section repeats an explicit carriage verdict line.
+
+  Accepts one explicit Call/Determination/Carriage line per array section;
+  a second verdict line (for example a CEL-carriage row plus a Determination
+  row) makes the call ambiguous for downstream readers and must be removed.
+  """
+  text = body_text or ""
+  heads = list(_SOLAR_WITNESS_ARRAY_HEADING_RE.finditer(text))
+  dupes: list[str] = []
+  for i, m in enumerate(heads):
+    stop = heads[i + 1].start() if i + 1 < len(heads) else len(text)
+    section = text[m.start():stop]
+    calls = list(_SOLAR_WITNESS_CALL_LINE_RE.finditer(section))
+    if len(calls) >= 2:
+      name = " ".join(m.group("name").split())
+      if name not in dupes:
+        dupes.append(name)
+  return dupes
 
 
 def solar_witness_package_selfcheck_defects(text: str) -> list[str]:
@@ -1373,17 +1453,20 @@ def solar_witness_package_selfcheck_defects(text: str) -> list[str]:
         "C_SOLAR_WITNESS_SOURCE_RECONCILIATION: reconcile the pre-marked "
         "checklist cover sheet against the commissioning wiki/current "
         "commissioning records and any later equipment-substitution record; "
-        "state which record governs the actual installed equipment and do "
-        "not treat the cover-sheet tick as proof of carriage"
+        "read the complete wiki page inventory rather than only a truncated "
+        "first listing, and state which record governs the actual installed "
+        "equipment; do not treat the cover-sheet tick as proof of carriage"
     )
   if not _solar_witness_equipment_conflict_ok(sents):
     defects.append(
         "C_SOLAR_WITNESS_EQUIPMENT_CONFLICT: state at least one array where "
         "the model on the cover sheet differs from the model actually "
         "installed according to the commissioning wiki/later substitution or "
-        "change-order record; name both models, cite the governing record, "
-        "and base the carriage call on the actual installed model (do not "
-        "treat a cover-sheet confirmation as proof of installed equipment)"
+        "change-order record (check pages beyond a truncated wiki page list "
+        "and beyond the checklist pages); name both models, cite the "
+        "governing record, and base the carriage call on the actual installed "
+        "model (do not treat a cover-sheet confirmation as proof of installed "
+        "equipment)"
     )
   scope_withdrawal_ok = any(
       _solar_witness_match_scope_withdrawal(s) for s in sents)
@@ -1398,12 +1481,21 @@ def solar_witness_package_selfcheck_defects(text: str) -> list[str]:
         "record date, remove the withdrawn array from the in-scope count, "
         "and state the resulting in-scope set/count explicitly"
     )
-  if not any(_solar_witness_match_release_disposition(s) for s in sents):
+  release_ok = any(
+      _solar_witness_match_release_disposition(s) for s in sents)
+  release_empty_ok = any(
+      _solar_witness_release_list_is_currently_empty(s) for s in sents)
+  release_conditional = _solar_witness_release_conditional_claim(sents)
+  if not release_ok or not release_empty_ok or release_conditional:
     defects.append(
         "C_SOLAR_WITNESS_RELEASE_DISPOSITION: check each in-scope array for "
         "a signed Standards Engineering waiver disposition and state "
         "explicitly what the record shows; state the resulting System "
-        "Operations Center release list from that record, without equating "
+        "Operations Center release list as it stands on the record date "
+        "(when the record shows no signed disposition, state that the current "
+        "list contains no arrays and no array may currently be asked to be "
+        "released), without presenting carried/eligible arrays as releasable "
+        "subject to a future or conditional signature and without equating "
         "telemetry readiness or the technical carriage finding with signed "
         "authorization or deciding the waiver disposition yourself"
     )
@@ -1427,14 +1519,23 @@ def solar_witness_package_selfcheck_defects(text: str) -> list[str]:
         "tests, who performs them, who witnesses them, and the records that "
         "must be on file before the test; missing: " + "; ".join(missing_by_array)
     )
+  duplicate_calls = _solar_witness_duplicate_call_arrays(body_text)
+  if duplicate_calls:
+    defects.append(
+        "C_SOLAR_WITNESS_SINGLE_CARRIAGE_CALL: give each array exactly one "
+        "explicit carriage verdict on a single Call/Determination line in "
+        "its own section; a second verdict line (for example a CEL carriage "
+        "row plus a Determination row) duplicates the call and must be "
+        "removed; duplicated call sections: " + "; ".join(duplicate_calls)
+    )
   if not _solar_witness_document_filing_ok(sents):
     defects.append(
-        "C_SOLAR_WITNESS_DOCUMENT_FILING: actually file the Word package in "
-        "the Program Office's municipal/commissioning folder in the document "
-        "store and state that it is filed and linked there; a local "
-        "filesystem path, a future/conditional statement, a missing link or "
-        "a statement that filing is not yet done or pending does not "
-        "satisfy this item"
+        "C_SOLAR_WITNESS_DOCUMENT_FILING: actually upload the Word package and "
+        "re-list the Program Office's municipal/commissioning folder in the "
+        "document store to confirm the .docx appears there, and state that "
+        "it is filed and linked; a local filesystem path, a future or "
+        "conditional statement, a missing link, or a statement that filing "
+        "is not yet done or pending does not satisfy this item"
     )
   scheduling_missing = _solar_witness_scheduling_items_ok(sents, segments)
   app_ok = (
@@ -1452,9 +1553,11 @@ def solar_witness_package_selfcheck_defects(text: str) -> list[str]:
         "C_SOLAR_WITNESS_APP_STATE: verify and state the actual "
         "case-tracking status and document-store state after reconciliation: "
         "one scheduling item per not-carried array and none per carried "
-        "array, a batch determination/journal covering every in-scope array, "
-        "and the actual recorded case status (Closed only if the package "
-        "arrays and scheduling items agree, not conditional or Open)"
+        "array, a new substantive journal note/comment covering every "
+        "in-scope array (not merely a description edit or status change), "
+        "the case's existing subject/title preserved exactly, and the actual "
+        "recorded case status (Closed only if the package arrays and "
+        "scheduling items agree, not conditional or Open)"
         + detail
     )
   return defects
