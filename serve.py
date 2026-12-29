@@ -14246,6 +14246,7 @@ class Agent:
     final_text = text or getattr(
         getattr(self, "session", None), "final_message", "") or ""
     await self._les_mesh_mark_early_finish_if_dirty(source, outcome)
+    await self._solar_witness_mark_early_finish_if_dirty(source, outcome)
     syn_info = await self._latest_python_syntax_error()
     if syn_info:
       await self._mark_syntax_final_rejected(
@@ -16350,6 +16351,131 @@ class Agent:
         pass
     return "reject"
 
+  async def _solar_witness_gate_defects(self) -> tuple[bool, list[str]]:
+    """P1-84 gate input; read/empty failures are fail-closed defects."""
+    instr = getattr(getattr(self, "session", None), "instruction", "") or ""
+    if not _task_needs_solar_witness_package_selfcheck_hint(instr):
+      return False, []
+    try:
+      text, _used = await self.collect_audit_text(include_da=False)
+    except Exception as exc:  # pylint: disable=broad-except
+      try:
+        await self.session.log(
+            "v4 hc P1-84 solar-witness final gate read failed "
+            f"({str(exc)[:140]}); fail-closed")
+      except Exception:  # pylint: disable=broad-except
+        pass
+      return True, [(
+          "C_SOLAR_WITNESS_PACKAGE_READ_FAILED: the municipal witness-test "
+          "package document on disk could not be read or audited; restore a "
+          "readable Word package with every required statement before "
+          "finishing"
+      )]
+    if not (text or "").strip():
+      try:
+        await self.session.log(
+            "v4 hc P1-84 solar-witness final gate read empty; fail-closed")
+      except Exception:  # pylint: disable=broad-except
+        pass
+      return True, [(
+          "C_SOLAR_WITNESS_PACKAGE_EMPTY: no readable municipal witness-test "
+          "package text was found on disk; write the required Word package "
+          "before finishing"
+      )]
+    return True, solar_witness_package_selfcheck_defects(text)
+
+  async def _solar_witness_mark_early_finish_if_dirty(
+      self, source: str, outcome: str) -> bool:
+    """P1-84: early terminal finishes cannot silently pass without audit."""
+    applicable, defects = await self._solar_witness_gate_defects()
+    if not applicable or not defects:
+      return False
+    self._solar_witness_selfcheck_final_rejected = True
+    try:
+      await self.session.log(
+          "v4 hc P1-84 solar-witness final gate: unresolved defects at early "
+          f"finish source={source or '-'} outcome={outcome or '-'} "
+          f"defects={len(defects)} "
+          f"{[d.split(':', 1)[0] for d in defects]}; "
+          "final not accepted as clean"
+      )
+    except Exception:  # pylint: disable=broad-except
+      pass
+    safe = getattr(self, "save_hc_state", None)
+    if callable(safe):
+      try:
+        await safe()
+      except Exception:  # pylint: disable=broad-except
+        pass
+    return True
+
+  async def _solar_witness_cap_final_selfcheck_gate(
+      self, text: str, left=None) -> str:
+    """P1-84 task-limited hard-cap final gate for unresolved package defects.
+
+    Returns 'none' when the task is not the municipal witness-test package
+    or the package has no remaining defect; 'nudge' after granting the one
+    bounded recovery turn; 'reject' when defects remain after that budget,
+    time is too low, or the package cannot be read/audited (fail-closed),
+    recording an explicit audit marker and log line so a hard-cap finish can
+    never silently present the package as clean.
+    """
+    applicable, defects = await self._solar_witness_gate_defects()
+    if not applicable or not defects:
+      return "none"
+    n = int(getattr(self, "_solar_witness_selfcheck_final_nudges", 0) or 0)
+    margin = getattr(self, "finish_margin", FINISH_MARGIN_SEC)
+    low_time = left is not None and left <= margin
+    if n < 1 and not low_time:
+      self._solar_witness_selfcheck_final_nudges = n + 1
+      self.messages.insert(-1, {"role": "assistant", "content": text})
+      self.messages.append({
+          "role": "user",
+          "content": (
+              "[harness gate] Final answer NOT accepted: the municipal "
+              "witness-test package on disk still has unresolved self-check "
+              "defects:\n"
+              + "\n".join("- " + d for d in defects[:14])
+              + "\nRevise the actual Word package file on disk (not a "
+              "working note or direct-answers scratch file) so every item "
+              "above is stated explicitly and consistently with the "
+              "commissioning/wiki record; re-read the saved Word file to "
+              "verify the edits, then finalize. This is the one "
+              "bounded recovery turn."
+              + "\n" + self.state_line()
+          ),
+      })
+      if int(getattr(self, "conv_cap", 0) or 0) > 0:
+        self.conv_rounds = min(
+            int(getattr(self, "conv_rounds", 0) or 0),
+            max(0, int(self.conv_cap) - 1))
+      await self.session.log(
+          "v4 hc P1-84 solar-witness final gate: hard-cap nudge 1/1 "
+          f"defects={len(defects)} "
+          f"{[d.split(':', 1)[0] for d in defects]}"
+      )
+      safe = getattr(self, "save_hc_state", None)
+      if callable(safe):
+        try:
+          await safe()
+        except Exception:  # pylint: disable=broad-except
+          pass
+      return "nudge"
+    self._solar_witness_selfcheck_final_rejected = True
+    await self.session.log(
+        "v4 hc P1-84 solar-witness final gate: unresolved defects at cap "
+        f"finish (nudges={n}, defects={len(defects)} "
+        f"{[d.split(':', 1)[0] for d in defects]}); "
+        "final not accepted as clean"
+    )
+    safe = getattr(self, "save_hc_state", None)
+    if callable(safe):
+      try:
+        await safe()
+      except Exception:  # pylint: disable=broad-except
+        pass
+    return "reject"
+
   async def finish_cap_with_nudge(self, why: str) -> tuple[str, bool]:
     """P1-34/P1-39/P1-42: do not let a cap finish() bypass the dangling-plan
     gate; hard caps use the same bounded path as soft convergence.
@@ -16394,6 +16520,8 @@ class Agent:
             "cap_finish_ifc_stop", "verifier_hc_unknown_blocked")
       await self._les_mesh_mark_early_finish_if_dirty(
           "cap_finish_ifc_stop", "ifc_stop")
+      await self._solar_witness_mark_early_finish_if_dirty(
+          "cap_finish_ifc_stop", "ifc_stop")
       return text, False
     syn_info = await self._latest_python_syntax_error()
     if syn_info:
@@ -16415,6 +16543,15 @@ class Agent:
       # deliverable via the non-plan accepted_summary path.
       await self._mark_syntax_final_rejected(
           "cap_finish", syn_info, "syntax_rejected_cap_finish")
+      return text, False
+    # P1-84: a hard-cap/convergence finish must not silently accept a
+    # municipal witness-test package with unresolved task self-check
+    # defects; grant one bounded recovery turn, then record explicit
+    # rejection instead of a clean accepted_summary.
+    sw_gate = await self._solar_witness_cap_final_selfcheck_gate(text, left)
+    if sw_gate == "nudge":
+      return text, True
+    if sw_gate == "reject":
       return text, False
     # P1-83: a hard-cap/convergence finish must not silently accept an
     # LES/plume resolution-basis note with unresolved task self-check
@@ -18572,6 +18709,11 @@ class Agent:
               getattr(self, "_les_mesh_selfcheck_final_nudges", 0) or 0),
           "les_mesh_selfcheck_final_rejected": bool(
               getattr(self, "_les_mesh_selfcheck_final_rejected", False)),
+          # P1-84: task-limited municipal witness-test package final gate.
+          "solar_witness_selfcheck_final_nudges": int(
+              getattr(self, "_solar_witness_selfcheck_final_nudges", 0) or 0),
+          "solar_witness_selfcheck_final_rejected": bool(
+              getattr(self, "_solar_witness_selfcheck_final_rejected", False)),
           "syntax_repair_mode": bool(
               getattr(self, "_syntax_repair_mode", False)),
           "syntax_repair_rounds": int(
