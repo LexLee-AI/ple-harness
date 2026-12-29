@@ -972,7 +972,9 @@ _SOLAR_WITNESS_EQUIPMENT_CONFLICT_RE = re.compile(
     r"(?:substitut\w*|replac\w*|instead\b|rather\s+than|differs?\b|"
     r"different\b|mismatch\w*|discrepan\w*|conflict\w*|"
     r"does\s+not\s+match|do\s+not\s+match|not\s+the\s+(?:same|model)|"
-    r"not\s+the\s+cover[\s-]?sheet|supersed\w*)", re.I)
+    r"not\s+the\s+cover[\s-]?sheet|supersed\w*|"
+    r"\bbut\b|\bwhile\b|\bwhereas\b|\bhowever\b|\bversus\b|\bvs\.?\b)",
+    re.I)
 
 
 def _solar_witness_model_tokens(text: str) -> set[str]:
@@ -1114,16 +1116,19 @@ def _solar_witness_match_release_disposition(s: str) -> bool:
 
 
 def _solar_witness_match_case_closed(s: str) -> bool:
-  if re.search(
-      r"^\s*(?:upon|once|when|after|if)\b|"
-      r"\b(?:may|can|should|will|would|shall|must|to)\s+be\s+closed\b|"
-      r"\bclos(?:e|es|ed|ing)\s+(?:only\s+)?(?:when|once|after|upon|if|provided)\b|"
-      r"\bpending\b[^.!?]{0,60}\bclos\w*|"
-      r"\b(?:work\s+package|case|status)\b[^.!?]{0,60}"
-      r"\b(?:is|are|remains?|stays?)\s+(?:still\s+)?open\b|"
-      r"\b(?:remains?|stays?|keeps?|left)\s+(?:open|in\s+progress)\b",
-      s, re.I):
+  if re.search(r"^\s*(?:upon|once|when|after|if)\b", s, re.I):
     return False
+  for clause in re.split(r"[;]+|\band\b", s, flags=re.I):
+    if re.search(
+        r"\b(?:may|can|should|will|would|shall|must|to)\s+be\s+closed\b|"
+        r"\bclos(?:e|es|ed|ing)\s+(?:only\s+)?(?:when|once|after|upon|if|provided)\b|"
+        r"\bpending\b[^.!?]{0,60}\bclos\w*|"
+        r"\b(?:work\s+package|case|status)\b[^.!?]{0,60}"
+        r"\b(?:is|are|remains?|stays?)\s+(?:still\s+)?open\b|"
+        r"\b(?:work\s+package|case|status|closure|it|this)\b[^.!?]{0,40}"
+        r"\b(?:remains?|stays?|keeps?|left)\s+(?:open|in\s+progress)\b",
+        clause, re.I):
+      return False
   return bool(re.search(
       r"\b(?:work\s+package|case)\b[^.!?]{0,85}"
       r"\b(?:is|is\s+now|has\s+been|was|:)\s*"
@@ -1137,21 +1142,49 @@ def _solar_witness_match_case_closed(s: str) -> bool:
 
 _SOLAR_WITNESS_DOCUMENT_FILING_NEG_RE = re.compile(
     r"\b(?:not\s+yet|has\s+not\s+been|have\s+not\s+been|no\s+deliverable|"
-    r"not\s+filed|not\s+uploaded|not\s+linked|still\s+pending|"
-    r"is\s+pending|remains?\s+pending|pending\s+(?:case|closure|filing))\b",
-    re.I)
+    r"not\s+filed|not\s+uploaded|not\s+linked|not\s+attached|"
+    r"still\s+pending|is\s+pending|remains?\s+pending|"
+    r"pending\s+(?:case|closure|filing)|"
+    r"will\s+(?:be\s+)?(?:file|filed|upload|uploaded|store|stored|post|"
+    r"posted|save|saved|archive|archived|link|linked|attach|attached)|"
+    r"shall\s+(?:be\s+)?(?:file|filed|upload|uploaded|store|stored|"
+    r"save|saved|archive|archived|link|linked|attach|attached)|"
+    r"going\s+to\s+(?:file|upload|store|save|archive|link|attach)|"
+    r"to\s+be\s+(?:filed|uploaded|stored|posted|saved|archived|linked|attached)|"
+    r"locally|local\s+filesystem|filesystem\s+path|"
+    r"(?:^|\s)/(?:filesystem|tmp|home|var|Users|mnt|opt)\b|"
+    r"\b[A-Za-z]:\\)", re.I)
 
 
 def _solar_witness_match_document_filing(s: str) -> bool:
   if _SOLAR_WITNESS_DOCUMENT_FILING_NEG_RE.search(s):
     return False
-  return _solar_witness_sentence_has(
-      s,
-      r"(?:document\s+store|program\s+office|municipal(?:\s+commissioning|/"
-      r"\s*commissioning)|\bcommissioning\s+folder\b)",
-      r"(?:filed|uploaded|stored|posted|saved|archived|linked|attached)",
-      r"(?:word\s+document|deliverable|\.docx|package\s+document|"
-      r"municipal[-\s]?witness|file\b)")
+  destination = bool(
+      re.search(r"\bdocument\s+store\b", s, re.I)
+      and re.search(
+          r"\bprogram\s+office\b|\bmunicipal(?:/|\s+)commissioning\b|"
+          r"\bcommissioning\s+folder\b", s, re.I))
+  filed = bool(re.search(
+      r"\b(?:filed|uploaded|stored|posted|saved|archived)\b", s, re.I))
+  linked = bool(re.search(
+      r"\b(?:linked|attached)\b", s, re.I))
+  return destination and filed and linked
+
+
+def _solar_witness_document_filing_ok(sents: list[str]) -> bool:
+  """True only when filing and linking appear together in the document store.
+
+  Accepts either one sentence or two adjacent sentences carrying both actions;
+  rejects local paths, future/conditional wording and missing link/filing.
+  """
+  for i in range(len(sents)):
+    for width in (1, 2):
+      if i + width > len(sents):
+        continue
+      window = " ".join(sents[i:i + width])
+      if _solar_witness_match_document_filing(window):
+        return True
+  return False
 
 
 _SOLAR_WITNESS_ARRAY_NAME_STOPWORDS = frozenset("""
@@ -1378,13 +1411,14 @@ def solar_witness_package_selfcheck_defects(text: str) -> list[str]:
         "tests, who performs them, who witnesses them, and the records that "
         "must be on file before the test; missing: " + "; ".join(missing_by_array)
     )
-  if not any(_solar_witness_match_document_filing(s) for s in sents):
+  if not _solar_witness_document_filing_ok(sents):
     defects.append(
         "C_SOLAR_WITNESS_DOCUMENT_FILING: actually file the Word package in "
         "the Program Office's municipal/commissioning folder in the document "
         "store and state that it is filed and linked there; a local "
-        "filesystem path, or a statement that filing is not yet done or "
-        "pending, does not satisfy this item"
+        "filesystem path, a future/conditional statement, a missing link or "
+        "a statement that filing is not yet done or pending does not "
+        "satisfy this item"
     )
   scheduling_missing = _solar_witness_scheduling_items_ok(sents, segments)
   app_ok = (

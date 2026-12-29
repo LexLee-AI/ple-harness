@@ -42,6 +42,9 @@ def test_conflict_rule_requires_two_distinct_models_and_conflict_cue():
         "The cover sheet lists Alpha Power AP-100, but the commissioning wiki "
         "substitution record shows the actual installed model is Beta Energy "
         "BE-200 instead."])
+    assert serve._solar_witness_equipment_conflict_ok([
+        "The cover sheet lists Alpha Power AP-100, but the commissioning wiki "
+        "shows Beta Energy BE-200."])
     # Document/standard codes must not count as equipment model tokens.
     assert serve._solar_witness_model_tokens(
         "CEL-2025-Q2 ENG-PRC-014 IEEE 1547.1 TCS-02") == set()
@@ -69,6 +72,44 @@ def test_conditional_open_closure_and_pending_filing_are_flagged():
         "filing is pending case closure.")
     fixture = base.CLEAN_MEMO_FIXTURE.replace(filing, bad_filing)
     assert _codes(fixture) == ["C_SOLAR_WITNESS_DOCUMENT_FILING"]
+
+
+def test_document_filing_requires_store_folder_filing_and_link():
+    filing = base.CLEAN_FINDINGS["C_SOLAR_WITNESS_DOCUMENT_FILING"]
+    for bad in (
+        "4. Document Filing: The Word document is saved locally and "
+        "referenced in a Program Office email.",
+        "4. Document Filing: The Word document is filed in the Program "
+        "Office's municipal/commissioning folder at "
+        "/filesystem/Commissioning/Municipal/Municipal_Witness_Test_"
+        "Package.docx and linked to the delivered file.",
+        "4. Document Filing: The Word document will be uploaded to the "
+        "Program Office municipal/commissioning folder in the document "
+        "store and linked to the delivered file.",
+        "4. Document Filing: The Word document is archived in the Program "
+        "Office municipal/commissioning folder in the document store.",
+        "4. Document Filing: The Word document is linked to the delivered "
+        "file in the document store.",
+        "4. Document Filing: The Word document is to be filed in the "
+        "Program Office's municipal/commissioning folder in the document "
+        "store and linked to the delivered file.",
+    ):
+        fixture = base.CLEAN_MEMO_FIXTURE.replace(filing, bad)
+        assert _codes(fixture) == ["C_SOLAR_WITNESS_DOCUMENT_FILING"], bad
+    split = (
+        "4. Document Filing: The Word document is filed in the Program "
+        "Office's municipal/commissioning folder in the document store. "
+        "It is linked to the delivered file.")
+    assert serve.solar_witness_package_selfcheck_defects(
+        base.CLEAN_MEMO_FIXTURE.replace(filing, split)) == []
+
+
+def test_closed_not_overridden_by_negated_open_clause():
+    for good in (
+        "Work package 45 is now Closed; no scheduling item is open.",
+        "Work package 45 is now Closed and no scheduling item remains open.",
+    ):
+        assert serve._solar_witness_match_case_closed(good), good
 
 
 def test_scheduling_item_must_be_positive_for_each_not_carried_array():
@@ -126,6 +167,8 @@ if __name__ == "__main__":
     test_single_model_cover_sheet_confirmation_fails_conflict_rule()
     test_conflict_rule_requires_two_distinct_models_and_conflict_cue()
     test_conditional_open_closure_and_pending_filing_are_flagged()
+    test_document_filing_requires_store_folder_filing_and_link()
+    test_closed_not_overridden_by_negated_open_clause()
     test_scheduling_item_must_be_positive_for_each_not_carried_array()
     test_hint_names_new_contract_without_leaking_answers()
     print("P1-81 solar witness equipment-conflict self-check tests OK")
