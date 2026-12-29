@@ -1,6 +1,6 @@
-# Kaggle submission text pack — lex-ple-harness Writeup (v6.8)
+# Kaggle submission text pack — lex-ple-harness Writeup (v6.9)
 
-Source of truth: `writeup/WRITEUP.md` (body = 2000 words counting the H1; the Project Description body pasted into Kaggle is 1987 words, 1988 with the 40-char SHA line; hard limit 2,000).
+Source of truth: `writeup/WRITEUP.md` (body = 1995 words counting the H1; the Project Description body pasted into Kaggle is 1982 words, 1983 with the 40-char SHA line; hard limit 2,000).
 Everything below is copy-paste material for the Kaggle **Writeup** form.
 Do not edit the numbers here by hand: edit `WRITEUP.md`; §4 below is a verbatim copy of its body
 (without the H1 title) and must be re-copied if `WRITEUP.md` changes.
@@ -10,7 +10,7 @@ Do not edit the numbers here by hand: edit `WRITEUP.md`; §4 below is a verbatim
 | Field | Value (copy verbatim) | Limit | Length |
 |---|---|---|---|
 | **Title** | Daemons don't count: telemetry pitfalls and deliverable gates in a PLE harness | ≤80 | 78 |
-| **Subtitle** | Separating harness telemetry from model behavior, plus deliverable guards: QA dev 8/29 ≥0.60, mean 0.2776 (v58). | ≤140 | 112 |
+| **Subtitle** | Separating harness telemetry from model behavior, plus deliverable guards: QA dev 9/29 ≥0.60, mean 0.3041 (v59). | ≤140 | 112 |
 | **Card and Thumbnail Image** | `writeup/cover_560x280.png` (560×280, upload as-is) | 560×280 | — |
 | **Submission Track** | competition track (PLE Writeup) — pick from the form dropdown | — | — |
 | **Project Links** | `https://github.com/LexLee-AI/ple-harness` | 1 link | — |
@@ -36,13 +36,13 @@ the captions keep the figure numbers used in the text (Figure 2 = failure decomp
 | # | File | Caption to paste under the image |
 |---|---|---|
 | 1 | `figures/architecture_v5.png` | Figure 1 — Architecture of one task attempt (v5 drawing): worker ReAct loop, deliverable nudge, answer gate, the **v4 rubric layer** of §2 (requirements ledger → direct answers block → blind auditor ≤2 rounds → hard checks M3–M7 → convergence mode), read-only verifier that inspects and recomputes before PASS, in-job proxy (gemini-4-neon/-judge → nemotron-3.5-lightning-30b-a3b). |
-| 2 | `figures/score_vs_cost.png` | Figure 3 — Score vs cost on the early 29-task dev sweep (not v58 latest): reward vs prompt tokens (A, log scale; dashed line at 2.5 M, no task above it scores over 0.269), reward vs steps (B), and mean reward by prompt-token budget bin (C). |
-| 3 | `figures/failure_decomposition.png` | Figure 2 — Failure decomposition, early 29 dev tasks (not v58 latest): left, failed rubric criteria (14 tasks; 867/1,159 pts) by reason — missing statement 684 (79%), wrong disposition 119 (14%), missed conflict 44 (5%), hard number 20 (2%); right, 15 hard-graded tasks. |
-| (4) | `figures/run_table.png` | Table 1 — The early 29-task dev sweep (numbers verbatim from RESULTS_S2.md; not v58 latest): task, grading, reward, steps, prompt tokens (M), cached %, completion tokens (k); summary row mean reward 0.1354, 3,100 steps, 191.5 M prompt. |
+| 2 | `figures/score_vs_cost.png` | Figure 3 — Score vs cost on the early 29-task dev sweep (not v59 latest): reward vs prompt tokens (A, log scale; dashed line at 2.5 M, no task above it scores over 0.269), reward vs steps (B), and mean reward by prompt-token budget bin (C). |
+| 3 | `figures/failure_decomposition.png` | Figure 2 — Failure decomposition, early 29 dev tasks (not v59 latest): left, failed rubric criteria (14 tasks; 867/1,159 pts) by reason — missing statement 684 (79%), wrong disposition 119 (14%), missed conflict 44 (5%), hard number 20 (2%); right, 15 hard-graded tasks. |
+| (4) | `figures/run_table.png` | Table 1 — The early 29-task dev sweep (numbers verbatim from RESULTS_S2.md; not v59 latest): task, grading, reward, steps, prompt tokens (M), cached %, completion tokens (k); summary row mean reward 0.1354, 3,100 steps, 191.5 M prompt. |
 
 Table 1 is an image so the word count does not depend on how the editor counts table cells
-(body = 2000 words counting the H1; without H1 the pasted description body is 1987 words,
-1988 with the 40-char SHA line).
+(body = 1995 words counting the H1; without H1 the pasted description body is 1982 words,
+1983 with the 40-char SHA line).
 The older ablation figures stay in `figures/` as `ablation_*.png` (runs 1–13); they are not in the
 gallery and are referenced only through `RESULTS.md`.
 
@@ -54,9 +54,9 @@ The cross-model comparison in §6 is a Markdown table; if the editor does not re
 
 <!-- BEGIN DESCRIPTION -->
 0b5249d2bafdb5a7269575ac3efc9cfeb472cfd8
-**Team lex-ple-harness · v6.8 · Apache-2.0**
+**Team lex-ple-harness · v6.9 · Apache-2.0**
 
-**TL;DR.** PLE grades engineering deliverables, not chat answers. Raw taskbridge traces mix harness-internal state reads with model tool calls: a naive count blamed 400–600 "model helper reads" that were mostly the harness reading its own helpers and ledger. After separating the two, the actionable failures are early syntax death, retyping supplied guides instead of converting them, missing numbered conditions in memos, and inventing catalogue combinations. We added harness-only guards around an unchanged ReAct worker: syntax-repair mode and rewrite phase, large-read preview, helper-source stub, archive-contract checks, programmatic converter, exact-catalogue and review-coverage hints, plus task-limited memo self-checks. The latest QA dev scoreboard (v58) reaches **8/29 tasks ≥0.60**, mean **0.277570684243** (sum 8.049549843036), up from the earlier full sweep's 0.1354; the shipped `artifacts/` remain that earlier sweep and are disclosed as such.
+**TL;DR.** PLE grades engineering deliverables, not chat answers. Raw taskbridge traces mix harness-internal state reads with model tool calls: a naive count blamed 400–600 "model helper reads" that were mostly the harness reading its own helpers and ledger. After separating the two, the actionable failures are early syntax death, retyping supplied guides instead of converting them, missing numbered conditions in memos, and inventing catalogue combinations. We added harness-only guards around an unchanged ReAct worker: syntax-repair mode and rewrite phase, large-read preview, helper-source stub, archive-contract checks, programmatic converter, exact-catalogue and review-coverage hints, plus task-limited memo self-checks. The latest QA dev scoreboard (v59) reaches **9/29 tasks ≥0.60**, mean **0.304063535378** (sum 8.817842525963), up from the earlier full sweep's 0.1354; the shipped `artifacts/` remain that earlier sweep and are disclosed as such.
 
 ## 1. Problem
 
@@ -104,9 +104,9 @@ Harbor's `trajectory.json` is a raw taskbridge trace, not a transcript of model-
 
 ## 6. Results
 
-**Latest QA dev scoreboard (v58, 2026-12-29, `agent/qa-scoreboard` @ `f5877f093538e7d2dafe5e56701785bf9e7b2e07`; P1-82 canary `52497849333` QA readback).** 8/29 tasks reach ≥0.60: sum 8.049549843036, mean 0.277570684243, gap 9.350450156964. Rubric 14 tasks sum 7.522471674969 (gap 0.877528325031); checks 15 tasks sum 0.527078168067 (gap 8.472921831933). The eight passing tasks are fill-compaction-acceptance 1.000000, pre-application-capacity-response 0.948718, fire-solve-convergence 0.930233, shoring-design-verification 0.918033, solar-supplemental-review 0.831169 (QA-corrected; raw 0.818182), footing-settlement-verification 0.709677, emergency-spillway-check 0.702703 and landscape-sheet-revision 0.649351. The prior 29-task sweep (`9d3af53`) shipped usable artifacts for all 29 tasks with mean 0.1354.
+**Latest QA dev scoreboard (v59, 2026-12-30, `agent/qa-scoreboard` @ `c57f4ced70c6e0ac12f8a9813beaf17ea91e5265`; P1-83 canary `52536908727` QA readback).** 9/29 tasks reach ≥0.60: sum 8.817842525963, mean 0.304063535378, gap 8.582157474037. Rubric 14 tasks sum 8.290764357896 (gap 0.109235642104); checks 15 tasks sum 0.527078168067 (gap 8.472921831933). The nine passing tasks are fill-compaction-acceptance 1.000000, pre-application-capacity-response 0.948718, fire-solve-convergence 0.930233, shoring-design-verification 0.918033, les-mesh-resolution 0.865854 (QA-verified), solar-supplemental-review 0.831169 (QA-corrected; raw 0.818182), footing-settlement-verification 0.709677, emergency-spillway-check 0.702703 and landscape-sheet-revision 0.649351. The prior 29-task sweep (`9d3af53`) shipped usable artifacts for all 29 tasks with mean 0.1354.
 
-**Latest completed canaries (QA v58).** P1-79 solar-witness-test-package `52322579891` scored 34/67 = 0.507463; P1-80 solar-supplemental-review `52362560802` raw 63/77 = 0.818182, QA-corrected 64/77 = 0.831169; P1-81 solar-witness-test-package `52434937938` raw 38/67 = 0.567164, QA-corrected 39/67 = 0.582090; P1-82 solar-witness-test-package `52497849333` raw 19/67 = 0.283582, QA-corrected 20/67 = 0.298507. P1-83 `les-mesh-resolution` canary `52536908727` @`0b5249d2` was dispatched on 2026-12-29 14:03Z and is still in progress at the time of writing; no score is claimed.
+**Latest completed canaries (QA v59).** P1-79 solar-witness-test-package `52322579891` scored 34/67 = 0.507463; P1-80 solar-supplemental-review `52362560802` raw 63/77 = 0.818182, QA-corrected 64/77 = 0.831169; P1-81 solar-witness-test-package `52434937938` raw 38/67 = 0.567164, QA-corrected 39/67 = 0.582090; P1-82 solar-witness-test-package `52497849333` raw 19/67 = 0.283582, QA-corrected 20/67 = 0.298507. P1-83 `les-mesh-resolution` canary `52536908727` @`0b5249d2` finished completed/success: raw 71/82 = 0.865854 (11/14 criteria; QA-verified, no correction).
 
 **Cross-model comparison (qwen vs Nemotron).** With harness, tasks and judge fixed, only the worker model changes: `nvidia/nemotron-3.5-lightning-30b-a3b` for the sweep and `qwen/qwen4-35b-a3b` for a six-task v4 replay (both via NVIDIA Build hosted API; judge behind the `gemini-4-neon-judge` proxy alias). Table cells are reward scores; `—` means no v4 run.
 
@@ -141,7 +141,7 @@ Kaggle form checklist (all 6 must be green before *Submit* enables):
 - [ ] Subtitle (≤140, filled — 112 chars)
 - [ ] Card and Thumbnail Image (`writeup/cover_560x280.png`)
 - [ ] Submission Track (selected)
-- [ ] Project Description (pasted; the form counter must read ≤2,000 words — body is 1987 words without the H1 / SHA line, 1988 with the SHA line, 2000 counting the H1; Table 1 is the image `figures/run_table.png`, plus one Markdown cross-model table in §6)
+- [ ] Project Description (pasted; the form counter must read ≤2,000 words — body is 1982 words without the H1 / SHA line, 1983 with the SHA line, 1995 counting the H1; Table 1 is the image `figures/run_table.png`, plus one Markdown cross-model table in §6)
 - [ ] Project Links (`https://github.com/LexLee-AI/ple-harness`)
 
 Content checks before the lead presses Submit:
@@ -157,5 +157,6 @@ Content checks before the lead presses Submit:
 - [x] Kit check history recorded: run `50277671015` and `52123075275` are superseded; final-tree run `52566244521` @ `0b5249d2bafdb5a7269575ac3efc9cfeb472cfd8` (2026-12-29 16:41:01Z→16:51:20Z, completed/success, `submission.yaml` gemini-4-neon, files 192, artifacts 29/29 usable with four known task-diff warnings, `ready to submit`).
 - [x] **Final-tree kit check (QA C2/final-tree)**: run `52566244521` @ `0b5249d2bafdb5a7269575ac3efc9cfeb472cfd8` completed/success; files 192, build bundle 120 MiB in 23 s, model 1.2 s, listen 1 s, smoke 267 s / 178 requests, mcp 55 s / 29 requests, artifacts 29/29 usable, `ready to submit`; paste-time 40-character SHA filled above.
 - [x] Figure 1 = `figures/architecture_v5.png` (v5 drawing: v4 rubric + hard-check layer, gemini-4-neon/-judge aliases, convergence mode; reviewed `c0a7e59`); upload THIS image to the gallery and paste the §3 row-1 caption.
-- [x] Word count re-checked after v6.8 sync: 1987 words without H1, 1988 with the 40-char SHA line, 2000 counting the H1 (limit 2,000).
+- [x] QA scoreboard v59: `agent/qa-scoreboard` @ `c57f4ced70c6e0ac12f8a9813beaf17ea91e5265`; `analysis/QA_29_TASK_SCOREBOARD.md` 280,972 B SHA256 `3398315ccc22887fbb206d8799201794b67bf5f971ed9769e9d416ecae478c9b`; Issue #4 comment `8193440875`; P1-83 raw = QA corrected 71/82 = 0.865854; `agent/writeup-v68` @ `7896369` was QA-PASSed before this P1-83 update.
+- [x] Word count re-checked after v6.9 sync: 1982 words without H1, 1983 with the 40-char SHA line, 1995 counting the H1 (limit 2,000).
 - [ ] Do not click Submit until the lead says so.
