@@ -85,6 +85,25 @@ def test_one_explicit_carriage_call_per_array_section():
     assert serve._solar_witness_duplicate_call_arrays(
         serve._solar_witness_selfcheck_body_text(duplicate)) == [
             "Alpha Municipal Array"]
+    # Numbered verdict lines are still explicit verdict lines (B1-2).
+    numbered = single.replace(
+        "Determination: NOT CARRIED.\n",
+        "1. Determination: NOT CARRIED.\n2. Determination: NOT CARRIED.\n")
+    assert serve._solar_witness_duplicate_call_arrays(
+        serve._solar_witness_selfcheck_body_text(numbered)) == [
+            "Alpha Municipal Array"]
+    fixture = base.CLEAN_MEMO_FIXTURE.replace(
+        base.CLEAN_FINDINGS["C_SOLAR_WITNESS_NOT_CARRIED_PACKAGE"], numbered)
+    assert _codes(fixture) == ["C_SOLAR_WITNESS_SINGLE_CARRIAGE_CALL"]
+    # A trailing non-array Case Closure block with its own verdict line must
+    # not be counted as a second call inside the last array section (B2-2).
+    trailing = duplicate + "\nCase Closure\nDetermination: CARRIED.\n"
+    assert serve._solar_witness_duplicate_call_arrays(
+        serve._solar_witness_selfcheck_body_text(trailing)) == [
+            "Alpha Municipal Array"]
+    clean_then_closure = single + "\nCase Closure\nDetermination: CARRIED.\n"
+    assert serve._solar_witness_duplicate_call_arrays(
+        serve._solar_witness_selfcheck_body_text(clean_then_closure)) == []
 
 
 def test_duplicate_call_check_does_not_fire_on_single_prose_verdict():
@@ -101,8 +120,9 @@ def test_hint_names_new_contract_without_answer_leakage():
         "complete page inventory",
         "pages not visible in the first listing",
         "as-built, revision or replacement pages",
-        "current list contains no arrays",
-        "subject to a future, conditional or to-be-signed disposition",
+        "an array without a signed disposition on the record is not on the "
+        "current list",
+        "future, conditional or to-be-signed disposition",
         "new journal note/comment",
         "Preserve the case's existing subject/title exactly",
         "re-list the document-store municipal/commissioning folder",
@@ -117,6 +137,8 @@ def test_hint_names_new_contract_without_answer_leakage():
         "Arvexa", "PV-750", "SM-215", "SM-245", "07/14/2025",
         "CEL-2025-Q2", "Municipal_Witness_Test_Package.docx",
         "five", "six", "release list is empty", "case is Closed",
+        "current list contains no arrays",
+        "no array may currently be asked to be released",
     ):
         assert leaked not in h, leaked
 

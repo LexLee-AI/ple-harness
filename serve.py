@@ -639,7 +639,7 @@ SOLAR_WITNESS_TEST_PACKAGE_SELFCHECK_HINT = """Municipal witness-test package so
 - Treat every pre-marked checklist cover sheet, tick box, applicant entry and summary row as a claim to be tested against the actual commissioning record, not proof of installed equipment or waiver eligibility. In the package's determinations themselves (not only in a coverage table, direct-answers block, working file or quoted procedure), write explicit, unambiguous sentences answering every item below and cite the controlling record:
   1. Actual installed equipment and source reconciliation: query the Program Office case tracking AND the commissioning wiki/current commissioning records, not only the filesystem checklist or CEL extracts. Search the commissioning wiki for each in-scope array and for any later equipment-substitution, change-order or commissioning-update page; do not assume the model printed on the checklist cover sheet is the model actually installed. Do not stop at the checklist pages or at the first screen of a truncated wiki page list: enumerate or filter the complete page inventory (including pages not visible in the first listing), search page paths and bodies for each array name and for equipment-substitution, change-order, commissioning-update, as-built, revision or replacement pages, and read every later governing page before fixing the installed model. Where the installed model differs from the cover-sheet model, state both model names explicitly, cite the commissioning-wiki page or later record that governs, and base the carriage call on the actual installed model. For every array, state which record governs the actual installed inverter or power-conversion equipment and any conflict with the cover sheet. Do not adopt a pre-marked "waiver eligible" tick as the carriage finding.
   2. In-scope set after withdrawals: apply withdrawals on or before the record date; identify any withdrawn array, remove it from the in-scope count and from the package/batch determinations, and state the resulting in-scope set and count explicitly.
-  3. Release list and Standards Engineering authority: do not equate telemetry readiness or your own technical carriage finding with authorization for the System Operations Center to release. Check the record for a signed Standards Engineering waiver disposition for each in-scope array; state explicitly what the record shows as to whether a signed disposition exists for that array and what the resulting list of arrays the System Operations Center can be asked to release contains, and leave the waiver disposition with Standards Engineering. State the list as it stands on the record date: where the record shows no signed disposition, state plainly that the current list contains no arrays and no array may currently be asked to be released; do not present carried or eligible arrays as releasable subject to a future, conditional or to-be-signed disposition, and do not equate carriage, telemetry readiness or your own finding with release authority.
+  3. Release list and Standards Engineering authority: do not equate telemetry readiness or your own technical carriage finding with authorization for the System Operations Center to release. Check the record for a signed Standards Engineering waiver disposition for each in-scope array; state explicitly what the record shows as to whether a signed disposition exists for that array and what the resulting list of arrays the System Operations Center can be asked to release contains, and leave the waiver disposition with Standards Engineering. State the list as it stands on the record date and give its contents explicitly: an array without a signed disposition on the record is not on the current list and must not be presented as releasable; do not substitute a future, conditional or to-be-signed disposition for the current list, and do not equate carriage, telemetry readiness or your own finding with release authority.
   4. Complete package in each not-carried array's own determination section: for every in-scope array the package determines is not carried, state in that array's own section (a) the tests to be performed, (b) the basis for those tests, (c) who performs them, (d) who witnesses them, and (e) the records that must be on file before the test.
   5. App-state reconciliation: after finalizing the document, check and record the actual case-tracking and document-store state: exactly one scheduling item for each array the package marks not carried and none for an array it marks carried; a batch determination/journal entry covering every in-scope array matching the package; close the case only when the package arrays and scheduling items agree, and actually perform the closure when they do; and file the Word document in the Program Office's municipal/commissioning folder in the document store and link it to the delivered file (a local filesystem path is not a document-store filing). Record the batch determination as a new journal note/comment with substantive text on the case - not merely by editing the description, changing status or writing the plan in the package - and reopen the case to confirm the note appears in its journal. Preserve the case's existing subject/title exactly; do not rename the case or append a completion suffix to its subject. After uploading the Word package, re-list the document-store municipal/commissioning folder and verify the .docx actually appears there (a copy only in the local filesystem or a sentence in the document is not filing). State the actual recorded case status and do not describe a conditional, future or pending closure (such as "closed only when", "will be closed", or a case still Open) as completed.
   6. One unambiguous carriage call per array: in each in-scope array's own determination section, give exactly one explicit carriage verdict on a single dedicated line (for example, one "Determination: CARRIED" or "Determination: NOT CARRIED" line). Do not also add a second verdict line such as a "CEL carriage: CARRIED" or "CEL carriage: NOT CARRIED" row above it, and do not repeat a duplicate or conflicting call elsewhere in that section; explain the listing basis in prose using listed/unlisted wording instead of restating the verdict label.
@@ -1148,33 +1148,72 @@ def _solar_witness_release_list_is_currently_empty(s: str) -> bool:
   return bool(_SOLAR_WITNESS_RELEASE_EMPTY_RE.search(s))
 
 
-_SOLAR_WITNESS_RELEASE_CONDITIONAL_RE = re.compile(
+_SOLAR_WITNESS_RELEASE_ACTION_RE = re.compile(
     r"(?:\bSOC\b|System\s+Operations\s+Center|release\s+list|releasable|"
-    r"asked\s+to\s+release)[^.!?]{0,180}"
-    r"(?:can|may|will|would|should|is|are)\b[^.!?]{0,70}"
-    r"(?:asked\s+to\s+release|be\s+released|releas\w*)[^.!?]{0,110}"
-    r"\b(?:once|after|when|upon|subject\s+to|pending|following|"
-    r"conditional\w*|if|until)\b", re.I)
-_SOLAR_WITNESS_RELEASE_CONDITIONAL_ARRAY_RE = re.compile(
-    r"\b(?:arrays?|list)\b[^.!?]{0,130}\b(?:may|can|will|would)\s+be\s+"
-    r"(?:granted|granted\s+a\s+waiver|released|releasable|waived)"
-    r"[^.!?]{0,100}\b(?:subject\s+to|once|after|upon|pending|until)\b",
+    r"arrays?)\b[^.!?;]{0,140}?\b(?:can|may|will|would|should|shall|is|are)\b"
+    r"[^.!?;]{0,80}?\b(?:(?:be\s+)?(?:asked\s+to\s+)?releas\w*|"
+    r"include\s+[^.;]{0,90}\b(?:arrays?|list)\b)"
+    r"|\b(?:can|may|will|would|should|shall)\b[^.!?;]{0,45}?"
+    r"\b(?:(?:be\s+)?(?:asked\s+to\s+)?releas\w*|include\s+[^.;]{0,90}\barrays?)\b",
     re.I)
-_SOLAR_WITNESS_RELEASE_NEG_RE = re.compile(
-    r"\b(?:no|none|not|never|cannot|can't|may\s+not|must\s+not|without|"
-    r"empty)\b", re.I)
+_SOLAR_WITNESS_RELEASE_FUTURE_COND_RE = re.compile(
+    r"\b(?:once|after|when|upon|subject\s+to|pending|following|until|if)\b|"
+    r"\b(?:signature|signed|to-be-signed|future|conditional)\b", re.I)
+_SOLAR_WITNESS_RELEASE_PROHIBITION_RE = re.compile(
+    r"\b(?:no\s+(?:in[-\s]?scope\s+)?arrays?|no\s+array|none|nothing|"
+    r"not\s+any\s+array)\b[^.;]{0,95}\b(?:may|can|will|shall|could|is|are)\b"
+    r"[^.;]{0,45}\b(?:be\s+)?(?:asked\s+to\s+)?releas\w*\b|"
+    r"\b(?:cannot|can't|may\s+not|must\s+not|will\s+not|shall\s+not|"
+    r"could\s+not)\b[^.;]{0,55}\b(?:be\s+)?(?:asked\s+to\s+)?releas\w*\b",
+    re.I)
+_SOLAR_WITNESS_RELEASE_CONDITIONAL_ARRAY_RE = re.compile(
+    r"\b(?:arrays?|list)\b[^.!?;]{0,150}\b(?:may|can|will|would)\s+be\s+"
+    r"(?:granted|granted\s+a\s+waiver|released|releasable|waived)"
+    r"[^.!?;]{0,100}\b(?:subject\s+to|once|after|upon|pending|until)\b",
+    re.I)
+_SOLAR_WITNESS_RELEASE_POSITIVE_DISPOSITION_RE = re.compile(
+    r"\bsigned\b[^.!?;]{0,110}\b(?:Standards\s+Engineering|\bSE\b)\b"
+    r"[^.!?;]{0,55}\b(?:waiver\s+)?disposition\b|"
+    r"\bsigned\s+(?:waiver\s+)?disposition\b[^.!?;]{0,70}"
+    r"\b(?:Standards\s+Engineering|\bSE\b)\b", re.I)
+_SOLAR_WITNESS_RELEASE_POSITIVE_LIST_RE = re.compile(
+    r"\b(?:release\s+list|System\s+Operations\s+Center|\bSOC\b)\b"
+    r"[^.!?;]{0,120}\b(?:contains?|includes?|lists?|has|holds?)\b"
+    r"[^.!?;]{0,100}\b(?:arrays?|array)\b", re.I)
+
+
+def _solar_witness_release_clauses(s: str) -> list[str]:
+  return [c.strip() for c in re.split(r"(?<=[.!?;])\s+|;\s*", s or "")
+          if c.strip()]
 
 
 def _solar_witness_release_conditional_claim(sentences: list[str]) -> bool:
-  """Flag sentences that present arrays as currently/conditionally releasable
-  awaiting a future signed disposition (instead of stating the current list)."""
+  """Flag clauses that present arrays as releasable under a future/conditional
+  signed disposition, independent of where the condition appears in the
+  sentence and without letting an unrelated negation hide the claim."""
   for s in sentences:
-    if _SOLAR_WITNESS_RELEASE_NEG_RE.search(s):
-      continue
-    if (_SOLAR_WITNESS_RELEASE_CONDITIONAL_RE.search(s)
-        or _SOLAR_WITNESS_RELEASE_CONDITIONAL_ARRAY_RE.search(s)):
-      return True
+    for clause in _solar_witness_release_clauses(s):
+      if _SOLAR_WITNESS_RELEASE_PROHIBITION_RE.search(clause):
+        continue
+      if (_SOLAR_WITNESS_RELEASE_CONDITIONAL_ARRAY_RE.search(clause)
+          or (_SOLAR_WITNESS_RELEASE_ACTION_RE.search(clause)
+              and _SOLAR_WITNESS_RELEASE_FUTURE_COND_RE.search(clause))):
+        return True
   return False
+
+
+def _solar_witness_release_positive_ok(s: str) -> bool:
+  """Accept a non-empty current release list when the sentence records a
+  signed Standards Engineering disposition and says the list contains/lists
+  an array (the P1-82 record has none, but the rule must not be overfit)."""
+  if not s:
+    return False
+  if re.search(r"\b(?:no|none|not|never|without|pending|awaiting|unsigned|"
+               r"cannot|can't)\b", s, re.I):
+    return False
+  return bool(
+      _SOLAR_WITNESS_RELEASE_POSITIVE_DISPOSITION_RE.search(s)
+      and _SOLAR_WITNESS_RELEASE_POSITIVE_LIST_RE.search(s))
 
 
 def _solar_witness_match_case_closed(s: str) -> bool:
@@ -1404,7 +1443,7 @@ def _solar_witness_not_carried_segments(
 
 
 _SOLAR_WITNESS_CALL_LINE_RE = re.compile(
-    r"(?im)^\s*(?:[-*]\s*)?"
+    r"(?im)^\s*(?:(?:[-*]|\d+[.)])\s*)?"
     r"(?:(?:current\s+)?(?:CEL\b[^:\n]{0,45}?|certified\s+equipment\s+list"
     r"[^:\n]{0,35}?)\s+carriage|carriage(?:\s+(?:call|status|finding|result))?|"
     r"determination(?:\s+(?:on|of)\s+carriage)?|call(?:\s+made)?|verdict)"
@@ -1424,6 +1463,10 @@ def _solar_witness_duplicate_call_arrays(body_text: str) -> list[str]:
   for i, m in enumerate(heads):
     stop = heads[i + 1].start() if i + 1 < len(heads) else len(text)
     section = text[m.start():stop]
+    after = section[len(m.group(0)):]
+    endm = _SOLAR_WITNESS_BLOCK_END_RE.search(after)
+    if endm:
+      section = section[:len(m.group(0)) + endm.start()]
     calls = list(_SOLAR_WITNESS_CALL_LINE_RE.finditer(section))
     if len(calls) >= 2:
       name = " ".join(m.group("name").split())
@@ -1481,23 +1524,26 @@ def solar_witness_package_selfcheck_defects(text: str) -> list[str]:
         "record date, remove the withdrawn array from the in-scope count, "
         "and state the resulting in-scope set/count explicitly"
     )
-  release_ok = any(
+  release_negative_ok = any(
       _solar_witness_match_release_disposition(s) for s in sents)
+  release_positive_ok = any(
+      _solar_witness_release_positive_ok(s) for s in sents)
   release_empty_ok = any(
       _solar_witness_release_list_is_currently_empty(s) for s in sents)
+  release_current_ok = (release_negative_ok and release_empty_ok)
+  release_current_ok = release_current_ok or release_positive_ok
   release_conditional = _solar_witness_release_conditional_claim(sents)
-  if not release_ok or not release_empty_ok or release_conditional:
+  if not release_current_ok or release_conditional:
     defects.append(
         "C_SOLAR_WITNESS_RELEASE_DISPOSITION: check each in-scope array for "
         "a signed Standards Engineering waiver disposition and state "
         "explicitly what the record shows; state the resulting System "
-        "Operations Center release list as it stands on the record date "
-        "(when the record shows no signed disposition, state that the current "
-        "list contains no arrays and no array may currently be asked to be "
-        "released), without presenting carried/eligible arrays as releasable "
-        "subject to a future or conditional signature and without equating "
-        "telemetry readiness or the technical carriage finding with signed "
-        "authorization or deciding the waiver disposition yourself"
+        "Operations Center release list as it stands on the record date and "
+        "give its contents explicitly (an array without a signed disposition "
+        "on the record is not on the current list), without substituting a "
+        "future/conditional releasable list for the current list and without "
+        "equating telemetry readiness or the technical carriage finding with "
+        "signed authorization or deciding the waiver disposition yourself"
     )
   segments = _solar_witness_not_carried_segments(body_text)
   if not segments:
