@@ -202,6 +202,79 @@ B2_CLEAN_VARIANTS = [
         "life-safety end use, that expectation does not apply to Phase 1 "
         "rev B.",
     ),
+    (
+        "no_new_article",
+        "The item can be settled without any new simulation run.",
+        "The item can be settled without a new simulation run.",
+    ),
+    (
+        "no_new_no_required",
+        "The item can be settled without any new simulation run.",
+        "The item can be settled without any new simulation run; no new "
+        "simulation is required.",
+    ),
+    (
+        "historical_diameter",
+        "Using the standard calculation with the reference-atmosphere ambient "
+        "density of 1.204 kg/m3 and temperature of 293.15 K, the plume "
+        "characteristic diameter D* is 3.74 m.",
+        "The old D* of 3.76 m is superseded; the correct plume characteristic "
+        "diameter D* is 3.74 m.",
+    ),
+    (
+        "not_only",
+        "an index of 29.9 exceeds",
+        "an index of 29.9 not only exceeds",
+    ),
+    (
+        "not_background",
+        "is 0.125 m; the 0.5 m value is only the background grid spacing "
+        "and is not the plume-resolution length",
+        "is 0.125 m; it is not the background grid spacing",
+    ),
+]
+
+B1_POSTPOSED_OUTER_CASES = [
+    (
+        "C_LES_MESH_PLUME_INDEX",
+        "gives a plume resolution index of 29.9",
+        "29.9 is not the governing fine-grid plume resolution index; "
+        "it is 7.5",
+    ),
+    (
+        "C_LES_MESH_FIRE_CELL_EDGE",
+        "is 0.125 m; the 0.5 m value is only the background grid spacing "
+        "and is not the plume-resolution length",
+        "0.125 m is incorrect for the representative fire-region cell edge "
+        "on the fine grid; it is 0.5 m",
+    ),
+    (
+        "C_LES_MESH_PLUME_DIAMETER",
+        "D* is 3.74 m",
+        "D* = 3.74 m is incorrect; the correct value is 3.76 m",
+    ),
+    (
+        "C_LES_MESH_NO_NEW_SIMULATION",
+        "The item can be settled without any new simulation run.",
+        "It is false that the item can be settled without any new simulation "
+        "run.",
+    ),
+    (
+        "C_LES_MESH_RESOLVED_TKE_ONLY",
+        "Large-eddy resolution acceptance rests on the resolved turbulent "
+        "kinetic energy criterion alone, not on the plume resolution index; "
+        "the resolved-TKE criterion is the sole acceptance criterion.",
+        "It is false that LES resolution acceptance rests on the resolved "
+        "turbulent kinetic energy criterion alone; both criteria apply.",
+    ),
+    (
+        "C_LES_MESH_REFINEMENT_ZONE_GAP",
+        "The files on the file server record neither the radius nor the "
+        "height of the fire-source refinement zone on the fine grid.",
+        "It is false that the files on the file server record neither the "
+        "radius nor the height of the fire-source refinement zone on the "
+        "fine grid.",
+    ),
 ]
 
 OLD_ARTIFACT_REL = os.path.join(
@@ -718,6 +791,26 @@ def test_b2_false_positive_phrasings_pass_clean():
         mutated = CLEAN_NOTE.replace(old, new)
         assert serve.les_mesh_resolution_selfcheck_defects(mutated) == [], (
             name, _codes(mutated))
+
+
+def test_b1_postposed_and_outer_negation_are_flagged():
+    for expected, old, new in B1_POSTPOSED_OUTER_CASES:
+        assert old in CLEAN_NOTE, expected
+        mutated = CLEAN_NOTE.replace(old, new)
+        assert _codes(mutated) == [expected], (expected, _codes(mutated))
+
+
+def test_b1_outer_negation_variants_are_flagged():
+    for old, prefix in (
+        ("D* is 3.74 m", "It is wrong to claim that "),
+        ("D* is 3.74 m", "We note that it is not true that "),
+        ("D* is 3.74 m", "The claim that "),
+    ):
+        if prefix.startswith("The claim"):
+            mutated = CLEAN_NOTE.replace(old, prefix + old + " is false.")
+        else:
+            mutated = CLEAN_NOTE.replace(old, prefix + old)
+        assert "C_LES_MESH_PLUME_DIAMETER" in _codes(mutated), (prefix, _codes(mutated))
 
 
 def test_b1_early_finish_path_marks_rejected():

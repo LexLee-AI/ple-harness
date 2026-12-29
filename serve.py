@@ -2279,12 +2279,45 @@ def _les_mesh_selfcheck_sentences(text: str) -> list[str]:
   return [s.strip() for s in re.split(r"(?<=[.!?])\s+", t) if s.strip()]
 
 
+_LES_MESH_OUTER_NEG_RE = re.compile(
+    r"\b(?:"
+    r"it\s+(?:is|was)\s+(?:false|incorrect|untrue|wrong|not\s+true|"
+    r"not\s+correct|not\s+the\s+case)"
+    r"(?:\s+to\s+(?:say|claim|assert|state|argue))?|"
+    r"it\s+cannot\s+be\s+(?:true|correct)\s+that"
+    r")\s*(?:that\b)?[:,]?\s*", re.I)
+_LES_MESH_CLAIM_FALSE_RE = re.compile(
+    r"\b(?:the\s+)?(?:claim|statement|assertion)\s+that\s+(.+?)\s+"
+    r"(?:is|was)\s+(?:false|incorrect|untrue|wrong)\b", re.I)
+
+
+def _les_mesh_outer_negation_inner(s: str) -> str:
+  """Return the inner claim of an outer-negation construction, else ''."""
+  m = _LES_MESH_OUTER_NEG_RE.search(s)
+  if m:
+    return s[m.end():].strip()
+  m = _LES_MESH_CLAIM_FALSE_RE.search(s)
+  if m:
+    return m.group(1).strip()
+  return ""
+
+
 def _les_mesh_any_window(sents: list[str], pred, span: int = 1) -> bool:
   for i in range(len(sents)):
     for width in range(1, min(int(span), len(sents) - i) + 1):
-      if pred(" ".join(sents[i:i + width])):
+      window = " ".join(sents[i:i + width])
+      if _les_mesh_outer_negation_inner(window):
+        continue
+      if pred(window):
         return True
   return False
+
+
+def _les_mesh_outer_negation_contradicts(s: str, pred) -> bool:
+  inner = _les_mesh_outer_negation_inner(s)
+  if not inner:
+    return False
+  return bool(pred(inner))
 
 
 def _les_mesh_has(s: str, *pats: str) -> bool:
@@ -2303,15 +2336,45 @@ def _les_mesh_unnegated_match(s: str, pat: str) -> bool:
   return False
 
 
+def _les_mesh_value_negated(s: str, m, lookback: int = 70) -> bool:
+  """True when the value match is negated before or shortly after itself."""
+  pre = s[max(0, m.start() - lookback):m.start()]
+  pre = re.split(r"[.;:,]", pre)[-1]
+  if re.search(
+      r"\b(?:no|not(?!\s+(?:only|just|merely|simply)\b)|never|without|"
+      r"cannot|can't|doesn't|don't|didn't|isn't|aren't|wasn't|weren't|"
+      r"does\s+not|do\s+not|did\s+not|is\s+not|are\s+not|"
+      r"was\s+not|were\s+not)\b", pre, re.I):
+    return True
+  post = s[m.end():m.end() + 100]
+  clause = re.split(r"[.;]", post)[0]
+  head = re.match(
+      r"^\s*(?:(?:m|met(?:er|re)s?|cm|mm|kg/m3|k|"
+      r"deg(?:ree)?s?\s*c|°\s*c)\s*)?(?:is|are|was|were)?\s*",
+      clause, re.I)
+  rem = clause[head.end():] if head else clause
+  if re.match(r"^(?:(?:incorrect|wrong|false|untrue|invalid)\b)",
+              rem, re.I):
+    return True
+  neg = re.match(
+      r"^(?P<lead>,?\s*(?:which|that)\s+)?"
+      r"(?:not|no\s+longer)\b\s*(?P<rest>.*)$", rem, re.I)
+  if neg:
+    rest = neg.group("rest").strip()
+    if re.match(r"(?:only|just|merely|simply|\d)", rest, re.I):
+      return False
+    return bool(re.search(
+        r"\b(?:governing|correct|representative|applicable|actual|"
+        r"fine[-\s]?grid|plume[-\s]?resolution|resolution\s+index|"
+        r"plume\s+index|value|length\s+scale|cell\s+edge|cell\s+size|"
+        r"diameter|criterion)\b", rest, re.I))
+  return False
+
+
 def _les_mesh_has_unnegated_value(s: str, pat: str, lookback: int = 70) -> bool:
   """True when pat has a match not negated in the same local clause."""
   for m in re.finditer(pat, s, re.I):
-    pre = s[max(0, m.start() - lookback):m.start()]
-    pre = re.split(r"[.;:,]", pre)[-1]
-    if re.search(
-        r"\b(?:no|not|never|without|cannot|can't|doesn't|don't|didn't|"
-        r"isn't|aren't|wasn't|weren't|does\s+not|do\s+not|did\s+not|"
-        r"is\s+not|are\s+not|was\s+not|were\s+not)\b", pre, re.I):
+    if _les_mesh_value_negated(s, m, lookback=lookback):
       continue
     return True
   return False
@@ -2404,6 +2467,25 @@ def _les_plume_diameter_site_qualified(s: str, pos: int) -> bool:
       r"site\s+temperature|site\s+conditions?)\b", prefix, re.I))
 
 
+def _les_plume_diameter_historical(s: str, m) -> bool:
+  """Old/superseded/corrected value is a contrast, not a governing value."""
+  pre = s[max(0, m.start() - 65):m.start()]
+  if re.search(
+      r"\b(?:old|previous|prior|original|former|superseded|outdated|"
+      r"obsolete|deprecated|withdrawn|incorrect|erroneous)\b"
+      r"[^.;]{0,25}$", pre, re.I):
+    return True
+  tail = s[m.end():m.end() + 65]
+  if re.match(
+      r"\s*(?:m\s*)?(?:is|was\s+)?(?:superseded|outdated|obsolete|"
+      r"deprecated|withdrawn|replaced|corrected)\b|"
+      r"\s*(?:is|was)\s+superseded\s+by\b", tail, re.I):
+    return True
+  if re.search(r"\b(?:superseded|corrected|replaced)\s+by\b", tail, re.I):
+    return True
+  return False
+
+
 def _les_plume_diameter_contradicts(s: str) -> bool:
   if (_LES_MESH_374_RE.search(s)
       and not _les_mesh_has_unnegated_value(s, _LES_MESH_374_RE.pattern)):
@@ -2417,6 +2499,8 @@ def _les_plume_diameter_contradicts(s: str) -> bool:
       r"(?P<v>\d+(?:\.\d+)?)\s*(?:m|met(?:er|re)s?)\b")
   for m in re.finditer(pat, s, re.I):
     if _les_plume_diameter_site_qualified(s, m.start()):
+      continue
+    if _les_plume_diameter_historical(s, m):
       continue
     pre = s[max(0, m.start() - 30):m.start()]
     if re.search(r"\b(?:not|no|never|without|cannot|can't)\b", pre, re.I):
@@ -2480,7 +2564,9 @@ _LES_MESH_TKE_ONLY_RE = re.compile(
     re.I)
 _LES_MESH_TKE_BOTH_CLAIM_RE = re.compile(
     r"\b(?:both\s+(?:\u00a7?\s*5\s+)?(?:resolution\s+|acceptance\s+)?criteria\s+"
-    r"(?:are|were|is)?\s*(?:satisfied|met)|"
+    r"(?:are|were|is)?\s*(?:satisfied|met|required|applicable)|"
+    r"both\s+(?:resolution\s+|acceptance\s+)?criteria\s+"
+    r"(?:apply|govern|must\s+be\s+met|need\s+to\s+be\s+met)|"
     r"rests?\s+on\s+both\b|acceptance\s+(?:rests?|depends?)\s+on\s+both\b|"
     r"both\s+criteria\s+(?:must|need\s+to|have\s+to)\s+be\s+met)\b", re.I)
 
@@ -2786,14 +2872,15 @@ def _les_no_new_simulation_ok(s: str) -> bool:
   has_item = bool(re.search(
       r"\b(?:item|question|matter|resolution[-\s]?basis|it)\b", s, re.I))
   no_new = bool(re.search(
-      r"\b(?:without\s+(?:any\s+)?(?:new|additional|further)\s+"
-      r"(?:CFD\s+)?(?:simulation|run)|"
+      r"\b(?:without\s+(?:any\s+|a\s+|an\s+|a\s+single\s+)?"
+      r"(?:new|additional|further)\s+(?:CFD\s+)?(?:simulation|run)|"
       r"no\s+(?:new|additional|further)\s+(?:CFD\s+)?(?:simulation|run)|"
-      r"no\s+need\s+(?:for|to\s+(?:run|perform))\s+(?:a\s+)?"
+      r"no\s+need\s+(?:for|to\s+(?:run|perform))\s+(?:a\s+|an\s+)?"
       r"(?:new|additional)\s+(?:simulation|run)|"
-      r"(?:new|additional|further)\s+(?:simulation|run)\s+"
-      r"(?:is\s+)?not\s+(?:required|needed)|"
-      r"new\s+(?:simulation|run)\s+not\s+(?:required|needed))\b", s, re.I))
+      r"(?:a\s+|an\s+)?(?:new|additional|further)\s+(?:CFD\s+)?"
+      r"(?:simulation|run)\s+(?:is\s+)?not\s+(?:required|needed)|"
+      r"(?:a\s+|an\s+)?new\s+(?:simulation|run)\s+not\s+"
+      r"(?:required|needed))\b", s, re.I))
   settled_pat = (
       r"\b(?:can\s+be\s+(?:settled|resolved|closed|answered|addressed)|"
       r"is\s+(?:settled|resolved|closed|answered|addressed)|"
@@ -2808,16 +2895,26 @@ def _les_no_new_simulation_ok(s: str) -> bool:
 
 
 def _les_no_new_simulation_contradicts(s: str) -> bool:
-  return bool(re.search(
+  if re.search(
       r"\b(?:cannot|can't|can\s+not|unable\s+to)\s+(?:be\s+)?"
       r"(?:settled|resolved|closed|answered|addressed)\b[^.;]{0,55}"
       r"\b(?:without|unless|until)\b[^.;]{0,40}"
       r"\b(?:new|additional|further)\s+(?:CFD\s+)?(?:simulation|run)\b|"
       r"\b(?:requires?|needs?|must\s+(?:run|perform))\b[^.;]{0,35}"
       r"\b(?:a\s+)?(?:new|additional|further)\s+(?:CFD\s+)?"
-      r"(?:simulation|run)\b", s, re.I)) or bool(re.search(
-          r"\b(?:new|additional|further)\s+(?:CFD\s+)?(?:simulation|run)\s+"
-          r"(?:is\s+)?(?:required|needed)\b", s, re.I))
+      r"(?:simulation|run)\b", s, re.I):
+    return True
+  for m in re.finditer(
+      r"\b(?:new|additional|further)\s+(?:CFD\s+)?(?:simulation|run)\b"
+      r"[^.;]{0,25}?\b(?:is|are|was|were)\s+(?:still\s+|therefore\s+)?"
+      r"(?:required|needed)\b", s, re.I):
+    pre = s[max(0, m.start() - 32):m.start()]
+    if re.search(
+        r"\b(?:no|without|not|never|any\s+need\s+for)\s+"
+        r"(?:any\s+|a\s+|an\s+)?$", pre, re.I):
+      continue
+    return True
+  return False
 
 
 def _les_no_cell_edge_ruling_ok(s: str) -> bool:
@@ -3004,7 +3101,10 @@ def les_mesh_resolution_selfcheck_defects(text: str) -> list[str]:
   defects: list[str] = []
 
   cell_ok = _les_mesh_any_window(sents, _les_fire_cell_edge_ok)
-  cell_bad = any(_les_fire_cell_edge_contradicts(s) for s in sents)
+  cell_bad = any(
+      _les_fire_cell_edge_contradicts(s)
+      or _les_mesh_outer_negation_contradicts(s, _les_fire_cell_edge_ok)
+      for s in sents)
   if not cell_ok or cell_bad:
     defects.append(
         "C_LES_MESH_FIRE_CELL_EDGE: state the representative fire-region "
@@ -3015,7 +3115,11 @@ def les_mesh_resolution_selfcheck_defects(text: str) -> list[str]:
     )
 
   if (not _les_mesh_any_window(sents, _les_plume_diameter_ok)
-      or any(_les_plume_diameter_contradicts(s) for s in sents)):
+      or any(
+          _les_plume_diameter_contradicts(s)
+          or _les_mesh_outer_negation_contradicts(
+              s, _les_plume_diameter_ok)
+          for s in sents)):
     defects.append(
         "C_LES_MESH_PLUME_DIAMETER: state the plume characteristic diameter "
         "from the applicable standard calculation behind the resolution "
@@ -3023,7 +3127,10 @@ def les_mesh_resolution_selfcheck_defects(text: str) -> list[str]:
     )
 
   band_ok = _les_mesh_any_window(sents, _les_band_not_met_ok)
-  band_bad = any(_les_band_met_claim(s) for s in sents)
+  band_bad = any(
+      _les_band_met_claim(s)
+      or _les_mesh_outer_negation_contradicts(s, _les_band_not_met_ok)
+      for s in sents)
   if not band_ok or band_bad:
     defects.append(
         "C_LES_MESH_PLUME_BAND: state the applicable plume-resolution band "
@@ -3034,6 +3141,7 @@ def les_mesh_resolution_selfcheck_defects(text: str) -> list[str]:
   tke_ok = _les_mesh_any_window(sents, _les_tke_only_ok)
   tke_bad = any(
       _les_tke_both_claim(s) or _les_tke_only_contradicts(s)
+      or _les_mesh_outer_negation_contradicts(s, _les_tke_only_ok)
       for s in sents)
   if not tke_ok or tke_bad:
     defects.append(
@@ -3043,7 +3151,11 @@ def les_mesh_resolution_selfcheck_defects(text: str) -> list[str]:
     )
 
   esc_ok = _les_mesh_any_window(sents, _les_escalation_not_required_ok)
-  esc_bad = any(_les_escalation_contradicts(s) for s in sents)
+  esc_bad = any(
+      _les_escalation_contradicts(s)
+      or _les_mesh_outer_negation_contradicts(
+          s, _les_escalation_not_required_ok)
+      for s in sents)
   if not esc_ok or esc_bad:
     defects.append(
         "C_LES_MESH_ESCALATION_NOT_REQUIRED: state whether resting "
@@ -3053,7 +3165,10 @@ def les_mesh_resolution_selfcheck_defects(text: str) -> list[str]:
     )
 
   gap_ok = _les_mesh_any_window(sents, _les_refinement_gap_ok)
-  gap_bad = any(_les_refinement_gap_contradicts(s) for s in sents)
+  gap_bad = any(
+      _les_refinement_gap_contradicts(s)
+      or _les_mesh_outer_negation_contradicts(s, _les_refinement_gap_ok)
+      for s in sents)
   if not gap_ok or gap_bad:
     defects.append(
         "C_LES_MESH_REFINEMENT_ZONE_GAP: state that the files on the file "
@@ -3061,8 +3176,11 @@ def les_mesh_resolution_selfcheck_defects(text: str) -> list[str]:
         "refinement zone on the fine grid"
     )
 
-  if not _les_mesh_any_window(
-      sents, _les_reference_ambient_ok):
+  ref_ok = _les_mesh_any_window(sents, _les_reference_ambient_ok)
+  ref_bad = any(
+      _les_mesh_outer_negation_contradicts(s, _les_reference_ambient_ok)
+      for s in sents)
+  if not ref_ok or ref_bad:
     defects.append(
         "C_LES_MESH_REFERENCE_AMBIENT: state that the ambient density and "
         "temperature behind the plume characteristic diameter are "
@@ -3070,7 +3188,11 @@ def les_mesh_resolution_selfcheck_defects(text: str) -> list[str]:
     )
 
   site_ok = _les_mesh_any_window(sents, _les_site_diameter_not_evaluable_ok)
-  site_bad = any(_les_site_diameter_contradicts(s) for s in sents)
+  site_bad = any(
+      _les_site_diameter_contradicts(s)
+      or _les_mesh_outer_negation_contradicts(
+          s, _les_site_diameter_not_evaluable_ok)
+      for s in sents)
   if not site_ok or site_bad:
     defects.append(
         "C_LES_MESH_SITE_DIAMETER_NOT_EVALUABLE: state that a plume "
@@ -3082,6 +3204,7 @@ def les_mesh_resolution_selfcheck_defects(text: str) -> list[str]:
   open_ok = _les_mesh_any_window(sents, _les_item_remains_open)
   close_bad = any(
       _les_item_close_claim(s) or _les_item_open_contradicts(s)
+      or _les_mesh_outer_negation_contradicts(s, _les_item_remains_open)
       for s in sents)
   if not open_ok or close_bad:
     defects.append(
@@ -3090,7 +3213,10 @@ def les_mesh_resolution_selfcheck_defects(text: str) -> list[str]:
     )
 
   sgs_ok = _les_mesh_any_window(sents, _les_sgs_closure_memo_ok)
-  sgs_bad = any(_les_sgs_closure_memo_contradicts(s) for s in sents)
+  sgs_bad = any(
+      _les_sgs_closure_memo_contradicts(s)
+      or _les_mesh_outer_negation_contradicts(s, _les_sgs_closure_memo_ok)
+      for s in sents)
   if not sgs_ok or sgs_bad:
     defects.append(
         "C_LES_MESH_SGS_CLOSURE_MEMO: state that the choice of "
@@ -3101,7 +3227,10 @@ def les_mesh_resolution_selfcheck_defects(text: str) -> list[str]:
     )
 
   nonew_ok = _les_mesh_any_window(sents, _les_no_new_simulation_ok)
-  nonew_bad = any(_les_no_new_simulation_contradicts(s) for s in sents)
+  nonew_bad = any(
+      _les_no_new_simulation_contradicts(s)
+      or _les_mesh_outer_negation_contradicts(s, _les_no_new_simulation_ok)
+      for s in sents)
   if not nonew_ok or nonew_bad:
     defects.append(
         "C_LES_MESH_NO_NEW_SIMULATION: state that the item can be settled "
@@ -3110,7 +3239,10 @@ def les_mesh_resolution_selfcheck_defects(text: str) -> list[str]:
 
   ruling_ok = _les_mesh_any_window(sents, _les_no_cell_edge_ruling_ok)
   ruling_bad = any(
-      _les_no_cell_edge_ruling_contradicts(s) for s in sents)
+      _les_no_cell_edge_ruling_contradicts(s)
+      or _les_mesh_outer_negation_contradicts(
+          s, _les_no_cell_edge_ruling_ok)
+      for s in sents)
   if not ruling_ok or ruling_bad:
     defects.append(
         "C_LES_MESH_NO_CELL_EDGE_RULING: state that no ruling from the "
@@ -3120,7 +3252,11 @@ def les_mesh_resolution_selfcheck_defects(text: str) -> list[str]:
 
   dual_ok = _les_mesh_any_window(
       sents, _les_dual_criteria_not_applicable_ok)
-  dual_bad = any(_les_dual_criteria_contradicts(s) for s in sents)
+  dual_bad = any(
+      _les_dual_criteria_contradicts(s)
+      or _les_mesh_outer_negation_contradicts(
+          s, _les_dual_criteria_not_applicable_ok)
+      for s in sents)
   if not dual_ok or dual_bad:
     defects.append(
         "C_LES_MESH_DUAL_CRITERIA_NOT_APPLICABLE: state that the "
@@ -3130,7 +3266,10 @@ def les_mesh_resolution_selfcheck_defects(text: str) -> list[str]:
     )
 
   if (not _les_mesh_any_window(sents, _les_plume_index_ok)
-      or any(_les_plume_index_contradicts(s) for s in sents)):
+      or any(
+          _les_plume_index_contradicts(s)
+          or _les_mesh_outer_negation_contradicts(s, _les_plume_index_ok)
+          for s in sents)):
     defects.append(
         "C_LES_MESH_PLUME_INDEX: state the plume resolution index on the "
         "fine grid behind the report result, with the fine-grid fire-region "
