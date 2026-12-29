@@ -1158,10 +1158,12 @@ _SOLAR_WITNESS_RELEASE_ACTION_RE = re.compile(
     re.I)
 _SOLAR_WITNESS_RELEASE_FUTURE_COND_RE = re.compile(
     r"\b(?:once|when|upon|subject\s+to|provided(?!\s+by\b)|"
-    r"on\s+condition\s+that|contingent\s+on|assuming|only\s+if|"
-    r"so\s+long\s+as|pending|until|if)\b|"
+    r"on\s+(?:the\s+)?condition\s+that|contingent\s+on|assuming|only\s+if|"
+    r"so\s+long\s+as|as\s+long\s+as|in\s+the\s+event\s+that|depending\s+on|"
+    r"pending|until|if)\b|"
     r"\b(?:after|following)\s+(?!(?:the\s+|a\s+)?"
     r"(?:signed|executed|completed|issued)\b)|"
+    r"(?:^|;\s*)(?:should\s+\w+|were\s+[^.;]{1,80}\bto\b)|"
     r"\b(?:signature|to-be-signed|future|conditional)\b", re.I)
 _SOLAR_WITNESS_RELEASE_PROHIBITION_RE = re.compile(
     r"\b(?:no\s+(?:in[-\s]?scope\s+)?arrays?|no\s+array|none|nothing|"
@@ -1174,7 +1176,8 @@ _SOLAR_WITNESS_RELEASE_CONDITIONAL_ARRAY_RE = re.compile(
     r"\b(?:arrays?|list)\b[^.!?;]{0,150}\b(?:may|can|will|would)\s+be\s+"
     r"(?:granted|granted\s+a\s+waiver|released|releasable|waived)"
     r"[^.!?;]{0,100}\b(?:subject\s+to|provided(?!\s+by\b)|"
-    r"on\s+condition\s+that|contingent\s+on|so\s+long\s+as|"
+    r"on\s+(?:the\s+)?condition\s+that|contingent\s+on|so\s+long\s+as|"
+    r"as\s+long\s+as|in\s+the\s+event\s+that|depending\s+on|"
     r"assuming|only\s+if|once|after|upon|pending|until)\b",
     re.I)
 _SOLAR_WITNESS_RELEASE_POSITIVE_DISPOSITION_RE = re.compile(
@@ -1199,10 +1202,10 @@ def _solar_witness_release_clauses(s: str) -> list[str]:
           if c.strip()]
 
 
-def _solar_witness_release_conditional_claim(sentences: list[str]) -> bool:
-  """Flag clauses/sentences that present arrays as releasable under a
-  future/conditional signed disposition, independent of where the condition
-  appears (same clause, semicolon-separated clause, or adjacent sentence) and
+def _solar_witness_release_conditional_claim(
+    sentences: list[str], body_text: str | None = None) -> bool:
+  """Flag release action/condition co-occurrence in the same release
+  paragraph/section, independent of sentence distance and clause order, and
   without letting an unrelated negation hide the claim."""
   def clauses(s: str) -> list[str]:
     return [c.strip() for c in re.split(r";\s*", s or "") if c.strip()]
@@ -1223,39 +1226,51 @@ def _solar_witness_release_conditional_claim(sentences: list[str]) -> bool:
         cond_array = True
     return actions, cond, cond_array
 
-  states = [state(s) for s in sentences]
-  window = 3
-  for i, (actions, cond, cond_array) in enumerate(states):
-    if cond_array:
-      return True
-    if actions and cond:
-      return True
-    if not actions and not cond:
-      continue
-    for j in range(max(0, i - window), min(len(states), i + window + 1)):
-      if j == i:
-        continue
-      other_actions, other_cond, _ = states[j]
-      if (actions and other_cond) or (other_actions and cond):
+  def paragraph_has_claim(states: list[tuple[list[str], bool, bool]]) -> bool:
+    any_action = False
+    any_cond = False
+    for actions, cond, cond_array in states:
+      if cond_array:
         return True
-  return False
+      any_action = any_action or bool(actions)
+      any_cond = any_cond or cond
+    return any_action and any_cond
+
+  if body_text:
+    for para in re.split(r"\n+", body_text):
+      para = para.strip()
+      if not para:
+        continue
+      para_sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", para)
+                    if s.strip()]
+      if paragraph_has_claim([state(s) for s in para_sents]):
+        return True
+    return False
+
+  # Fallback when only sentence strings are available.
+  return paragraph_has_claim([state(s) for s in sentences])
 
 
 def _solar_witness_release_positive_ok(s: str) -> bool:
   """Accept a non-empty current release list when the record supports it:
-  a signed Standards Engineering disposition plus a list/array statement."""
+  a signed Standards Engineering disposition plus a list/array statement,
+  allowing the two facts to sit in separate non-negated semicolon clauses."""
   if not s:
     return False
+  clean_clauses = []
   for clause in re.split(r";\s*", s):
     clause = re.sub(r",?\s*with\s+no\s+exceptions?\b.*$", "", clause,
                     flags=re.I)
     if re.search(r"\b(?:no|none|not|never|without|pending|awaiting|unsigned|"
                  r"cannot|can't)\b", clause, re.I):
       continue
-    if (_SOLAR_WITNESS_RELEASE_POSITIVE_DISPOSITION_RE.search(clause)
-        and _SOLAR_WITNESS_RELEASE_POSITIVE_LIST_RE.search(clause)):
-      return True
-  return False
+    clean_clauses.append(clause)
+  if not clean_clauses:
+    return False
+  combined = " ; ".join(clean_clauses)
+  return bool(
+      _SOLAR_WITNESS_RELEASE_POSITIVE_DISPOSITION_RE.search(combined)
+      and _SOLAR_WITNESS_RELEASE_POSITIVE_LIST_RE.search(combined))
 
 
 def _solar_witness_match_case_closed(s: str) -> bool:
@@ -1578,7 +1593,8 @@ def solar_witness_package_selfcheck_defects(text: str) -> list[str]:
       _solar_witness_release_list_is_currently_empty(s) for s in sents)
   release_current_ok = (release_negative_ok and release_empty_ok)
   release_current_ok = release_current_ok or release_positive_ok
-  release_conditional = _solar_witness_release_conditional_claim(sents)
+  release_conditional = _solar_witness_release_conditional_claim(
+      sents, body_text)
   if not release_current_ok or release_conditional:
     defects.append(
         "C_SOLAR_WITNESS_RELEASE_DISPOSITION: check each in-scope array for "

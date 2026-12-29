@@ -174,6 +174,60 @@ def test_release_conditional_cross_clause_and_positive_signed():
         "disposition, the System Operations Center can release the Alpha "
         "Municipal Array."
     ) == []
+    # Paragraph-context pairing is not limited to a fixed sentence distance;
+    # four filler sentences still pair action and condition.
+    assert codes_for(
+        "3. Release list: no in-scope array has a signed Standards Engineering "
+        "waiver disposition. The System Operations Center can release the "
+        "carried arrays. Note one. Note two. Note three. Note four. This is "
+        "subject to Standards Engineering signing a waiver disposition."
+    ) == ["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
+    assert codes_for(
+        "3. Release list: no in-scope array has a signed Standards Engineering "
+        "waiver disposition. Once Standards Engineering signs a disposition. "
+        "Note one. Note two. Note three. Note four. The System Operations "
+        "Center can release the carried arrays."
+    ) == ["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
+    assert codes_for(
+        "3. Release list: no in-scope array has a signed Standards Engineering "
+        "waiver disposition. The System Operations Center can release the "
+        "carried arrays. The record is in the file. The request is logged. "
+        "The clerk will review. This is subject to Standards Engineering "
+        "signing a waiver disposition."
+    ) == ["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
+    # Additional condition phrases and inverted condition clauses.
+    for phrase in (
+        "on the condition that Standards Engineering signs a disposition",
+        "as long as Standards Engineering signs a disposition",
+        "in the event that Standards Engineering signs a disposition",
+        "depending on whether Standards Engineering signs a disposition",
+    ):
+        assert codes_for(
+            "3. Release list: no in-scope array has a signed Standards "
+            "Engineering waiver disposition. The System Operations Center can "
+            "release the carried arrays " + phrase + "."
+        ) == ["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
+    for inverted in (
+        "Should Standards Engineering sign a disposition, the System "
+        "Operations Center can release the carried arrays.",
+        "Were Standards Engineering to sign a disposition, the System "
+        "Operations Center can release the carried arrays.",
+    ):
+        assert codes_for(
+            "3. Release list: no in-scope array has a signed Standards "
+            "Engineering waiver disposition. " + inverted
+        ) == ["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
+    # Disposition and list may sit in separate non-negated semicolon clauses.
+    assert codes_for(
+        "3. Release list: The System Operations Center release list includes "
+        "the Alpha Municipal Array; the Alpha Municipal Array has a signed "
+        "Standards Engineering waiver disposition on the record."
+    ) == []
+    assert codes_for(
+        "3. Release list: the Alpha Municipal Array has a signed Standards "
+        "Engineering waiver disposition on the record; accordingly the System "
+        "Operations Center release list includes the Alpha Municipal Array."
+    ) == []
 
 
 def test_one_explicit_carriage_call_per_array_section():
