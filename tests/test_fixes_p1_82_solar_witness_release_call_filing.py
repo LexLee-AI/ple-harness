@@ -395,6 +395,31 @@ def test_release_conditional_line_breaks_and_variants():
         "the Alpha Municipal Array, which may be released after the signed "
         "Standards Engineering waiver disposition is granted."
     ) == ["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
+    # Subject branch only accepts direct SE + past tense; the noun-phrase
+    # branch is tempered so it cannot backtrack to a later disposition.
+    for subject_or_tail in (
+        "After Standards Engineering has signed the disposition, the System "
+        "Operations Center can release the carried arrays.",
+        "After Standards Engineering has signed the disposition on the "
+        "record, the System Operations Center can release the carried arrays.",
+        "After Standards Engineering will have signed the disposition, the "
+        "System Operations Center can release the carried arrays.",
+        "After the Board confirms that Standards Engineering signed the "
+        "disposition, the System Operations Center can release the carried "
+        "arrays.",
+        "After the signed disposition is issued and the Board records the "
+        "disposition, the System Operations Center can release the carried "
+        "arrays.",
+        "After the signed waiver disposition is issued and the Office "
+        "records a disposition, the System Operations Center can release the "
+        "carried arrays.",
+        "After the signed Standards Engineering waiver disposition is issued "
+        "and the Board records the disposition, the System Operations Center "
+        "can release the carried arrays.",
+    ):
+        assert codes_for("3. Release list: " + subject_or_tail) == [
+            "C_SOLAR_WITNESS_RELEASE_DISPOSITION"
+        ]
 
 
 def test_one_explicit_carriage_call_per_array_section():
