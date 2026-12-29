@@ -1164,6 +1164,7 @@ _SOLAR_WITNESS_RELEASE_FUTURE_COND_RE = re.compile(
     r"yet\s+to\s+be|has\s+yet\s+to)\b|"
     r"(?:^|[;,])\s*(?:(?:however|and|but|yet)\s*,?\s*)?"
     r"(?:should\s+\w+|were\s+[^.;]{1,80}\bto\b)|"
+    r"\bshould\s+\w+|\bwere\s+[^.;]{1,80}\bto\b|"
     r"\b(?:signature|to-be-signed|future|conditional)\b", re.I)
 _SOLAR_WITNESS_RELEASE_COMPLETED_SIGNED_RE = re.compile(
     r"\b(?:after|following)\s+the\s+(?:signed|executed|completed|issued)"
@@ -1193,6 +1194,11 @@ _SOLAR_WITNESS_RELEASE_COMMA_BAD_RE = re.compile(
     r"the\s+moment|absent|on\s+issuance|at\s+issuance|"
     r"disposition|waiver|issuance|issued|approval|approved|signature|"
     r"signed|effective|final)\b",
+    re.I)
+_SOLAR_WITNESS_RELEASE_SIMPLE_MAIN_TAIL_RE = re.compile(
+    r"^\s*(?:the\s+)?(?:System\s+Operations\s+Center|\bSOC\b)\s+"
+    r"(?:can|may|will)\s+(?:ask\s+to\s+)?release\s+"
+    r"(?:the\s+)?[\w][\w\s.'-]*?(?:arrays?|school|facility)\.?\s*$",
     re.I)
 _SOLAR_WITNESS_RELEASE_PROHIBITION_RE = re.compile(
     r"\b(?:no\s+(?:in[-\s]?scope\s+)?arrays?|no\s+array|none|nothing|"
@@ -1265,8 +1271,8 @@ def _solar_witness_release_conditional_claim(
             comma_bad = True
           else:
             comma_tail = tail[punct.end():]
-            comma_bad = bool(
-                _SOLAR_WITNESS_RELEASE_COMMA_BAD_RE.search(comma_tail))
+            comma_bad = not bool(
+                _SOLAR_WITNESS_RELEASE_SIMPLE_MAIN_TAIL_RE.match(comma_tail))
         if not comma_bad:
           cond_text = re.sub(r"\b(?:after|following)\b", " ", cond_text,
                              count=1, flags=re.I)

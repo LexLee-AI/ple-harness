@@ -529,6 +529,29 @@ def test_release_conditional_line_breaks_and_variants():
             "3. Release list: After the signed Standards Engineering waiver "
             "disposition, " + time_or_state_tail
         ) == ["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
+    # Tail whitelist accepts only a simple SOC release main clause; any
+    # appended ratification/execution/conditional phrase is rejected.
+    for appended_tail in (
+        "on ratification.",
+        "at ratification.",
+        "on adoption.",
+        "at adoption.",
+        "on execution.",
+        "at execution.",
+        "ahead of ratification.",
+        "in anticipation of ratification.",
+        "barring ratification.",
+        "notwithstanding ratification.",
+        "regardless of ratification.",
+        "save ratification.",
+        "dependent on ratification.",
+        "should it be ratified.",
+    ):
+        assert codes_for(
+            "3. Release list: After the signed Standards Engineering waiver "
+            "disposition, the System Operations Center can release the "
+            "carried arrays " + appended_tail
+        ) == ["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
 
 
 def test_one_explicit_carriage_call_per_array_section():
