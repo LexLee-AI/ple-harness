@@ -552,6 +552,21 @@ def test_release_conditional_line_breaks_and_variants():
             "disposition, the System Operations Center can release the "
             "carried arrays " + appended_tail
         ) == ["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
+    # The tail whitelist's release object must be either the carried arrays
+    # or a proper-noun Array/School/Facility; conditional phrases cannot hide
+    # inside the object before its final noun.
+    for embedded_object_tail in (
+        "the carried arrays on ratification for each school.",
+        "the carried arrays at execution for the Alpha School.",
+        "the carried arrays on adoption at the Beta Facility.",
+        "the carried arrays dependent on ratification for each school.",
+        "the carried arrays notwithstanding ratification for the Alpha Facility.",
+    ):
+        assert codes_for(
+            "3. Release list: After the signed Standards Engineering waiver "
+            "disposition, the System Operations Center can release "
+            + embedded_object_tail
+        ) == ["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
 
 
 def test_one_explicit_carriage_call_per_array_section():

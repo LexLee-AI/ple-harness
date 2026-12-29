@@ -1196,10 +1196,11 @@ _SOLAR_WITNESS_RELEASE_COMMA_BAD_RE = re.compile(
     r"signed|effective|final)\b",
     re.I)
 _SOLAR_WITNESS_RELEASE_SIMPLE_MAIN_TAIL_RE = re.compile(
-    r"^\s*(?:the\s+)?(?:System\s+Operations\s+Center|\bSOC\b)\s+"
+    r"^\s*(?:[Tt]he\s+)?(?:System\s+Operations\s+Center|SOC)\s+"
     r"(?:can|may|will)\s+(?:ask\s+to\s+)?release\s+"
-    r"(?:the\s+)?[\w][\w\s.'-]*?(?:arrays?|school|facility)\.?\s*$",
-    re.I)
+    r"(?:[Tt]he\s+)?(?:(?:carried|in[-\s]?scope)\s+arrays?"
+    r"|[A-Z][A-Za-z0-9'-]*(?:\s+[A-Z][A-Za-z0-9'-]*){0,5}"
+    r"\s+(?:Array|School|Facility))\.?\s*$")
 _SOLAR_WITNESS_RELEASE_PROHIBITION_RE = re.compile(
     r"\b(?:no\s+(?:in[-\s]?scope\s+)?arrays?|no\s+array|none|nothing|"
     r"not\s+any\s+array)\b[^.;]{0,95}\b(?:may|can|will|shall|could|is|are)\b"
