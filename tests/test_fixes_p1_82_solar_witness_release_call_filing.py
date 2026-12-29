@@ -102,8 +102,40 @@ def test_release_conditional_cross_clause_and_positive_signed():
         "carried arrays, contingent on Standards Engineering signing a "
         "disposition."
     ) == ["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
+    # Action and condition separated by a neutral filler sentence still pair
+    # within the bounded adjacent window (B1-1).
+    assert codes_for(
+        "3. Release list: no in-scope array has a signed Standards Engineering "
+        "waiver disposition. The System Operations Center can be asked to "
+        "release the carried arrays. The request is noted in the commissioning "
+        "log. This is subject to Standards Engineering signing a waiver "
+        "disposition."
+    ) == ["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
+    assert codes_for(
+        "3. Release list: no in-scope array has a signed Standards Engineering "
+        "waiver disposition. Once Standards Engineering signs a disposition. "
+        "A minor administrative note follows. The System Operations Center can "
+        "release the carried arrays."
+    ) == ["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
+    # Additional conditional phrasing (B1-2).
+    assert codes_for(
+        "3. Release list: no in-scope array has a signed Standards Engineering "
+        "waiver disposition. The System Operations Center can release the "
+        "carried arrays provided Standards Engineering signs a disposition."
+    ) == ["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
+    assert codes_for(
+        "3. Release list: no in-scope array has a signed Standards Engineering "
+        "waiver disposition. The System Operations Center can release the "
+        "carried arrays on condition that Standards Engineering signs a "
+        "disposition."
+    ) == ["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
+    assert codes_for(
+        "3. Release list: no in-scope array has a signed Standards Engineering "
+        "waiver disposition. The System Operations Center can release the "
+        "carried arrays so long as Standards Engineering signs a disposition."
+    ) == ["C_SOLAR_WITNESS_RELEASE_DISPOSITION"]
     # Non-empty current list backed by a signed disposition must stay clean
-    # (B2-1); bare "signed" must not be treated as a future condition.
+    # (B2-1); bare "signed" and trailing unrelated negations must not trip it.
     assert codes_for(
         "3. Release list: the Alpha Municipal Array has a signed Standards "
         "Engineering waiver disposition on the record and appears on the "
@@ -111,8 +143,36 @@ def test_release_conditional_cross_clause_and_positive_signed():
     ) == []
     assert codes_for(
         "3. Release list: the Alpha Municipal Array has a signed Standards "
+        "Engineering waiver disposition on the record and appears on the "
+        "System Operations Center release list; no other array is on the "
+        "list."
+    ) == []
+    assert codes_for(
+        "3. Release list: the Alpha Municipal Array has a signed Standards "
+        "Engineering waiver disposition on the record and appears on the "
+        "System Operations Center release list; the case is not yet closed."
+    ) == []
+    assert codes_for(
+        "3. Release list: the Alpha Municipal Array has a signed Standards "
+        "Engineering waiver disposition on the record and appears on the "
+        "System Operations Center release list, with no exceptions."
+    ) == []
+    assert codes_for(
+        "3. Release list: the Alpha Municipal Array has a signed Standards "
         "Engineering waiver disposition on the record, so the System "
         "Operations Center can release the Alpha Municipal Array."
+    ) == []
+    # Completed signed disposition after "after/following" is not a future
+    # condition (B2-2).
+    assert codes_for(
+        "3. Release list: Following the signed Standards Engineering waiver "
+        "disposition, the System Operations Center can release the Alpha "
+        "Municipal Array."
+    ) == []
+    assert codes_for(
+        "3. Release list: After the signed Standards Engineering waiver "
+        "disposition, the System Operations Center can release the Alpha "
+        "Municipal Array."
     ) == []
 
 

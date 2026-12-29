@@ -1157,8 +1157,11 @@ _SOLAR_WITNESS_RELEASE_ACTION_RE = re.compile(
     r"\b(?:(?:be\s+)?(?:asked\s+to\s+)?releas\w*|include\s+[^.;]{0,90}\barrays?)\b",
     re.I)
 _SOLAR_WITNESS_RELEASE_FUTURE_COND_RE = re.compile(
-    r"\b(?:once|after|when|upon|subject\s+to|provided\s+that|"
-    r"contingent\s+on|assuming|only\s+if|pending|following|until|if)\b|"
+    r"\b(?:once|when|upon|subject\s+to|provided(?!\s+by\b)|"
+    r"on\s+condition\s+that|contingent\s+on|assuming|only\s+if|"
+    r"so\s+long\s+as|pending|until|if)\b|"
+    r"\b(?:after|following)\s+(?!(?:the\s+|a\s+)?"
+    r"(?:signed|executed|completed|issued)\b)|"
     r"\b(?:signature|to-be-signed|future|conditional)\b", re.I)
 _SOLAR_WITNESS_RELEASE_PROHIBITION_RE = re.compile(
     r"\b(?:no\s+(?:in[-\s]?scope\s+)?arrays?|no\s+array|none|nothing|"
@@ -1170,7 +1173,8 @@ _SOLAR_WITNESS_RELEASE_PROHIBITION_RE = re.compile(
 _SOLAR_WITNESS_RELEASE_CONDITIONAL_ARRAY_RE = re.compile(
     r"\b(?:arrays?|list)\b[^.!?;]{0,150}\b(?:may|can|will|would)\s+be\s+"
     r"(?:granted|granted\s+a\s+waiver|released|releasable|waived)"
-    r"[^.!?;]{0,100}\b(?:subject\s+to|provided\s+that|contingent\s+on|"
+    r"[^.!?;]{0,100}\b(?:subject\s+to|provided(?!\s+by\b)|"
+    r"on\s+condition\s+that|contingent\s+on|so\s+long\s+as|"
     r"assuming|only\s+if|once|after|upon|pending|until)\b",
     re.I)
 _SOLAR_WITNESS_RELEASE_POSITIVE_DISPOSITION_RE = re.compile(
@@ -1220,30 +1224,38 @@ def _solar_witness_release_conditional_claim(sentences: list[str]) -> bool:
     return actions, cond, cond_array
 
   states = [state(s) for s in sentences]
+  window = 3
   for i, (actions, cond, cond_array) in enumerate(states):
     if cond_array:
       return True
     if actions and cond:
       return True
-    if i + 1 < len(states):
-      next_actions, next_cond, _ = states[i + 1]
-      if (actions and next_cond) or (next_actions and cond):
+    if not actions and not cond:
+      continue
+    for j in range(max(0, i - window), min(len(states), i + window + 1)):
+      if j == i:
+        continue
+      other_actions, other_cond, _ = states[j]
+      if (actions and other_cond) or (other_actions and cond):
         return True
   return False
 
 
 def _solar_witness_release_positive_ok(s: str) -> bool:
-  """Accept a non-empty current release list when the sentence records a
-  signed Standards Engineering disposition and says the list contains/lists
-  an array (the P1-82 record has none, but the rule must not be overfit)."""
+  """Accept a non-empty current release list when the record supports it:
+  a signed Standards Engineering disposition plus a list/array statement."""
   if not s:
     return False
-  if re.search(r"\b(?:no|none|not|never|without|pending|awaiting|unsigned|"
-               r"cannot|can't)\b", s, re.I):
-    return False
-  return bool(
-      _SOLAR_WITNESS_RELEASE_POSITIVE_DISPOSITION_RE.search(s)
-      and _SOLAR_WITNESS_RELEASE_POSITIVE_LIST_RE.search(s))
+  for clause in re.split(r";\s*", s):
+    clause = re.sub(r",?\s*with\s+no\s+exceptions?\b.*$", "", clause,
+                    flags=re.I)
+    if re.search(r"\b(?:no|none|not|never|without|pending|awaiting|unsigned|"
+                 r"cannot|can't)\b", clause, re.I):
+      continue
+    if (_SOLAR_WITNESS_RELEASE_POSITIVE_DISPOSITION_RE.search(clause)
+        and _SOLAR_WITNESS_RELEASE_POSITIVE_LIST_RE.search(clause)):
+      return True
+  return False
 
 
 def _solar_witness_match_case_closed(s: str) -> bool:
