@@ -150,6 +150,9 @@ def test_token_breakdown_components_and_file():
     assert c["tool_results"] > 0 and c["tool_args"] > 0
     assert c["cfec_evidence"] == 0
     assert e["input_tokens"] == 1234 and e["cache_tokens"] == 1000
+    assert e["cached_tokens"] == 1000 and e["uncached_tokens"] == 234
+    assert e["request_class"] == "main" and e["usage_source"] == "response.usage"
+    assert e["total_tokens"] == 1290
     st = a.session.files.get(serve.CFEC_TOKEN_BREAKDOWN_FILE) or a.session.files.get(
         os.path.join(serve.STATE_DIR, serve.CFEC_TOKEN_BREAKDOWN_FILE))
     assert st and b"c2-token-breakdown/1" in st
@@ -206,3 +209,19 @@ def test_token_breakdown_writer_never_truncates_json(monkeypatch):
         or a.session.files.get(serve.CFEC_TOKEN_BREAKDOWN_FILE)
     assert st is not None
     json.loads(st.decode("utf-8") if isinstance(st, bytes) else st)
+
+
+def test_token_breakdown_write_failure_is_explicit(monkeypatch):
+    a = _agent()
+
+    async def fail_state(name, text, strict=False):
+        if strict:
+            raise OSError("disk full")
+        return None
+
+    a.write_state = fail_state
+    reply = SimpleNamespace(usage=SimpleNamespace(
+        prompt_tokens=10, completion_tokens=2, total_tokens=12))
+    asyncio.run(a._record_token_breakdown(_msgs(), reply, 1))
+    assert "disk full" in a.token_breakdown_write_error
+    assert any("CFEC_TOKEN_BREAKDOWN_WRITE_ERROR" in x for x in a.session.logs)

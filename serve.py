@@ -22273,21 +22273,28 @@ class Agent:
       cached = int(getattr(details, "cached_tokens", 0) or 0)
     except Exception:  # pylint: disable=broad-except
       cached = 0
+    input_tokens = _u("prompt_tokens") or comp["tokens"]
+    cached = max(0, min(cached, input_tokens))
     entry = {
         "schema_version": "c2-token-breakdown/1",
         "request_index": request_index,
         "turn_index": request_index,
+        "request_class": "main",
         "components": comp,
-        "input_tokens": _u("prompt_tokens") or comp["tokens"],
+        "input_tokens": input_tokens,
         "cache_tokens": cached,
+        "cached_tokens": cached,
+        "uncached_tokens": max(0, input_tokens - cached),
         "output_tokens": _u("completion_tokens"),
         "total_tokens": (_u("total_tokens")
-                         or (_u("prompt_tokens") or comp["tokens"])
-                         + _u("completion_tokens")),
+                         or input_tokens + _u("completion_tokens")),
         "prompt_estimate": self.estimate_prompt_tokens(),
+        "prompt_estimate_kind": "actual_usage" if _u("prompt_tokens") else "estimate",
+        "usage_source": "response.usage" if _u("prompt_tokens") else "estimate",
         "cfec_evidence_sources": (0 if not getattr(
             self, "cfec_evidence_sources", None) else 1),
         "cum_prompt_tokens": int(getattr(self, "cum_prompt_tokens", 0) or 0),
+        "cum_input_tokens": int(getattr(self, "cum_prompt_tokens", 0) or 0),
     }
     if not hasattr(self, "token_breakdown"):
       self.token_breakdown: list[dict[str, Any]] = []
@@ -22295,9 +22302,16 @@ class Agent:
     try:
       await self.write_state(CFEC_TOKEN_BREAKDOWN_FILE,
                              json.dumps(self.token_breakdown,
-                                        ensure_ascii=False))
-    except Exception:  # pylint: disable=broad-except
-      pass
+                                        ensure_ascii=False), strict=True)
+    except Exception as exc:  # pylint: disable=broad-except
+      # Never silently swallow a breakdown write failure: record it for the
+      # final gate/ledger and emit an explicit log marker.
+      self.token_breakdown_write_error = str(exc)[:200]
+      try:
+        await self.session.log(
+            "CFEC_TOKEN_BREAKDOWN_WRITE_ERROR: " + str(exc)[:200])
+      except Exception:  # pylint: disable=broad-except
+        pass
     if hasattr(self, "audit_attempts"):
       pass
 
