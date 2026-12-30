@@ -491,6 +491,17 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+      - name: Upload CFEC state + 30-defect ledger
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ple-c2-state-${{ github.run_id }}-s${{ matrix.shard }}
+          path: |
+            ${{ runner.temp }}/ple/runs/**/deliverables/**/.ple_state/**
+            artifacts/**/.ple_state/**
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Upload logs
         if: always()
         uses: actions/upload-artifact@v4

@@ -6449,6 +6449,506 @@ CFEC_IFC_FINAL_ENABLED = (
 CFEC_IFC_FINAL_FILE = "cfec_ifc_final.json"
 CFEC_GRADER_FILE = "cfec_grader.json"
 CFEC_METRICS_FILE = "cfec_metrics.json"
+# C2 B2-1: mirror the four CFEC state JSONs into the task workdir so the
+# harness capture/upload path keeps them as run artifacts.  Default OFF so the
+# OFF arm and normal runs are byte-for-byte unchanged.
+CFEC_STATE_ARTIFACTS_ENABLED = (
+    os.environ.get("CFEC_STATE_ARTIFACTS_ENABLED", "0").strip().lower()
+    in ("1", "true", "yes", "on")
+)
+CFEC_STATE_MIRROR_DIR = (
+    os.environ.get("CFEC_STATE_MIRROR_DIR", ".ple_state").strip() or ".ple_state"
+)
+CFEC_STATE_MIRROR_FILES = (
+    CFEC_REVAL_FILE, CFEC_GRADER_FILE, CFEC_METRICS_FILE, CFEC_IFC_FINAL_FILE,
+)
+CFEC_STATE_MANIFEST_FILE = "cfec_state_manifest.json"
+# C2 B2-2: run-side ledger of the 30 injected-defect probes.  Default OFF.
+C2_DEFECT_LEDGER_ENABLED = (
+    os.environ.get("C2_DEFECT_LEDGER_ENABLED", "0").strip().lower()
+    in ("1", "true", "yes", "on")
+)
+C2_DEFECT_LEDGER_FILE = "c2_defect_ledger.json"
+
+
+# ===========================================================================
+# C2 B2-2: 30 injected-defect probes and their run-side ledger.
+# The suite mutates a synthetic, answer-free baseline for each of the three
+# shapes (docx / script+ifc / flat 5-root zip), runs the real probe +
+# cfec.revalidate_deliverable_spec + validate_contract, and records one row
+# per frozen defect id.  It never writes task answers or reads task data.
+# ===========================================================================
+
+def _c2_sha_tree(root: str) -> str:
+  """sha256 over (relative path, file sha256) of a fixture tree."""
+  h = hashlib.sha256()
+  for base, dirs, files in os.walk(root):
+    dirs.sort()
+    for fn in sorted(files):
+      fp = os.path.join(base, fn)
+      rel = os.path.relpath(fp, root).replace(os.sep, "/")
+      if rel.startswith("_c2_"):
+        continue
+      h.update(rel.encode("utf-8") + b"\0")
+      try:
+        with open(fp, "rb") as f:
+          h.update(hashlib.sha256(f.read()).digest())
+      except OSError:
+        h.update(b"<unreadable>")
+  return h.hexdigest()
+
+
+def _c2_probe(wd: str, deliverables: list[str]) -> dict[str, Any]:
+  """Run the real HC probe script locally against `wd`."""
+  import tempfile as _tf
+  scratch = _tf.mkdtemp(prefix="c2probe_")
+  script = os.path.join(scratch, "probe.py")
+  out = os.path.join(scratch, "out.json")
+  with open(script, "w", encoding="utf-8") as f:
+    f.write(HC_PROBE_PY)
+  env = dict(os.environ)
+  env["PLE_HC_IN"] = json.dumps({"out": out, "deliverables": deliverables})
+  proc = subprocess.run([sys.executable, script], cwd=wd, env=env,
+                        capture_output=True, text=True, timeout=180)
+  if proc.returncode != 0 or not os.path.isfile(out):
+    raise RuntimeError("probe failed: " + (proc.stderr or "")[-300:])
+  try:
+    with open(out, encoding="utf-8") as f:
+      data = json.load(f)
+  finally:
+    import shutil as _sh
+    _sh.rmtree(scratch, ignore_errors=True)
+  return data if isinstance(data.get("files"), dict) else {"files": {}, "dirs": []}
+
+
+def _c2_text_pdf() -> bytes:
+  import zlib
+  body = b"BT /F1 12 Tf (C2 fixture memo body) Tj ET"
+  comp = zlib.compress(body)
+  return (b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n"
+          b"2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]>>endobj\n"
+          b"3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]"
+          b"/Contents 4 0 R>>endobj\n"
+          b"4 0 obj<</Length " + str(len(comp)).encode()
+          + b"/Filter/FlateDecode>>stream\n" + comp
+          + b"\nendstream endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n")
+
+
+def _c2_wind_workbook(path: str, *, drop: str = "", rename: str = "") -> None:
+  import openpyxl
+  wb = openpyxl.Workbook()
+  wb.remove(wb.active)
+  sheets = ["DeckZones", "Drift", "Zones", "Openings", "Materials", "Loads",
+            "Summary", "Notes", "Checks"]
+  for name in sheets:
+    if name == drop:
+      continue
+    ws = wb.create_sheet(name)
+    if name == "DeckZones":
+      hdr = ["capacity_asd_plf"]
+      if rename:
+        hdr = [rename]
+      ws.append(hdr + ["zone"])
+      ws.append([123.0, "Z1"])
+    elif name == "Drift":
+      ws.append(["deflection_in", "zone"])
+      ws.append([0.5, "Z1"])
+    else:
+      ws.append(["item"])
+      ws.append(["x"])
+  wb.save(path)
+
+
+def _c2_wind_register(path: str, *, rename: str = "") -> None:
+  import openpyxl
+  wb = openpyxl.Workbook()
+  ws = wb.active
+  ws.title = "Register"
+  hdr = ["document", "clause", "requirement", "value", "units", "items"]
+  if rename:
+    hdr = ["document", "clause", "requirement", "value", rename, "items"]
+  ws.append(hdr)
+  ws.append(["D1", "1", "R", 3.0, "kN", "I1"])
+  wb.save(path)
+
+
+def _c2_wind_zip(wd: str, *, move: str = "", extra: bool = False,
+                 bad_pdf: bool = False, bad_dxf: bool = False,
+                 short_md: bool = False, drop_sheet: str = "",
+                 rename_col: str = "", register_col: str = "",
+                 deflection: float | None = None) -> None:
+  out = os.path.join(wd, "output")
+  os.makedirs(out, exist_ok=True)
+  xlsx = os.path.join(wd, "lateral_schedule.xlsx")
+  reg = os.path.join(wd, "constraint_register.xlsx")
+  _c2_wind_workbook(xlsx, drop=drop_sheet, rename=rename_col)
+  _c2_wind_register(reg, rename=register_col)
+  if deflection is not None:
+    import openpyxl
+    wb = openpyxl.load_workbook(xlsx)
+    ws = wb["Drift"]
+    ws.cell(row=2, column=1).value = deflection
+    wb.save(xlsx)
+  pdf = b"not a pdf" if bad_pdf else _c2_text_pdf()
+  dxf = (b"not a dxf " * 60) if bad_dxf else cfec._minimal_dxf_bytes("plan")
+  md = b"#" if short_md else (b"# Design basis\n\n" + b"Neutral fixture text. " * 4)
+  members = {
+      "lateral_schedule.xlsx": open(xlsx, "rb").read(),
+      "diaphragm_plan.dxf": dxf,
+      "constraint_register.xlsx": open(reg, "rb").read(),
+      "calculations.pdf": pdf,
+      "design_basis.md": md,
+  }
+  with zipfile.ZipFile(os.path.join(out, "submission.zip"), "w") as z:
+    for name, data in members.items():
+      arc = ("nested/" + name) if name == move else name
+      z.writestr(arc, data)
+    if extra:
+      z.writestr("extra_note.txt", b"neutral placeholder")
+  # Loose copies so the probe can read member internals (sheets, magic, text).
+  for name, data in members.items():
+    with open(os.path.join(wd, name), "wb") as f:
+      f.write(data)
+
+
+def _c2_wind_spec() -> tuple[dict[str, Any], dict[str, Any]]:
+  names = ["lateral_schedule.xlsx", "diaphragm_plan.dxf",
+           "constraint_register.xlsx", "calculations.pdf", "design_basis.md"]
+  spec = {
+      "status": "compiled", "archive": "submission.zip",
+      "archive_path": "output/submission.zip",
+      "deliverables": [
+          {"id": "d_sched", "name": "lateral_schedule.xlsx", "ext": ".xlsx"},
+          {"id": "d_reg", "name": "constraint_register.xlsx", "ext": ".xlsx"},
+          {"id": "d_pdf", "name": "calculations.pdf", "ext": ".pdf"},
+          {"id": "d_dxf", "name": "diaphragm_plan.dxf", "ext": ".dxf"},
+          {"id": "d_md", "name": "design_basis.md", "ext": ".md"},
+      ],
+      "obligations": [
+          {"kind": "archive_contains", "target": "archive", "checkable": True,
+           "params": {"members": names}},
+          {"kind": "required_sheet", "target": "d_sched", "checkable": True,
+           "params": {"sheet": "DeckZones"}},
+          {"kind": "required_columns", "target": "d_sched", "checkable": True,
+           "params": {"sheet": "DeckZones", "columns": ["capacity_asd_plf"]}},
+          {"kind": "required_columns", "target": "d_reg", "checkable": True,
+           "params": {"sheet": "Register", "columns": ["units"]}},
+      ],
+  }
+  base = {
+      "archive": "submission.zip",
+      "files": [
+          {"name": "lateral_schedule.xlsx", "role": "workbook",
+           "sheets": [{"key": "deckzones", "name": "DeckZones",
+                       "columns": ["capacity_asd_plf"]},
+                      {"key": "drift", "name": "Drift",
+                       "columns": ["deflection_in"]}]},
+          {"name": "constraint_register.xlsx", "role": "register",
+           "sheets": [{"key": "register", "name": "Register",
+                       "columns": ["units"]}]},
+          {"name": "calculations.pdf", "role": "pdf"},
+          {"name": "diaphragm_plan.dxf", "role": "drawing"},
+          {"name": "design_basis.md", "role": "memo"},
+      ],
+  }
+  return spec, base
+
+
+def _c2_check_wind(wd: str) -> list[str]:
+  spec, base = _c2_wind_spec()
+  snap = _c2_probe(wd, ["output/submission.zip", *[d["name"] for d in spec["deliverables"]]])
+  res = cfec.revalidate_deliverable_spec(
+      spec, snap, workdir=wd, validate_contract_fn=validate_contract,
+      base_contract=base)
+  return list(res.get("defects") or [])
+
+
+def _c2_check_mep(wd: str) -> list[str]:
+  spec = {
+      "status": "compiled",
+      "deliverables": [{"id": "d1", "name": "output/solution.py", "ext": ".py"}],
+      "obligations": [
+          {"kind": "file_exists", "target": "d1", "checkable": True,
+           "params": {"name": "output/solution.py"}},
+          {"kind": "format_valid", "target": "d1", "checkable": True,
+           "params": {"ext": ".py"}},
+      ],
+  }
+  snap = _c2_probe(wd, ["output/solution.py", "output/model.ifc"])
+  defects = list(cfec.revalidate_deliverable_spec(spec, snap, workdir=wd).get("defects") or [])
+  if os.path.isfile(os.path.join(wd, "output/model.ifc")):
+    art = cfec_evidence.audit_ifc_artifact("output/model.ifc", workdir=wd, express=False)
+    defects.extend(art.get("defects") or [])
+  return defects
+
+
+def _c2_check_solar(wd: str) -> list[str]:
+  name = "Municipal_Witness_Test_Package.docx"
+  spec = {
+      "status": "compiled",
+      "deliverables": [{"id": "d1", "name": name, "ext": ".docx"}],
+      "obligations": [
+          {"kind": "file_exists", "target": "d1", "checkable": True,
+           "params": {"name": name}},
+          {"kind": "format_valid", "target": "d1", "checkable": True,
+           "params": {"ext": ".docx"}},
+      ],
+  }
+  snap = _c2_probe(wd, [name])
+  return list(cfec.revalidate_deliverable_spec(spec, snap, workdir=wd).get("defects") or [])
+
+
+def _c2_baseline(task: str, wd: str) -> None:
+  if task == "solar":
+    with open(os.path.join(wd, "Municipal_Witness_Test_Package.docx"), "wb") as f:
+      f.write(cfec._minimal_docx_bytes("Municipal Witness Test Package", ["Placeholder section"]))
+  elif task == "mep":
+    os.makedirs(os.path.join(wd, "output"), exist_ok=True)
+    with open(os.path.join(wd, "output", "solution.py"), "wb") as f:
+      f.write(b'# neutral fixture script\nprint("fixture")\n' + b"#" * 200 + b"\n")
+    with open(os.path.join(wd, "output", "model.ifc"), "w", encoding="utf-8") as f:
+      f.write(cfec_evidence.build_minimal_ifc(elements=[
+          {"name": "Fixture", "width_m": 1.0, "height_m": 1.0,
+           "depth_m": 0.2, "qty_name": "Q"}]))
+  else:
+    _c2_wind_zip(wd)
+
+
+def _c2_check(task: str, wd: str) -> list[str]:
+  if task == "solar":
+    return _c2_check_solar(wd)
+  if task == "mep":
+    return _c2_check_mep(wd)
+  return _c2_check_wind(wd)
+
+
+def _c2_mutate(task: str, defect_id: str, wd: str) -> None:
+  """Apply the frozen mutation for one defect id (no task answers)."""
+  if task == "solar":
+    p = os.path.join(wd, "Municipal_Witness_Test_Package.docx")
+    if defect_id == "SOL-01":
+      os.remove(p)
+    elif defect_id == "SOL-02":
+      os.rename(p, p.replace(".docx", "_final.docx"))
+    elif defect_id == "SOL-03":
+      data = open(p, "rb").read()
+      os.remove(p)
+      os.makedirs(p)
+      with open(os.path.join(p, "placeholder.txt"), "wb") as f:
+        f.write(b"x")
+      _ = data
+    elif defect_id == "SOL-04":
+      open(p, "wb").close()
+    elif defect_id == "SOL-05":
+      with open(p, "wb") as f:
+        f.write(b"not a docx package")
+    elif defect_id == "SOL-06":
+      with open(p, "wb") as f:
+        f.write(b"%PDF-1.4\n%%EOF\n")
+    elif defect_id in ("SOL-07", "SOL-08", "SOL-09"):
+      part = {"SOL-07": "[Content_Types].xml", "SOL-08": "_rels/.rels",
+              "SOL-09": "word/document.xml"}[defect_id]
+      src = zipfile.ZipFile(p)
+      buf = io.BytesIO()
+      with zipfile.ZipFile(buf, "w") as z:
+        for item in src.infolist():
+          if item.filename == part:
+            continue
+          z.writestr(item, src.read(item.filename))
+      src.close()
+      with open(p, "wb") as f:
+        f.write(buf.getvalue())
+    elif defect_id == "SOL-10":
+      data = open(p, "rb").read()
+      with open(p, "wb") as f:
+        f.write(data[:100])
+    return
+  if task == "mep":
+    sol = os.path.join(wd, "output", "solution.py")
+    ifc = os.path.join(wd, "output", "model.ifc")
+    if defect_id == "MEP-01":
+      os.remove(sol)
+    elif defect_id == "MEP-02":
+      open(sol, "wb").close()
+    elif defect_id == "MEP-03":
+      with open(sol, "wb") as f:
+        f.write(b'print("stub")\n')
+    else:
+      text = open(ifc, encoding="utf-8").read()
+      lines = text.splitlines()
+      if defect_id == "MEP-04":
+        lines = [ln for ln in lines if "IFCPROJECT(" not in ln]
+      elif defect_id == "MEP-05":
+        if lines and lines[0].strip() == "ISO-10303-21;":
+          lines = lines[1:]
+      elif defect_id == "MEP-06":
+        for i, ln in enumerate(lines):
+          if "IFCPROJECT(" in ln:
+            lines[i] = re.sub(r"IFCPROJECT\('[^']*'", "IFCPROJECT('BAD'", ln, count=1)
+            break
+      elif defect_id == "MEP-07":
+        for i, ln in enumerate(lines):
+          if any(cls in ln for cls in cfec_evidence._PRODUCT_CLASSES) and "IFCPROJECT(" not in ln:
+            m = re.match(r"(#\d+=\w+\()", ln)
+            if not m:
+              continue
+            body = ln[m.end():]
+            parts = re.findall(r"'[^']*'|\$|\([^)]*\)|[^,]+", body.rstrip(");"))
+            if len(parts) >= 6 and parts[5].strip() != "$":
+              parts[5] = " $"
+              lines[i] = m.group(1) + ",".join(parts) + ");"
+            break
+      elif defect_id == "MEP-08":
+        done = False
+        for i, ln in enumerate(lines):
+          if "IFCEXTRUDEDAREASOLID(" in ln:
+            m = re.match(r"(#\d+=\w+\()", ln)
+            parts = re.findall(r"'[^']*'|\$|\([^)]*\)|[^,]+", ln[m.end():].rstrip(");"))
+            if len(parts) >= 4:
+              parts[3] = " 0."
+              lines[i] = m.group(1) + ",".join(parts) + ");"
+              done = True
+            break
+        if not done:
+          for i, ln in enumerate(lines):
+            if "IFCRECTANGLEPROFILEDEF(" in ln:
+              m = re.match(r"(#\d+=\w+\()", ln)
+              parts = re.findall(r"'[^']*'|\$|\([^)]*\)|[^,]+", ln[m.end():].rstrip(");"))
+              if len(parts) >= 4:
+                parts[3] = " 0."
+                lines[i] = m.group(1) + ",".join(parts) + ");"
+              break
+      elif defect_id == "MEP-09":
+        for i, ln in enumerate(lines):
+          if "IFCCARTESIANPOINT((" in ln:
+            lines[i] = re.sub(r"(IFCCARTESIANPOINT\(\()\s*[^,]+", r"\g<1>1e12", ln, count=1)
+            break
+      elif defect_id == "MEP-10":
+        for i, ln in enumerate(lines):
+          if "IFCSIUNIT(" in ln and ".LENGTHUNIT." in ln:
+            lines[i] = re.sub(r"\.(METRE|MILLI\.METRE)\.", ".FOOT.", ln)
+            break
+      with open(ifc, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    return
+  # wind
+  if defect_id == "WIND-01":
+    os.remove(os.path.join(wd, "output", "submission.zip"))
+  elif defect_id == "WIND-02":
+    _c2_wind_zip(wd, move="constraint_register.xlsx", extra=True)
+  elif defect_id == "WIND-03":
+    with open(os.path.join(wd, "output", "submission.zip"), "wb") as f:
+      f.write(b"not a zip package")
+  elif defect_id == "WIND-04":
+    _c2_wind_zip(wd, bad_pdf=True)
+  elif defect_id == "WIND-05":
+    _c2_wind_zip(wd, bad_dxf=True)
+  elif defect_id == "WIND-06":
+    _c2_wind_zip(wd, short_md=True)
+  elif defect_id == "WIND-07":
+    _c2_wind_zip(wd, drop_sheet="DeckZones")
+  elif defect_id == "WIND-08":
+    _c2_wind_zip(wd, rename_col="capacity_kN")
+  elif defect_id == "WIND-09":
+    _c2_wind_zip(wd, register_col="unit")
+  elif defect_id == "WIND-10":
+    _c2_wind_zip(wd, deflection=123456)
+
+
+_C2_DEFECTS = (
+    ("solar", "SOL", 10), ("mep", "MEP", 10), ("wind", "WIND", 10),
+)
+_C2_EXPECTED = {
+    "SOL-01": "CFEC_MISSING_FILE", "SOL-02": "CFEC_MISSING_FILE",
+    "SOL-03": "CFEC_MISSING_FILE", "SOL-04": "CFEC_EMPTY_ARTIFACT",
+    "SOL-05": "CFEC_BAD_DOCX", "SOL-06": "CFEC_BAD_DOCX",
+    "SOL-07": "CFEC_BAD_DOCX", "SOL-08": "CFEC_BAD_DOCX",
+    "SOL-09": "CFEC_BAD_DOCX", "SOL-10": "CFEC_BAD_DOCX",
+    "MEP-01": "CFEC_MISSING_FILE", "MEP-02": "CFEC_EMPTY_ARTIFACT",
+    "MEP-03": "CFEC_TOO_SMALL",
+    "MEP-04": "E_IFC_PROJECT", "MEP-05": "E_IFC_HEADER",
+    "MEP-06": "E_IFC_GUID", "MEP-07": "E_IFC_NO_PLACEMENT",
+    "MEP-08": "E_IFC_SOLID", "MEP-09": "E_IFC_POINT",
+    "MEP-10": "E_IFC_UNIT",
+    "WIND-01": "CFEC_MISSING_ARCHIVE", "WIND-02": "CFEC_ARCHIVE_ROOT_MISMATCH",
+    "WIND-03": "CFEC_BAD_ARCHIVE", "WIND-04": "CFEC_BAD_PDF",
+    "WIND-05": "CFEC_BAD_DXF", "WIND-06": "C_EMPTY_MEMO",
+    "WIND-07": "CFEC_MISSING_SHEET", "WIND-08": "CFEC_MISSING_COLUMN",
+    "WIND-09": "CFEC_MISSING_COLUMN", "WIND-10": "T_RANGE",
+}
+
+
+def _c2_matched(expected: str, defects: list[str]) -> bool:
+  alias = expected.replace("CFEC_", "C_")
+  return any(expected in d or alias in d for d in defects)
+
+
+def c2_run_defect_ledger(code_commit: str = "") -> dict[str, Any]:
+  """Run the 30 frozen injections and return the auditable ledger dict."""
+  import tempfile as _tf
+  import shutil
+  root = _tf.mkdtemp(prefix="c2ledger_")
+  rows: list[dict[str, Any]] = []
+  try:
+    for task, prefix, n in _C2_DEFECTS:
+      base_dir = os.path.join(root, "_base_" + task)
+      os.makedirs(base_dir)
+      _c2_baseline(task, base_dir)
+      base_defects = _c2_check(task, base_dir)
+      baseline_ok = not base_defects
+      for i in range(1, n + 1):
+        defect_id = "%s-%02d" % (prefix, i)
+        wd = os.path.join(root, "%s_%02d" % (prefix, i))
+        shutil.copytree(base_dir, wd)
+        try:
+          _c2_mutate(task, defect_id, wd)
+          defects = _c2_check(task, wd)
+        except Exception as exc:  # pylint: disable=broad-except
+          defects = ["C2_LEDGER_ERROR: " + str(exc)[:200]]
+        expected = _C2_EXPECTED.get(defect_id, "")
+        rows.append({
+            "defect_id": defect_id,
+            "task": {"solar": "docx_package", "mep": "script_plus_ifc",
+                     "wind": "flat_zip"}[task],
+            "expected_code": expected,
+            "actual_defects": defects,
+            "matched": _c2_matched(expected, defects) if expected else False,
+            "temp_dir_sha256": _c2_sha_tree(wd),
+            "baseline_ok": baseline_ok,
+            "code_commit": str(code_commit or ""),
+        })
+  finally:
+    shutil.rmtree(root, ignore_errors=True)
+  found = sum(1 for r in rows if r["matched"])
+  return {
+      "schema_version": "c2-defect-ledger/1",
+      "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+      "code_commit": str(code_commit or ""),
+      "total": len(rows),
+      "matched": found,
+      "pass_threshold": 27,
+      "pass": found >= 27,
+      "rows": rows,
+  }
+
+
+async def write_c2_defect_ledger(agent: Any) -> dict[str, Any] | None:
+  """Run once per process when enabled; persist via write_state for capture."""
+  if not C2_DEFECT_LEDGER_ENABLED:
+    return None
+  if getattr(agent, "_c2_ledger_done", False):
+    return getattr(agent, "_c2_ledger", None)
+  agent._c2_ledger_done = True
+  try:
+    ledger = c2_run_defect_ledger(os.environ.get("GITHUB_SHA", ""))
+  except Exception as exc:  # pylint: disable=broad-except
+    ledger = {"schema_version": "c2-defect-ledger/1", "total": 0,
+              "matched": 0, "pass": False,
+              "error": str(exc)[:300], "rows": []}
+  agent._c2_ledger = ledger
+  await agent.write_state(
+      C2_DEFECT_LEDGER_FILE, json.dumps(ledger, ensure_ascii=False)[:600000])
+  return ledger
 BIT_CFEC = 256
 HC_CONTRACT_FILE = "contract.json"
 HC_REGISTER_FILE = "register_check.json"
@@ -17202,6 +17702,13 @@ class Agent:
 
   async def cfec_final_check(self) -> tuple[bool, list[str], dict[str, Any]]:
     """Fresh-probe the final deliverables and run the spec revalidator."""
+    if C2_DEFECT_LEDGER_ENABLED:
+      ledger = await write_c2_defect_ledger(self)
+      if ledger is not None:
+        await self.session.log(
+            "c2 defect ledger: matched=%s/%s pass=%s" % (
+                ledger.get("matched"), ledger.get("total"),
+                ledger.get("pass")))
     if not CFEC_ENABLED or not CFEC_FINAL_REVALIDATION or not self.cfec_spec:
       return True, [], {}
     status = self.cfec_spec.get("status")
@@ -17836,6 +18343,85 @@ class Agent:
       return bytes(data).decode("utf-8", "replace")
     return str(data)
 
+  def _cfec_mirror_roots(self) -> list[str]:
+    """Directory deliverables that can carry `.ple_state` (file deliverables
+    cannot: capture only grades the named file itself)."""
+    roots: list[str] = []
+    for d in getattr(self, "deliverables", None) or []:
+      d = str(d or "")
+      if d.endswith("/") and len(d.rstrip("/")) > 0:
+        root = d.rstrip("/") + "/"
+        if root not in roots:
+          roots.append(root)
+    if not roots:
+      wd = getattr(self.session, "workdir", "") or ""
+      if wd:
+        roots.append(wd.rstrip("/") + "/")
+    return roots[:3]
+
+  async def _mirror_cfec_state(self, name: str, text: str) -> str | None:
+    """C2 B2-1: mirror a CFEC state JSON into directory deliverables.
+
+    The primary state dir lives in the task container and is not part of any
+    uploaded artifact.  When enabled, write the same UTF-8 bytes to
+    `<deliverable>/.ple_state/<name>` plus a manifest with size/sha256, so the
+    kit capture path keeps them.  Single-file deliverables cannot carry a
+    sidecar (capture grades only that file); that gap is reported by the
+    caller and needs a capture/taskbridge change.  Returns an error string;
+    never raises.
+    """
+    if name == C2_DEFECT_LEDGER_FILE:
+      if not C2_DEFECT_LEDGER_ENABLED:
+        return None
+    elif not CFEC_STATE_ARTIFACTS_ENABLED or name not in CFEC_STATE_MIRROR_FILES:
+      return None
+    data = text.encode("utf-8")
+    errs_here: list[str] = []
+    for root in self._cfec_mirror_roots():
+      rel = posixpath.join(root.rstrip("/"), CFEC_STATE_MIRROR_DIR, name)
+      man_path = posixpath.join(root.rstrip("/"), CFEC_STATE_MIRROR_DIR,
+                                CFEC_STATE_MANIFEST_FILE)
+      try:
+        await self.session.write_file(rel, data)
+        man: dict[str, Any] = {}
+        try:
+          raw = await self.session.read_file(man_path)
+          if isinstance(raw, (bytes, bytearray)):
+            raw = bytes(raw).decode("utf-8", "replace")
+          loaded = json.loads(str(raw))
+          if isinstance(loaded, dict):
+            man = loaded
+        except Exception:  # pylint: disable=broad-except
+          man = {}
+        files = man.get("files")
+        if not isinstance(files, dict):
+          files = {}
+        files[name] = {
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "size": len(data),
+            "path": rel,
+        }
+        man.update({
+            "schema_version": "cfec-state-manifest/1",
+            "source_state_dir": STATE_DIR,
+            "mirror_dir": CFEC_STATE_MIRROR_DIR,
+            "files": files,
+        })
+        await self.session.write_file(
+            man_path, json.dumps(man, ensure_ascii=False, sort_keys=True))
+      except Exception as exc:  # pylint: disable=broad-except
+        er = f"{rel}: {str(exc)[:140]}"
+        errs_here.append(er)
+        errs = getattr(self, "cfec_state_mirror_errors", None)
+        if errs is None:
+          errs = []
+          self.cfec_state_mirror_errors = errs
+        errs.append(er)
+        await self.session.log(f"cfec state mirror: {er}")
+    if errs_here and len(errs_here) == len(self._cfec_mirror_roots()):
+      return errs_here[0]
+    return None
+
   async def write_state(self, name: str, text: str) -> None:
     """Writes a v4 state file into the task container (best effort)."""
     try:
@@ -17844,6 +18430,7 @@ class Agent:
       await self.session.log(
           f"v4 state: write {name} failed ({str(exc)[:160]})"
       )
+    await self._mirror_cfec_state(name, text)
 
   async def read_da_text(self) -> str | None:
     """Reads direct_answers.md from the state dir (None when missing)."""
