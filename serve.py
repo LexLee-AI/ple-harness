@@ -58,6 +58,7 @@ from typing import Any
 
 import openai
 import taskbridge
+import cfec
 
 
 def _first_env(*names: str) -> str:
@@ -6373,6 +6374,28 @@ HC_HARD_CONVERGE_MAX_ROUNDS = max(
     0, int(os.environ.get("HC_HARD_CONVERGE_MAX_ROUNDS") or "10")
 )
 BIT_HC = 128
+# P2-01 CFEC (Contract-First Evidence Compiler): deterministic DeliverableSpec
+# compile, early minimal legal skeleton preflight, and final artifact
+# revalidation from a fresh probe.  Default OFF preserves previous behaviour;
+# enable with CFEC_ENABLED=1 for P2 runs.  All switches are model-independent.
+CFEC_ENABLED = (
+    os.environ.get("CFEC_ENABLED", "0").strip().lower()
+    not in ("0", "false", "no", "off", "")
+)
+CFEC_SKELETON_ENABLED = (
+    os.environ.get("CFEC_SKELETON_ENABLED", "1").strip().lower()
+    not in ("0", "false", "no", "off")
+)
+CFEC_FINAL_REVALIDATION = (
+    os.environ.get("CFEC_FINAL_REVALIDATION", "1").strip().lower()
+    not in ("0", "false", "no", "off")
+)
+CFEC_FINAL_MAX_BOUNCES = max(
+    0, int(os.environ.get("CFEC_FINAL_MAX_BOUNCES", "2") or "0")
+)
+CFEC_SPEC_FILE = "deliverable_spec.json"
+CFEC_REVAL_FILE = "cfec_revalidation.json"
+BIT_CFEC = 256
 HC_CONTRACT_FILE = "contract.json"
 HC_REGISTER_FILE = "register_check.json"
 HC_TRUTH_FILE = "truth_check.json"
@@ -13356,6 +13379,13 @@ class Agent:
     # from completed summaries after a file was written or updated.
     self._p145_started_at = time.time()
     self._p145_deliverable_baseline: dict[str, tuple[int, float]] | None = None
+    # P2-01 CFEC state (compiled DeliverableSpec, skeleton preflight, revalidation)
+    self.cfec_spec: dict[str, Any] | None = None
+    self.cfec_preflight: dict[str, Any] | None = None
+    self.cfec_revalidation: dict[str, Any] | None = None
+    self.cfec_bounces = 0
+    self.cfec_pass = False
+    self.cfec_last_round = -1
 
   def state_line(self) -> str:
     """One-line summary of the bit ledger for harness-injected messages."""
@@ -13368,6 +13398,7 @@ class Agent:
         (BIT_LEDGER, "ledger"),
         (BIT_AUDITED, "audited"),
         (BIT_HC, "hardchecked"),
+        (BIT_CFEC, "cfec"),
     )
     on = ",".join(n for b, n in names if self.bits & b) or "none"
     line = (
@@ -13443,6 +13474,8 @@ class Agent:
             "content": self.initial_user_content(),
         },
     ]
+    if CFEC_ENABLED:
+      await self.cfec_init()
     await self.session.log(
         "grading: kind=%s matched_by=%s" % (
             self.grading_kind, self.grading_matched_by))
@@ -13634,6 +13667,11 @@ class Agent:
         # (2026-12-19, 50463916023 footing: ledger n=15, but no DA / audit / hc
         # line ever appeared).
         if (self.bits & BIT_DELIVERABLE) and not getattr(self, "final_selfcheck_done", False):
+          # P2-01 CFEC: re-open the FINAL deliverables from disk and validate
+          # against the compiled DeliverableSpec before accepting the answer.
+          if CFEC_ENABLED and await self.cfec_gate() == "bounce":
+            nudges, head = 0, ""
+            continue
           # v4 rubric layer: direct-answers check, then the blind auditor
           # (before the v3.8 verifier; a bounce re-enters the worker loop).
           if self.rubric_layer:
@@ -16828,6 +16866,119 @@ class Agent:
     await self.save_hc_state()
     return True
 
+  # --------------------------------------------------------------------
+  # P2-01 CFEC (Contract-First Evidence Compiler) hooks
+  # --------------------------------------------------------------------
+  async def cfec_init(self) -> None:
+    """Compile the DeliverableSpec, write it, and lay the early skeleton."""
+    try:
+      instruction = self.session.instruction or ""
+      base = parse_contract_spec(instruction)
+      wd = getattr(self.session, "workdir", "") or ""
+      self.cfec_spec = cfec.compile_deliverable_spec(
+          instruction, base_contract=base,
+          deliverable_paths=list(self.deliverables or []), workdir=wd)
+      await self.write_state(
+          CFEC_SPEC_FILE,
+          json.dumps(self.cfec_spec, ensure_ascii=False)[:240000])
+      pre: dict[str, Any] = {"enabled": False, "created": [],
+                             "skipped_existing": [], "errors": []}
+      if CFEC_SKELETON_ENABLED and self.cfec_spec.get("status") == "compiled":
+        pre = cfec.write_minimal_skeletons(self.cfec_spec, wd or ".")
+      self.cfec_preflight = pre
+      st = self.cfec_spec.get("stats") or {}
+      await self.session.log(
+          "cfec spec: status=%s files=%s obligations=%s checkable=%s errors=%s "
+          "skeleton_created=%s skipped=%s preflight_errors=%s" % (
+              self.cfec_spec.get("status"), st.get("deliverables"),
+              st.get("obligations"), st.get("checkable_obligations"),
+              [e.get("code") for e in (self.cfec_spec.get("errors") or [])][:6],
+              len(pre.get("created") or []),
+              len(pre.get("skipped_existing") or []),
+              (pre.get("errors") or [])[:6]))
+      self.messages.append({
+          "role": "user",
+          "content": cfec.worker_prompt(self.cfec_spec, pre),
+      })
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.session.log(f"cfec init failed ({str(exc)[:160]})")
+
+  async def cfec_final_check(self) -> tuple[bool, list[str], dict[str, Any]]:
+    """Fresh-probe the final deliverables and run the spec revalidator."""
+    if not CFEC_ENABLED or not CFEC_FINAL_REVALIDATION or not self.cfec_spec:
+      return True, [], {}
+    if self.cfec_spec.get("status") != "compiled":
+      await self.session.log(
+          "cfec revalidate: skipped (spec status=%s errors=%s)" % (
+              self.cfec_spec.get("status"),
+              [e.get("code") for e in (self.cfec_spec.get("errors") or [])][:4]))
+      return True, [], {}
+    try:
+      instruction = self.session.instruction or ""
+      # Force a fresh probe: the worker may have rewritten files after the
+      # last gate, so the cached pre-edit snapshot must not be reused.
+      if hasattr(self, "hc_snapshot"):
+        self.hc_snapshot = None
+      snap = await self.hc_probe()
+      base = parse_contract_spec(instruction)
+      wd = getattr(self.session, "workdir", "") or ""
+      res = cfec.revalidate_deliverable_spec(
+          self.cfec_spec, snap or {}, workdir=wd,
+          validate_contract_fn=validate_contract, base_contract=base)
+      self.cfec_revalidation = res
+      await self.write_state(
+          CFEC_REVAL_FILE,
+          json.dumps(res, ensure_ascii=False)[:240000])
+      await self.session.log(
+          "cfec revalidate: ok=%s checked=%s failed=%s deferred=%s defects=%s" % (
+              res.get("ok"), res.get("checked_obligations"),
+              res.get("failed_obligations"), res.get("deferred_obligations"),
+              (res.get("defects") or [])[:4]))
+      return bool(res.get("ok")), list(res.get("defects") or []), res
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.session.log(f"cfec revalidate failed ({str(exc)[:160]})")
+      return False, ["CFEC_REVALIDATOR_ERROR: " + str(exc)[:120]], {}
+
+  async def cfec_gate(self) -> str:
+    """Final artifact revalidation gate: pass, bounce, or skip."""
+    if not CFEC_ENABLED or not CFEC_FINAL_REVALIDATION or not self.cfec_spec:
+      return "skip"
+    if self.cfec_spec.get("status") != "compiled":
+      return "skip"
+    if self.cfec_pass and self.cfec_last_round == self.tool_rounds:
+      return "pass"
+    ok, defects, res = await self.cfec_final_check()
+    if ok:
+      self.cfec_pass = True
+      self.cfec_last_round = self.tool_rounds
+      self.bits |= BIT_CFEC
+      return "pass"
+    if getattr(self, "convergence", False):
+      await self.session.log(
+          "cfec gate: convergence mode; residual defects logged only: %s" %
+          (defects[:4],))
+      return "pass"
+    left = self.session.time_left()
+    if left is not None and left <= max(60, self.finish_margin + 30):
+      await self.session.log("cfec gate: little time left; residual defects logged")
+      return "pass"
+    if self.cfec_bounces >= CFEC_FINAL_MAX_BOUNCES:
+      await self.session.log(
+          "cfec gate: bounce budget spent (%d/%d); residual defects: %s" % (
+              self.cfec_bounces, CFEC_FINAL_MAX_BOUNCES, defects[:4]))
+      return "pass"
+    self.cfec_bounces += 1
+    self.cfec_pass = False
+    self.messages.append({
+        "role": "user",
+        "content": cfec.revalidation_prompt(res),
+    })
+    await self.session.log(
+        "cfec gate: bounce %d/%d defects=%d %s" % (
+            self.cfec_bounces, CFEC_FINAL_MAX_BOUNCES,
+            len(defects), defects[:3]))
+    return "bounce"
+
   def final_selfcheck_eligible(self, text: str) -> bool:
     """P1-12: one-shot final-answer self-check (checks & rubric, not convergence)."""
     if not FINAL_SELFCHECK_ENABLED:
@@ -19733,6 +19884,15 @@ class Agent:
     # Time ran out with no file written: store the summary so the task is not a
     # guaranteed zero, and say so in the log.
     await self.ensure_deliverable(text)
+    # P2-01: on a forced wrap-up, re-read the final deliverables once and log
+    # the CFEC result; wrap-up cannot bounce, but a legal skeleton remains.
+    if CFEC_ENABLED and CFEC_FINAL_REVALIDATION:
+      try:
+        ok, defects, _ = await self.cfec_final_check()
+        await self.session.log(
+            "cfec wrap-up revalidate: ok=%s defects=%s" % (ok, defects[:4]))
+      except Exception as exc:  # pylint: disable=broad-except
+        await self.session.log(f"cfec wrap-up revalidate failed ({str(exc)[:120]})")
     # v4: also before a wrap-up answer, put the Direct answers block back if a
     # late rewrite dropped it (idempotent; same gate as the run() re-insert).
     if (
