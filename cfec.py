@@ -57,6 +57,31 @@ _REQ_MODAL_RE = re.compile(
 )
 _HEADING_RE = re.compile(r"^\s{0,3}(#{1,6})\s+(.*?)\s*$")
 _BULLET_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)]|[a-zA-Z][.)])\s+(.*)$")
+# Signals that an instruction asks for a file/archive deliverable.  Used only
+# to separate a genuine direct-answer task (`no_contract`) from a failed
+# extraction (`failed`); ambiguous instructions fail closed as `failed`.
+_DELIVERABLE_EXT_RE = re.compile(
+    r"(?i)(?<![A-Za-z0-9])[\w./\-]+\.(?:docx|xlsx|xlsm|csv|json|ifc|dxf|pdf|txt|md|zip|py|html?|xml|ya?ml)\b"
+)
+_DELIVERABLE_WORD_RE = re.compile(
+    r"(?i)\b(?:deliverable|deliverables|output\s+file|output\s+path|submission|"
+    r"save\s+(?:to|as|the|it)|export|archive|zip|workbook|spreadsheet|"
+    r"(?:write|create|generate|produce|make)\s+(?:a|an|the)?\s*(?:file|report|memo|document|workbook|spreadsheet|script)|"
+    r"write\s+the\s+(?:results?|output|report|memo)\s+to)\b"
+)
+_DELIVERABLE_ZH_RE = re.compile(r"(交付物?|文件|保存|生成|输出|压缩包|归档|提交|工作簿|表格|报告)")
+
+
+def _has_deliverable_signal(text: str, base: dict[str, Any],
+                            deliverable_paths: list[str] | None) -> bool:
+    """Return True when the instruction/base contract shows a deliverable ask."""
+    if deliverable_paths:
+        return True
+    if base.get("files") or base.get("archive"):
+        return True
+    t = text or ""
+    return bool(_DELIVERABLE_EXT_RE.search(t) or _DELIVERABLE_WORD_RE.search(t)
+                or _DELIVERABLE_ZH_RE.search(t))
 
 
 def _sha256_text(text: str) -> str:
@@ -511,8 +536,10 @@ def compile_deliverable_spec(instruction: str, *, base_contract: dict[str, Any] 
                              workdir: str = "") -> dict[str, Any]:
     """Compiles instruction + existing parse_contract_spec output into a spec.
 
-    Empty contract or exception is an explicit `status="failed"` result with
-    an error code -- never a silent empty pass.
+    A direct-answer instruction with no deliverable signal is an explicit
+    `status="no_contract"` skip.  An instruction that asks for a deliverable
+    but yields no parsed file/archive, or has bad entries, is an explicit
+    `status="failed"` result with error codes -- never a silent empty pass.
     """
     text = instruction or ""
     errors: list[dict[str, str]] = []
@@ -535,11 +562,15 @@ def compile_deliverable_spec(instruction: str, *, base_contract: dict[str, Any] 
         deliverables.append(_compiled_deliverable(
             i, f, text, archive, deliverable_paths, workdir))
 
+    no_contract = False
     if not deliverables and not archive:
-        errors.append({
-            "code": "E_EMPTY_CONTRACT",
-            "detail": "no deliverable file or archive parsed from instruction",
-        })
+        if _has_deliverable_signal(text, base, deliverable_paths):
+            errors.append({
+                "code": "E_EMPTY_CONTRACT",
+                "detail": "deliverable requirement found but no deliverable file or archive parsed from instruction",
+            })
+        else:
+            no_contract = True
 
     obligations: list[dict[str, Any]] = []
     seen_obs: set[str] = set()
@@ -683,8 +714,12 @@ def compile_deliverable_spec(instruction: str, *, base_contract: dict[str, Any] 
             validators.append({"name": "archive.reopen", "target": d["id"]})
 
     checkable_n = sum(1 for o in obligations if o["checkable"])
-    status = "failed" if any(e["code"] in ("E_EMPTY_CONTRACT", "E_BAD_FILE_ENTRY")
-                              for e in errors) else "compiled"
+    if any(e["code"] in ("E_EMPTY_CONTRACT", "E_BAD_FILE_ENTRY") for e in errors):
+        status = "failed"
+    elif no_contract:
+        status = "no_contract"
+    else:
+        status = "compiled"
     spec = {
         "schema_version": CFEC_SPEC_SCHEMA,
         "compiler": "cfec-deterministic-v1",
@@ -711,7 +746,8 @@ def compile_deliverable_spec(instruction: str, *, base_contract: dict[str, Any] 
             "deterministic": True,
             "model_used_for_compile": False,
             "task_name_branches": 0,
-            "empty_extraction_is_explicit_failure": True,
+            "empty_extraction_is_explicit_failure": status == "failed",
+            "no_contract_is_explicit_skip": status == "no_contract",
         },
     }
     return spec
@@ -1355,10 +1391,21 @@ def worker_prompt(spec: dict[str, Any], preflight: dict[str, Any] | None = None)
     lines = [
         "[harness CFEC contract] A deterministic DeliverableSpec was compiled from the instruction.",
     ]
+    if spec.get("status") == "no_contract":
+        lines.append(
+            "Contract compile status=no_contract (no executable file/archive deliverable requirement found; "
+            "answer the task directly; CFEC deliverable gate skipped)."
+        )
+        return "\n".join(lines)
     if spec.get("status") != "compiled":
         errs = "; ".join("%s: %s" % (e.get("code"), e.get("detail"))
                          for e in spec.get("errors") or [])
         lines.append("Contract compile status=%s errors=%s" % (spec.get("status"), errs[:600]))
+        if spec.get("status") == "failed":
+            lines.append(
+                "The deliverable contract could not be compiled; final CFEC validation will treat this as a "
+                "compile failure and report concrete defects (not a zero-defect pass)."
+            )
         return "\n".join(lines)
     if spec.get("archive"):
         lines.append("Archive target: `%s`" % (spec.get("archive_path") or spec.get("archive")))
