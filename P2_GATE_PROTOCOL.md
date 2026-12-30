@@ -1,6 +1,6 @@
 # P2 GATE PROTOCOL（P2-04 预注册协议，CFEC）
 
-- 版本：v1.0（2026-12-30）
+- 版本：v1.1（2026-12-30，勘误：补齐 G2-CM 固定 8 题清单，关闭 QA PR #192 B3 观察项 4.1；门限/指标/预算定义不变）
 - 维护：lead；评审：QA、assist；批准：主协调（P2 方案与门限 2026-12-30 11:30 GMT+8 已批准）
 - 依据：Issue #4 `8208053101`（P2 方案，CFEC）、`8208691470`（主协调批准与追加条件）、QA v60 scoreboard（`agent/qa-scoreboard` @ `5bc78b2b`，9/29，sum `8.967096257306`，mean `0.309210215769`）、assist 独立评审 `P2_independent_review_20261230.md`。
 - 生效条件：本文件以 PR 合入 master，记录 merge commit 与文件 SHA256 后，方可运行第一次 C1/G2 run；首个 run 之后不得修改门限或指标定义（仅允许在首个 run 前发布勘误并记录 SHA/时间）。
@@ -15,6 +15,9 @@
 6. **measured 定义**：run 终态 completed/success，有可解析 `grade.json`/`reward`，judge/verifier 正常完成（非 timeout/非基础设施失败/非模型未启动）。
 7. **成本口径**：prompt token = run 记录中 agent input tokens（含 cache 按原价、不折价）；completion/output token 单列；nominal cost = prompt/1e6×`$3` + completion/1e6×`$15`（**nominal list-price accounting**，来源 `writeup/cross_model_draft.md` 行 6：`$3/M prompt, $15/M completion`；真实 cash `$0`）；judge token 单列但不计入 agent prompt 门限；若结果字段缺失，该题记 unmeasured 并停止该轮新增 run。
 8. **G2-CM 跨模型配对**：8 题 × 2 模型（`nvidia/nemotron-3.5-lightning-30b-a3b`、`qwen/qwen4-35b-a3b`），每模型 8 题 × 1 trial、CFEC ON；两模型各自 mean ≥0.25、两模型 mean 差 ≤0.10（未四舍五入，绝对值）、有效 measured ≥15/16（每模型 ≥7/8）、两个零分硬题各自至少 1 题非零（每一模型各自满足）。
+   - **固定 8 题清单（v1.1 勘误补齐，与批准方案 Issue #4 `8208053101` 一致；首个 C1 run 前冻结）**：
+     - 4 道 rubric：`solar-witness-test-package`、`permission-to-operate-memo`、`backfeed-energization-reply`、`footing-settlement-verification`；
+     - 4 道硬判分：`wind-diaphragm-shear`、`data-hall-mep-routing-offset`、`roof-deck-design`、`data-hall-device-takeoff`。
    - **judge 口径修正**：当前 `ple-kit` dev workflow 的 `<alias>-judge` 指向与 worker 相同 upstream（candidate-as-judge）；因此不宣称“同一 judge”，统一写作**同一判分协议/同一 verifier 流程/同一 judge 调用与解析配置**，并在结果中披露 candidate-as-judge 混杂变量。若后续获主协调批准并接入独立固定 judge 端点，则改为固定 judge 并在 run 前记录端点与模型版本；不得把两者混写。
 
 ## 2. 预注册验收门（不事后降门）
