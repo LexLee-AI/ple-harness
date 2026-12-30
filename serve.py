@@ -17952,11 +17952,15 @@ class Agent:
             "size": len(data),
             "path": rel,
         }
+        missing = [n for n in CFEC_STATE_MIRROR_FILES if n not in files]
         man.update({
             "schema_version": "cfec-state-manifest/1",
             "source_state_dir": STATE_DIR,
             "mirror_dir": CFEC_STATE_MIRROR_DIR,
             "files": files,
+            "export_ok": not missing,
+            "missing": missing,
+            "errors": [],
         })
         await self.session.write_file(
             man_path, json.dumps(man, ensure_ascii=False, sort_keys=True))

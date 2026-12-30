@@ -97,24 +97,33 @@ EXPECTED_STATE_FILES = (
 )
 
 
-def _trial_manifest(trial: str, log: str, files: dict[str, Any],
-                    errors: list[str], announced: bool) -> dict[str, Any]:
-  """Builds one trial manifest with an explicit export gate.
+def _trial_gate(enabled: bool, files: dict[str, Any],
+                errors: list[str]) -> tuple[bool, list[str], list[str]]:
+  """Returns (export_ok, missing, errors) for one trial.
 
-  export_ok is true only when all four expected state JSONs were restored and
-  every marker passed chunk/size/sha256 validation.  missing lists absent
-  expected files; errors lists parse/validation failures.
+  OFF/未出现启用标记且无 marker: export_ok=true (missing/errors empty).
+  Enabled: all four files present and every marker validated => true.
   """
+  if not enabled:
+    return True, [], []
   missing = [n for n in EXPECTED_STATE_FILES if n not in files]
+  return (not missing and not errors), missing, list(errors)
+
+
+def _trial_manifest(trial: str, log: str, files: dict[str, Any],
+                    errors: list[str], announced: bool,
+                    marker_seen: bool) -> dict[str, Any]:
+  enabled = bool(announced or marker_seen or errors)
+  export_ok, missing, gate_errors = _trial_gate(enabled, files, errors)
   return {
       "schema_version": "c2-cfec-state-manifest/1",
       "trial": trial,
       "log": log,
-      "enabled_marker": bool(announced),
+      "enabled_marker": enabled,
       "files": files,
-      "export_ok": not missing and not errors,
+      "export_ok": export_ok,
       "missing": missing,
-      "errors": list(errors),
+      "errors": gate_errors,
   }
 
 
@@ -133,6 +142,7 @@ def extract(runs_dir: str, out_dir: str) -> dict[str, Any]:
   errors_all: list[str] = []
   for log in logs:
     trial = os.path.basename(os.path.dirname(os.path.dirname(log))) or "unknown"
+    source_log = os.path.abspath(log)
     with open(log, encoding="utf-8", errors="replace") as f:
       announced = any("CFEC_STATE_ARTIFACTS=on" in line for line in f)
     announced_any = announced_any or announced
@@ -142,6 +152,7 @@ def extract(runs_dir: str, out_dir: str) -> dict[str, Any]:
       states = parse_log(log)
     except StateLogError as exc:
       errors.append(str(exc))
+    marker_seen = bool(states or errors)
     trial_dir = os.path.join(out_dir, trial)
     os.makedirs(trial_dir, exist_ok=True)
     files: dict[str, Any] = {}
@@ -150,12 +161,15 @@ def extract(runs_dir: str, out_dir: str) -> dict[str, Any]:
       with open(path, "wb") as f:
         f.write(rec["data"])
       files[name] = {
+          "trial": trial,
+          "source_log": source_log,
           "sha256": rec["sha256"],
           "size": rec["size"],
           "chunks": rec["chunks"],
           "path": os.path.relpath(path, out_dir).replace(os.sep, "/"),
       }
-    trial_man = _trial_manifest(trial, log, files, errors, announced)
+    trial_man = _trial_manifest(
+        trial, source_log, files, errors, announced, marker_seen)
     with open(os.path.join(trial_dir, "cfec_state_manifest.json"), "w",
               encoding="utf-8") as f:
       json.dump(trial_man, f, ensure_ascii=False, indent=2, sort_keys=True)
@@ -169,27 +183,29 @@ def extract(runs_dir: str, out_dir: str) -> dict[str, Any]:
   manifest["files_found"] = found
   manifest["enabled_marker"] = announced_any
   trials = list(manifest["trials"].values())
-  missing_all: list[str] = []
-  for name in EXPECTED_STATE_FILES:
-    if not trials or any(name not in t["files"] for t in trials):
-      missing_all.append(name)
-  manifest["missing"] = missing_all
-  manifest["errors"] = errors_all
-  manifest["export_ok"] = bool(
-      trials and all(t["export_ok"] for t in trials)
-      and not missing_all and not errors_all)
-  if manifest["export_ok"]:
-    manifest["status"] = "ok"
-  elif errors_all:
-    manifest["status"] = "error"
-  elif found:
-    manifest["status"] = "partial"
-  elif logs and announced_any:
-    manifest["status"] = "enabled_no_state"
-  elif logs:
-    manifest["status"] = "no_markers"
+  enabled_trials = [t for t in trials if t["enabled_marker"]]
+  if not enabled_trials:
+    manifest["missing"] = []
+    manifest["errors"] = []
+    manifest["export_ok"] = True
+    manifest["status"] = "off_no_marker"
   else:
-    manifest["status"] = "no_logs"
+    missing_all: list[str] = []
+    for t in enabled_trials:
+      for name in t["missing"]:
+        if name not in missing_all:
+          missing_all.append(name)
+    manifest["missing"] = missing_all
+    manifest["errors"] = errors_all
+    manifest["export_ok"] = all(t["export_ok"] for t in enabled_trials)
+    if manifest["export_ok"]:
+      manifest["status"] = "ok"
+    elif errors_all:
+      manifest["status"] = "error"
+    elif not found:
+      manifest["status"] = "enabled_no_state"
+    else:
+      manifest["status"] = "partial"
   os.makedirs(out_dir, exist_ok=True)
   with open(os.path.join(out_dir, "cfec_state_manifest.json"), "w",
             encoding="utf-8") as f:

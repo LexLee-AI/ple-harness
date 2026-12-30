@@ -79,6 +79,8 @@ def test_single_file_task_emits_and_restores_four_states():
             rec = man["trials"]["trialA"]["files"][name]
             assert rec["sha256"] == hashlib.sha256(data).hexdigest()
             assert rec["size"] == len(data)
+            assert rec["trial"] == "trialA"
+            assert rec["source_log"] == os.path.join(run, "lex-ple-harness.txt")
 
 
 def _write_markers(run_dir, payloads):
@@ -117,6 +119,30 @@ def test_missing_state_file_fails_export_gate():
         assert rc == 3
 
 
+def test_off_without_markers_exports_ok():
+    with tempfile.TemporaryDirectory() as wd:
+        run = os.path.join(wd, "runs", "trialOff", "agent")
+        os.makedirs(run)
+        with open(os.path.join(run, "lex-ple-harness.txt"), "w",
+                  encoding="utf-8") as f:
+            f.write("agent started\n")
+        out = os.path.join(wd, "out")
+        man = c2x.extract(os.path.join(wd, "runs"), out)
+        assert man["export_ok"] is True
+        assert man["missing"] == [] and man["errors"] == []
+        assert man["status"] == "off_no_marker"
+        trial = man["trials"]["trialOff"]
+        assert trial["export_ok"] is True
+        assert trial["missing"] == [] and trial["errors"] == []
+        assert c2x.main(["--runs-dir", os.path.join(wd, "runs"),
+                         "--out", os.path.join(wd, "out2")]) == 0
+        # no logs at all is also a valid OFF run, not a missing-file failure
+        empty = os.path.join(wd, "empty")
+        man2 = c2x.extract(empty, os.path.join(wd, "out3"))
+        assert man2["export_ok"] is True and man2["missing"] == []
+        assert man2["errors"] == [] and man2["status"] == "off_no_marker"
+
+
 def test_incomplete_marker_fails_nonzero():
     with tempfile.TemporaryDirectory() as wd:
         run = os.path.join(wd, "runs", "trialB", "agent")
@@ -149,6 +175,13 @@ def test_enabled_without_state_fails_nonzero():
         rc = c2x.main(["--runs-dir", os.path.join(wd, "runs"),
                        "--out", os.path.join(wd, "out")])
         assert rc == 3
+        with open(os.path.join(wd, "out", "cfec_state_manifest.json"),
+                  encoding="utf-8") as f:
+            man = json.load(f)
+        assert man["export_ok"] is False
+        assert man["missing"] == list(c2x.EXPECTED_STATE_FILES)
+        assert man["errors"] == []
+        assert man["status"] == "enabled_no_state"
 
 
 if __name__ == "__main__":

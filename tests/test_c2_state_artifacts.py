@@ -58,6 +58,8 @@ def test_state_mirror_writes_four_files_and_manifest():
         man = json.loads(sess.files[man_path])
         assert man["schema_version"] == "cfec-state-manifest/1"
         assert set(man["files"]) == set(serve.CFEC_STATE_MIRROR_FILES)
+        assert man["export_ok"] is True
+        assert man["missing"] == [] and man["errors"] == []
         for name, rec in man["files"].items():
             data = sess.files[os.path.join(wd, ".ple_state", name)]
             assert rec["size"] == len(data)
@@ -77,6 +79,21 @@ def test_state_mirror_uses_directory_deliverables():
         assert not any(p.startswith("/tmp/task/output/.ple_state") for p in sess.files)
         roots = agent._cfec_mirror_roots()
         assert roots == ["/app/output/"]
+
+
+def test_state_mirror_manifest_partial_gate():
+    with tempfile.TemporaryDirectory() as wd:
+        sess = FakeSession(wd)
+        agent = _agent(sess)
+        with mock.patch.object(serve, "CFEC_STATE_ARTIFACTS_ENABLED", True):
+            asyncio.run(agent.write_state("cfec_metrics.json", "{}"))
+        man_path = os.path.join(wd, ".ple_state", serve.CFEC_STATE_MANIFEST_FILE)
+        man = json.loads(sess.files[man_path])
+        missing = [n for n in serve.CFEC_STATE_MIRROR_FILES
+                   if n != "cfec_metrics.json"]
+        assert man["export_ok"] is False
+        assert man["missing"] == missing
+        assert man["errors"] == []
 
 
 def test_state_mirror_off_by_default():
