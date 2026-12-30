@@ -31,6 +31,15 @@ SECRET_PATTERNS = [
     (r"\b(?:OPENAI|ANTHROPIC|GEMINI|GOOGLE|AZURE|DEEPSEEK|MOONSHOT|SILICONFLOW)_[A-Z0-9_]*\b", "provider_env"),
     (r"(?<![A-Za-z0-9])sk-[A-Za-z0-9_\-]{16,}", "api_key_literal"),
 ]
+# P2-06: documented host-grader *failure codes* (not secrets or env vars).
+# `cfec.grader_provenance` emits these literals in its report; only these
+# exact strings are exempt so a renamed/undeclared grader env var is still
+# caught by the `grader_env` rule.
+GRADER_CODE_ALLOWLIST = {
+    "GRADER_SCRIPT_EXEC_FAILED",
+    "GRADER_MODEL_IFC_MISSING",
+    "GRADER_MODEL_IFC_INVALID",
+}
 NETWORK_PATTERNS = [
     (r"^\s*(?:import|from)\s+(?:requests|httpx|aiohttp|urllib\.request|http\.client|socket|openai|anthropic)\b", "network_import"),
     (r"https?://", "external_url"),
@@ -83,6 +92,8 @@ def scan_text(text, task_names=None, label="<text>"):
     for pats, group in candidates:
         for pat, rule in pats:
             for m in re.finditer(pat, text, re.I if group == "secret_or_env" else 0):
+                if rule == "grader_env" and m.group(0).upper() in GRADER_CODE_ALLOWLIST:
+                    continue
                 if rule == "external_url":
                     tail = text[m.start():m.start() + 120].lower()
                     if any(tail.startswith(w) for w in ns_whitelist):

@@ -6447,6 +6447,7 @@ CFEC_IFC_FINAL_ENABLED = (
     in ("1", "true", "yes", "on")
 )
 CFEC_IFC_FINAL_FILE = "cfec_ifc_final.json"
+CFEC_GRADER_FILE = "cfec_grader.json"
 CFEC_METRICS_FILE = "cfec_metrics.json"
 BIT_CFEC = 256
 HC_CONTRACT_FILE = "contract.json"
@@ -7990,7 +7991,42 @@ def validate_contract(spec: dict[str, Any], snap: dict[str, Any]) -> list[str]:
       )
       return defects
     members = [str(x).replace("\\", "/").lstrip("./") for x in (arec.get("members") or [])]
-    for d in spec.get("dirs") or []:
+    # P2-06: only subdirectories that actually contain a declared file are
+    # part of the contract.  A stray `templates/` mention must not disable the
+    # root-manifest checks for a flat 5-file archive.
+    spec_dirs = [str(d) for d in (spec.get("dirs") or [])]
+    eff_dirs = [d for d in spec_dirs
+                if any(str(f.get("name") or "").startswith(d)
+                       for f in spec.get("files") or [])]
+    # A dirs-only contract with no declared files is the legacy nested case
+    # (keep C_WRONG_PATH below); otherwise a stray dirs entry must not disable
+    # the flat root-manifest check.
+    root_manifest = not spec_dirs or bool(spec.get("files"))
+    if arch and members and root_manifest and not eff_dirs:
+        declared = [str(f.get("name") or "") for f in spec.get("files") or []]
+        exp_l = {n.lower(): n for n in declared}
+        dir_entries = [str(x) for x in (arec.get("dir_members") or [])]
+        nested = [m for m in members if "/" in m]
+        case_bad = [m for m in members
+                    if "/" not in m and m.lower() in exp_l and exp_l[m.lower()] != m]
+        extra = [m for m in members
+                 if "/" not in m and m.lower() not in exp_l]
+        if dir_entries or nested or case_bad:
+            bits = []
+            if dir_entries:
+                bits.append("目录条目: " + ", ".join(dir_entries[:4]))
+            if nested:
+                bits.append("嵌套成员: " + ", ".join(nested[:4]))
+            if case_bad:
+                bits.append("大小写不符: " + ", ".join(case_bad[:4]))
+            defects.append(
+                f"C_ARCHIVE_ROOT_MISMATCH: `{arch}` 根目录必须恰好是 {', '.join(declared[:8])}；"
+                + "；".join(bits))
+        if extra:
+            defects.append(
+                f"C_ARCHIVE_EXTRA_MEMBER: `{arch}` 含未声明根成员 {', '.join(extra[:8])}；"
+                "grader 按固定 5 文件清单读取，额外文件请删除")
+    for d in spec_dirs:
       key = d.rstrip("/") + "/"
       if members and not any(x.startswith(key) or ("/" + key) in x
                              for x in members):
@@ -10362,6 +10398,45 @@ def analyze_file(base, data, src):
             rec["error"] = err
     elif ext == ".pdf":
         rec["magic"] = data[:5].decode("latin1", "replace")
+        # P2-06: a magic-only PDF check is not "parseable".  Reject encrypted
+        # files and files with no extractable text layer (scan-only/magic-only).
+        if not rec["magic"].startswith("%PDF"):
+            rec["pdf_text_ok"] = False
+            rec["pdf_err"] = "E_PDF_NO_MAGIC"
+        elif b"/Encrypt" in data[:200000]:
+            rec["pdf_text_ok"] = False
+            rec["pdf_err"] = "E_PDF_ENCRYPTED"
+        else:
+            txt = ""
+            try:
+                from pypdf import PdfReader  # type: ignore
+                rd = PdfReader(io.BytesIO(data))
+                txt = "\n".join((pg.extract_text() or "") for pg in rd.pages[:5])
+            except Exception:
+                try:
+                    import fitz  # type: ignore
+                    doc = fitz.open(stream=data, filetype="pdf")
+                    txt = "\n".join(doc.load_page(i).get_text("text")
+                                    for i in range(min(5, doc.page_count)))
+                except Exception:
+                    txt = ""
+            if not txt.strip():
+                import zlib as _zlib
+                import re as _re
+                for _m in _re.finditer(rb"stream\r?\n(.*?)endstream", data, _re.S):
+                    try:
+                        _raw = _zlib.decompress(_m.group(1).strip(b"\r\n"))
+                    except Exception:
+                        continue
+                    for _t in _re.findall(rb"\((?:[^()\\]|\\.)*\)", _raw):
+                        try:
+                            txt += _t[1:-1].decode("latin1", "replace") + " "
+                        except Exception:
+                            pass
+            rec["pdf_text_ok"] = bool(txt.strip())
+            rec["pdf_chars"] = len(txt.strip())
+            if not rec["pdf_text_ok"]:
+                rec["pdf_err"] = "E_PDF_NO_TEXT_LAYER"
     elif ext == ".docx":
         # P1-17: an OOXML package missing content-types/relationships (e.g.
         # text-decoded and rewritten as a single-part zip) cannot be opened
@@ -10375,10 +10450,22 @@ def analyze_file(base, data, src):
                     rec["docx_ok"] = False
                     rec["docx_err"] = "缺 OOXML 必需部件: " + ", ".join(miss)
                 else:
-                    xml = z.read("word/document.xml").decode("utf-8", "replace")
-                    txt = re.sub(r"<[^>]+>", "", re.sub(r"</w:p>", "\n", xml))
-                    rec["docx_ok"] = True
-                    rec["chars"] = len(txt.strip())
+                    import xml.etree.ElementTree as _ET
+                    bad = []
+                    for _part in need:
+                        try:
+                            _ET.fromstring(z.read(_part))
+                        except Exception as _exc:  # pylint: disable=broad-except
+                            bad.append("%s: E_XML %s" % (
+                                _part, str(_exc)[:80]))
+                    if bad:
+                        rec["docx_ok"] = False
+                        rec["docx_err"] = "E_XML " + "; ".join(bad)
+                    else:
+                        xml = z.read("word/document.xml").decode("utf-8", "replace")
+                        txt = re.sub(r"<[^>]+>", "", re.sub(r"</w:p>", "\n", xml))
+                        rec["docx_ok"] = True
+                        rec["chars"] = len(txt.strip())
         except Exception as exc:  # pylint: disable=broad-except
             rec["docx_ok"] = False
             rec["docx_err"] = "不是可读的 zip/docx: " + str(exc)[:90]
@@ -10597,13 +10684,17 @@ def main():
             continue
         if os.path.splitext(b)[1].lower() == ".zip":
             rec = {"base": b, "from": "loose:" + rp, "size": size, "ext": ".zip",
-                   "entries": 0, "zip_ok": False, "members": []}
+                   "entries": 0, "zip_ok": False, "members": [],
+                   "dir_members": []}
             try:
                 z = zipfile.ZipFile(rp)
                 rec["zip_ok"] = True
                 for m in z.infolist():
                     if not m.is_dir():
                         rec["members"].append(str(m.filename).replace("\\", "/"))
+                    else:
+                        rec["dir_members"].append(
+                            str(m.filename).replace("\\", "/"))
                     if m.is_dir() or m.file_size > 8 * 1024 * 1024:
                         continue
                     mb = os.path.basename(m.filename.rstrip("/")).lower()
@@ -11989,7 +12080,7 @@ def _scan_bad_ifc_schema_patterns(sp):
         nodes = _scope_nodes(body)
         _visit_block(body, {})
 
-    # P1-44: API call-order / helper-trace and PlacementRelTo parent lint.
+    # P1-44: API order/helper-trace + PlacementRelTo parent lint.
     for _row in _scan_bad_ifc_api_order(sp, tree):
         _add(_row[0], _row[1], _row[2])
 
@@ -12006,18 +12097,23 @@ def main():
     sp = _find_script(res["script"], cwd)
     if not sp:
         res["error"] = "script missing"
+        res["script_path"] = ""
+        res["script_sha256"] = ""
+        res["output_sha256"] = ""
         json.dump({"ifc_run": res}, open(out_path, "w"))
         return
     try:
-        _src = open(sp, encoding="utf-8", errors="replace").read()
+        _sraw = open(sp, "rb").read()
+        res["script_path"] = sp
+        res["script_sha256"] = hashlib.sha256(_sraw).hexdigest()
+        _src = _sraw.decode("utf-8", "replace")
         _has_write = bool(re.search(
             r"\.write\s*\(|\.writelines\s*\(|write_text\s*\(|"
             r"write_bytes\s*\(|open\s*\([^)]*['\"][wax][bt+]*['\"]",
             _src))
         res["script_has_write"] = _has_write
         res["no_write_call"] = not _has_write
-        # P1-53: compile() before static scans / subprocess gives the exact
-        # SyntaxError line to the harness and nudge.
+        # P1-53: compile() first to surface exact SyntaxError line.
         try:
             compile(_src, sp, "exec")
         except SyntaxError as _sexc:
@@ -12069,6 +12165,8 @@ def main():
         return
     tmpd = tempfile.mkdtemp(prefix="ple_ifc_")
     outp = os.path.join(tmpd, "model.ifc")
+    res["command"] = "%s %s %s" % (sys.executable, sp, outp)
+    res["output_path"] = outp
     t0 = time.time()
     try:
         pr = subprocess.run([sys.executable, sp, outp], cwd=cwd,
@@ -12092,6 +12190,8 @@ def main():
     if not res.get("error"):
         raw = open(outp, "rb").read()
         res["size"] = len(raw)
+        res["output_size"] = len(raw)
+        res["output_sha256"] = hashlib.sha256(raw).hexdigest()
         try:
             res.update(analyze_ifc(raw))
         except Exception as exc:
@@ -12121,8 +12221,7 @@ def main():
                 return str(getattr(x, "level", "") or "").lower()
 
             levels = [_lvl(x) for x in issues]
-            # QA R101: only level=='error' is a schema failure; warnings from
-            # validate() must not trigger C_IFC_SCHEMA.
+            # QA R101: only level=='error' fails the schema; warnings ok.
             errs = ([x for x, lv in zip(issues, levels) if lv == "error"]
                     if any(levels) else issues)
             res["ifs_available"] = True
@@ -12134,6 +12233,8 @@ def main():
             res["ifs_error"] = str(exc)[:160]
         res["ok"] = True
         res["model_path"] = outp
+        res["baseline_ok"] = bool(
+            res.get("ifs_available") and not res.get("ifs_issues"))
     json.dump({"ifc_run": res}, open(out_path, "w"))
 
 if __name__ == "__main__":
@@ -17261,8 +17362,23 @@ class Agent:
              if os.path.basename(p) not in declared
              and os.path.isfile(os.path.join(wd or "", p))]
     if not paths:
-      res["ifc_final"] = {"present": False, "artifacts": [], "defects": [],
-                          "validator": "cfec_evidence.revalidate_ifc_text"}
+      # Explicit "not validated" state: a missing product must never be read
+      # back as an IFC pass.  The host grader owns execution/missing codes.
+      res["ifc_final"] = {
+          "present": False,
+          "validated": False,
+          "status": "missing_expected_product",
+          "artifacts": [],
+          "defects": [],
+          "validator": cfec_evidence.CFEC_IFC_VALIDATOR,
+          "validator_version": cfec_evidence.CFEC_IFC_VALIDATOR_VERSION,
+          "stats": {},
+          "trigger": ("CFEC_EVIDENCE_ENABLED=1 AND CFEC_IFC_FINAL_ENABLED=1 "
+                      "AND spec.status=compiled; candidate output/model.ifc"),
+      }
+      await self.session.log(
+          "cfec ifc final: present=False validated=False "
+          "status=missing_expected_product candidate=output/model.ifc")
       return res
     audits: list[dict[str, Any]] = []
     for p in paths:
@@ -17291,13 +17407,17 @@ class Agent:
     res["ok"] = bool(res.get("ok")) and not ifc_defects
     res["ifc_final"] = {
         "present": True,
+        "validated": True,
+        "status": "validated" if not ifc_defects else "invalid",
         "ok": not ifc_defects,
         "validator": cfec_evidence.CFEC_IFC_VALIDATOR,
         "validator_version": cfec_evidence.CFEC_IFC_VALIDATOR_VERSION,
         "trigger": ("output/model.ifc present AND CFEC_EVIDENCE_ENABLED=1 "
-                    "AND spec.status=compiled"),
+                    "AND CFEC_IFC_FINAL_ENABLED=1 AND spec.status=compiled"),
         "artifacts": audits,
         "defects": ifc_defects,
+        "stats": {"artifacts": len(audits),
+                  "checked": sum(len(a.get("codes") or []) for a in audits)},
     }
     prev_src = res.get("defect_sources") or {}
     _p2_ev = int(prev_src.get("p2_evidence") or 0)
@@ -17311,8 +17431,11 @@ class Agent:
       await self.write_state(
           CFEC_IFC_FINAL_FILE,
           json.dumps(res["ifc_final"], ensure_ascii=False)[:240000])
-    except Exception:  # pylint: disable=broad-except
-      pass
+    except Exception as exc:  # pylint: disable=broad-except
+      res["ifc_final"]["state_write_error"] = str(exc)[:200]
+      await self.session.log(
+          "cfec ifc final: state write failed (%s); result kept in "
+          "cfec_revalidation" % str(exc)[:160])
     await self.session.log(
         "cfec ifc final: files=%s ok=%s defects=%d sha256=%s" % (
             paths, not ifc_defects, len(ifc_defects),
@@ -18819,6 +18942,31 @@ class Agent:
               "connectivity_pass": False, "coverage_pass": False,
               "reason": "MEP diagnostics skipped (script rc/error/model_path)"}
         snap["ifc_run"] = ir
+        # P2-06: bind script -> IFC product with an auditable provenance record
+        # (script path/sha256, command, exit code, output sha256, baseline_ok).
+        try:
+          prov = cfec.ifc_run_provenance(ir)
+        except Exception as exc:  # pylint: disable=broad-except
+          prov = {"schema_version": "cfec-grader-provenance/1", "ok": False,
+                  "failure_codes": ["GRADER_PROVENANCE_ERROR"],
+                  "error": str(exc)[:160]}
+        ir["provenance"] = prov
+        info["ifc_run_provenance"] = prov
+        try:
+          await self.write_state(
+              CFEC_GRADER_FILE,
+              json.dumps(prov, ensure_ascii=False)[:120000])
+        except Exception as exc:  # pylint: disable=broad-except
+          prov["state_write_error"] = str(exc)[:160]
+          await self.session.log(
+              "cfec grader: state write failed (%s)" % str(exc)[:120])
+        await self.session.log(
+            "cfec grader: ok=%s script_sha256=%s rc=%s output_sha256=%s "
+            "baseline_ok=%s codes=%s" % (
+                prov.get("ok"), str(prov.get("script_sha256") or "")[:16],
+                prov.get("exit_code"),
+                str(prov.get("output_sha256") or "")[:16],
+                prov.get("baseline_ok"), prov.get("failure_codes")))
         info["ifc_run"] = {
             k: ir.get(k) for k in
             ("ok", "rc", "sec", "ifs_available", "ifs_issues", "ifc_buildings",
