@@ -1,6 +1,7 @@
 """P2-07: provenance closure (final IFC binding, gate fail semantics,
 state-write elevation) + probe-level real fixtures (QA #199 B3)."""
 import asyncio
+import builtins
 import hashlib
 import io
 import json
@@ -77,6 +78,51 @@ def test_final_binding_absent():
     check(prov["ok"] and prov["final_present"] is False
           and prov["match"] is None,
           "solution.py-only delivery: final_present=False, match=None, pass")
+
+
+def test_final_binding_read_error_unit():
+    prov = cfec.ifc_run_provenance({
+        "rc": 0, "script_sha256": SHA_A, "model_path": "/tmp/model.ifc",
+        "output_sha256": SHA_B, "output_size": 512,
+        "ifs_available": True, "ifs_issues": 0, "baseline_ok": True,
+        "final_output_path": "output/model.ifc",
+        "final_output_error": "Permission denied"})
+    check(prov["final_present"] is True
+          and prov["final_output_error"] == "Permission denied",
+          "unreadable final IFC keeps path+error, final_present=True")
+    check(not prov["ok"]
+          and "GRADER_MODEL_IFC_INVALID" in prov["failure_codes"],
+          "unreadable final IFC -> GRADER_MODEL_IFC_INVALID fail-closed")
+
+
+def test_hc_gate_fails_on_final_read_error():
+    with tempfile.TemporaryDirectory() as wd:
+        _write_final_ifc(wd)
+        a = _gate_agent(wd, SHA_B)
+        real_open = builtins.open
+
+        def blocked(path, *args, **kwargs):
+            if str(path).endswith(os.path.join("output", "model.ifc")):
+                raise PermissionError("final IFC is unreadable")
+            return real_open(path, *args, **kwargs)
+
+        builtins.open = blocked
+        try:
+            defects, info = asyncio.run(a.hc_contract_check())
+        finally:
+            builtins.open = real_open
+        prov = info["ifc_run_provenance"]
+        joined = " | ".join(defects)
+        check("final IFC is unreadable" in prov.get("final_output_error", ""),
+              "gate: read failure preserved in final_output_error")
+        check(bool(prov.get("failure_codes"))
+              and "GRADER_MODEL_IFC_INVALID" in prov["failure_codes"],
+              "gate: read failure -> non-empty failure_codes INVALID")
+        check(prov.get("gate_fail") is True and prov.get("ok") is False,
+              "gate: read failure -> gate_fail=True, ok=False")
+        check("C_CFEC_GRADER_PROVENANCE" in joined
+              and "GRADER_MODEL_IFC_INVALID" in joined,
+              "gate: read failure -> final C_CFEC_GRADER_PROVENANCE defect")
 
 
 def test_provenance_defects_helper():
@@ -380,6 +426,8 @@ def main():
     test_final_binding_equal()
     test_final_binding_mismatch()
     test_final_binding_absent()
+    test_final_binding_read_error_unit()
+    test_hc_gate_fails_on_final_read_error()
     test_provenance_defects_helper()
     test_hc_gate_fails_on_mismatch()
     test_hc_gate_passes_on_match()
@@ -394,7 +442,7 @@ def main():
     if FAILS:
         print("STAGE_P2_07_PROVENANCE_FAIL", len(FAILS))
         return 1
-    print("STAGE_P2_07_PROVENANCE_OK 14")
+    print("STAGE_P2_07_PROVENANCE_OK 16")
     return 0
 
 

@@ -1536,12 +1536,17 @@ def ifc_run_provenance(ir: dict[str, Any] | None) -> dict[str, Any]:
     temp_path = str(ir.get("model_path") or ir.get("output_path") or "")
     final_path = str(ir.get("final_output_path") or "")
     final_sha = str(ir.get("final_output_sha256") or "")
-    final_present = bool(final_sha)
+    final_err = str(ir.get("final_output_error") or "")
+    final_present = bool(final_sha) or bool(final_err and final_path)
     match = None
-    if final_present and temp_sha:
+    if final_sha and temp_sha:
         match = temp_sha == final_sha
         if not match:
             codes.append("GRADER_MODEL_IFC_INVALID")
+    # P2-08 (QA B3-R1): the final file exists but could not be read/hashed.
+    # That is fail-closed: an unreadable delivered IFC can never be a pass.
+    if final_err:
+        codes.append("GRADER_MODEL_IFC_INVALID")
     return {
         "schema_version": "cfec-grader-provenance/1",
         "grader": "hc_ifc_run",
@@ -1559,6 +1564,7 @@ def ifc_run_provenance(ir: dict[str, Any] | None) -> dict[str, Any]:
         "final_output_path": final_path,
         "final_output_sha256": final_sha,
         "final_output_size": int(ir.get("final_output_size") or 0),
+        "final_output_error": final_err[:200],
         "match": match,
         "ifs_available": ifs_avail,
         "ifs_issues": ifs_issues,
