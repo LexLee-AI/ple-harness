@@ -16907,12 +16907,65 @@ class Agent:
     """Fresh-probe the final deliverables and run the spec revalidator."""
     if not CFEC_ENABLED or not CFEC_FINAL_REVALIDATION or not self.cfec_spec:
       return True, [], {}
-    if self.cfec_spec.get("status") != "compiled":
+    status = self.cfec_spec.get("status")
+    if status == "no_contract":
+      # Explicit direct-answer skip: no deliverable requirement was found.
+      res = {
+          "schema_version": cfec.CFEC_REVAL_SCHEMA,
+          "ok": True,
+          "status": "no_contract",
+          "skipped": True,
+          "defects": [],
+          "obligation_results": [],
+          "checked_obligations": 0,
+          "failed_obligations": 0,
+          "deferred_obligations": 0,
+          "artifact_hashes": {},
+          "final_artifact_sha256": "",
+          "fresh_snapshot_used": False,
+          "model_used_for_revalidation": False,
+      }
+      self.cfec_revalidation = res
+      await self.write_state(
+          CFEC_REVAL_FILE,
+          json.dumps(res, ensure_ascii=False)[:240000])
+      await self.session.log("cfec revalidate: skipped (no_contract; no deliverable requirement)")
+      return True, [], res
+    if status != "compiled":
+      # Compile failure is fail-closed: it becomes explicit final defects and
+      # never silently skips the gate.
+      errs = [{"code": str(e.get("code") or "E_COMPILE"),
+               "detail": str(e.get("detail") or "")[:240]}
+              for e in (self.cfec_spec.get("errors") or []) if isinstance(e, dict)]
+      if not errs:
+        errs = [{"code": "E_COMPILE_FAILED",
+                 "detail": "spec status=%s" % status}]
+      defects = ["CFEC_COMPILE_FAILED: %s: %s" % (e["code"], e["detail"])
+                 for e in errs[:12]]
+      res = {
+          "schema_version": cfec.CFEC_REVAL_SCHEMA,
+          "ok": False,
+          "status": "compile_failed",
+          "compile_status": status,
+          "compile_errors": errs,
+          "defects": defects,
+          "obligation_results": [],
+          "checked_obligations": 0,
+          "failed_obligations": len(defects),
+          "deferred_obligations": 0,
+          "artifact_hashes": {},
+          "final_artifact_sha256": "",
+          "fresh_snapshot_used": False,
+          "model_used_for_revalidation": False,
+      }
+      self.cfec_revalidation = res
+      await self.write_state(
+          CFEC_REVAL_FILE,
+          json.dumps(res, ensure_ascii=False)[:240000])
       await self.session.log(
-          "cfec revalidate: skipped (spec status=%s errors=%s)" % (
-              self.cfec_spec.get("status"),
-              [e.get("code") for e in (self.cfec_spec.get("errors") or [])][:4]))
-      return True, [], {}
+          "cfec revalidate: compile_failed status=%s defects=%s" % (
+              status, defects[:4]))
+      return False, defects, res
     try:
       instruction = self.session.instruction or ""
       # Force a fresh probe: the worker may have rewritten files after the
@@ -16943,7 +16996,7 @@ class Agent:
     """Final artifact revalidation gate: pass, bounce, or skip."""
     if not CFEC_ENABLED or not CFEC_FINAL_REVALIDATION or not self.cfec_spec:
       return "skip"
-    if self.cfec_spec.get("status") != "compiled":
+    if self.cfec_spec.get("status") == "no_contract":
       return "skip"
     if self.cfec_pass and self.cfec_last_round == self.tool_rounds:
       return "pass"
@@ -16951,7 +17004,8 @@ class Agent:
     if ok:
       self.cfec_pass = True
       self.cfec_last_round = self.tool_rounds
-      self.bits |= BIT_CFEC
+      if self.cfec_spec.get("status") == "compiled":
+        self.bits |= BIT_CFEC
       return "pass"
     if getattr(self, "convergence", False):
       await self.session.log(
@@ -16960,7 +17014,9 @@ class Agent:
       return "pass"
     left = self.session.time_left()
     if left is not None and left <= max(60, self.finish_margin + 30):
-      await self.session.log("cfec gate: little time left; residual defects logged")
+      await self.session.log(
+          "cfec gate: little time left; residual defects logged: %s" %
+          (defects[:4],))
       return "pass"
     if self.cfec_bounces >= CFEC_FINAL_MAX_BOUNCES:
       await self.session.log(

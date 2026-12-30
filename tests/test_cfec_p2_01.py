@@ -134,12 +134,32 @@ def test_compile_contract_and_obligations():
     assert ac and set(ac[0]["params"]["members"]) == {"calc_book.xlsx", "report.docx", "data.json"}
 
 
-def test_compile_empty_contract_is_explicit_failure():
-    spec = cfec.compile_deliverable_spec("Just answer in one sentence.", base_contract={"files": []})
-    assert spec["status"] == "failed"
-    assert any(e["code"] == "E_EMPTY_CONTRACT" for e in spec["errors"])
-    assert spec["stats"]["obligations"] == 0
-    assert "compiled" not in cfec.worker_prompt(spec).lower() or "failed" in cfec.worker_prompt(spec).lower()
+def test_compile_no_contract_and_compile_failed():
+    # A pure direct-answer instruction is an explicit no_contract skip.
+    direct = cfec.compile_deliverable_spec("Just answer in one sentence.",
+                                           base_contract={"files": []})
+    assert direct["status"] == "no_contract"
+    assert direct["errors"] == []
+    assert direct["notes"]["no_contract_is_explicit_skip"] is True
+    p_direct = cfec.worker_prompt(direct)
+    assert "no_contract" in p_direct and "skipped" in p_direct
+    # An instruction that asks for a file but yields no parsed deliverable is
+    # an explicit compile failure (fail closed), never no_contract.
+    hinted = cfec.compile_deliverable_spec(
+        "Create `output/report.docx` with a Methods section. Save the file to output/.",
+        base_contract={"files": []})
+    assert hinted["status"] == "failed"
+    assert any(e["code"] == "E_EMPTY_CONTRACT" for e in hinted["errors"])
+    assert hinted["stats"]["deliverables"] == 0
+    assert hinted["stats"]["checkable_obligations"] == 0
+    p_failed = cfec.worker_prompt(hinted)
+    assert "failed" in p_failed and "compile failure" in p_failed
+    # Bad file entries also fail closed.
+    bad = cfec.compile_deliverable_spec(
+        "Create `output/report.docx`.",
+        base_contract={"files": [{"name": ""}]})
+    assert bad["status"] == "failed"
+    assert any(e["code"] == "E_BAD_FILE_ENTRY" for e in bad["errors"])
 
 
 def test_skeleton_preflight_and_no_overwrite():
@@ -308,6 +328,84 @@ def test_gate_bounce_pass_budget_convergence():
         finally:
             serve.CFEC_ENABLED = old_en
             serve.CFEC_FINAL_MAX_BOUNCES = old_max
+    finally:
+        loop.close()
+
+
+def test_compile_failed_and_no_contract_gate_semantics():
+    loop = asyncio.new_event_loop()
+    try:
+        def mk(spec):
+            a = serve.Agent.__new__(serve.Agent)
+            a.cfec_spec = spec
+            a.cfec_revalidation = {}
+            a.cfec_bounces = 0
+            a.cfec_pass = False
+            a.cfec_last_round = -1
+            a.tool_rounds = 1
+            a.bits = 0
+            a.convergence = False
+            a.finish_margin = 60
+            a.messages = []
+            logs = []
+            writes = []
+            async def log(*args, **kw):
+                logs.append(" ".join(str(x) for x in args))
+            a.session = types.SimpleNamespace(
+                time_left=lambda: 600, log=log)
+            async def write_state(name, content):
+                writes.append((name, json.loads(content)))
+            a.write_state = write_state
+            a._logs = logs
+            a._writes = writes
+            return a
+
+        old_en = serve.CFEC_ENABLED
+        serve.CFEC_ENABLED = True
+        try:
+            # no_contract: explicit skip, state written, gate skip, no CFEC bit.
+            nc = cfec.compile_deliverable_spec(
+                "Just answer in one sentence.", base_contract={"files": []})
+            assert nc["status"] == "no_contract"
+            a = mk(nc)
+            ok, defects, res = loop.run_until_complete(a.cfec_final_check())
+            assert ok and defects == [] and res["status"] == "no_contract"
+            assert res["skipped"] is True
+            assert a._writes[-1][0] == "cfec_revalidation.json"
+            assert a._writes[-1][1]["status"] == "no_contract"
+            assert loop.run_until_complete(a.cfec_gate()) == "skip"
+            assert not (a.bits & serve.BIT_CFEC)
+
+            # compile failure: fail-closed defects, state written, bounce,
+            # and after budget spent residual pass without CFEC bit.
+            failed = cfec.compile_deliverable_spec(
+                "Create `output/report.docx` with a Methods section.",
+                base_contract={"files": []})
+            assert failed["status"] == "failed"
+            b = mk(failed)
+            ok, defects, res = loop.run_until_complete(b.cfec_final_check())
+            assert not ok and defects and "CFEC_COMPILE_FAILED" in defects[0]
+            assert res["status"] == "compile_failed"
+            assert res["compile_errors"][0]["code"] == "E_EMPTY_CONTRACT"
+            assert b._writes[-1][1]["status"] == "compile_failed"
+            assert loop.run_until_complete(b.cfec_gate()) == "bounce"
+            assert b.cfec_bounces == 1 and len(b.messages) == 1
+            assert "CFEC_COMPILE_FAILED" in b.messages[0]["content"]
+            assert not (b.bits & serve.BIT_CFEC)
+            b.cfec_bounces = 2
+            assert loop.run_until_complete(b.cfec_gate()) == "pass"
+            assert not (b.bits & serve.BIT_CFEC)
+            assert any("residual defects" in x and "CFEC_COMPILE_FAILED" in x
+                       for x in b._logs)
+
+            # little-time residual path logs concrete defects too.
+            c = mk(failed)
+            c.session.time_left = lambda: 30
+            assert loop.run_until_complete(c.cfec_gate()) == "pass"
+            assert any("little time left" in x and "CFEC_COMPILE_FAILED" in x
+                       for x in c._logs)
+        finally:
+            serve.CFEC_ENABLED = old_en
     finally:
         loop.close()
 
