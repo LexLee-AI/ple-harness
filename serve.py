@@ -6439,6 +6439,14 @@ CFEC_BUDGET_PROMPT_USD_PER_MTOK = max(
     0.0, float(os.environ.get("CFEC_BUDGET_PROMPT_USD_PER_MTOK", "3") or "3"))
 CFEC_BUDGET_COMPLETION_USD_PER_MTOK = max(
     0.0, float(os.environ.get("CFEC_BUDGET_COMPLETION_USD_PER_MTOK", "15") or "15"))
+# P2-05: when the evidence layer is ON, revalidate a delivered output/model.ifc
+# through the same automatic final-check chain (MEP-style script products).
+# Gated by CFEC_EVIDENCE_ENABLED so both defaults (OFF) keep the old behavior.
+CFEC_IFC_FINAL_ENABLED = (
+    os.environ.get("CFEC_IFC_FINAL_ENABLED", "1").strip().lower()
+    in ("1", "true", "yes", "on")
+)
+CFEC_IFC_FINAL_FILE = "cfec_ifc_final.json"
 CFEC_METRICS_FILE = "cfec_metrics.json"
 BIT_CFEC = 256
 HC_CONTRACT_FILE = "contract.json"
@@ -17144,6 +17152,7 @@ class Agent:
           self.cfec_spec, snap or {}, workdir=wd,
           validate_contract_fn=validate_contract, base_contract=base)
       res = await self.cfec_evidence_check(res, snap or {}, wd)
+      res = await self.cfec_ifc_final_check(res, wd)
       self.cfec_revalidation = res
       await self.write_state(
           CFEC_REVAL_FILE,
@@ -17207,11 +17216,17 @@ class Agent:
     except Exception:  # pylint: disable=broad-except
       pass
     defects = list(res.get("defects") or [])
+    p1_count = len(defects)
     for d in audit.get("defects") or []:
       if d not in defects:
         defects.append(d)
     res["defects"] = defects
     res["ok"] = bool(res.get("ok")) and not (audit.get("defects") or [])
+    res["defect_sources"] = {
+        "p1_structure": p1_count,
+        "p2_evidence": len(audit.get("defects") or []),
+        "total": len(defects),
+    }
     res["evidence"] = {
         "ok": audit.get("ok"),
         "strict": audit.get("strict"),
@@ -17222,6 +17237,86 @@ class Agent:
     res["evidence_advisory"] = list(audit.get("advisory") or [])[:12]
     await self.session.log(cfec_evidence.audit_summary(audit) +
                            (" advisory=%s" % (audit.get("advisory") or [])[:3]))
+    return res
+
+  async def cfec_ifc_final_check(self, res: dict[str, Any],
+                                 wd: str) -> dict[str, Any]:
+    """P2-05: auto-revalidate `output/model.ifc` in the CFEC final chain.
+
+    MEP tasks deliver `output/solution.py`, so the compiled spec has no `.ifc`
+    deliverable and `audit_final` never opened the script's product.  When the
+    evidence layer is enabled and `output/model.ifc` exists, validate it with
+    `cfec_evidence.revalidate_ifc_text`, merge its defects into the final
+    result, and record artifact sha256 / validator / raw codes for audit.
+    An exception is fail-closed (a concrete defect), never a silent pass.
+    """
+    if not CFEC_EVIDENCE_ENABLED or not CFEC_IFC_FINAL_ENABLED:
+      return res
+    if (self.cfec_spec or {}).get("status") != "compiled":
+      return res
+    declared = {os.path.basename(str(d.get("name") or ""))
+                for d in (self.cfec_spec or {}).get("deliverables") or []
+                if str(d.get("ext")) == ".ifc"}
+    paths = [p for p in cfec_evidence.IFC_FINAL_CANDIDATES
+             if os.path.basename(p) not in declared
+             and os.path.isfile(os.path.join(wd or "", p))]
+    if not paths:
+      res["ifc_final"] = {"present": False, "artifacts": [], "defects": [],
+                          "validator": "cfec_evidence.revalidate_ifc_text"}
+      return res
+    audits: list[dict[str, Any]] = []
+    for p in paths:
+      try:
+        audits.append(cfec_evidence.audit_ifc_artifact(
+            p, workdir=wd, express=CFEC_IFC_EXPRESS))
+      except Exception as exc:  # pylint: disable=broad-except
+        audits.append({
+            "schema_version": cfec_evidence.CFEC_IFC_FINAL_SCHEMA,
+            "ok": False, "path": p, "artifact_sha256": "", "size": 0,
+            "validator": "cfec_evidence.revalidate_ifc_text",
+            "defects": ["CFEC_IFC_REVALIDATION_ERROR: %s: %s" % (
+                p, str(exc)[:160])],
+            "validator_version": cfec_evidence.CFEC_IFC_VALIDATOR_VERSION,
+            "trigger": "output/model.ifc present AND CFEC_EVIDENCE_ENABLED=1",
+            "codes": [], "baseline_ok": False, "stats": {},
+            "express": {"enabled": bool(CFEC_IFC_EXPRESS)}, "model_used": False,
+        })
+    ifc_defects = [d for a in audits for d in (a.get("defects") or [])]
+    p1_count = len(res.get("defects") or [])
+    merged = list(res.get("defects") or [])
+    for d in ifc_defects:
+      if d not in merged:
+        merged.append(d)
+    res["defects"] = merged
+    res["ok"] = bool(res.get("ok")) and not ifc_defects
+    res["ifc_final"] = {
+        "present": True,
+        "ok": not ifc_defects,
+        "validator": cfec_evidence.CFEC_IFC_VALIDATOR,
+        "validator_version": cfec_evidence.CFEC_IFC_VALIDATOR_VERSION,
+        "trigger": ("output/model.ifc present AND CFEC_EVIDENCE_ENABLED=1 "
+                    "AND spec.status=compiled"),
+        "artifacts": audits,
+        "defects": ifc_defects,
+    }
+    prev_src = res.get("defect_sources") or {}
+    _p2_ev = int(prev_src.get("p2_evidence") or 0)
+    res["defect_sources"] = {
+        "p1_structure": max(0, p1_count - _p2_ev),
+        "p2_evidence": _p2_ev,
+        "p2_ifc": len(ifc_defects),
+        "total": len(merged),
+    }
+    try:
+      await self.write_state(
+          CFEC_IFC_FINAL_FILE,
+          json.dumps(res["ifc_final"], ensure_ascii=False)[:240000])
+    except Exception:  # pylint: disable=broad-except
+      pass
+    await self.session.log(
+        "cfec ifc final: files=%s ok=%s defects=%d sha256=%s" % (
+            paths, not ifc_defects, len(ifc_defects),
+            [a.get("artifact_sha256", "")[:16] for a in audits]))
     return res
 
   async def cfec_gate(self) -> str:
