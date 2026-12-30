@@ -37,6 +37,16 @@ def test_ledger_has_30_rows_with_required_fields():
         assert len(row["temp_dir_sha256"]) == 64
         assert row["baseline_ok"] is True, (row["defect_id"], row["actual_defects"])
         assert row["code_commit"] == "test-commit"
+        assert row["task"] in ("solar-witness-test-package",
+                               "data-hall-mep-routing-offset",
+                               "wind-diaphragm-shear")
+        assert row["category"]
+        assert row["injected_field"]
+        assert row["injected_value"]
+        assert row["validator_stack"]
+        assert row["matched_obligation_id"]
+        assert row["detected"] == row["matched"]
+        assert row["notes"]
 
 
 def test_ledger_detection_threshold_and_codes():

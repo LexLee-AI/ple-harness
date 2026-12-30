@@ -457,6 +457,13 @@ jobs:
           echo "rc=$rc"; df -h / | tail -1
           exit $rc
 
+      - name: Extract CFEC state log markers (shard 0)
+        if: ${{ always() && inputs.command == 'eval' && matrix.shard == 0 }}
+        run: |
+          python3 tools/c2_state_log_extract.py \
+            --runs-dir "$RUNNER_TEMP/ple/runs" \
+            --out "$RUNNER_TEMP/c2/cfec_state"
+
       - name: C2 30-defect ledger (shard 0)
         if: ${{ always() && inputs.command == 'eval' && matrix.shard == 0 }}
         run: |
@@ -511,6 +518,7 @@ jobs:
             ${{ runner.temp }}/ple/runs/**/deliverables/**/.ple_state/**
             artifacts/**/.ple_state/**
             ${{ runner.temp }}/c2/c2_defect_ledger.json
+            ${{ runner.temp }}/c2/cfec_state/**
           if-no-files-found: ignore
           retention-days: 14
 

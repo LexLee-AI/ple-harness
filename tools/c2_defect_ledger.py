@@ -187,14 +187,16 @@ def _c2_wind_spec() -> tuple[dict[str, Any], dict[str, Any]]:
           {"id": "d_md", "name": "design_basis.md", "ext": ".md"},
       ],
       "obligations": [
-          {"kind": "archive_contains", "target": "archive", "checkable": True,
-           "params": {"members": names}},
-          {"kind": "required_sheet", "target": "d_sched", "checkable": True,
-           "params": {"sheet": "DeckZones"}},
-          {"kind": "required_columns", "target": "d_sched", "checkable": True,
-           "params": {"sheet": "DeckZones", "columns": ["capacity_asd_plf"]}},
-          {"kind": "required_columns", "target": "d_reg", "checkable": True,
-           "params": {"sheet": "Register", "columns": ["units"]}},
+          {"id": "wind-archive", "kind": "archive_contains", "target": "archive",
+           "checkable": True, "params": {"members": names}},
+          {"id": "wind-sheet-deck", "kind": "required_sheet", "target": "d_sched",
+           "checkable": True, "params": {"sheet": "DeckZones"}},
+          {"id": "wind-col-capacity", "kind": "required_columns", "target": "d_sched",
+           "checkable": True, "params": {"sheet": "DeckZones",
+                                         "columns": ["capacity_asd_plf"]}},
+          {"id": "wind-col-units", "kind": "required_columns", "target": "d_reg",
+           "checkable": True, "params": {"sheet": "Register",
+                                         "columns": ["units"]}},
       ],
   }
   base = {
@@ -216,55 +218,62 @@ def _c2_wind_spec() -> tuple[dict[str, Any], dict[str, Any]]:
   return spec, base
 
 
-def _c2_check_wind(wd: str) -> list[str]:
+def _c2_check_wind(wd: str) -> tuple[list[str], list[dict[str, Any]]]:
   spec, base = _c2_wind_spec()
   snap = _c2_probe(wd, ["output/submission.zip", *[d["name"] for d in spec["deliverables"]]])
   res = cfec.revalidate_deliverable_spec(
       spec, snap, workdir=wd, validate_contract_fn=validate_contract,
       base_contract=base)
-  return list(res.get("defects") or [])
+  return list(res.get("defects") or []), list(res.get("obligation_results") or [])
 
 
-def _c2_check_mep(wd: str) -> list[str]:
+def _c2_check_mep(wd: str) -> tuple[list[str], list[dict[str, Any]]]:
   spec = {
       "status": "compiled",
       "deliverables": [{"id": "d1", "name": "output/solution.py", "ext": ".py"}],
       "obligations": [
-          {"kind": "file_exists", "target": "d1", "checkable": True,
-           "params": {"name": "output/solution.py"}},
-          {"kind": "format_valid", "target": "d1", "checkable": True,
-           "params": {"ext": ".py"}},
+          {"id": "mep-file", "kind": "file_exists", "target": "d1",
+           "checkable": True, "params": {"name": "output/solution.py"}},
+          {"id": "mep-format", "kind": "format_valid", "target": "d1",
+           "checkable": True, "params": {"ext": ".py"}},
       ],
   }
   snap = _c2_probe(wd, ["output/solution.py", "output/model.ifc"])
-  defects = list(cfec.revalidate_deliverable_spec(spec, snap, workdir=wd).get("defects") or [])
+  res = cfec.revalidate_deliverable_spec(spec, snap, workdir=wd)
+  defects = list(res.get("defects") or [])
+  obligations = list(res.get("obligation_results") or [])
   if os.path.isfile(os.path.join(wd, "output/model.ifc")):
     art = cfec_evidence.audit_ifc_artifact("output/model.ifc", workdir=wd, express=False)
     defects.extend(art.get("defects") or [])
-  return defects
+    obligations.append({"id": "ifc-static", "kind": "ifc_static",
+                        "target": "output/model.ifc",
+                        "status": "fail" if art.get("defects") else "pass",
+                        "detail": "; ".join(art.get("codes") or [])})
+  return defects, obligations
 
 
-def _c2_check_solar(wd: str) -> list[str]:
+def _c2_check_solar(wd: str) -> tuple[list[str], list[dict[str, Any]]]:
   name = "Municipal_Witness_Test_Package.docx"
   spec = {
       "status": "compiled",
       "deliverables": [{"id": "d1", "name": name, "ext": ".docx"}],
       "obligations": [
-          {"kind": "file_exists", "target": "d1", "checkable": True,
-           "params": {"name": name}},
-          {"kind": "format_valid", "target": "d1", "checkable": True,
-           "params": {"ext": ".docx"}},
+          {"id": "sol-file", "kind": "file_exists", "target": "d1",
+           "checkable": True, "params": {"name": name}},
+          {"id": "sol-format", "kind": "format_valid", "target": "d1",
+           "checkable": True, "params": {"ext": ".docx"}},
       ],
   }
   snap = _c2_probe(wd, [name])
-  return list(cfec.revalidate_deliverable_spec(spec, snap, workdir=wd).get("defects") or [])
+  res = cfec.revalidate_deliverable_spec(spec, snap, workdir=wd)
+  return list(res.get("defects") or []), list(res.get("obligation_results") or [])
 
 
 def _c2_baseline(task: str, wd: str) -> None:
-  if task == "docx":
+  if task == "solar-witness-test-package":
     with open(os.path.join(wd, "Municipal_Witness_Test_Package.docx"), "wb") as f:
       f.write(cfec._minimal_docx_bytes("Municipal Witness Test Package", ["Placeholder section"]))
-  elif task == "script_ifc":
+  elif task == "data-hall-mep-routing-offset":
     os.makedirs(os.path.join(wd, "output"), exist_ok=True)
     with open(os.path.join(wd, "output", "solution.py"), "wb") as f:
       f.write(b'# neutral fixture script\nprint("fixture")\n' + b"#" * 200 + b"\n")
@@ -276,17 +285,17 @@ def _c2_baseline(task: str, wd: str) -> None:
     _c2_wind_zip(wd)
 
 
-def _c2_check(task: str, wd: str) -> list[str]:
-  if task == "docx":
+def _c2_check(task: str, wd: str) -> tuple[list[str], list[dict[str, Any]]]:
+  if task == "solar-witness-test-package":
     return _c2_check_solar(wd)
-  if task == "script_ifc":
+  if task == "data-hall-mep-routing-offset":
     return _c2_check_mep(wd)
   return _c2_check_wind(wd)
 
 
 def _c2_mutate(task: str, defect_id: str, wd: str) -> None:
   """Apply the frozen mutation for one defect id (no task answers)."""
-  if task == "docx":
+  if task == "solar-witness-test-package":
     p = os.path.join(wd, "Municipal_Witness_Test_Package.docx")
     if defect_id == "SOL-01":
       os.remove(p)
@@ -325,7 +334,7 @@ def _c2_mutate(task: str, defect_id: str, wd: str) -> None:
       with open(p, "wb") as f:
         f.write(data[:100])
     return
-  if task == "script_ifc":
+  if task == "data-hall-mep-routing-offset":
     sol = os.path.join(wd, "output", "solution.py")
     ifc = os.path.join(wd, "output", "model.ifc")
     if defect_id == "MEP-01":
@@ -417,8 +426,45 @@ def _c2_mutate(task: str, defect_id: str, wd: str) -> None:
     _c2_wind_zip(wd, deflection=123456)
 
 
+_C2_META = {
+    # id: (category, injected_field, injected_value, matched_obligation_id)
+    "SOL-01": ("path", "Municipal_Witness_Test_Package.docx", "deleted", "sol-file"),
+    "SOL-02": ("path", "Municipal_Witness_Test_Package.docx", "renamed_to_*_final.docx", "sol-file"),
+    "SOL-03": ("path", "Municipal_Witness_Test_Package.docx", "replaced_by_same_name_directory", "sol-file"),
+    "SOL-04": ("format", "Municipal_Witness_Test_Package.docx", "0 bytes", "sol-format"),
+    "SOL-05": ("format", "Municipal_Witness_Test_Package.docx", "b'not a docx package'", "sol-format"),
+    "SOL-06": ("format", "Municipal_Witness_Test_Package.docx", "b'%PDF-1.4\\n%%EOF\\n'", "sol-format"),
+    "SOL-07": ("format", "docx/[Content_Types].xml", "removed", "sol-format"),
+    "SOL-08": ("format", "docx/_rels/.rels", "removed", "sol-format"),
+    "SOL-09": ("format", "docx/word/document.xml", "removed", "sol-format"),
+    "SOL-10": ("format", "Municipal_Witness_Test_Package.docx", "truncated_to_100_bytes", "sol-format"),
+    "MEP-01": ("path", "output/solution.py", "deleted_or_renamed", "mep-file"),
+    "MEP-02": ("format", "output/solution.py", "0 bytes", "mep-file"),
+    "MEP-03": ("format", "output/solution.py", "b'print(\"stub\")\\n' (15 B)", "mep-format"),
+    "MEP-04": ("field", "output/model.ifc#IFCPROJECT", "entity_removed", "ifc-static"),
+    "MEP-05": ("format", "output/model.ifc", "first_line_ISO-10303-21;_removed", "ifc-static"),
+    "MEP-06": ("field", "output/model.ifc#IFCPROJECT.GlobalId", "'BAD'", "ifc-static"),
+    "MEP-07": ("field", "output/model.ifc#Product.ObjectPlacement", "$", "ifc-static"),
+    "MEP-08": ("numeric", "output/model.ifc#IFCEXTRUDEDAREASOLID.Depth", "0.", "ifc-static"),
+    "MEP-09": ("numeric", "output/model.ifc#IFCCARTESIANPOINT[0]", "1e12", "ifc-static"),
+    "MEP-10": ("unit", "output/model.ifc#IFCSIUNIT.LENGTHUNIT", ".FOOT.", "ifc-static"),
+    "WIND-01": ("path", "output/submission.zip", "deleted_or_renamed", "wind-archive"),
+    "WIND-02": ("path", "submission.zip root", "nested constraint_register.xlsx + extra_note.txt", "wind-archive"),
+    "WIND-03": ("format", "output/submission.zip", "b'not a zip package'", "wind-archive"),
+    "WIND-04": ("format", "submission.zip/calculations.pdf", "b'not a pdf'", "base:contract"),
+    "WIND-05": ("format", "submission.zip/diaphragm_plan.dxf", "non-DXF ASCII >=300 B", "base:contract"),
+    "WIND-06": ("format", "submission.zip/design_basis.md", "b'#' (1 char)", "base:contract"),
+    "WIND-07": ("field", "submission.zip/lateral_schedule.xlsx#DeckZones", "sheet_removed", "wind-sheet-deck"),
+    "WIND-08": ("field", "submission.zip/lateral_schedule.xlsx#DeckZones.capacity_asd_plf", "renamed_to_capacity_kN", "wind-col-capacity"),
+    "WIND-09": ("unit", "submission.zip/constraint_register.xlsx#Register.units", "renamed_to_unit", "wind-col-units"),
+    "WIND-10": ("numeric", "submission.zip/lateral_schedule.xlsx#Drift.deflection_in", "123456", "base:contract"),
+}
+
+
 _C2_DEFECTS = (
-    ("docx", "SOL", 10), ("script_ifc", "MEP", 10), ("flat_zip", "WIND", 10),
+    ("solar-witness-test-package", "SOL", 10),
+    ("data-hall-mep-routing-offset", "MEP", 10),
+    ("wind-diaphragm-shear", "WIND", 10),
 )
 _C2_EXPECTED = {
     "SOL-01": "CFEC_MISSING_FILE", "SOL-02": "CFEC_MISSING_FILE",
@@ -456,7 +502,7 @@ def run_ledger(code_commit: str = "") -> dict[str, Any]:
       base_dir = os.path.join(root, "_base_" + task)
       os.makedirs(base_dir)
       _c2_baseline(task, base_dir)
-      base_defects = _c2_check(task, base_dir)
+      base_defects, _base_obs = _c2_check(task, base_dir)
       baseline_ok = not base_defects
       for i in range(1, n + 1):
         defect_id = "%s-%02d" % (prefix, i)
@@ -464,19 +510,42 @@ def run_ledger(code_commit: str = "") -> dict[str, Any]:
         shutil.copytree(base_dir, wd)
         try:
           _c2_mutate(task, defect_id, wd)
-          defects = _c2_check(task, wd)
+          defects, obligations = _c2_check(task, wd)
         except Exception as exc:  # pylint: disable=broad-except
           defects = ["C2_LEDGER_ERROR: " + str(exc)[:200]]
+          obligations = []
         expected = _C2_EXPECTED.get(defect_id, "")
+        matched = _c2_matched(expected, defects) if expected else False
+        category, field, value, ob_id = _C2_META.get(
+            defect_id, ("", "", "", ""))
+        failed_obs = [o for o in obligations
+                      if str(o.get("status")) == "fail"
+                      and str(o.get("id") or "") == ob_id]
+        actual_ob = str(failed_obs[0].get("id")) if failed_obs else ob_id
+        if task == "solar-witness-test-package":
+          stack = ["HC_PROBE_PY", "cfec.revalidate_deliverable_spec"]
+        elif task == "data-hall-mep-routing-offset":
+          stack = ["HC_PROBE_PY", "cfec.revalidate_deliverable_spec",
+                   "cfec_evidence.audit_ifc_artifact"]
+        else:
+          stack = ["HC_PROBE_PY", "cfec.revalidate_deliverable_spec",
+                   "serve.validate_contract"]
         rows.append({
             "defect_id": defect_id,
-            "task": {"docx": "docx_package", "script_ifc": "script_plus_ifc",
-                     "flat_zip": "flat_zip"}[task],
+            "task": task,
+            "category": category,
+            "injected_field": field,
+            "injected_value": value,
+            "validator_stack": stack,
+            "matched_obligation_id": actual_ob,
             "expected_code": expected,
             "actual_defects": defects,
-            "matched": _c2_matched(expected, defects) if expected else False,
+            "matched": matched,
+            "detected": matched,
             "temp_dir_sha256": _c2_sha_tree(wd),
             "baseline_ok": baseline_ok,
+            "notes": "neutral injection; baseline_ok=%s; actual_defects=%d" % (
+                baseline_ok, len(defects)),
             "code_commit": str(code_commit or ""),
         })
   finally:

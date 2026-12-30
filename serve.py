@@ -38,6 +38,7 @@ for Claude, GLM, GPT-6 and DeepSeek-V4, `high` for other models).
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import html
 import io
@@ -13652,6 +13653,13 @@ class Agent:
     Returns:
       The final summary message produced by the agent.
     """
+    if CFEC_STATE_ARTIFACTS_ENABLED and not getattr(
+        self, "_cfec_state_announced", False):
+      self._cfec_state_announced = True
+      try:
+        await self.session.log("CFEC_STATE_ARTIFACTS=on")
+      except Exception:  # pylint: disable=broad-except
+        pass
     mcp = await self.connect_mcp()
     # P1-45 R203c: record the pre-work deliverable snapshot so the final
     # investigation-plan guard can tell whether a deliverable was written or
@@ -17850,6 +17858,45 @@ class Agent:
       return bytes(data).decode("utf-8", "replace")
     return str(data)
 
+  async def _log_cfec_state_marker(self, name: str, text: str) -> None:
+    """C2 B2-1 log fallback: emit chunked base64 markers for single-file
+    deliverables that cannot carry a `.ple_state` sidecar.  One unique hash
+    per name is logged, so repeated writes do not flood the agent log."""
+    if not CFEC_STATE_ARTIFACTS_ENABLED or name not in CFEC_STATE_MIRROR_FILES:
+      return
+    if not getattr(self, "_cfec_state_announced", False):
+      self._cfec_state_announced = True
+      try:
+        await self.session.log("CFEC_STATE_ARTIFACTS=on")
+      except Exception:  # pylint: disable=broad-except
+        pass
+    data = text.encode("utf-8")
+    sha = hashlib.sha256(data).hexdigest()
+    seen = getattr(self, "_cfec_state_logged", None)
+    if seen is None:
+      seen = {}
+      self._cfec_state_logged = seen
+    if seen.get(name) == sha:
+      return
+    b64 = base64.b64encode(data).decode("ascii")
+    chunk = 12000
+    chunks = max(1, (len(b64) + chunk - 1) // chunk)
+    for seq in range(chunks):
+      part = b64[seq * chunk:(seq + 1) * chunk]
+      line = ("CFEC_STATE_JSON_BEGIN name=%s sha256=%s size=%d chunks=%d "
+              "seq=%d/%d b64=%s CFEC_STATE_JSON_END" % (
+                  name, sha, len(data), chunks, seq, chunks, part))
+      try:
+        await self.session.log(line)
+      except Exception as exc:  # pylint: disable=broad-except
+        errs = getattr(self, "cfec_state_mirror_errors", None)
+        if errs is None:
+          errs = []
+          self.cfec_state_mirror_errors = errs
+        errs.append("log %s: %s" % (name, str(exc)[:140]))
+        return
+    seen[name] = sha
+
   def _cfec_mirror_roots(self) -> list[str]:
     """Directory deliverables that can carry `.ple_state` (file deliverables
     cannot: capture only grades the named file itself)."""
@@ -17935,6 +17982,7 @@ class Agent:
           f"v4 state: write {name} failed ({str(exc)[:160]})"
       )
     await self._mirror_cfec_state(name, text)
+    await self._log_cfec_state_marker(name, text)
 
   async def read_da_text(self) -> str | None:
     """Reads direct_answers.md from the state dir (None when missing)."""
