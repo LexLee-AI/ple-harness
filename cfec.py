@@ -1527,6 +1527,21 @@ def ifc_run_provenance(ir: dict[str, Any] | None) -> dict[str, Any]:
         codes.append("GRADER_MODEL_IFC_MISSING")
     elif not baseline_ok:
         codes.append("GRADER_MODEL_IFC_INVALID")
+    # P2-07 (QA B3-1): bind the temp execution product to the *final delivered*
+    # output/model.ifc.  The temp hash must never stand in for the delivered
+    # hash: when both exist they must be byte-identical, and a mismatch is a
+    # grader failure.  `match=None` means the contract has no IFC file at the
+    # final path (e.g. solution.py-only delivery), which is not a mismatch.
+    temp_sha = out_sha
+    temp_path = str(ir.get("model_path") or ir.get("output_path") or "")
+    final_path = str(ir.get("final_output_path") or "")
+    final_sha = str(ir.get("final_output_sha256") or "")
+    final_present = bool(final_sha)
+    match = None
+    if final_present and temp_sha:
+        match = temp_sha == final_sha
+        if not match:
+            codes.append("GRADER_MODEL_IFC_INVALID")
     return {
         "schema_version": "cfec-grader-provenance/1",
         "grader": "hc_ifc_run",
@@ -1535,9 +1550,16 @@ def ifc_run_provenance(ir: dict[str, Any] | None) -> dict[str, Any]:
         "command": str(ir.get("command") or ""),
         "exit_code": rc_i,
         "error": error[:200],
-        "output_path": str(ir.get("model_path") or ""),
-        "output_sha256": out_sha,
+        "temp_output_path": temp_path,
+        "temp_output_sha256": temp_sha,
+        "output_path": temp_path,
+        "output_sha256": temp_sha,
         "output_size": out_size,
+        "final_present": final_present,
+        "final_output_path": final_path,
+        "final_output_sha256": final_sha,
+        "final_output_size": int(ir.get("final_output_size") or 0),
+        "match": match,
         "ifs_available": ifs_avail,
         "ifs_issues": ifs_issues,
         "baseline_ok": baseline_ok,

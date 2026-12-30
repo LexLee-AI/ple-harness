@@ -31,8 +31,8 @@ SECRET_PATTERNS = [
     (r"\b(?:OPENAI|ANTHROPIC|GEMINI|GOOGLE|AZURE|DEEPSEEK|MOONSHOT|SILICONFLOW)_[A-Z0-9_]*\b", "provider_env"),
     (r"(?<![A-Za-z0-9])sk-[A-Za-z0-9_\-]{16,}", "api_key_literal"),
 ]
-# P2-06: documented host-grader *failure codes* (not secrets or env vars).
-# `cfec.grader_provenance` emits these literals in its report; only these
+# P2-06/P2-07: documented host-grader *failure codes* (not secrets/env).
+# `cfec.ifc_run_provenance` emits these literals in its report; only
 # exact strings are exempt so a renamed/undeclared grader env var is still
 # caught by the `grader_env` rule.
 GRADER_CODE_ALLOWLIST = {
