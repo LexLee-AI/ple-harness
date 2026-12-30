@@ -7875,6 +7875,29 @@ def _hc_mep_defects(ir: dict[str, Any]) -> list[str]:
   return defs
 
 
+def _hc_provenance_defects(prov: dict[str, Any]) -> list[str]:
+  """P2-07 (QA B3-2): provenance failure is a gate failure, not a log line.
+
+  `provenance.ok=false` or any `failure_codes` entry becomes its own final
+  defect so the CFEC/HC gate fails even when the legacy C_SOLUTION_* checks
+  would have passed.  Legacy defects stay in parallel.
+  """
+  if not isinstance(prov, dict):
+    return []
+  codes = [str(c) for c in (prov.get("failure_codes") or []) if str(c)]
+  if (not codes and prov.get("ok") is not False
+      and not prov.get("state_write_error")):
+    return []
+  bits = []
+  if prov.get("match") is False:
+    bits.append("temp/final output/model.ifc hash mismatch")
+  if prov.get("state_write_error"):
+    bits.append("grader state write failed: " + str(prov["state_write_error"])[:120])
+  return ["C_CFEC_GRADER_PROVENANCE: " + (", ".join(codes[:8]) or "PROVENANCE_NOT_OK")
+          + ("；" + "；".join(bits) if bits else "")
+          + "（provenance.ok=false 时 gate 必须失败）"]
+
+
 def _hc_ifc_run_defects(ir: dict[str, Any]) -> list[str]:
   """P0-2 Part B: defects of the IFC written by solution.py <argv[1]>."""
   if not isinstance(ir, dict):
@@ -17432,10 +17455,23 @@ class Agent:
           CFEC_IFC_FINAL_FILE,
           json.dumps(res["ifc_final"], ensure_ascii=False)[:240000])
     except Exception as exc:  # pylint: disable=broad-except
+      # P2-07 (QA B3-5): a state write failure must not stay in res/log only;
+      # it becomes a fail-closed final defect and a summary field.
+      _werr = "cfec_ifc_final.json: " + str(exc)[:200]
       res["ifc_final"]["state_write_error"] = str(exc)[:200]
+      res.setdefault("state_write_errors", []).append(_werr)
+      _wd0 = "CFEC_IFC_STATE_WRITE_ERROR: " + _werr + (
+          "；final state could not be persisted, gate fails closed")
+      if _wd0 not in (res.get("defects") or []):
+        res["defects"] = list(res.get("defects") or []) + [_wd0]
+      res["ok"] = False
+      _src = res.get("defect_sources") or {}
+      _src["p2_state"] = 1
+      _src["total"] = len(res.get("defects") or [])
+      res["defect_sources"] = _src
       await self.session.log(
-          "cfec ifc final: state write failed (%s); result kept in "
-          "cfec_revalidation" % str(exc)[:160])
+          "cfec ifc final: state write failed (%s); recorded as final defect"
+          % str(exc)[:160])
     await self.session.log(
         "cfec ifc final: files=%s ok=%s defects=%d sha256=%s" % (
             paths, not ifc_defects, len(ifc_defects),
@@ -18942,16 +18978,36 @@ class Agent:
               "connectivity_pass": False, "coverage_pass": False,
               "reason": "MEP diagnostics skipped (script rc/error/model_path)"}
         snap["ifc_run"] = ir
+        # P2-07 (QA B3-1): hash the *final delivered* IFC so the temp execution
+        # product can be bound to what the grader will actually read.
+        _wd = getattr(self.session, "workdir", "") or ""
+        _frel = "output/model.ifc"
+        _fp = os.path.join(_wd, _frel)
+        if os.path.isfile(_fp):
+          try:
+            _fraw = open(_fp, "rb").read()
+            ir["final_output_path"] = _frel
+            ir["final_output_sha256"] = hashlib.sha256(_fraw).hexdigest()
+            ir["final_output_size"] = len(_fraw)
+          except Exception as exc:  # pylint: disable=broad-except
+            ir["final_output_path"] = _frel
+            ir["final_output_sha256"] = ""
+            ir["final_output_error"] = str(exc)[:160]
         # P2-06: bind script -> IFC product with an auditable provenance record
         # (script path/sha256, command, exit code, output sha256, baseline_ok).
         try:
           prov = cfec.ifc_run_provenance(ir)
         except Exception as exc:  # pylint: disable=broad-except
           prov = {"schema_version": "cfec-grader-provenance/1", "ok": False,
-                  "failure_codes": ["GRADER_PROVENANCE_ERROR"],
+                  "failure_codes": ["CFEC_GRADER_PROVENANCE_ERROR"],
                   "error": str(exc)[:160]}
         ir["provenance"] = prov
         info["ifc_run_provenance"] = prov
+        # P2-07 (QA B3-2): provenance failure is a gate failure; persist the
+        # verdict next to the record so C1 can read it back.
+        pdefs = _hc_provenance_defects(prov)
+        prov["gate_fail"] = bool(pdefs)
+        prov["gate_defects"] = list(pdefs)
         try:
           await self.write_state(
               CFEC_GRADER_FILE,
@@ -18960,12 +19016,22 @@ class Agent:
           prov["state_write_error"] = str(exc)[:160]
           await self.session.log(
               "cfec grader: state write failed (%s)" % str(exc)[:120])
+        if prov.get("state_write_error"):
+          info.setdefault("state_write_errors", []).append(
+              "cfec_grader.json: " + str(prov["state_write_error"])[:160])
+          # A failed state write is itself a provenance failure: recompute the
+          # gate verdict so it cannot stay "ok" in memory.
+          pdefs = _hc_provenance_defects(prov)
+          prov["gate_fail"] = bool(pdefs)
+          prov["gate_defects"] = list(pdefs)
         await self.session.log(
             "cfec grader: ok=%s script_sha256=%s rc=%s output_sha256=%s "
-            "baseline_ok=%s codes=%s" % (
+            "final_sha256=%s match=%s baseline_ok=%s codes=%s" % (
                 prov.get("ok"), str(prov.get("script_sha256") or "")[:16],
                 prov.get("exit_code"),
                 str(prov.get("output_sha256") or "")[:16],
+                str(prov.get("final_output_sha256") or "")[:16],
+                prov.get("match"),
                 prov.get("baseline_ok"), prov.get("failure_codes")))
         info["ifc_run"] = {
             k: ir.get(k) for k in
@@ -18973,10 +19039,13 @@ class Agent:
              "mep_required", "mep_diag")
         }
         ifd = _hc_ifc_run_defects(ir)
-        defects = list(defects) + ifd
+        # P2-07 (QA B3-2): provenance failure codes are final gate defects.
+        defects = list(defects) + ifd + pdefs
         await self.session.log(
-            "v4 hc M6: ifc script run -> ok=%s rc=%s issues=%s defects=%d" % (
-                ir.get("ok"), ir.get("rc"), ir.get("ifs_issues"), len(ifd)))
+            "v4 hc M6: ifc script run -> ok=%s rc=%s issues=%s defects=%d "
+            "provenance_defects=%d" % (
+                ir.get("ok"), ir.get("rc"), ir.get("ifs_issues"), len(ifd),
+                len(pdefs)))
     if mep_required and not any(str(d).startswith("C_MEP_")
                                 for d in defects):
       defects = list(defects) + [
