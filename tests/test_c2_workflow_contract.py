@@ -32,3 +32,11 @@ def test_uploads_are_required_not_ignored():
     assert "if-no-files-found: error" in ledger
     assert "if-no-files-found: ignore" not in state
     assert "if-no-files-found: ignore" not in ledger
+
+
+def test_state_upload_includes_hidden_ple_state_and_pins_openpyxl():
+    t = _text()
+    state = t.split("Upload C2 CFEC state", 1)[1].split("Upload C2 30-defect ledger", 1)[0]
+    assert "include-hidden-files: true" in state
+    assert "openpyxl==3.1.5" in t
+    assert "openpyxl " not in t.replace("openpyxl==3.1.5", "")

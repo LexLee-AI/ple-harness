@@ -64,7 +64,8 @@ def test_ledger_detection_threshold_and_codes():
     assert led["c2_ledger_errors"] == []
     assert led["pass_conditions"] == {
         "matched_ge_27": True, "baseline_ok_all": True,
-        "no_c2_ledger_error": True, "total_30": True}
+        "no_c2_ledger_error": True, "total_30": True,
+        "code_commit_present": True}
     assert len(led["temp_dir_manifest_sha256"]) == 64
     by_id = {r["defect_id"]: r for r in led["rows"]}
     wind02 = by_id["WIND-02"]["actual_defects"]
@@ -136,5 +137,30 @@ def test_main_returns_nonzero_when_not_pass(monkeypatch, tmp_path):
         "schema_version": "c2-defect-ledger/1", "total": 30,
         "matched": 0, "pass": False, "rows": []})
     out = tmp_path / "ledger.json"
-    assert c2led.main(["--out", str(out)]) == 1
+    assert c2led.main(["--out", str(out), "--code-commit", "fixture"]) == 1
     assert out.exists() and not (tmp_path / "ledger.json.tmp").exists()
+
+
+def test_main_requires_code_commit(tmp_path):
+    out = tmp_path / "ledger.json"
+    assert c2led.main(["--out", str(out)]) == 2
+    assert not out.exists()
+
+
+def test_exact_code_matching_rejects_similar_longer_code():
+    assert c2led._c2_matched("CFEC_TOO_SMALL", ["CFEC_TOO_SMALL_EXTRA: x"]) is False
+    assert c2led._c2_matched("CFEC_TOO_SMALL", ["CFEC_TOO_SMALL: x"]) is True
+    assert c2led._c2_matched("CFEC_MISSING_FILE", ["C_MISSING_FILE: x"]) is True
+
+
+def test_frozen_v3_spec_identity_matches_rows():
+    path = "/home/user/Doubao/chats/38461066147510018/P2_30_INJECTED_DEFECTS_v3_FINAL.md"
+    if not os.path.exists(path):
+        pytest.skip("frozen v3 document not mounted")
+    proof = c2led.verify_frozen_spec(path)
+    assert proof["ok"] is True
+    assert proof["id_count"] == 30
+    led = _ledger()
+    assert led["frozen_defect_spec"]["sha256"] == proof["sha256"]
+    assert sorted(r["defect_id"] for r in led["rows"]) == proof["ids"]
+    assert led["fixture_root_sha256"] == led["temp_dir_manifest_sha256"]

@@ -338,3 +338,30 @@ def test_unknown_state_name_and_truncated_marker_fail():
         man = c2x.extract(os.path.join(wd, "runs"), os.path.join(wd, "out"))
         assert man["export_ok"] is False and man["errors"]
         assert "malformed marker" in man["errors"][0]
+
+
+def test_multiple_complete_groups_recorded_not_silent():
+    with tempfile.TemporaryDirectory() as wd:
+        run = os.path.join(wd, "runs", "trialConflict", "agent")
+        os.makedirs(run)
+        lines = ["harness: CFEC_STATE_ARTIFACTS=on"]
+        old = b'{"version": 1}'
+        new = b'{"version": 2}'
+        lines.append(_marker_line("cfec_metrics.json", old))
+        lines.append(_marker_line("cfec_metrics.json", new))
+        for name in c2x.EXPECTED_STATE_FILES:
+            if name != "cfec_metrics.json":
+                lines.append(_marker_line(name, b'{"ok": true}'))
+        with open(os.path.join(run, "lex-ple-harness.txt"), "w",
+                  encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+        out = os.path.join(wd, "out")
+        man = c2x.extract(os.path.join(wd, "runs"), out)
+        assert man["export_ok"] is True
+        assert man["conflicts"]
+        assert "multiple complete marker groups" in man["conflicts"][0]
+        trial = man["trials"]["trialConflict"]
+        assert trial["conflicts"] and all(
+            c in man["conflicts"][0] for c in trial["conflicts"])
+        assert open(os.path.join(out, "trialConflict", "cfec_metrics.json"),
+                    "rb").read() == new

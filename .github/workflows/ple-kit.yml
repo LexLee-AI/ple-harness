@@ -225,7 +225,7 @@ jobs:
         run: |
           export PATH="$HOME/.local/bin:$PATH"
           uv venv --python 3.12 "$RUNNER_TEMP/testvenv"
-          uv pip install --python "$RUNNER_TEMP/testvenv/bin/python" -r requirements.txt openpyxl
+          uv pip install --python "$RUNNER_TEMP/testvenv/bin/python" -r requirements.txt openpyxl==3.1.5
           # Discovery == .github/workflows/ci-unit.yml: every tests/test_*.py and
           # tests/*_smoke.py, sorted. The old hard-coded list drifted from the
           # files on disk (new tests had to be added in two places, and the
@@ -475,7 +475,7 @@ jobs:
           export PATH="$HOME/.local/bin:$PATH"
           mkdir -p "$RUNNER_TEMP/c2"
           cd "$GITHUB_WORKSPACE"
-          uv run --with openpyxl --with-requirements requirements.txt \
+          uv run --with openpyxl==3.1.5 --with-requirements requirements.txt \
             python tools/c2_defect_ledger.py \
             --out "$RUNNER_TEMP/c2/c2_defect_ledger.json" \
             --code-commit "$GITHUB_SHA"
@@ -524,6 +524,7 @@ jobs:
             ${{ runner.temp }}/ple/runs/**/deliverables/**/.ple_state/**
             artifacts/**/.ple_state/**
             ${{ runner.temp }}/c2/cfec_state/**
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 14
 

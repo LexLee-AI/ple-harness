@@ -34,7 +34,7 @@ class StateLogError(Exception):
   pass
 
 
-def _choose(by_sha: dict[str, list[dict[str, Any]]]) -> tuple[str, dict[str, Any]]:
+def _choose(name: str, by_sha: dict[str, list[dict[str, Any]]]) -> tuple[str, dict[str, Any], list[str]]:
   """Returns the latest marker group, failing if it is incomplete.
 
   A newer incomplete group must never fall back to an older complete one: the
@@ -51,6 +51,18 @@ def _choose(by_sha: dict[str, list[dict[str, Any]]]) -> tuple[str, dict[str, Any
     raise StateLogError(
         "incomplete latest marker group for %s: %d/%d chunks" % (
             sha, len(meta["parts"]), meta["chunks"]))
+  complete = [(last, s, m) for last, s, m in groups
+              if len(m["parts"]) == m["chunks"]]
+  conflicts: list[str] = []
+  if len(complete) > 1:
+    conflicts.append("multiple complete marker groups for %s: %s; using latest %s"
+                     % (name, ",".join(x[1][:12] for x in complete),
+                        sha[:12]))
+  old_incomplete = [(last, s, m) for last, s, m in groups
+                    if len(m["parts"]) != m["chunks"]]
+  if old_incomplete:
+    conflicts.append("older incomplete marker group for %s: %s"
+                     % (name, ",".join(x[1][:12] for x in old_incomplete)))
   b64 = "".join(meta["parts"][i] for i in range(meta["chunks"]))
   try:
     data = base64.b64decode(b64, validate=True)
@@ -66,7 +78,7 @@ def _choose(by_sha: dict[str, list[dict[str, Any]]]) -> tuple[str, dict[str, Any
     json.loads(data.decode("utf-8"))
   except Exception as exc:  # pylint: disable=broad-except
     raise StateLogError("invalid JSON for %s: %s" % (sha, str(exc)[:120]))
-  return sha, {"data": data, "size": meta["size"], "chunks": meta["chunks"]}
+  return sha, {"data": data, "size": meta["size"], "chunks": meta["chunks"]}, conflicts
 
 
 def parse_log(path: str) -> dict[str, dict[str, Any]]:
@@ -112,8 +124,8 @@ def parse_log(path: str) -> dict[str, dict[str, Any]]:
       meta["last"] = lineno
   out: dict[str, dict[str, Any]] = {}
   for name, by_sha in groups.items():
-    sha, rec = _choose(by_sha)
-    out[name] = {"sha256": sha, **rec}
+    sha, rec, conflicts = _choose(name, by_sha)
+    out[name] = {"sha256": sha, "conflicts": conflicts, **rec}
   return out
 
 
@@ -138,7 +150,8 @@ def _trial_gate(enabled: bool, files: dict[str, Any],
 
 def _trial_manifest(trial: str, log: str, files: dict[str, Any],
                     errors: list[str], announced: bool,
-                    marker_seen: bool, expected_arm: str = "auto") -> dict[str, Any]:
+                    marker_seen: bool, expected_arm: str = "auto",
+                    conflicts: list[str] | None = None) -> dict[str, Any]:
   actual = bool(announced or marker_seen or errors)
   enabled = bool(actual or expected_arm == "on")
   export_ok, missing, gate_errors = _trial_gate(enabled, files, errors)
@@ -153,6 +166,7 @@ def _trial_manifest(trial: str, log: str, files: dict[str, Any],
       "export_ok": export_ok,
       "missing": missing,
       "errors": gate_errors,
+      "conflicts": list(conflicts or []),
   }
 
 
@@ -170,6 +184,7 @@ def extract(runs_dir: str, out_dir: str, arm: str = "auto") -> dict[str, Any]:
   found = 0
   announced_any = False
   errors_all: list[str] = []
+  conflicts_all: list[str] = []
   for log in logs:
     trial = os.path.basename(os.path.dirname(os.path.dirname(log))) or "unknown"
     source_log = os.path.abspath(log)
@@ -177,11 +192,14 @@ def extract(runs_dir: str, out_dir: str, arm: str = "auto") -> dict[str, Any]:
       announced = any("CFEC_STATE_ARTIFACTS=on" in line for line in f)
     announced_any = announced_any or announced
     errors: list[str] = []
+    conflicts: list[str] = []
     states: dict[str, dict[str, Any]] = {}
     try:
       states = parse_log(log)
     except StateLogError as exc:
       errors.append(str(exc))
+    for rec in states.values():
+      conflicts.extend(rec.get("conflicts") or [])
     marker_seen = bool(states or errors)
     trial_dir = os.path.join(out_dir, trial)
     os.makedirs(trial_dir, exist_ok=True)
@@ -199,20 +217,24 @@ def extract(runs_dir: str, out_dir: str, arm: str = "auto") -> dict[str, Any]:
           "path": os.path.relpath(path, out_dir).replace(os.sep, "/"),
       }
     trial_man = _trial_manifest(
-        trial, source_log, files, errors, announced, marker_seen, arm)
+        trial, source_log, files, errors, announced, marker_seen, arm,
+        conflicts)
     with open(os.path.join(trial_dir, "cfec_state_manifest.json"), "w",
               encoding="utf-8") as f:
       json.dump(trial_man, f, ensure_ascii=False, indent=2, sort_keys=True)
     manifest["trials"][trial] = {
         k: trial_man[k] for k in (
             "log", "enabled_marker", "expected_arm", "files_found",
-            "files", "export_ok", "missing", "errors")
+            "files", "export_ok", "missing", "errors", "conflicts")
     }
     found += len(files)
     for err in errors:
       errors_all.append("%s: %s" % (trial, err))
+    for c in conflicts:
+      conflicts_all.append("%s: %s" % (trial, c))
   manifest["files_found"] = found
   manifest["enabled_marker"] = announced_any
+  manifest["conflicts"] = list(dict.fromkeys(conflicts_all))
   trials = list(manifest["trials"].values())
   enabled_trials = [t for t in trials if t["enabled_marker"]]
   if arm == "on" and not enabled_trials:

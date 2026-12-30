@@ -517,6 +517,35 @@ _C2_DEFECTS = (
     ("data-hall-mep-routing-offset", "MEP", 10),
     ("wind-diaphragm-shear", "WIND", 10),
 )
+# Frozen v3 defect-spec identity (read-only source of truth).  The ledger is
+# synthetic and answer-free; this binds its 30 ids to the frozen document
+# without reading task data at run time.  verify_frozen_spec() is used by the
+# offline test to re-hash the document when it is present.
+FROZEN_SPEC_BYTES = 52219
+FROZEN_SPEC_SHA256 = "5cbc489b0bf17e267386aaf51621e5b7d93eb8583e46c1cae5910c0a3cb1047d"
+
+
+def _c2_frozen_spec_meta() -> dict[str, Any]:
+  return {"bytes": FROZEN_SPEC_BYTES, "sha256": FROZEN_SPEC_SHA256,
+          "ids": sorted(_C2_EXPECTED),
+          "id_count": len(_C2_EXPECTED)}
+
+
+def verify_frozen_spec(path: str) -> dict[str, Any]:
+  """Rehash the frozen v3 document and intersect its defect ids with ours."""
+  raw = open(path, "rb").read()
+  sha = hashlib.sha256(raw).hexdigest()
+  ids = sorted(set(re.findall(r"\b(?:SOL|MEP|WIND)-\d{2}\b",
+                              raw.decode("utf-8", "replace"))))
+  ours = sorted(_C2_EXPECTED)
+  return {"path": os.path.abspath(path), "bytes": len(raw), "sha256": sha,
+          "bytes_match": len(raw) == FROZEN_SPEC_BYTES,
+          "sha256_match": sha == FROZEN_SPEC_SHA256,
+          "ids_match": ids == ours, "ids": ids, "id_count": len(ids),
+          "ok": len(raw) == FROZEN_SPEC_BYTES and sha == FROZEN_SPEC_SHA256
+                and ids == ours}
+
+
 _C2_EXPECTED = {
     "SOL-01": "CFEC_MISSING_FILE", "SOL-02": "CFEC_MISSING_FILE",
     "SOL-03": "CFEC_MISSING_FILE", "SOL-04": "CFEC_EMPTY_ARTIFACT",
@@ -538,12 +567,27 @@ _C2_EXPECTED = {
 
 
 def _c2_matched(expected: str | list[str], defects: list[str]) -> bool:
+  """Exact code-token match; a longer similar code must not count.
+
+  Codes are compared as standalone tokens (bounded by non-code characters),
+  and the historical CFEC_ -> C_ alias is accepted.  Substring matching would
+  let e.g. CFEC_TOO_SMALL_EXTRA satisfy CFEC_TOO_SMALL.
+  """
   exp = expected if isinstance(expected, list) else [expected]
   if not exp:
     return False
   for code in exp:
     alias = code.replace("CFEC_", "C_")
-    if not any(code in d or alias in d for d in defects):
+    hit = False
+    for d in defects:
+      for c in (code, alias):
+        if re.search(r"(?<![A-Za-z0-9_])" + re.escape(c)
+                     + r"(?![A-Za-z0-9_])", str(d)):
+          hit = True
+          break
+      if hit:
+        break
+    if not hit:
       return False
   return True
 
@@ -629,8 +673,9 @@ def run_ledger(code_commit: str = "") -> dict[str, Any]:
   ledger_errors = [r["defect_id"] for r in rows
                    if any("C2_LEDGER_ERROR" in d
                           for d in (r.get("actual_defects") or []))]
+  commit_present = bool(str(code_commit or "").strip())
   pass_ok = bool(found >= 27 and baseline_all and not ledger_errors
-                 and len(rows) == 30)
+                 and len(rows) == 30 and commit_present)
   chain = hashlib.sha256(json.dumps(
       [[r.get("defect_id"),
         [[m.get("path"), m.get("sha256")] for m in (r.get("temp_dir_manifest") or [])]]
@@ -650,9 +695,12 @@ def run_ledger(code_commit: str = "") -> dict[str, Any]:
           "baseline_ok_all": baseline_all,
           "no_c2_ledger_error": not ledger_errors,
           "total_30": len(rows) == 30,
+          "code_commit_present": commit_present,
       },
       "pass": pass_ok,
       "temp_dir_manifest_sha256": chain,
+      "fixture_root_sha256": chain,
+      "frozen_defect_spec": _c2_frozen_spec_meta(),
       "rows": rows,
   }
 
@@ -673,6 +721,11 @@ def main(argv: list[str] | None = None) -> int:
   ap.add_argument("--out", required=True, help="ledger JSON output path")
   ap.add_argument("--code-commit", default=os.environ.get("GITHUB_SHA", ""))
   args = ap.parse_args(argv)
+  if not str(args.code_commit or "").strip():
+    print(json.dumps({"error": "code_commit is required; refusing to issue "
+                               "a ledger without a commit binding"},
+                     ensure_ascii=False))
+    return 2
   ledger = run_ledger(args.code_commit)
   path = write_ledger(args.out, ledger)
   print(json.dumps({"path": path, "total": ledger.get("total"),

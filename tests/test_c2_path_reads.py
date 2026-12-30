@@ -89,13 +89,16 @@ def test_local_only_ifc_is_not_read():
         with open(os.path.join(local, "output", "model.ifc"), "wb") as f:
             f.write(_ifc_bytes())
         sess = FakeSession(local)
-        res = asyncio.run(_agent(sess).cfec_ifc_final_check(
+        agent = _agent(sess)
+        agent.deliverables = ["output/model.ifc"]
+        res = asyncio.run(agent.cfec_ifc_final_check(
             {"ok": True, "defects": []}, local))
         info = res["ifc_final"]
         assert info["present"] is False
         assert info["status"] == "missing_expected_product"
         assert info["artifact_sha256"] == ""
-        assert res["ok"] is True  # missing product is host-grader owned
+        assert res["ok"] is False  # expected IFC missing => fail-closed
+        assert "CFEC_IFC_FINAL_MISSING" in info["codes"]
         # it did write the explicit state, but never the local file's hash
         st = sess.files.get(os.path.join(serve.STATE_DIR,
                                          serve.CFEC_IFC_FINAL_FILE))
@@ -165,7 +168,9 @@ def test_p2_07_container_read_error_fails_closed():
 def test_missing_ifc_mirrors_state_even_without_output_dir(monkeypatch):
     monkeypatch.setattr(serve, "CFEC_STATE_ARTIFACTS_ENABLED", True)
     sess = FakeSession("/app/files/task")
-    res = asyncio.run(_agent(sess).cfec_ifc_final_check(
+    agent = _agent(sess)
+    agent.deliverables = ["output/model.ifc"]
+    res = asyncio.run(agent.cfec_ifc_final_check(
         {"ok": True, "defects": []}, "/app/files/task"))
     assert res["ifc_final"]["present"] is False
     state = "/app/files/task/.ple_state/cfec_ifc_final.json"

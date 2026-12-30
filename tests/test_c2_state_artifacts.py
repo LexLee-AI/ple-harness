@@ -143,3 +143,34 @@ if __name__ == "__main__":
     test_state_mirror_off_by_default()
     test_state_mirror_failure_is_recorded_not_raised()
     print("all c2 state tests passed")
+
+
+def test_partial_root_failure_downgrades_all_manifests():
+    with tempfile.TemporaryDirectory() as wd:
+        sess = FakeSession("/app/files")
+        agent = _agent(sess)
+        agent.deliverables = ["/app/out1/", "/app/out2/"]
+        bad = "/app/out2/.ple_state/cfec_metrics.json"
+        sess.fail_paths.add(bad)
+        with mock.patch.object(serve, "CFEC_STATE_ARTIFACTS_ENABLED", True):
+            asyncio.run(agent.write_state("cfec_metrics.json", "{}"))
+        for root in ("/app/out1", "/app/out2"):
+            man_path = os.path.join(root, ".ple_state", serve.CFEC_STATE_MANIFEST_FILE)
+            if man_path in sess.files:
+                man = json.loads(sess.files[man_path])
+                assert man["export_ok"] is False
+                assert man["errors"]
+
+
+def test_original_state_write_error_downgrades_manifest():
+    with tempfile.TemporaryDirectory() as wd:
+        sess = FakeSession(wd)
+        bad = os.path.join(serve.STATE_DIR, "cfec_metrics.json")
+        sess.fail_paths.add(bad)
+        agent = _agent(sess)
+        with mock.patch.object(serve, "CFEC_STATE_ARTIFACTS_ENABLED", True):
+            asyncio.run(agent.write_state("cfec_metrics.json", "{}"))
+        man_path = os.path.join(wd, ".ple_state", serve.CFEC_STATE_MANIFEST_FILE)
+        man = json.loads(sess.files[man_path])
+        assert man["export_ok"] is False
+        assert any("cfec_metrics.json" in e for e in man["errors"])

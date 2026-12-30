@@ -17730,6 +17730,10 @@ class Agent:
     declared = {os.path.basename(str(d.get("name") or ""))
                 for d in (self.cfec_spec or {}).get("deliverables") or []
                 if str(d.get("ext")) == ".ifc"}
+    expects_ifc = bool(declared) or any(
+        str(p).lower().endswith(".ifc") for p in (getattr(self, "deliverables", None) or [])) or any(
+            "ifc" in str(o).lower()
+            for o in ((self.cfec_spec or {}).get("obligations") or []))
     candidates = [p for p in cfec_evidence.IFC_FINAL_CANDIDATES
                   if os.path.basename(p) not in declared]
     audits: list[dict[str, Any]] = []
@@ -17758,18 +17762,32 @@ class Agent:
         continue
       audits.append(self._cfec_ifc_audit_bytes(p, data))
     if not seen_any:
+      # A task that never declared/expected an IFC is not an IFC failure; it
+      # still gets an explicit state file so the four-file export is complete.
+      # A task that did expect output/model.ifc is fail-closed: a missing
+      # product must not be reported as an IFC PASS, otherwise the host
+      # grader's GRADER_MODEL_IFC_MISSING becomes the only backstop.
+      _missing_defect = ("CFEC_IFC_FINAL_MISSING: expected output/model.ifc "
+                         "not found in task container")
+      if expects_ifc:
+        _merged = list(res.get("defects") or [])
+        if _missing_defect not in _merged:
+          _merged.append(_missing_defect)
+        res["defects"] = _merged
+        res["ok"] = False
       res["ifc_final"] = {
           "present": False,
           "validated": False,
-          "status": "missing_expected_product",
+          "status": ("missing_expected_product" if expects_ifc
+                     else "not_applicable"),
           "candidate": candidates[0] if candidates else "output/model.ifc",
           "path": candidates[0] if candidates else "output/model.ifc",
           "artifact_sha256": "",
           "size": 0,
           "ok": False,
           "artifacts": [],
-          "defects": [],
-          "codes": [],
+          "defects": ([_missing_defect] if expects_ifc else []),
+          "codes": (["CFEC_IFC_FINAL_MISSING"] if expects_ifc else []),
           "baseline_ok": False,
           "validator": cfec_evidence.CFEC_IFC_VALIDATOR,
           "validator_version": cfec_evidence.CFEC_IFC_VALIDATOR_VERSION,
@@ -17780,10 +17798,18 @@ class Agent:
                       "AND spec.status=compiled; candidate output/model.ifc"),
           "final_output_error": "candidate not found in task container",
       }
+      if expects_ifc:
+        prev_src = res.get("defect_sources") or {}
+        res["defect_sources"] = {
+            "p1_structure": int(prev_src.get("p1_structure") or 0),
+            "p2_evidence": int(prev_src.get("p2_evidence") or 0),
+            "p2_ifc": 1,
+            "total": len(res.get("defects") or []),
+        }
       await self._persist_cfec_ifc_final(res)
       await self.session.log(
-          "cfec ifc final: present=False validated=False "
-          "status=missing_expected_product candidate=output/model.ifc")
+          "cfec ifc final: present=False validated=False status=%s "
+          "candidate=output/model.ifc" % (res["ifc_final"]["status"]))
       return res
     ifc_defects = [d for a in audits for d in (a.get("defects") or [])]
     p1_count = len(res.get("defects") or [])
@@ -18222,6 +18248,17 @@ class Agent:
       line = ("CFEC_STATE_JSON_BEGIN name=%s sha256=%s size=%d chunks=%d "
               "seq=%d/%d b64=%s CFEC_STATE_JSON_END" % (
                   name, sha, len(data), chunks, seq, chunks, part))
+      if len(line) >= 20000:
+        errs = getattr(self, "cfec_state_mirror_errors", None)
+        if errs is None:
+          errs = []
+          self.cfec_state_mirror_errors = errs
+        errs.append("log %s: marker line too long (%d >= 20000)" % (name, len(line)))
+        try:
+          await self.session.log("cfec state marker rejected: line too long %d" % len(line))
+        except Exception:  # pylint: disable=broad-except
+          pass
+        return
       try:
         await self.session.log(line)
       except Exception as exc:  # pylint: disable=broad-except
@@ -18297,15 +18334,20 @@ class Agent:
             "path": rel,
         }
         missing = [n for n in CFEC_STATE_MIRROR_FILES if n not in files]
+        _state_errs = [e for e in (getattr(self, "state_write_errors", []) or [])
+                       if any(str(e).startswith(n + ":") for n in CFEC_STATE_MIRROR_FILES)]
+        _errs = list(dict.fromkeys(
+            _state_errs + (getattr(self, "cfec_state_mirror_errors", []) or [])
+            + errs_here))
         man.update({
             "schema_version": "cfec-state-manifest/1",
             "source_state_dir": STATE_DIR,
             "mirror_dir": CFEC_STATE_MIRROR_DIR,
             "files": files,
             "files_found": len(files),
-            "export_ok": not missing,
+            "export_ok": not missing and not _errs,
             "missing": missing,
-            "errors": [],
+            "errors": _errs,
         })
         await self.session.write_file(
             man_path, json.dumps(man, ensure_ascii=False, sort_keys=True))
@@ -18318,6 +18360,30 @@ class Agent:
           self.cfec_state_mirror_errors = errs
         errs.append(er)
         await self.session.log(f"cfec state mirror: {er}")
+    if errs_here:
+      # A partial root failure must not leave another root's manifest saying
+      # export_ok=true.  Re-read and downgrade every manifest with the same
+      # structured error set.
+      for root in self._cfec_mirror_roots():
+        man_path = posixpath.join(root.rstrip("/"), CFEC_STATE_MIRROR_DIR,
+                                  CFEC_STATE_MANIFEST_FILE)
+        try:
+          raw = await self.session.read_file(man_path)
+          if isinstance(raw, (bytes, bytearray)):
+            raw = bytes(raw).decode("utf-8", "replace")
+          man = json.loads(str(raw))
+          if isinstance(man, dict):
+            _state_errs = [e for e in (getattr(self, "state_write_errors", []) or [])
+                           if any(str(e).startswith(n + ":") for n in CFEC_STATE_MIRROR_FILES)]
+            _errs = list(dict.fromkeys(
+                _state_errs + (getattr(self, "cfec_state_mirror_errors", []) or [])
+                + errs_here))
+            man["errors"] = _errs
+            man["export_ok"] = False
+            await self.session.write_file(
+                man_path, json.dumps(man, ensure_ascii=False, sort_keys=True))
+        except Exception:  # pylint: disable=broad-except
+          pass
     if errs_here and len(errs_here) == len(self._cfec_mirror_roots()):
       return errs_here[0]
     return None
