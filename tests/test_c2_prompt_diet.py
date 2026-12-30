@@ -75,6 +75,7 @@ def _on(monkeypatch):
     monkeypatch.setattr(serve, "CFEC_PROMPT_DIET_ENABLED", True)
     monkeypatch.setattr(serve, "CFEC_PROMPT_KEEP_RECENT", 6)
     monkeypatch.setattr(serve, "CFEC_PROMPT_COMPACT_AT_TOKENS", 1000000)
+    monkeypatch.setattr(serve, "CFEC_PROMPT_REASONING_KEEP_TURNS", 2)
 
 
 def test_old_tool_args_elided_current_args_kept_and_result_spooled():
@@ -172,3 +173,36 @@ def test_aux_round_cap_refuses_extra(monkeypatch):
     with pytest.raises(asyncio.TimeoutError):
         asyncio.run(a.aux_complete([{"role": "user", "content": "x"}], 10, 1))
     assert any("cap reached" in x for x in a.session.logs)
+
+
+def test_old_reasoning_elided_recent_kept_and_spooled():
+    a = _agent()
+    msgs = _msgs()
+    # Attach reasoning to four assistant turns: first two old, last two kept.
+    asst = [i for i, m in enumerate(msgs) if m.get("role") == "assistant"]
+    for k, i in enumerate(asst):
+        msgs[i]["reasoning_content"] = ("REASON-" + str(k)) * 500
+    kept = {i: msgs[i]["reasoning_content"] for i in asst[-2:]}
+    asyncio.run(a._apply_prompt_diet(msgs))
+    for i in asst[:-2]:
+        r = msgs[i]["reasoning_content"]
+        assert r.startswith("[reasoning elided: chars=") and "sha256=" in r
+    for i, old in kept.items():
+        assert msgs[i]["reasoning_content"] == old
+    spool = [p for p in a.session.files if p.endswith(".reasoning.txt")]
+    assert len(spool) == len(asst[:-2]) == 1
+
+
+def test_token_breakdown_writer_never_truncates_json(monkeypatch):
+    a = _agent()
+    a.token_breakdown = [{"blob": "Z" * 260000}]
+    # 260 KB JSON must still parse; previous [:240000] sliced it mid-string.
+    reply = SimpleNamespace(usage=SimpleNamespace(
+        prompt_tokens=1, completion_tokens=1, total_tokens=2))
+    a.token_breakdown = []
+    monkeypatch.setattr(serve, "CFEC_STATE_ARTIFACTS_ENABLED", True)
+    asyncio.run(a._record_token_breakdown(_msgs(), reply, 1))
+    st = a.session.files.get(os.path.join(serve.STATE_DIR, serve.CFEC_TOKEN_BREAKDOWN_FILE)) \
+        or a.session.files.get(serve.CFEC_TOKEN_BREAKDOWN_FILE)
+    assert st is not None
+    json.loads(st.decode("utf-8") if isinstance(st, bytes) else st)

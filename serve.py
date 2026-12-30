@@ -312,6 +312,8 @@ CFEC_PROMPT_LARGE_OUTPUT_CHARS = int(
     os.environ.get("CFEC_PROMPT_LARGE_OUTPUT_CHARS", "4096"))
 CFEC_PROMPT_AUX_ROUND_CAP = int(
     os.environ.get("CFEC_PROMPT_AUX_ROUND_CAP", "8"))
+CFEC_PROMPT_REASONING_KEEP_TURNS = int(
+    os.environ.get("CFEC_PROMPT_REASONING_KEEP_TURNS", "2"))
 CFEC_PROMPT_SPOOL_DIR = "prompt_spool"
 CFEC_TOKEN_BREAKDOWN_FILE = "token_breakdown.json"
 AUX_MAX_RETRIES = int(os.environ.get("AUX_MAX_RETRIES", "3"))
@@ -22105,7 +22107,7 @@ class Agent:
   def _prompt_components(self, messages: list[dict[str, Any]]) -> dict[str, int]:
     """Character/token components of one request (R2 token_breakdown)."""
     chars = {"system": 0, "task": 0, "history": 0, "tool_results": 0,
-             "tool_args": 0, "cfec_evidence": 0}
+             "tool_args": 0, "cfec_evidence": 0, "reasoning": 0}
     for n, m in enumerate(messages or []):
       role = str(m.get("role") or "")
       body = json.dumps({k: v for k, v in m.items()
@@ -22122,6 +22124,9 @@ class Agent:
       for tc in m.get("tool_calls") or []:
         args = (tc.get("function") or {}).get("arguments") or ""
         chars["tool_args"] += len(str(args))
+      reasoning = m.get("reasoning_content")
+      if isinstance(reasoning, str):
+        chars["reasoning"] += len(reasoning)
       text = str(m.get("content") or "")
       if text.startswith("[cfec evidence"):
         chars["cfec_evidence"] += len(text)
@@ -22144,11 +22149,29 @@ class Agent:
       return messages
     if not hasattr(self, "_prompt_spooled"):
       self._prompt_spooled: dict[str, str] = {}
-    last_asst = max((n for n, m in enumerate(messages)
-                     if m.get("role") == "assistant"), default=-1)
+    asst_indices = [n for n, m in enumerate(messages)
+                    if m.get("role") == "assistant"]
+    last_asst = asst_indices[-1] if asst_indices else -1
+    keep_reasoning_from = max(
+        0, len(asst_indices) - max(0, CFEC_PROMPT_REASONING_KEEP_TURNS))
+    reasoning_to_elide = set(asst_indices[:keep_reasoning_from])
     for n, m in enumerate(messages):
       if m.get("role") != "assistant" or n >= last_asst:
         continue
+      if n in reasoning_to_elide:
+        reasoning = m.get("reasoning_content")
+        if isinstance(reasoning, str) and reasoning:
+          digest = hashlib.sha256(reasoning.encode("utf-8", "replace")).hexdigest()
+          rel = "%s/%s.reasoning.txt" % (CFEC_PROMPT_SPOOL_DIR, digest)
+          if digest not in self._prompt_spooled:
+            try:
+              await self.write_state(rel, reasoning)
+            except Exception:  # pylint: disable=broad-except
+              pass
+            self._prompt_spooled[digest] = rel
+          m["reasoning_content"] = (
+              "[reasoning elided: chars=%d sha256=%s path=%s]"
+              % (len(reasoning), digest, rel))
       for tc in m.get("tool_calls") or []:
         fn = tc.get("function") or {}
         args = fn.get("arguments")
@@ -22272,7 +22295,7 @@ class Agent:
     try:
       await self.write_state(CFEC_TOKEN_BREAKDOWN_FILE,
                              json.dumps(self.token_breakdown,
-                                        ensure_ascii=False)[:240000])
+                                        ensure_ascii=False))
     except Exception:  # pylint: disable=broad-except
       pass
     if hasattr(self, "audit_attempts"):
