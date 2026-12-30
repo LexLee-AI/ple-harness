@@ -332,6 +332,7 @@ jobs:
           INPUT_COMMAND: ${{ inputs.command }}
           INPUT_TASKS: ${{ steps.shard.outputs.tasks }}
           INPUT_EXTRA: ${{ inputs.extra }}
+          INPUT_C2_STATE_ARM: ${{ inputs.c2_state_arm }}
         run: |
           export PATH="$HOME/.local/bin:$PATH"
           ENVFILE="$RUNNER_TEMP/local.env"
@@ -348,6 +349,53 @@ jobs:
               exit 2
             fi
             if [ "$INPUT_COMMAND" = "eval" ]; then
+              # C2 arm -> explicit CFEC environment in local.env (all values
+              # injected; never rely on serve.py defaults).  auto leaves the
+              # file unchanged and is not a valid C2 on/off arm.
+              case "${INPUT_C2_STATE_ARM:-off}" in
+                on)
+                  cat >> "$ENVFILE" <<'C2ENV'
+          CFEC_ENABLED=1
+          CFEC_SKELETON_ENABLED=1
+          CFEC_FINAL_REVALIDATION=1
+          CFEC_FINAL_MAX_BOUNCES=2
+          CFEC_EVIDENCE_ENABLED=1
+          CFEC_EVIDENCE_TRACE=advisory
+          CFEC_EVIDENCE_PROMPT_CHARS=2200
+          CFEC_IFC_EXPRESS=0
+          CFEC_IFC_FINAL_ENABLED=1
+          CFEC_BUDGET_ENABLED=1
+          CFEC_BUDGET_COMPLETE_PROMPT=2000000
+          CFEC_BUDGET_REPAIR_PROMPT=5000000
+          CFEC_BUDGET_HARD_PROMPT=10000000
+          CFEC_BUDGET_HARD_NOMINAL=30
+          CFEC_BUDGET_PROMPT_USD_PER_MTOK=3
+          CFEC_BUDGET_COMPLETION_USD_PER_MTOK=15
+          CFEC_STATE_ARTIFACTS_ENABLED=1
+          CFEC_PROMPT_DIET_ENABLED=1
+          C2ENV
+                  ;;
+                off)
+                  cat >> "$ENVFILE" <<'C2ENV'
+          CFEC_ENABLED=0
+          CFEC_SKELETON_ENABLED=0
+          CFEC_FINAL_REVALIDATION=0
+          CFEC_FINAL_MAX_BOUNCES=0
+          CFEC_EVIDENCE_ENABLED=0
+          CFEC_IFC_FINAL_ENABLED=0
+          CFEC_BUDGET_ENABLED=0
+          CFEC_STATE_ARTIFACTS_ENABLED=0
+          CFEC_PROMPT_DIET_ENABLED=0
+          C2ENV
+                  ;;
+                auto)
+                  echo "c2_state_arm=auto: CFEC env not injected (not a C2 arm)" >&2
+                  ;;
+                *)
+                  echo "c2_state_arm must be off|on|auto, got ${INPUT_C2_STATE_ARM}" >&2
+                  exit 2
+                  ;;
+              esac
               # Inline disk guard (same pattern as the D-01 guard: inline so it
               # does not depend on files in the checked-out target_branch).
               # Logs free space every 30 s and prunes Docker build cache /

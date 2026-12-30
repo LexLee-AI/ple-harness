@@ -55,6 +55,12 @@ class Stub:
     async def log(self, msg):
         self.logs.append(str(msg))
 
+    async def read_file(self, path):
+        # Test-only fake for the task container reader; production never
+        # falls back to a harness-local open().
+        with open(path, "rb") as fh:
+            return fh.read()
+
 
 def agent(wd):
     a = serve.Agent.__new__(serve.Agent)

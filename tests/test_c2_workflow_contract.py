@@ -40,3 +40,21 @@ def test_state_upload_includes_hidden_ple_state_and_pins_openpyxl():
     assert "include-hidden-files: true" in state
     assert "openpyxl==3.1.5" in t
     assert "openpyxl " not in t.replace("openpyxl==3.1.5", "")
+
+
+def test_workflow_injects_c2_arm_cfec_env_explicitly():
+    t = _text()
+    for key in ("CFEC_ENABLED", "CFEC_EVIDENCE_ENABLED", "CFEC_BUDGET_ENABLED",
+                "CFEC_STATE_ARTIFACTS_ENABLED", "CFEC_PROMPT_DIET_ENABLED",
+                "CFEC_IFC_FINAL_ENABLED", "CFEC_SKELETON_ENABLED",
+                "CFEC_FINAL_REVALIDATION"):
+        assert key + "=1" in t and key + "=0" in t, key
+    for kv in ("CFEC_BUDGET_COMPLETE_PROMPT=2000000", "CFEC_BUDGET_REPAIR_PROMPT=5000000",
+               "CFEC_BUDGET_HARD_PROMPT=10000000", "CFEC_BUDGET_HARD_NOMINAL=30",
+               "CFEC_BUDGET_PROMPT_USD_PER_MTOK=3",
+               "CFEC_BUDGET_COMPLETION_USD_PER_MTOK=15"):
+        assert kv in t, kv
+    assert "CFEC_EVIDENCE_TRACE=advisory" in t
+    assert "CFEC_IFC_EXPRESS=0" in t
+    assert "INPUT_C2_STATE_ARM: ${{ inputs.c2_state_arm }}" in t
+    assert "case \"${INPUT_C2_STATE_ARM:-off}\"" in t

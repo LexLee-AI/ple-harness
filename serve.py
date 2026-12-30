@@ -17620,15 +17620,10 @@ class Agent:
         wd or getattr(getattr(self, "session", None), "workdir", "") or "", rel)
     reader = getattr(getattr(self, "session", None), "read_file", None)
     if not callable(reader):
-      # Legacy/local test sessions without a container reader: the production
-      # Session always provides read_file, so this is only the old local path.
-      try:
-        with open(path, "rb") as fh:
-          return fh.read(), "", False
-      except FileNotFoundError as exc:
-        return b"", str(exc)[:200], True
-      except Exception as exc:  # pylint: disable=broad-except
-        return b"", str(exc)[:200], False
+      # C2 production path must read from the task container.  A session
+      # without read_file is a contract violation: fail closed instead of
+      # touching the harness-local filesystem.
+      return b"", "session.read_file unavailable", False
     try:
       data = await reader(path)
       return bytes(data), "", False
