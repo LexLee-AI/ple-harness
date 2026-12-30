@@ -59,6 +59,7 @@ from typing import Any
 import openai
 import taskbridge
 import cfec
+import cfec_evidence
 
 
 def _first_env(*names: str) -> str:
@@ -6395,6 +6396,30 @@ CFEC_FINAL_MAX_BOUNCES = max(
 )
 CFEC_SPEC_FILE = "deliverable_spec.json"
 CFEC_REVAL_FILE = "cfec_revalidation.json"
+# P2-02 CFEC evidence layer: deterministic EvidenceIR over the task inputs, a
+# compact digest in the worker prompt, and a final traceability audit of the
+# delivered numbers.  Default OFF; ON/OFF control is pre-registered in
+# P2_GATE_PROTOCOL.md.  CFEC_EVIDENCE_TRACE=off|advisory|strict.
+CFEC_EVIDENCE_ENABLED = (
+    os.environ.get("CFEC_EVIDENCE_ENABLED", "0").strip().lower()
+    not in ("0", "false", "no", "off", "")
+)
+CFEC_EVIDENCE_TRACE = (
+    os.environ.get("CFEC_EVIDENCE_TRACE", "advisory").strip().lower() or "advisory"
+)
+if CFEC_EVIDENCE_TRACE not in ("off", "advisory", "strict"):
+  CFEC_EVIDENCE_TRACE = "advisory"
+CFEC_EVIDENCE_PROMPT_CHARS = max(
+    600, int(os.environ.get("CFEC_EVIDENCE_PROMPT_CHARS", "2200") or "2200")
+)
+CFEC_EVIDENCE_FILE = "cfec_evidence_ir.json"
+CFEC_EVIDENCE_AUDIT_FILE = "cfec_evidence_audit.json"
+# Optional full IFC schema/EXPRESS validation via ifcopenshell when installed.
+# Default OFF keeps results identical on lean CI images (static subset only).
+CFEC_IFC_EXPRESS = (
+    os.environ.get("CFEC_IFC_EXPRESS", "0").strip().lower()
+    in ("1", "true", "yes", "on")
+)
 BIT_CFEC = 256
 HC_CONTRACT_FILE = "contract.json"
 HC_REGISTER_FILE = "register_check.json"
@@ -13386,6 +13411,9 @@ class Agent:
     self.cfec_bounces = 0
     self.cfec_pass = False
     self.cfec_last_round = -1
+    # P2-02 evidence layer state (EvidenceIR + final traceability audit)
+    self.cfec_evidence: dict[str, Any] | None = None
+    self.cfec_evidence_audit: dict[str, Any] | None = None
 
   def state_line(self) -> str:
     """One-line summary of the bit ledger for harness-injected messages."""
@@ -16886,6 +16914,47 @@ class Agent:
       if CFEC_SKELETON_ENABLED and self.cfec_spec.get("status") == "compiled":
         pre = cfec.write_minimal_skeletons(self.cfec_spec, wd or ".")
       self.cfec_preflight = pre
+      if CFEC_EVIDENCE_ENABLED:
+        ev: dict[str, Any] = {}
+        try:
+          ev = cfec_evidence.build_evidence_ir(
+              wd or ".", spec=self.cfec_spec, instruction=instruction,
+              exclude_paths=[CFEC_SPEC_FILE, CFEC_REVAL_FILE, CFEC_EVIDENCE_FILE,
+                             CFEC_EVIDENCE_AUDIT_FILE])
+        except Exception as exc:  # pylint: disable=broad-except
+          ev = {
+              "schema_version": cfec_evidence.CFEC_EVIDENCE_SCHEMA,
+              "builder": "cfec-evidence-deterministic-v1",
+              "status": "failed",
+              "sources": [], "records": [], "conflicts": [], "gaps": [],
+              "coverage": {"obligations_total": 0, "obligations_supported": 0,
+                           "by_obligation": []},
+              "stats": {},
+              "errors": [{"code": "E_EVIDENCE_BUILD", "detail": str(exc)[:200]}],
+              "notes": {"deterministic": True, "model_used": False,
+                        "network_used": False, "task_name_branches": 0},
+          }
+        self.cfec_evidence = ev
+        try:
+          await self.write_state(
+              CFEC_EVIDENCE_FILE,
+              json.dumps(ev, ensure_ascii=False)[:480000])
+        except Exception:  # pylint: disable=broad-except
+          pass
+        est = ev.get("stats") or {}
+        await self.session.log(
+            "cfec evidence: status=%s sources=%s records=%s quantities=%s "
+            "conflicts=%s gaps=%s coverage=%s/%s evidence_sources=%s "
+            "evidence_records=%s evidence_conflicts=%s evidence_gaps=%s "
+            "evidence_ir_sha256=%s builder_used=false builder_errors=0" % (
+                ev.get("status"), est.get("sources"), est.get("records"),
+                est.get("quantities"), est.get("conflicts"), est.get("gaps"),
+                est.get("obligations_supported"), est.get("obligations_total"),
+                est.get("sources"), est.get("records"), est.get("conflicts"),
+                est.get("gaps"), ev.get("ir_sha256") or ""))
+        dg = cfec_evidence.evidence_digest(ev, CFEC_EVIDENCE_PROMPT_CHARS)
+        if dg:
+          self.messages.append({"role": "user", "content": dg})
       st = self.cfec_spec.get("stats") or {}
       await self.session.log(
           "cfec spec: status=%s files=%s obligations=%s checkable=%s errors=%s "
@@ -16978,6 +17047,7 @@ class Agent:
       res = cfec.revalidate_deliverable_spec(
           self.cfec_spec, snap or {}, workdir=wd,
           validate_contract_fn=validate_contract, base_contract=base)
+      res = await self.cfec_evidence_check(res, snap or {}, wd)
       self.cfec_revalidation = res
       await self.write_state(
           CFEC_REVAL_FILE,
@@ -16991,6 +17061,72 @@ class Agent:
     except Exception as exc:  # pylint: disable=broad-except
       await self.session.log(f"cfec revalidate failed ({str(exc)[:160]})")
       return False, ["CFEC_REVALIDATOR_ERROR: " + str(exc)[:120]], {}
+
+  async def cfec_evidence_check(self, res: dict[str, Any], snap: dict[str, Any],
+                                wd: str) -> dict[str, Any]:
+    """P2-02: trace final delivered numbers to the EvidenceIR and merge defects.
+
+    Only runs when the evidence layer is enabled and the spec compiled.  In
+    `advisory` mode untraced values/conflicts are reported in the state and log
+    but do not fail the gate; `strict` mode turns them into concrete defects.
+    """
+    if not CFEC_EVIDENCE_ENABLED or CFEC_EVIDENCE_TRACE == "off":
+      return res
+    if (self.cfec_spec or {}).get("status") != "compiled":
+      return res
+    if not (self.cfec_evidence or {}).get("records"):
+      # No evidence records: tracing would flag every delivered number.  Keep
+      # the gate exactly as P2-01 left it and say so in the state.
+      res["evidence"] = {
+          "ok": None, "strict": CFEC_EVIDENCE_TRACE == "strict",
+          "stats": {}, "traced_values": 0,
+          "evidence_status": (self.cfec_evidence or {}).get("status") or "missing",
+      }
+      res["evidence_advisory"] = [
+          "EVIDENCE_SKIPPED: no evidence records extracted; number trace not enforced"]
+      await self.session.log(
+          "cfec evidence: skipped trace (no records; status=%s)" % (
+              (self.cfec_evidence or {}).get("status") or "missing"))
+      return res
+    try:
+      audit = cfec_evidence.audit_final(
+          self.cfec_spec, snap or {}, self.cfec_evidence,
+          workdir=wd, strict=(CFEC_EVIDENCE_TRACE == "strict"),
+          express=CFEC_IFC_EXPRESS)
+    except Exception as exc:  # pylint: disable=broad-except
+      audit = {
+          "schema_version": cfec_evidence.CFEC_EVIDENCE_AUDIT_SCHEMA,
+          "ok": False, "strict": CFEC_EVIDENCE_TRACE == "strict",
+          "defects": [], "advisory": [
+              "CFEC_EVIDENCE_AUDIT_ERROR: " + str(exc)[:160]],
+          "untraced_values": [], "traced_values": 0, "ifc": {},
+          "evidence_status": (self.cfec_evidence or {}).get("status") or "missing",
+          "stats": {}, "model_used": False,
+      }
+    self.cfec_evidence_audit = audit
+    try:
+      await self.write_state(
+          CFEC_EVIDENCE_AUDIT_FILE,
+          json.dumps(audit, ensure_ascii=False)[:240000])
+    except Exception:  # pylint: disable=broad-except
+      pass
+    defects = list(res.get("defects") or [])
+    for d in audit.get("defects") or []:
+      if d not in defects:
+        defects.append(d)
+    res["defects"] = defects
+    res["ok"] = bool(res.get("ok")) and not (audit.get("defects") or [])
+    res["evidence"] = {
+        "ok": audit.get("ok"),
+        "strict": audit.get("strict"),
+        "stats": audit.get("stats"),
+        "traced_values": audit.get("traced_values"),
+        "evidence_status": audit.get("evidence_status"),
+    }
+    res["evidence_advisory"] = list(audit.get("advisory") or [])[:12]
+    await self.session.log(cfec_evidence.audit_summary(audit) +
+                           (" advisory=%s" % (audit.get("advisory") or [])[:3]))
+    return res
 
   async def cfec_gate(self) -> str:
     """Final artifact revalidation gate: pass, bounce, or skip."""

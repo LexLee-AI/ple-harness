@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_FILES = [str(ROOT / "cfec.py")]
+DEFAULT_FILES = [str(ROOT / "cfec.py"), str(ROOT / "cfec_evidence.py")]
 DEFAULT_SERVE = str(ROOT / "serve.py")
 TASK_CSV = ROOT / "analysis" / "criteria_breakdown.csv"
 
