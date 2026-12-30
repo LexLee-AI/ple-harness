@@ -60,6 +60,7 @@ import openai
 import taskbridge
 import cfec
 import cfec_evidence
+import cfec_budget
 
 
 def _first_env(*names: str) -> str:
@@ -6420,6 +6421,25 @@ CFEC_IFC_EXPRESS = (
     os.environ.get("CFEC_IFC_EXPRESS", "0").strip().lower()
     in ("1", "true", "yes", "on")
 )
+# P2-03: three-stage prompt budget, no-progress stop and metrics.  Default
+# OFF: without CFEC_BUDGET_ENABLED=1 the loop behaves exactly as before.
+CFEC_BUDGET_ENABLED = (
+    os.environ.get("CFEC_BUDGET_ENABLED", "0").strip().lower()
+    in ("1", "true", "yes", "on")
+)
+CFEC_BUDGET_COMPLETE_PROMPT = max(
+    1, int(os.environ.get("CFEC_BUDGET_COMPLETE_PROMPT", "2000000") or "2000000"))
+CFEC_BUDGET_REPAIR_PROMPT = max(
+    1, int(os.environ.get("CFEC_BUDGET_REPAIR_PROMPT", "5000000") or "5000000"))
+CFEC_BUDGET_HARD_PROMPT = max(
+    1, int(os.environ.get("CFEC_BUDGET_HARD_PROMPT", "10000000") or "10000000"))
+CFEC_BUDGET_HARD_NOMINAL = max(
+    0.0, float(os.environ.get("CFEC_BUDGET_HARD_NOMINAL", "30") or "30"))
+CFEC_BUDGET_PROMPT_USD_PER_MTOK = max(
+    0.0, float(os.environ.get("CFEC_BUDGET_PROMPT_USD_PER_MTOK", "3") or "3"))
+CFEC_BUDGET_COMPLETION_USD_PER_MTOK = max(
+    0.0, float(os.environ.get("CFEC_BUDGET_COMPLETION_USD_PER_MTOK", "15") or "15"))
+CFEC_METRICS_FILE = "cfec_metrics.json"
 BIT_CFEC = 256
 HC_CONTRACT_FILE = "contract.json"
 HC_REGISTER_FILE = "register_check.json"
@@ -13414,6 +13434,17 @@ class Agent:
     # P2-02 evidence layer state (EvidenceIR + final traceability audit)
     self.cfec_evidence: dict[str, Any] | None = None
     self.cfec_evidence_audit: dict[str, Any] | None = None
+    # P2-03 budget/metrics tracker: stage machine, no-progress stop, metrics.
+    self.cfec_budget = cfec_budget.BudgetTracker(
+        enabled=CFEC_BUDGET_ENABLED,
+        complete_at=CFEC_BUDGET_COMPLETE_PROMPT,
+        repair_at=CFEC_BUDGET_REPAIR_PROMPT,
+        hard_prompt=CFEC_BUDGET_HARD_PROMPT,
+        hard_nominal=CFEC_BUDGET_HARD_NOMINAL,
+        prompt_usd_per_mtok=CFEC_BUDGET_PROMPT_USD_PER_MTOK,
+        completion_usd_per_mtok=CFEC_BUDGET_COMPLETION_USD_PER_MTOK,
+    )
+    self._cfec_budget_stop_logged = False
 
   def state_line(self) -> str:
     """One-line summary of the bit ledger for harness-injected messages."""
@@ -13521,6 +13552,13 @@ class Agent:
     # head: the text of an answer cut off at the output limit
     nudges, head = 0, ""
     while True:
+      if CFEC_BUDGET_ENABLED:
+        _stop, _why = self.cfec_budget.should_stop()
+        if _stop:
+          await self.cfec_budget_stop(_why)
+          return await self.finish_with_plan_only_marker(
+              "CFEC budget stop (%s); delivering the current state." % _why,
+              "run_finish_cfec_budget")
       if HARDCHECK_ENABLED and HC_ROUNDS > 0 and not self.convergence:
         # P1-38 / R194 A.2: once hc has PASSED, a soft token/time threshold
         # must not drag the normal completion path (e.g. the final-answer
@@ -13612,6 +13650,7 @@ class Agent:
       except CutOff:
         return await self.finish_with_plan_only_marker(
             "Time is almost up.", "run_finish_cutoff")
+      await self.cfec_budget_tick()
       left = self.session.time_left()  # a long completion can use up minutes
       if TOKEN_BUDGET and self.total_tokens >= TOKEN_BUDGET:
         return await self.finish_with_plan_only_marker(
@@ -16897,6 +16936,61 @@ class Agent:
   # --------------------------------------------------------------------
   # P2-01 CFEC (Contract-First Evidence Compiler) hooks
   # --------------------------------------------------------------------
+  # -- P2-03 budget / no-progress / metrics ------------------------------
+  async def cfec_budget_tick(self) -> None:
+    """Advance the three-stage budget after each model reply (no-op when OFF)."""
+    if not CFEC_BUDGET_ENABLED:
+      return
+    try:
+      ev = self.cfec_budget.evaluate(
+          int(getattr(self, "cum_prompt_tokens", 0) or 0),
+          int(getattr(self, "cum_completion_tokens", 0) or 0))
+      if ev["changed"]:
+        await self.session.log(
+            "cfec budget: stage=%s prompt_tokens=%d nominal_cost=%.4f" % (
+                ev["stage"], int(getattr(self, "cum_prompt_tokens", 0) or 0),
+                ev["nominal_cost"]))
+        await self.cfec_write_metrics()
+      if ev.get("prompt"):
+        self.messages.append({"role": "user", "content": ev["prompt"]})
+      if ev.get("stop") and not self._cfec_budget_stop_logged:
+        self._cfec_budget_stop_logged = True
+        await self.session.log("budget_hard_stop reason=%s %s" % (
+            ev.get("reason"), self.cfec_budget.log_line(
+                getattr(self, "cum_prompt_tokens", 0),
+                getattr(self, "cum_completion_tokens", 0))))
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.session.log("cfec budget tick failed (%s)" % str(exc)[:120])
+
+  async def cfec_write_metrics(self) -> None:
+    """Persist cfec_metrics.json (only when the budget switch is ON)."""
+    if not CFEC_BUDGET_ENABLED:
+      return
+    try:
+      payload = self.cfec_budget.metrics(
+          prompt_tokens=int(getattr(self, "cum_prompt_tokens", 0) or 0),
+          completion_tokens=int(getattr(self, "cum_completion_tokens", 0) or 0),
+          cfec_enabled=bool(CFEC_ENABLED),
+          evidence_enabled=bool(CFEC_EVIDENCE_ENABLED),
+          cfec_bounces=int(getattr(self, "cfec_bounces", 0) or 0),
+          participation="budget")
+      await self.write_state(
+          CFEC_METRICS_FILE, json.dumps(payload, ensure_ascii=False)[:120000])
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.session.log("cfec metrics write failed (%s)" % str(exc)[:120])
+
+  async def cfec_budget_stop(self, why: str) -> None:
+    """Log the stop, persist final metrics, and wrap up gates once."""
+    await self.session.log("budget_hard_stop reason=%s %s" % (
+        why, self.cfec_budget.log_line(
+            getattr(self, "cum_prompt_tokens", 0),
+            getattr(self, "cum_completion_tokens", 0))))
+    await self.cfec_write_metrics()
+    try:
+      await self.wrap_up_gates()
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.session.log("cfec budget wrap_up failed (%s)" % str(exc)[:120])
+
   async def cfec_init(self) -> None:
     """Compile the DeliverableSpec, write it, and lay the early skeleton."""
     try:
@@ -16969,6 +17063,8 @@ class Agent:
           "role": "user",
           "content": cfec.worker_prompt(self.cfec_spec, pre),
       })
+      self.cfec_budget.mark_skeleton()
+      await self.cfec_write_metrics()
     except Exception as exc:  # pylint: disable=broad-except
       await self.session.log(f"cfec init failed ({str(exc)[:160]})")
 
@@ -17137,6 +17233,23 @@ class Agent:
     if self.cfec_pass and self.cfec_last_round == self.tool_rounds:
       return "pass"
     ok, defects, res = await self.cfec_final_check()
+    if CFEC_BUDGET_ENABLED:
+      obs = self.cfec_budget.observe(defects, res.get("final_artifact_sha256") or "")
+      if ok:
+        self.cfec_budget.mark_valid_artifact()
+      st = (self.cfec_spec or {}).get("stats") or {}
+      _checked = int(res.get("checked_obligations") or 0)
+      _failed = int(res.get("failed_obligations") or 0)
+      self.cfec_budget.obligations_total = int(
+          st.get("obligations") or _checked or 0)
+      self.cfec_budget.obligations_covered = max(0, _checked - _failed)
+      await self.cfec_write_metrics()
+      if obs.get("no_progress_stop"):
+        await self.session.log(
+            "no_progress_stop round=%d defects=%d hash=%s" % (
+                obs.get("stagnant_rounds"), obs.get("defects"),
+                (obs.get("hash") or "")[:16]))
+        return "pass"
     if ok:
       self.cfec_pass = True
       self.cfec_last_round = self.tool_rounds
@@ -20051,6 +20164,8 @@ class Agent:
     Returns:
       The final summary text, falling back to `self.session.final_message`.
     """
+    if CFEC_BUDGET_ENABLED:
+      await self.cfec_write_metrics()
     self.messages.append({
         "role": "user",
         "content": (
