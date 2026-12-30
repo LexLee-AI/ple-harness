@@ -1,6 +1,6 @@
 # Cross-model comparison — Wave 1 draft (assist, 2026-12-20 09:40Z)
 
-Status: **incorporated into `writeup/WRITEUP.md` v6.8 §6 "Cross-model comparison" as the six-task comparison table** (Stage 1 rubric standard 3); source numbers unchanged. NOTE: `cross_model_draft.md` remains the source draft; the final wording lives in `WRITEUP.md`/`KAGGLE_PACK.md`.
+Status: **incorporated into `writeup/WRITEUP.md` v6.9 §6 "Cross-model comparison" as the six-task comparison table** (Stage 1 rubric standard 3); source numbers unchanged. NOTE: `cross_model_draft.md` remains the source draft; the final wording lives in `WRITEUP.md`/`KAGGLE_PACK.md`.
 Note (09:50Z): `agent/v4-serve` tip is now **`6c84168`** (PR #58 / Q-007 merged 09:23Z); Q3–Q5 dispatch uses that tip (see `runs/v4/qwen_q3_q5_dispatch.md`). Word counts fixed per QA P3: §3.1 = 177 words, §3.2 = 89 words.
 Source data: qwen replay runs `50578229094` (Q1) + `50588396248` (Q1B), judged with `qa/accept_run.py` v1.4.1 (`agent/qa@5e20a1d`).
 All `$` are **nominal list-price accounting** ($3/M prompt, $15/M completion); real cash spend = $0 (free NVIDIA Build key + GitHub Actions + Kaggle).
