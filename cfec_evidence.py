@@ -1918,6 +1918,53 @@ def audit_final(spec: dict[str, Any], snap: dict[str, Any], ir: dict[str, Any] |
     }
 
 
+IFC_FINAL_CANDIDATES = ("output/model.ifc",)
+CFEC_IFC_FINAL_SCHEMA = "cfec-ifc-final-audit/1"
+# Auditable validator identity: bump when revalidate_ifc_text rules change so a
+# C1 record can prove which rule set produced the defect list.
+CFEC_IFC_VALIDATOR = "cfec_evidence.revalidate_ifc_text"
+CFEC_IFC_VALIDATOR_VERSION = "revalidate_ifc_text/1"
+
+
+def audit_ifc_artifact(path: str, *, workdir: str = "",
+                       express: bool = False) -> dict[str, Any]:
+    """P2-05: revalidate one delivered IFC artifact and record auditable evidence.
+
+    Returns artifact sha256, the validator function name, raw defect codes and
+    the static baseline result so a C1 record can show exactly what ran.
+    """
+    full = path if os.path.isabs(path) else os.path.join(workdir or "", path)
+    data = open(full, "rb").read()
+    body = data.decode("latin1", "replace")
+    res = revalidate_ifc_text(body)
+    defects = ["CFEC_IFC_ARTIFACT: %s in `%s`" % (d, path)
+               for d in res.get("defects") or []]
+    express_info: dict[str, Any] = {"enabled": bool(express)}
+    if express:
+        ex = ifc_express_validate(body)
+        express_info.update({"available": ex.get("available"),
+                             "count": ex.get("count", 0)})
+        for e in ex.get("errors") or []:
+            defects.append("CFEC_IFC_EXPRESS: %s in `%s`" % (e, path))
+    return {
+        "schema_version": CFEC_IFC_FINAL_SCHEMA,
+        "ok": not defects,
+        "path": path,
+        "artifact_sha256": hashlib.sha256(data).hexdigest(),
+        "size": len(data),
+        "validator": CFEC_IFC_VALIDATOR,
+        "validator_version": CFEC_IFC_VALIDATOR_VERSION,
+        "trigger": ("output/model.ifc present AND CFEC_EVIDENCE_ENABLED=1 "
+                    "AND spec.status=compiled"),
+        "defects": defects,
+        "codes": list(res.get("defects") or []),
+        "baseline_ok": bool(res.get("ok")),
+        "stats": res.get("stats") or {},
+        "express": express_info,
+        "model_used": False,
+    }
+
+
 def audit_summary(res: dict[str, Any]) -> str:
     st = (res or {}).get("stats") or {}
     return ("evidence audit: ok=%s strict=%s traced=%s untraced=%s conflicts=%s" % (
