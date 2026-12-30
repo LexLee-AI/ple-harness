@@ -41,9 +41,55 @@ validate_contract = serve.validate_contract
 # per frozen defect id.  It never writes task answers or reads task data.
 # ===========================================================================
 
-def _c2_sha_tree(root: str) -> str:
-  """sha256 over (relative path, file sha256) of a fixture tree."""
+def _c2_zip_digest(raw: bytes, depth: int = 0) -> str | None:
+  """Content digest of a zip/docx/xlsx, recursively normalizing nested zips."""
+  try:
+    h = hashlib.sha256()
+    with zipfile.ZipFile(io.BytesIO(raw)) as z:
+      for name in sorted(z.namelist()):
+        data = z.read(name)
+        if name.lower() == "docprops/core.xml":
+          data = re.sub(
+              rb"<dcterms:(created|modified)[^>]*>[^<]*</dcterms:\1>",
+              rb"<dcterms:\1>NORMALIZED</dcterms:\1>", data)
+          data = re.sub(rb"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ",
+                        b"<TIMESTAMP>", data)
+        if depth < 2 and name.lower().endswith((".zip", ".docx", ".xlsx")):
+          nested = _c2_zip_digest(data, depth + 1)
+          if nested:
+            data = b"nested-zip:" + nested.encode()
+        h.update(name.encode("utf-8", "replace") + b"\0")
+        h.update(hashlib.sha256(data).digest())
+    return h.hexdigest()
+  except Exception:  # pylint: disable=broad-except
+    return None
+
+
+def _c2_canonical_bytes(path: str) -> tuple[str, int]:
+  """Stable file digest: zip members sorted, Office core timestamps normalized.
+
+  docx/xlsx/zip rewrites by openpyxl/zipfile change ZIP metadata and
+  docProps/core.xml timestamps even for identical logical content.  The ledger
+  hash must audit content, not wall-clock, or every second run changes rows.
+  """
+  try:
+    raw = open(path, "rb").read()
+  except OSError:
+    return "<unreadable>", 0
+  low = path.lower()
+  if low.endswith((".zip", ".docx", ".xlsx")):
+    digest = _c2_zip_digest(raw)
+    if digest:
+      return digest, len(raw)
+  norm = re.sub(rb"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ",
+                b"<TIMESTAMP>", raw)
+  return hashlib.sha256(norm).hexdigest(), len(raw)
+
+
+def _c2_sha_tree(root: str) -> tuple[str, list[dict[str, Any]]]:
+  """sha256 over (relative path, canonical file sha256) + per-file manifest."""
   h = hashlib.sha256()
+  manifest: list[dict[str, Any]] = []
   for base, dirs, files in os.walk(root):
     dirs.sort()
     for fn in sorted(files):
@@ -51,13 +97,10 @@ def _c2_sha_tree(root: str) -> str:
       rel = os.path.relpath(fp, root).replace(os.sep, "/")
       if rel.startswith("_c2_"):
         continue
-      h.update(rel.encode("utf-8") + b"\0")
-      try:
-        with open(fp, "rb") as f:
-          h.update(hashlib.sha256(f.read()).digest())
-      except OSError:
-        h.update(b"<unreadable>")
-  return h.hexdigest()
+      digest, size = _c2_canonical_bytes(fp)
+      h.update(rel.encode("utf-8") + b"\0" + digest.encode())
+      manifest.append({"path": rel, "sha256": digest, "size": size})
+  return h.hexdigest(), manifest
 
 
 def _c2_probe(wd: str, deliverables: list[str]) -> dict[str, Any]:
@@ -224,7 +267,15 @@ def _c2_check_wind(wd: str) -> tuple[list[str], list[dict[str, Any]]]:
   res = cfec.revalidate_deliverable_spec(
       spec, snap, workdir=wd, validate_contract_fn=validate_contract,
       base_contract=base)
-  return list(res.get("defects") or []), list(res.get("obligation_results") or [])
+  defects = list(res.get("defects") or [])
+  obligations = list(res.get("obligation_results") or [])
+  if defects and not any(str(o.get("id")) == "base:contract"
+                         and str(o.get("status")) == "fail"
+                         for o in obligations):
+    obligations.append({
+        "id": "base:contract", "kind": "contract", "status": "fail",
+        "detail": "; ".join(defects)[:400]})
+  return defects, obligations
 
 
 def _c2_check_mep(wd: str) -> tuple[list[str], list[dict[str, Any]]]:
@@ -330,9 +381,9 @@ def _c2_mutate(task: str, defect_id: str, wd: str) -> None:
       with open(p, "wb") as f:
         f.write(buf.getvalue())
     elif defect_id == "SOL-10":
-      data = open(p, "rb").read()
+      # Fixed synthetic truncated PK header: stable across runs, still bad docx.
       with open(p, "wb") as f:
-        f.write(data[:100])
+        f.write(b"PK\x03\x04" + b"\0" * 96)
     return
   if task == "data-hall-mep-routing-offset":
     sol = os.path.join(wd, "output", "solution.py")
@@ -478,7 +529,7 @@ _C2_EXPECTED = {
     "MEP-06": "E_IFC_GUID", "MEP-07": "E_IFC_NO_PLACEMENT",
     "MEP-08": "E_IFC_SOLID", "MEP-09": "E_IFC_POINT",
     "MEP-10": "E_IFC_UNIT",
-    "WIND-01": "CFEC_MISSING_ARCHIVE", "WIND-02": "CFEC_ARCHIVE_ROOT_MISMATCH",
+    "WIND-01": "CFEC_MISSING_ARCHIVE", "WIND-02": ["CFEC_ARCHIVE_ROOT_MISMATCH", "CFEC_ARCHIVE_EXTRA_MEMBER"],
     "WIND-03": "CFEC_BAD_ARCHIVE", "WIND-04": "CFEC_BAD_PDF",
     "WIND-05": "CFEC_BAD_DXF", "WIND-06": "C_EMPTY_MEMO",
     "WIND-07": "CFEC_MISSING_SHEET", "WIND-08": "CFEC_MISSING_COLUMN",
@@ -486,9 +537,19 @@ _C2_EXPECTED = {
 }
 
 
-def _c2_matched(expected: str, defects: list[str]) -> bool:
-  alias = expected.replace("CFEC_", "C_")
-  return any(expected in d or alias in d for d in defects)
+def _c2_matched(expected: str | list[str], defects: list[str]) -> bool:
+  exp = expected if isinstance(expected, list) else [expected]
+  if not exp:
+    return False
+  for code in exp:
+    alias = code.replace("CFEC_", "C_")
+    if not any(code in d or alias in d for d in defects):
+      return False
+  return True
+
+
+def _c2_expected_list(expected: str | list[str]) -> list[str]:
+  return list(expected) if isinstance(expected, list) else [expected]
 
 
 def run_ledger(code_commit: str = "") -> dict[str, Any]:
@@ -515,6 +576,7 @@ def run_ledger(code_commit: str = "") -> dict[str, Any]:
           defects = ["C2_LEDGER_ERROR: " + str(exc)[:200]]
           obligations = []
         expected = _C2_EXPECTED.get(defect_id, "")
+        expected_codes = _c2_expected_list(expected) if expected else []
         matched = _c2_matched(expected, defects) if expected else False
         category, field, value, ob_id = _C2_META.get(
             defect_id, ("", "", "", ""))
@@ -522,6 +584,10 @@ def run_ledger(code_commit: str = "") -> dict[str, Any]:
                       if str(o.get("status")) == "fail"
                       and str(o.get("id") or "") == ob_id]
         actual_ob = str(failed_obs[0].get("id")) if failed_obs else ob_id
+        contract_errors = (list(defects) if ob_id.startswith("base:")
+                           else [])
+        obligation_binding = ("declared" if failed_obs else
+                              ("contract_error" if contract_errors else "none"))
         if task == "solar-witness-test-package":
           stack = ["HC_PROBE_PY", "cfec.revalidate_deliverable_spec"]
         elif task == "data-hall-mep-routing-offset":
@@ -530,6 +596,7 @@ def run_ledger(code_commit: str = "") -> dict[str, Any]:
         else:
           stack = ["HC_PROBE_PY", "cfec.revalidate_deliverable_spec",
                    "serve.validate_contract"]
+        tree_sha, tree_manifest = _c2_sha_tree(wd)
         rows.append({
             "defect_id": defect_id,
             "task": task,
@@ -538,11 +605,18 @@ def run_ledger(code_commit: str = "") -> dict[str, Any]:
             "injected_value": value,
             "validator_stack": stack,
             "matched_obligation_id": actual_ob,
-            "expected_code": expected,
+            "failed_obligations": failed_obs,
+            "failed_obligations_all": [o for o in obligations
+                                       if str(o.get("status")) == "fail"],
+            "contract_errors": contract_errors,
+            "obligation_binding": obligation_binding,
+            "expected_code": (expected_codes[0] if expected_codes else ""),
+            "expected_codes": expected_codes,
             "actual_defects": defects,
             "matched": matched,
             "detected": matched,
-            "temp_dir_sha256": _c2_sha_tree(wd),
+            "temp_dir_sha256": tree_sha,
+            "temp_dir_manifest": tree_manifest,
             "baseline_ok": baseline_ok,
             "notes": "neutral injection; baseline_ok=%s; actual_defects=%d" % (
                 baseline_ok, len(defects)),
@@ -551,6 +625,17 @@ def run_ledger(code_commit: str = "") -> dict[str, Any]:
   finally:
     shutil.rmtree(root, ignore_errors=True)
   found = sum(1 for r in rows if r["matched"])
+  baseline_all = all(bool(r.get("baseline_ok")) for r in rows)
+  ledger_errors = [r["defect_id"] for r in rows
+                   if any("C2_LEDGER_ERROR" in d
+                          for d in (r.get("actual_defects") or []))]
+  pass_ok = bool(found >= 27 and baseline_all and not ledger_errors
+                 and len(rows) == 30)
+  chain = hashlib.sha256(json.dumps(
+      [[r.get("defect_id"),
+        [[m.get("path"), m.get("sha256")] for m in (r.get("temp_dir_manifest") or [])]]
+       for r in rows],
+      sort_keys=True, ensure_ascii=False).encode()).hexdigest()
   return {
       "schema_version": "c2-defect-ledger/1",
       "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -558,7 +643,16 @@ def run_ledger(code_commit: str = "") -> dict[str, Any]:
       "total": len(rows),
       "matched": found,
       "pass_threshold": 27,
-      "pass": found >= 27,
+      "baseline_ok_all": baseline_all,
+      "c2_ledger_errors": ledger_errors,
+      "pass_conditions": {
+          "matched_ge_27": found >= 27,
+          "baseline_ok_all": baseline_all,
+          "no_c2_ledger_error": not ledger_errors,
+          "total_30": len(rows) == 30,
+      },
+      "pass": pass_ok,
+      "temp_dir_manifest_sha256": chain,
       "rows": rows,
   }
 

@@ -24,8 +24,9 @@ import sys
 from typing import Any
 
 MARK_RE = re.compile(
-    r"^CFEC_STATE_JSON_BEGIN name=(?P<name>\S+) sha256=(?P<sha>[0-9a-f]{64}) "
-    r"size=(?P<size>\d+) chunks=(?P<chunks>\d+) seq=(?P<seq>\d+)/(?P<total>\d+) "
+    r"^(?:harness: )?CFEC_STATE_JSON_BEGIN name=(?P<name>\S+) "
+    r"sha256=(?P<sha>[0-9a-f]{64}) size=(?P<size>\d+) "
+    r"chunks=(?P<chunks>\d+) seq=(?P<seq>\d+)/(?P<total>\d+) "
     r"b64=(?P<b64>[A-Za-z0-9+/=]+) CFEC_STATE_JSON_END$")
 
 
@@ -33,15 +34,23 @@ class StateLogError(Exception):
   pass
 
 
-def _choose(groups: dict[str, dict[str, Any]]) -> tuple[str, dict[str, Any]]:
-  """Returns the latest complete marker group for one state file."""
-  complete = [(meta.get("last", -1), sha, meta)
-              for sha, meta in groups.items()
-              if meta["chunks"] and len(meta["parts"]) == meta["chunks"]]
-  if not complete:
-    raise StateLogError("incomplete marker chunks for %s" % next(iter(groups)))
-  complete.sort(key=lambda x: x[0])
-  _, sha, meta = complete[-1]
+def _choose(by_sha: dict[str, list[dict[str, Any]]]) -> tuple[str, dict[str, Any]]:
+  """Returns the latest marker group, failing if it is incomplete.
+
+  A newer incomplete group must never fall back to an older complete one: the
+  writer only re-emits a file when its bytes changed, so an incomplete newest
+  group means the log was truncated or interleaved and the export is untrusted.
+  """
+  groups = [(meta.get("last", -1), sha, meta)
+            for sha, runs in by_sha.items() for meta in runs]
+  if not groups:
+    raise StateLogError("no marker groups")
+  groups.sort(key=lambda x: x[0])
+  _, sha, meta = groups[-1]
+  if len(meta["parts"]) != meta["chunks"]:
+    raise StateLogError(
+        "incomplete latest marker group for %s: %d/%d chunks" % (
+            sha, len(meta["parts"]), meta["chunks"]))
   b64 = "".join(meta["parts"][i] for i in range(meta["chunks"]))
   try:
     data = base64.b64decode(b64, validate=True)
@@ -53,12 +62,22 @@ def _choose(groups: dict[str, dict[str, Any]]) -> tuple[str, dict[str, Any]]:
   got = hashlib.sha256(data).hexdigest()
   if got != sha:
     raise StateLogError("sha256 mismatch for %s: %s" % (sha, got))
+  try:
+    json.loads(data.decode("utf-8"))
+  except Exception as exc:  # pylint: disable=broad-except
+    raise StateLogError("invalid JSON for %s: %s" % (sha, str(exc)[:120]))
   return sha, {"data": data, "size": meta["size"], "chunks": meta["chunks"]}
 
 
 def parse_log(path: str) -> dict[str, dict[str, Any]]:
-  """Parses one agent log; returns state_name -> {sha,data,size,chunks}."""
-  groups: dict[str, dict[str, dict[str, Any]]] = {}
+  """Parses one agent log; returns state_name -> {sha,data,size,chunks}.
+
+  Real evaluator logs prefix each `session.log` line with `harness: `; the
+  regex accepts exactly that optional prefix.  Duplicate or out-of-order
+  chunks, inconsistent metadata, unknown names and non-JSON payloads all fail
+  closed.
+  """
+  groups: dict[str, dict[str, list[dict[str, Any]]]] = {}
   with open(path, encoding="utf-8", errors="replace") as f:
     for lineno, line in enumerate(f):
       line = line.rstrip("\n")
@@ -72,20 +91,27 @@ def parse_log(path: str) -> dict[str, dict[str, Any]]:
       seq, total = int(m.group("seq")), int(m.group("total"))
       if chunks < 1 or total != chunks or not 0 <= seq < chunks:
         raise StateLogError("%s:%d bad chunk index" % (path, lineno + 1))
-      by_sha = groups.setdefault(name, {})
-      meta = by_sha.setdefault(sha, {"size": size, "chunks": chunks,
-                                     "parts": {}, "last": lineno})
+      if name not in EXPECTED_STATE_FILES:
+        raise StateLogError("unexpected state file name: %s" % name)
+      runs = groups.setdefault(name, {}).setdefault(sha, [])
+      if not runs:
+        meta = {"size": size, "chunks": chunks, "parts": {}, "last": lineno}
+        runs.append(meta)
+      else:
+        meta = runs[-1]
       if meta["size"] != size or meta["chunks"] != chunks:
         raise StateLogError("%s:%d inconsistent marker metadata" % (
             path, lineno + 1))
+      if seq in meta["parts"]:
+        raise StateLogError("%s:%d duplicate chunk seq=%d" % (
+            path, lineno + 1, seq))
+      if seq != len(meta["parts"]):
+        raise StateLogError("%s:%d out-of-order chunk seq=%d expected=%d" % (
+            path, lineno + 1, seq, len(meta["parts"])))
       meta["parts"][seq] = m.group("b64")
       meta["last"] = lineno
   out: dict[str, dict[str, Any]] = {}
   for name, by_sha in groups.items():
-    if name not in (
-        "cfec_revalidation.json", "cfec_grader.json",
-        "cfec_metrics.json", "cfec_ifc_final.json"):
-      raise StateLogError("unexpected state file name: %s" % name)
     sha, rec = _choose(by_sha)
     out[name] = {"sha256": sha, **rec}
   return out
@@ -112,14 +138,17 @@ def _trial_gate(enabled: bool, files: dict[str, Any],
 
 def _trial_manifest(trial: str, log: str, files: dict[str, Any],
                     errors: list[str], announced: bool,
-                    marker_seen: bool) -> dict[str, Any]:
-  enabled = bool(announced or marker_seen or errors)
+                    marker_seen: bool, expected_arm: str = "auto") -> dict[str, Any]:
+  actual = bool(announced or marker_seen or errors)
+  enabled = bool(actual or expected_arm == "on")
   export_ok, missing, gate_errors = _trial_gate(enabled, files, errors)
   return {
       "schema_version": "c2-cfec-state-manifest/1",
       "trial": trial,
       "log": log,
-      "enabled_marker": enabled,
+      "enabled_marker": actual,
+      "expected_arm": expected_arm,
+      "files_found": len(files),
       "files": files,
       "export_ok": export_ok,
       "missing": missing,
@@ -127,7 +156,7 @@ def _trial_manifest(trial: str, log: str, files: dict[str, Any],
   }
 
 
-def extract(runs_dir: str, out_dir: str) -> dict[str, Any]:
+def extract(runs_dir: str, out_dir: str, arm: str = "auto") -> dict[str, Any]:
   logs = sorted(glob.glob(os.path.join(runs_dir, "**", "agent",
                                        "lex-ple-harness.txt"),
                           recursive=True))
@@ -135,6 +164,7 @@ def extract(runs_dir: str, out_dir: str) -> dict[str, Any]:
       "schema_version": "c2-cfec-state-manifest/1",
       "runs_dir": os.path.abspath(runs_dir),
       "logs_found": len(logs),
+      "expected_arm": arm,
       "trials": {},
   }
   found = 0
@@ -169,13 +199,14 @@ def extract(runs_dir: str, out_dir: str) -> dict[str, Any]:
           "path": os.path.relpath(path, out_dir).replace(os.sep, "/"),
       }
     trial_man = _trial_manifest(
-        trial, source_log, files, errors, announced, marker_seen)
+        trial, source_log, files, errors, announced, marker_seen, arm)
     with open(os.path.join(trial_dir, "cfec_state_manifest.json"), "w",
               encoding="utf-8") as f:
       json.dump(trial_man, f, ensure_ascii=False, indent=2, sort_keys=True)
     manifest["trials"][trial] = {
         k: trial_man[k] for k in (
-            "log", "enabled_marker", "files", "export_ok", "missing", "errors")
+            "log", "enabled_marker", "expected_arm", "files_found",
+            "files", "export_ok", "missing", "errors")
     }
     found += len(files)
     for err in errors:
@@ -184,7 +215,18 @@ def extract(runs_dir: str, out_dir: str) -> dict[str, Any]:
   manifest["enabled_marker"] = announced_any
   trials = list(manifest["trials"].values())
   enabled_trials = [t for t in trials if t["enabled_marker"]]
-  if not enabled_trials:
+  if arm == "on" and not enabled_trials:
+    manifest["missing"] = list(EXPECTED_STATE_FILES)
+    manifest["errors"] = ["ON arm expected but no CFEC_STATE_ARTIFACTS=on "
+                          "announcement or marker was found"]
+    manifest["export_ok"] = False
+    manifest["status"] = "on_expected_missing"
+  elif arm == "off" and enabled_trials:
+    manifest["missing"] = []
+    manifest["errors"] = ["unexpected CFEC state markers in OFF arm"]
+    manifest["export_ok"] = False
+    manifest["status"] = "unexpected_on"
+  elif not enabled_trials:
     manifest["missing"] = []
     manifest["errors"] = []
     manifest["export_ok"] = True
@@ -217,16 +259,19 @@ def main(argv: list[str] | None = None) -> int:
   ap = argparse.ArgumentParser(description=__doc__)
   ap.add_argument("--runs-dir", required=True)
   ap.add_argument("--out", required=True)
+  ap.add_argument("--arm", choices=("auto", "on", "off"), default="auto",
+                  help="expected arm: on requires announcement/markers; off "
+                       "treats no markers as expected; auto infers")
   ap.add_argument("--require", action="store_true",
                   help="fail when no state files were extracted")
   args = ap.parse_args(argv)
-  manifest = extract(args.runs_dir, args.out)
+  manifest = extract(args.runs_dir, args.out, args.arm)
   print(json.dumps({"status": manifest.get("status"),
                     "export_ok": manifest.get("export_ok", False),
                     "files_found": manifest.get("files_found", 0),
                     "missing": manifest.get("missing", []),
                     "out": os.path.abspath(args.out)}, ensure_ascii=False))
-  if manifest.get("status") == "enabled_no_state":
+  if manifest.get("status") in ("enabled_no_state", "on_expected_missing"):
     return 3
   if manifest.get("errors"):
     return 2

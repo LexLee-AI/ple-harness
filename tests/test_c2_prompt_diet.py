@@ -1,0 +1,174 @@
+"""C2 R2: ON prompt diet is history hygiene; OFF is byte-identical."""
+import asyncio
+import copy
+import hashlib
+import json
+import os
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import serve  # noqa: E402
+
+
+class _Sess:
+    def __init__(self):
+        self.workdir = "/app/files/task"
+        self.files = {}
+        self.logs = []
+
+    async def read_file(self, path):
+        if path in self.files:
+            return self.files[path]
+        raise FileNotFoundError(path)
+
+    async def write_file(self, path, data):
+        self.files[path] = data if isinstance(data, bytes) else str(data).encode()
+
+    async def log(self, text):
+        self.logs.append(str(text))
+
+
+def _agent():
+    a = object.__new__(serve.Agent)
+    a.session = _Sess()
+    a.messages = []
+    a.hc_last = None
+    a.cfec_grader = None
+    a.hc_log = []
+    a.token_breakdown = []
+    a._prompt_spooled = {}
+    return a
+
+
+def _msgs():
+    big = "X" * 34000
+    out = "R" * 10000
+    return [
+        {"role": "system", "content": "system"},
+        {"role": "user", "content": "task"},
+        {"role": "assistant", "content": "", "tool_calls": [{
+            "id": "c1", "type": "function",
+            "function": {"name": "write_file",
+                         "arguments": json.dumps({"path": "output/solution.py",
+                                                  "content": big})}}]},
+        {"role": "tool", "tool_call_id": "c1", "content": out},
+        {"role": "assistant", "content": "", "tool_calls": [{
+            "id": "c2", "type": "function",
+            "function": {"name": "bash",
+                         "arguments": json.dumps({"command": "pytest -q"})}}]},
+        {"role": "tool", "tool_call_id": "c2", "content": "recent-1"},
+        {"role": "assistant", "content": "read"},
+        {"role": "tool", "tool_call_id": "c3", "content": "recent-2"},
+        {"role": "tool", "tool_call_id": "c4", "content": "recent-3"},
+        {"role": "tool", "tool_call_id": "c5", "content": "recent-4"},
+        {"role": "tool", "tool_call_id": "c6", "content": "recent-5"},
+        {"role": "tool", "tool_call_id": "c7", "content": "recent-6"},
+    ]
+
+
+@pytest.fixture(autouse=True)
+def _on(monkeypatch):
+    monkeypatch.setattr(serve, "CFEC_PROMPT_DIET_ENABLED", True)
+    monkeypatch.setattr(serve, "CFEC_PROMPT_KEEP_RECENT", 6)
+    monkeypatch.setattr(serve, "CFEC_PROMPT_COMPACT_AT_TOKENS", 1000000)
+
+
+def test_old_tool_args_elided_current_args_kept_and_result_spooled():
+    a = _agent()
+    msgs = _msgs()
+    latest_args = msgs[4]["tool_calls"][0]["function"]["arguments"]
+    asyncio.run(a._apply_prompt_diet(msgs))
+    old_args = msgs[2]["tool_calls"][0]["function"]["arguments"]
+    assert old_args.startswith("[elided tool args: tool=write_file")
+    assert "sha256=" in old_args and "original_chars=34045" in old_args
+    assert msgs[4]["tool_calls"][0]["function"]["arguments"] == latest_args
+    assert "output spooled" in msgs[3]["content"]
+    spooled = [p for p in a.session.files if "prompt_spool" in p]
+    assert spooled and a.session.files[spooled[0]].decode().startswith("R" * 100)
+
+
+def test_recent_tool_results_untouched():
+    a = _agent()
+    msgs = _msgs()
+    asyncio.run(a._apply_prompt_diet(msgs))
+    recent = [m for m in msgs if m.get("role") == "tool"][-6:]
+    assert len(recent) == 6
+    for m in recent:
+        assert m["content"].startswith("recent-")
+
+
+def test_duplicate_large_output_returns_unchanged_marker():
+    a = _agent()
+    msgs = _msgs()
+    dup = "D" * 9000
+    msgs[3]["content"] = dup
+    msgs[7]["content"] = dup
+    asyncio.run(a._apply_prompt_diet(msgs))
+    assert "unchanged sha256=" in msgs[7]["content"]
+
+
+def test_collapse_guard_message_is_preserved():
+    a = _agent()
+    msgs = _msgs()
+    guard = "[collapse guard]\n- output/solution.py\n" + "G" * 2000
+    msgs.insert(2, {"role": "user", "content": guard})
+    asyncio.run(a._apply_prompt_diet(msgs))
+    assert msgs[2]["content"] == guard
+
+
+def test_compact_threshold_truncates_old_tool_results():
+    a = _agent()
+    msgs = _msgs()
+    a._prompt_compact_at = 10
+    import serve as _s
+    old = _s.CFEC_PROMPT_COMPACT_AT_TOKENS
+    _s.CFEC_PROMPT_COMPACT_AT_TOKENS = 10
+    try:
+        asyncio.run(a._apply_prompt_diet(msgs))
+    finally:
+        _s.CFEC_PROMPT_COMPACT_AT_TOKENS = old
+    assert "output spooled" in msgs[3]["content"]
+
+
+def test_token_breakdown_components_and_file():
+    a = _agent()
+    msgs = _msgs()
+    reply = SimpleNamespace(usage=SimpleNamespace(
+        prompt_tokens=1234, completion_tokens=56, total_tokens=1290,
+        prompt_tokens_details=SimpleNamespace(cached_tokens=1000)))
+    asyncio.run(a._record_token_breakdown(msgs, reply, 7))
+    e = a.token_breakdown[0]
+    assert e["request_index"] == 7 and e["turn_index"] == 7
+    assert e["cum_prompt_tokens"] >= 0
+    c = e["components"]
+    assert c["system"] > 0 and c["task"] > 0
+    assert c["tool_results"] > 0 and c["tool_args"] > 0
+    assert c["cfec_evidence"] == 0
+    assert e["input_tokens"] == 1234 and e["cache_tokens"] == 1000
+    st = a.session.files.get(serve.CFEC_TOKEN_BREAKDOWN_FILE) or a.session.files.get(
+        os.path.join(serve.STATE_DIR, serve.CFEC_TOKEN_BREAKDOWN_FILE))
+    assert st and b"c2-token-breakdown/1" in st
+
+
+def test_off_is_byte_identical_and_no_side_effect(monkeypatch):
+    monkeypatch.setattr(serve, "CFEC_PROMPT_DIET_ENABLED", False)
+    a = _agent()
+    msgs = _msgs()
+    before = json.dumps(msgs, sort_keys=True)
+    out = asyncio.run(a._apply_prompt_diet(msgs))
+    assert out is msgs
+    assert json.dumps(msgs, sort_keys=True) == before
+    assert a.session.files == {} and a.token_breakdown == []
+
+
+def test_aux_round_cap_refuses_extra(monkeypatch):
+    monkeypatch.setattr(serve, "CFEC_PROMPT_AUX_ROUND_CAP", 1)
+    a = _agent()
+    a._prompt_aux_calls = 1
+    with pytest.raises(asyncio.TimeoutError):
+        asyncio.run(a.aux_complete([{"role": "user", "content": "x"}], 10, 1))
+    assert any("cap reached" in x for x in a.session.logs)

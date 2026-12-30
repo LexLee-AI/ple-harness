@@ -18,6 +18,7 @@ class FakeSession:
         self.files = {}
         self.logs = []
         self.fail_paths = set()
+        self.fail_logs = False
 
     async def write_file(self, path, data):
         if path in self.fail_paths:
@@ -32,6 +33,8 @@ class FakeSession:
         return self.files[path]
 
     async def log(self, msg):
+        if self.fail_logs:
+            raise OSError("injected log failure")
         self.logs.append(str(msg))
 
 
@@ -60,11 +63,15 @@ def test_state_mirror_writes_four_files_and_manifest():
         assert set(man["files"]) == set(serve.CFEC_STATE_MIRROR_FILES)
         assert man["export_ok"] is True
         assert man["missing"] == [] and man["errors"] == []
+        assert man["files_found"] == 4
         for name, rec in man["files"].items():
             data = sess.files[os.path.join(wd, ".ple_state", name)]
             assert rec["size"] == len(data)
             assert rec["sha256"] == hashlib.sha256(data).hexdigest()
             assert rec["path"].endswith(os.path.join(".ple_state", name))
+            assert rec["trial"]
+            assert rec["source_log"].endswith("lex-ple-harness.txt")
+            assert rec["chunks"] == 1
 
 
 def test_state_mirror_uses_directory_deliverables():
@@ -102,7 +109,8 @@ def test_state_mirror_off_by_default():
         agent = _agent(sess)
         with mock.patch.object(serve, "CFEC_STATE_ARTIFACTS_ENABLED", False):
             asyncio.run(agent.write_state("cfec_revalidation.json", "{}"))
-        assert not os.path.exists(os.path.join(wd, ".ple_state"))
+        assert not any("/.ple_state/" in p for p in sess.files)
+        assert not any("CFEC_STATE" in x for x in sess.logs)
 
 
 def test_state_mirror_failure_is_recorded_not_raised():
@@ -116,6 +124,18 @@ def test_state_mirror_failure_is_recorded_not_raised():
         errs = getattr(agent, "cfec_state_mirror_errors", [])
         assert errs and "cfec_metrics.json" in errs[0]
         assert any("cfec state mirror" in x for x in sess.logs)
+
+
+def test_log_channel_failure_is_recorded_but_mirror_survives():
+    with tempfile.TemporaryDirectory() as wd:
+        sess = FakeSession(wd)
+        sess.fail_logs = True
+        agent = _agent(sess)
+        with mock.patch.object(serve, "CFEC_STATE_ARTIFACTS_ENABLED", True):
+            asyncio.run(agent.write_state("cfec_metrics.json", "{}"))
+        assert os.path.join(wd, ".ple_state", "cfec_metrics.json") in sess.files
+        errs = getattr(agent, "cfec_state_mirror_errors", [])
+        assert any("log cfec_metrics.json" in e for e in errs)
 
 
 if __name__ == "__main__":

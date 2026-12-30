@@ -299,6 +299,21 @@ LEDGER_MAX_TOKENS = int(os.environ.get("LEDGER_MAX_TOKENS", "8000"))
 AUDIT_MAX_TOKENS = int(os.environ.get("AUDIT_MAX_TOKENS", "6000"))
 # aux retries: at most AUX_MAX_RETRIES on 429 / timeout / connection / 5xx,
 # with these waits (10s, 30s, 30s), only while the call deadline has room.
+# C2 R2: ON-arm prompt diet (history hygiene only; never removes evidence or
+# lowers the 3.0M prompt gate).  Default OFF keeps the frozen byte path.
+CFEC_PROMPT_DIET_ENABLED = (
+    os.environ.get("CFEC_PROMPT_DIET_ENABLED", "0").strip() == "1"
+)
+CFEC_PROMPT_COMPACT_AT_TOKENS = int(
+    os.environ.get("CFEC_PROMPT_COMPACT_AT_TOKENS", "55000"))
+CFEC_PROMPT_KEEP_RECENT = int(
+    os.environ.get("CFEC_PROMPT_KEEP_RECENT", "6"))
+CFEC_PROMPT_LARGE_OUTPUT_CHARS = int(
+    os.environ.get("CFEC_PROMPT_LARGE_OUTPUT_CHARS", "4096"))
+CFEC_PROMPT_AUX_ROUND_CAP = int(
+    os.environ.get("CFEC_PROMPT_AUX_ROUND_CAP", "8"))
+CFEC_PROMPT_SPOOL_DIR = "prompt_spool"
+CFEC_TOKEN_BREAKDOWN_FILE = "token_breakdown.json"
 AUX_MAX_RETRIES = int(os.environ.get("AUX_MAX_RETRIES", "3"))
 AUX_RETRY_WAITS = (10.0, 30.0, 30.0)
 # Some direct gateways (e.g. the official Gemini OpenAI-compatible endpoint)
@@ -13535,6 +13550,7 @@ class Agent:
     # P1-47: explicit audit marker when a plan-only final is accepted.
     self._plan_only_final_accepted = False
     self._plan_only_final_accepted_probe: dict[str, Any] = {}
+    self._final_accept_blocked_reason = ""
     # P1-53/P1-55: syntax hard-rejection + proactive budget checkpoints.
     self._syntax_final_rejected = False
     self._syntax_final_rejected_probe: dict[str, Any] = {}
@@ -14379,6 +14395,40 @@ class Agent:
     except Exception:  # pylint: disable=broad-except
       pass
 
+  FINAL_ACCEPT_FATAL_CODES = (
+      "C_SOLUTION_CRASH", "C_PY_SYNTAX",
+      "C_PY_UNDEFINED_BEFORE_ASSIGNMENT",
+      "C_CFEC_GRADER_PROVENANCE", "C_MEP_UNVERIFIED",
+      "GRADER_SCRIPT_EXEC_FAILED", "GRADER_MODEL_IFC_MISSING",
+      "GRADER_MODEL_IFC_INVALID",
+  )
+
+  def _final_accept_blockers(self) -> list[str]:
+    """P0 R1: fatal defect codes that must block a plan-only final accept."""
+    if not CFEC_EVIDENCE_ENABLED:
+      return []
+    found: set[str] = set()
+
+    def _scan(obj, depth: int = 0) -> None:
+      if depth > 6 or obj is None:
+        return
+      if isinstance(obj, str):
+        for c in self.FINAL_ACCEPT_FATAL_CODES:
+          if c in obj:
+            found.add(c)
+      elif isinstance(obj, dict):
+        for k, v in obj.items():
+          _scan(k, depth + 1)
+          _scan(v, depth + 1)
+      elif isinstance(obj, (list, tuple, set)):
+        for v in obj:
+          _scan(v, depth + 1)
+
+    for attr in ("hc_last", "hc_snapshot", "cfec_grader",
+                 "cfec_metrics", "cfec_revalidation", "cfec_ifc_final"):
+      _scan(getattr(self, attr, None))
+    return sorted(found)
+
   async def _mark_plan_only_final_accepted(
       self, source: str, frag: str, outcome: str = "") -> None:
     """P1-47: explicit audit marker when a plan-only final is accepted.
@@ -14391,6 +14441,46 @@ class Agent:
     ends, but records `plan_only_final_accepted=1` in session.log,
     hardchecks.json and hc_log so it is never silent.
     """
+    blockers = self._final_accept_blockers()
+    if blockers:
+      self._plan_only_final_accepted = False
+      self._final_accept_blocked_reason = (
+          "fatal_defects_present: " + ",".join(blockers))
+      probe = {
+          "source": str(source or ""),
+          "outcome": str(outcome or ""),
+          "frag": str(frag or "")[:240],
+          "blocked_reason": self._final_accept_blocked_reason,
+      }
+      self._plan_only_final_accepted_probe = probe
+      hc_log = getattr(self, "hc_log", None)
+      if isinstance(hc_log, list):
+        try:
+          hc_log.append({
+              "t": _hc_now(), "event": "final_accept_blocked",
+              "source": probe["source"], "outcome": probe["outcome"],
+              "reason": probe["blocked_reason"],
+              "frag": probe["frag"][:160],
+          })
+        except Exception:  # pylint: disable=broad-except
+          pass
+      try:
+        log = getattr(getattr(self, "session", None), "log", None)
+        if callable(log):
+          await log(
+              f"plan_only_final_blocked=1 source={source} "
+              f"reason={self._final_accept_blocked_reason} "
+              f"frag={str(frag or '')[:160]!r}")
+      except Exception:  # pylint: disable=broad-except
+        pass
+      save = getattr(self, "save_hc_state", None)
+      if callable(save):
+        try:
+          await save()
+        except Exception:  # pylint: disable=broad-except
+          pass
+      return
+    self._final_accept_blocked_reason = ""
     self._plan_only_final_accepted = True
     probe = {
         "source": str(source or ""),
@@ -14546,6 +14636,114 @@ class Agent:
       }
     return None
 
+  @staticmethod
+  def _undefined_before_assignment(
+      text: str, display: str = "solution.py") -> dict[str, Any] | None:
+    """P0 R1: flag a local name used textually before its first assignment.
+
+    Python local scoping is function-wide, so `print(x)` above `x = ...` raises
+    `UnboundLocalError` at runtime even though it parses and compiles.  This is
+    the C1 MEP `body_ctx` bug.  Parameters, globals/nonlocals, enclosing-scope
+    closures and loop/with/import bindings are respected (no false positives).
+    """
+    import ast as _ast
+    try:
+      tree = _ast.parse(text)
+    except Exception:  # SyntaxError is handled by compile() separately
+      return None
+    for fn in [n for n in _ast.walk(tree)
+               if isinstance(n, (_ast.FunctionDef, _ast.AsyncFunctionDef))]:
+      stores: dict[str, int] = {}
+      loads: dict[str, int] = {}
+      skipped: set[str] = set()
+
+      def _store(name: str, line: int) -> None:
+        if name and name not in stores:
+          stores[name] = line
+
+      def _load(name: str, line: int) -> None:
+        if name and (name not in loads or line < loads[name]):
+          loads[name] = line
+
+      class _V(_ast.NodeVisitor):
+        def visit_Global(self, node):
+          skipped.update(node.names)
+
+        def visit_Nonlocal(self, node):
+          skipped.update(node.names)
+
+        def visit_Name(self, node):
+          if isinstance(node.ctx, _ast.Load):
+            _load(node.id, node.lineno)
+          elif isinstance(node.ctx, _ast.Store):
+            _store(node.id, node.lineno)
+
+        def visit_arg(self, node):
+          _store(node.arg, getattr(node, "lineno", fn.lineno))
+
+        def visit_Import(self, node):
+          for a in node.names:
+            _store((a.asname or a.name.split(".")[0]), node.lineno)
+
+        def visit_ImportFrom(self, node):
+          for a in node.names:
+            _store((a.asname or a.name), node.lineno)
+
+        def visit_ExceptHandler(self, node):
+          if node.name:
+            _store(str(node.name), node.lineno)
+          self.generic_visit(node)
+
+        def visit_FunctionDef(self, node):
+          _store(node.name, node.lineno)
+          for d in node.decorator_list:
+            self.visit(d)
+
+        visit_AsyncFunctionDef = visit_FunctionDef
+
+        def visit_ClassDef(self, node):
+          _store(node.name, node.lineno)
+          for d in node.decorator_list:
+            self.visit(d)
+
+        def visit_Lambda(self, node):
+          return
+
+      v = _V()
+      for a in (list(getattr(fn.args, "posonlyargs", [])) + fn.args.args
+                + fn.args.kwonlyargs):
+        _store(a.arg, getattr(a, "lineno", fn.lineno))
+      if fn.args.vararg:
+        _store(fn.args.vararg.arg, fn.lineno)
+      if fn.args.kwarg:
+        _store(fn.args.kwarg.arg, fn.lineno)
+      for stmt in fn.body:
+        v.visit(stmt)
+      bad = []
+      for name, line in loads.items():
+        if name in skipped or name not in stores:
+          continue
+        if line < stores[name]:
+          bad.append((line, name, stores[name]))
+      if bad:
+        line, name, first_store = min(bad)
+        src = ""
+        try:
+          src = (text.splitlines()[line - 1] or "").strip()[:240]
+        except Exception:  # pylint: disable=broad-except
+          pass
+        return {
+            "path": display,
+            "line": str(line),
+            "error": ("undefined-before-assignment: %s (line %d)"
+                      % (name, line)),
+            "name": name,
+            "first_use_line": line,
+            "first_assign_line": first_store,
+            "text": src,
+        }
+    return None
+
   async def _latest_python_syntax_error(self) -> dict[str, str] | None:
     """P1-47 R204c: compile-check Python deliverables for a SyntaxError.
 
@@ -14638,6 +14836,10 @@ class Agent:
         }
       except Exception:  # pylint: disable=broad-except
         continue
+      _ub = self._undefined_before_assignment(text, display)
+      if _ub:
+        return dict(_ub, context=self._syntax_context_window(
+            text, _ub.get("line")))
       checked_any = True
     # A readable Python candidate compiled cleanly: any hc_last C_SOLUTION_CRASH
     # is stale and must not trigger a phantom SYNTAX ERROR FIRST nudge.
@@ -14655,8 +14857,13 @@ class Agent:
     line = str(info.get("line") or "?")
     err = str(info.get("error") or "SyntaxError")
     snippet = str(info.get("text") or "").strip()
-    msg = (f"C_PY_SYNTAX: `{path}` line {line} {err} "
-           "(compile() failed; script cannot run — fix this line first)")
+    if err.startswith("undefined-before-assignment"):
+      msg = (f"C_PY_UNDEFINED_BEFORE_ASSIGNMENT: `{path}` line {line} {err} "
+             "(local name used before its first assignment; would raise "
+             "UnboundLocalError — fix this line first)")
+    else:
+      msg = (f"C_PY_SYNTAX: `{path}` line {line} {err} "
+             "(compile() failed; script cannot run — fix this line first)")
     if snippet:
       msg += f" | source: `{snippet[:200]}`"
     return msg
@@ -17385,102 +17592,114 @@ class Agent:
                            (" advisory=%s" % (audit.get("advisory") or [])[:3]))
     return res
 
-  async def cfec_ifc_final_check(self, res: dict[str, Any],
-                                 wd: str) -> dict[str, Any]:
-    """P2-05: auto-revalidate `output/model.ifc` in the CFEC final chain.
+  async def _bind_final_ifc_hash(self, ir: dict[str, Any]) -> None:
+    """P2-07: bind the delivered output/model.ifc hash from the container.
 
-    MEP tasks deliver `output/solution.py`, so the compiled spec has no `.ifc`
-    deliverable and `audit_final` never opened the script's product.  When the
-    evidence layer is enabled and `output/model.ifc` exists, validate it with
-    `cfec_evidence.revalidate_ifc_text`, merge its defects into the final
-    result, and record artifact sha256 / validator / raw codes for audit.
-    An exception is fail-closed (a concrete defect), never a silent pass.
+    Never falls back to a harness-local path: a local stale file must not
+    stand in for the container's final artifact.
     """
-    if not CFEC_EVIDENCE_ENABLED or not CFEC_IFC_FINAL_ENABLED:
-      return res
-    if (self.cfec_spec or {}).get("status") != "compiled":
-      return res
-    declared = {os.path.basename(str(d.get("name") or ""))
-                for d in (self.cfec_spec or {}).get("deliverables") or []
-                if str(d.get("ext")) == ".ifc"}
-    paths = [p for p in cfec_evidence.IFC_FINAL_CANDIDATES
-             if os.path.basename(p) not in declared
-             and os.path.isfile(os.path.join(wd or "", p))]
-    if not paths:
-      # Explicit "not validated" state: a missing product must never be read
-      # back as an IFC pass.  The host grader owns execution/missing codes.
-      res["ifc_final"] = {
-          "present": False,
-          "validated": False,
-          "status": "missing_expected_product",
-          "artifacts": [],
-          "defects": [],
-          "validator": cfec_evidence.CFEC_IFC_VALIDATOR,
-          "validator_version": cfec_evidence.CFEC_IFC_VALIDATOR_VERSION,
-          "stats": {},
-          "trigger": ("CFEC_EVIDENCE_ENABLED=1 AND CFEC_IFC_FINAL_ENABLED=1 "
-                      "AND spec.status=compiled; candidate output/model.ifc"),
-      }
-      await self.session.log(
-          "cfec ifc final: present=False validated=False "
-          "status=missing_expected_product candidate=output/model.ifc")
-      return res
-    audits: list[dict[str, Any]] = []
-    for p in paths:
+    rel = "output/model.ifc"
+    wd = getattr(getattr(self, "session", None), "workdir", "") or ""
+    data, err, missing = await self._read_container_bytes(rel, wd)
+    ir["final_output_path"] = rel
+    if missing or err:
+      ir["final_output_sha256"] = ""
+      ir["final_output_error"] = (
+          err or "final output/model.ifc missing from task container")[:160]
+      return
+    ir["final_output_sha256"] = hashlib.sha256(data).hexdigest()
+    ir["final_output_size"] = len(data)
+
+  async def _read_container_bytes(self, rel: str, wd: str = "") -> tuple[bytes, str, bool]:
+    """Reads a task-container file through session.read_file.
+
+    Returns (data, error, missing).  A local filesystem read is never used:
+    the harness process and the task container may be different machines.
+    """
+    path = rel if os.path.isabs(rel) else os.path.join(
+        wd or getattr(getattr(self, "session", None), "workdir", "") or "", rel)
+    reader = getattr(getattr(self, "session", None), "read_file", None)
+    if not callable(reader):
+      # Legacy/local test sessions without a container reader: the production
+      # Session always provides read_file, so this is only the old local path.
       try:
-        audits.append(cfec_evidence.audit_ifc_artifact(
-            p, workdir=wd, express=CFEC_IFC_EXPRESS))
+        with open(path, "rb") as fh:
+          return fh.read(), "", False
+      except FileNotFoundError as exc:
+        return b"", str(exc)[:200], True
       except Exception as exc:  # pylint: disable=broad-except
-        audits.append({
-            "schema_version": cfec_evidence.CFEC_IFC_FINAL_SCHEMA,
-            "ok": False, "path": p, "artifact_sha256": "", "size": 0,
-            "validator": "cfec_evidence.revalidate_ifc_text",
-            "defects": ["CFEC_IFC_REVALIDATION_ERROR: %s: %s" % (
-                p, str(exc)[:160])],
-            "validator_version": cfec_evidence.CFEC_IFC_VALIDATOR_VERSION,
-            "trigger": "output/model.ifc present AND CFEC_EVIDENCE_ENABLED=1",
-            "codes": [], "baseline_ok": False, "stats": {},
-            "express": {"enabled": bool(CFEC_IFC_EXPRESS)}, "model_used": False,
-        })
-    ifc_defects = [d for a in audits for d in (a.get("defects") or [])]
-    p1_count = len(res.get("defects") or [])
-    merged = list(res.get("defects") or [])
-    for d in ifc_defects:
-      if d not in merged:
-        merged.append(d)
-    res["defects"] = merged
-    res["ok"] = bool(res.get("ok")) and not ifc_defects
-    res["ifc_final"] = {
-        "present": True,
-        "validated": True,
-        "status": "validated" if not ifc_defects else "invalid",
-        "ok": not ifc_defects,
+        return b"", str(exc)[:200], False
+    try:
+      data = await reader(path)
+      return bytes(data), "", False
+    except Exception as exc:  # pylint: disable=broad-except
+      msg = str(exc)[:200]
+      low = msg.lower()
+      missing = isinstance(exc, FileNotFoundError) or any(k in low for k in (
+          "not found", "no such file", "does not exist", "enoent",
+          "missing file", "no file"))
+      return b"", msg, missing
+
+  def _cfec_ifc_audit_bytes(self, path: str, data: bytes) -> dict[str, Any]:
+    """Same audit shape as cfec_evidence.audit_ifc_artifact, but from bytes.
+
+    Reading must stay container-only; this helper never opens a local path.
+    """
+    if not data or not data.strip():
+      return {
+          "schema_version": cfec_evidence.CFEC_IFC_FINAL_SCHEMA,
+          "ok": False, "path": path, "artifact_sha256": hashlib.sha256(data).hexdigest(),
+          "size": len(data), "validator": cfec_evidence.CFEC_IFC_VALIDATOR,
+          "validator_version": cfec_evidence.CFEC_IFC_VALIDATOR_VERSION,
+          "trigger": ("output/model.ifc present AND CFEC_EVIDENCE_ENABLED=1 "
+                      "AND spec.status=compiled"),
+          "defects": ["CFEC_EMPTY_ARTIFACT: empty `%s`" % path],
+          "codes": ["CFEC_EMPTY_ARTIFACT"], "baseline_ok": False, "stats": {},
+          "express": {"enabled": bool(CFEC_IFC_EXPRESS)}, "model_used": False,
+      }
+    body = data.decode("latin1", "replace")
+    res = cfec_evidence.revalidate_ifc_text(body)
+    defects = ["CFEC_IFC_ARTIFACT: %s in `%s`" % (d, path)
+               for d in res.get("defects") or []]
+    express_info: dict[str, Any] = {"enabled": bool(CFEC_IFC_EXPRESS)}
+    if CFEC_IFC_EXPRESS:
+      ex = cfec_evidence.ifc_express_validate(body)
+      express_info.update({"available": ex.get("available"),
+                           "count": ex.get("count", 0)})
+      for e in ex.get("errors") or []:
+        defects.append("CFEC_IFC_EXPRESS: %s in `%s`" % (e, path))
+    return {
+        "schema_version": cfec_evidence.CFEC_IFC_FINAL_SCHEMA,
+        "ok": not defects,
+        "path": path,
+        "artifact_sha256": hashlib.sha256(data).hexdigest(),
+        "size": len(data),
         "validator": cfec_evidence.CFEC_IFC_VALIDATOR,
         "validator_version": cfec_evidence.CFEC_IFC_VALIDATOR_VERSION,
         "trigger": ("output/model.ifc present AND CFEC_EVIDENCE_ENABLED=1 "
-                    "AND CFEC_IFC_FINAL_ENABLED=1 AND spec.status=compiled"),
-        "artifacts": audits,
-        "defects": ifc_defects,
-        "stats": {"artifacts": len(audits),
-                  "checked": sum(len(a.get("codes") or []) for a in audits)},
+                    "AND spec.status=compiled"),
+        "defects": defects,
+        "codes": list(res.get("defects") or []),
+        "baseline_ok": bool(res.get("ok")),
+        "stats": res.get("stats") or {},
+        "express": express_info,
+        "model_used": False,
     }
-    prev_src = res.get("defect_sources") or {}
-    _p2_ev = int(prev_src.get("p2_evidence") or 0)
-    res["defect_sources"] = {
-        "p1_structure": max(0, p1_count - _p2_ev),
-        "p2_evidence": _p2_ev,
-        "p2_ifc": len(ifc_defects),
-        "total": len(merged),
-    }
+
+  async def _persist_cfec_ifc_final(self, res: dict[str, Any]) -> None:
+    """Persists cfec_ifc_final.json; a write failure is a final defect."""
+    _prior = len(getattr(self, "state_write_errors", []) or [])
     try:
       await self.write_state(
           CFEC_IFC_FINAL_FILE,
-          json.dumps(res["ifc_final"], ensure_ascii=False)[:240000])
+          json.dumps(res.get("ifc_final") or {}, ensure_ascii=False)[:240000])
+      _all = getattr(self, "state_write_errors", []) or []
+      _new = _all[_prior:]
+      if any(str(x).startswith(CFEC_IFC_FINAL_FILE + ":") for x in _new):
+        raise OSError("; ".join(str(x) for x in _new)[:200])
     except Exception as exc:  # pylint: disable=broad-except
-      # P2-07 (QA B3-5): a state write failure must not stay in res/log only;
-      # it becomes a fail-closed final defect and a summary field.
       _werr = "cfec_ifc_final.json: " + str(exc)[:200]
-      res["ifc_final"]["state_write_error"] = str(exc)[:200]
+      res.setdefault("ifc_final", {})["state_write_error"] = str(exc)[:200]
       res.setdefault("state_write_errors", []).append(_werr)
       _wd0 = "CFEC_IFC_STATE_WRITE_ERROR: " + _werr + (
           "；final state could not be persisted, gate fails closed")
@@ -17494,9 +17713,126 @@ class Agent:
       await self.session.log(
           "cfec ifc final: state write failed (%s); recorded as final defect"
           % str(exc)[:160])
+
+  async def cfec_ifc_final_check(self, res: dict[str, Any],
+                                 wd: str) -> dict[str, Any]:
+    """P2-05: auto-revalidate `output/model.ifc` in the CFEC final chain.
+
+    The candidate is read through `session.read_file` (task container), never
+    through the harness-local filesystem.  A missing candidate is an explicit
+    non-pass state (host grader owns execution/missing codes); an unreadable
+    candidate is fail-closed.  The state file is written on both paths.
+    """
+    if not CFEC_EVIDENCE_ENABLED or not CFEC_IFC_FINAL_ENABLED:
+      return res
+    if (self.cfec_spec or {}).get("status") != "compiled":
+      return res
+    declared = {os.path.basename(str(d.get("name") or ""))
+                for d in (self.cfec_spec or {}).get("deliverables") or []
+                if str(d.get("ext")) == ".ifc"}
+    candidates = [p for p in cfec_evidence.IFC_FINAL_CANDIDATES
+                  if os.path.basename(p) not in declared]
+    audits: list[dict[str, Any]] = []
+    read_errors: list[tuple[str, str]] = []
+    seen_any = False
+    for p in candidates:
+      data, err, missing = await self._read_container_bytes(p, wd)
+      if missing:
+        continue
+      seen_any = True
+      if err:
+        read_errors.append((p, err))
+        audits.append({
+            "schema_version": cfec_evidence.CFEC_IFC_FINAL_SCHEMA,
+            "ok": False, "path": p, "artifact_sha256": "", "size": 0,
+            "validator": cfec_evidence.CFEC_IFC_VALIDATOR,
+            "validator_version": cfec_evidence.CFEC_IFC_VALIDATOR_VERSION,
+            "trigger": "output/model.ifc present AND CFEC_EVIDENCE_ENABLED=1",
+            "defects": ["CFEC_IFC_REVALIDATION_ERROR: %s: %s" % (
+                p, err[:160])],
+            "codes": ["CFEC_IFC_REVALIDATION_ERROR"],
+            "baseline_ok": False, "stats": {},
+            "express": {"enabled": bool(CFEC_IFC_EXPRESS)},
+            "model_used": False,
+        })
+        continue
+      audits.append(self._cfec_ifc_audit_bytes(p, data))
+    if not seen_any:
+      res["ifc_final"] = {
+          "present": False,
+          "validated": False,
+          "status": "missing_expected_product",
+          "candidate": candidates[0] if candidates else "output/model.ifc",
+          "path": candidates[0] if candidates else "output/model.ifc",
+          "artifact_sha256": "",
+          "size": 0,
+          "ok": False,
+          "artifacts": [],
+          "defects": [],
+          "codes": [],
+          "baseline_ok": False,
+          "validator": cfec_evidence.CFEC_IFC_VALIDATOR,
+          "validator_version": cfec_evidence.CFEC_IFC_VALIDATOR_VERSION,
+          "version": cfec_evidence.CFEC_IFC_VALIDATOR_VERSION,
+          "stats": {},
+          "express": {"enabled": bool(CFEC_IFC_EXPRESS)},
+          "trigger": ("CFEC_EVIDENCE_ENABLED=1 AND CFEC_IFC_FINAL_ENABLED=1 "
+                      "AND spec.status=compiled; candidate output/model.ifc"),
+          "final_output_error": "candidate not found in task container",
+      }
+      await self._persist_cfec_ifc_final(res)
+      await self.session.log(
+          "cfec ifc final: present=False validated=False "
+          "status=missing_expected_product candidate=output/model.ifc")
+      return res
+    ifc_defects = [d for a in audits for d in (a.get("defects") or [])]
+    p1_count = len(res.get("defects") or [])
+    merged = list(res.get("defects") or [])
+    for d in ifc_defects:
+      if d not in merged:
+        merged.append(d)
+    res["defects"] = merged
+    res["ok"] = bool(res.get("ok")) and not ifc_defects
+    status = "read_error" if read_errors else (
+        "validated" if not ifc_defects else "invalid")
+    res["ifc_final"] = {
+        "present": True,
+        "validated": (bool(audits) and not read_errors and not ifc_defects
+                      and all(bool(a.get("ok")) for a in audits)),
+        "status": status,
+        "ok": not ifc_defects,
+        "candidate": candidates[0] if candidates else "output/model.ifc",
+        "path": candidates[0] if candidates else "output/model.ifc",
+        "artifact_sha256": (audits[0].get("artifact_sha256")
+                            if audits else ""),
+        "size": (audits[0].get("size") if audits else 0),
+        "validator": cfec_evidence.CFEC_IFC_VALIDATOR,
+        "validator_version": cfec_evidence.CFEC_IFC_VALIDATOR_VERSION,
+        "version": cfec_evidence.CFEC_IFC_VALIDATOR_VERSION,
+        "trigger": ("output/model.ifc present AND CFEC_EVIDENCE_ENABLED=1 "
+                    "AND CFEC_IFC_FINAL_ENABLED=1 AND spec.status=compiled"),
+        "artifacts": audits,
+        "defects": ifc_defects,
+        "codes": [c for a in audits for c in (a.get("codes") or [])],
+        "baseline_ok": all(bool(a.get("baseline_ok")) for a in audits),
+        "stats": {"artifacts": len(audits),
+                  "checked": sum(len(a.get("codes") or []) for a in audits)},
+        "express": {"enabled": bool(CFEC_IFC_EXPRESS)},
+        "final_output_error": "; ".join(
+            "%s: %s" % (p, err) for p, err in read_errors)[:400],
+    }
+    prev_src = res.get("defect_sources") or {}
+    _p2_ev = int(prev_src.get("p2_evidence") or 0)
+    res["defect_sources"] = {
+        "p1_structure": max(0, p1_count - _p2_ev),
+        "p2_evidence": _p2_ev,
+        "p2_ifc": len(ifc_defects),
+        "total": len(merged),
+    }
+    await self._persist_cfec_ifc_final(res)
     await self.session.log(
         "cfec ifc final: files=%s ok=%s defects=%d sha256=%s" % (
-            paths, not ifc_defects, len(ifc_defects),
+            [p for p in candidates], not ifc_defects, len(ifc_defects),
             [a.get("artifact_sha256", "")[:16] for a in audits]))
     return res
 
@@ -17947,7 +18283,15 @@ class Agent:
         files = man.get("files")
         if not isinstance(files, dict):
           files = {}
+        _sess = getattr(self, "session", None)
+        _trial = str(
+            getattr(_sess, "trial", "") or getattr(_sess, "trial_id", "")
+            or os.path.basename(os.path.normpath(
+                str(getattr(_sess, "workdir", "") or ""))) or "unknown")
         files[name] = {
+            "trial": _trial,
+            "source_log": posixpath.join("agent", "lex-ple-harness.txt"),
+            "chunks": 1,
             "sha256": hashlib.sha256(data).hexdigest(),
             "size": len(data),
             "path": rel,
@@ -17958,6 +18302,7 @@ class Agent:
             "source_state_dir": STATE_DIR,
             "mirror_dir": CFEC_STATE_MIRROR_DIR,
             "files": files,
+            "files_found": len(files),
             "export_ok": not missing,
             "missing": missing,
             "errors": [],
@@ -17977,14 +18322,21 @@ class Agent:
       return errs_here[0]
     return None
 
-  async def write_state(self, name: str, text: str) -> None:
-    """Writes a v4 state file into the task container (best effort)."""
+  async def write_state(self, name: str, text: str, strict: bool = False) -> None:
+    """Writes a v4 state file; strict=True also raises after a failed write."""
     try:
       await self.session.write_file(self.state_path(name), text)
     except Exception as exc:  # pylint: disable=broad-except
+      errs = getattr(self, "state_write_errors", None)
+      if errs is None:
+        errs = []
+        self.state_write_errors = errs
+      errs.append("%s: %s" % (name, str(exc)[:160]))
       await self.session.log(
           f"v4 state: write {name} failed ({str(exc)[:160]})"
       )
+      if strict:
+        raise
     await self._mirror_cfec_state(name, text)
     await self._log_cfec_state_marker(name, text)
 
@@ -18047,6 +18399,15 @@ class Agent:
       `(text, usage)`: the reply text and the raw API usage object.
     """
     name = model or audit_model()
+    if CFEC_PROMPT_DIET_ENABLED:
+      self._prompt_aux_calls = int(
+          getattr(self, "_prompt_aux_calls", 0) or 0) + 1
+      if self._prompt_aux_calls > CFEC_PROMPT_AUX_ROUND_CAP:
+        await self.session.log(
+            "v4 aux: prompt diet cap reached (%d/%d) tokens=%d; refusing extra round"
+            % (self._prompt_aux_calls - 1, CFEC_PROMPT_AUX_ROUND_CAP,
+               int(getattr(self, "cum_prompt_tokens", 0) or 0)))
+        raise asyncio.TimeoutError("aux prompt-diet round cap reached")
     cli = client  # the evaluator's gateway: the only endpoint the harness calls
     left = self.session.time_left()
     if left is not None:
@@ -19123,19 +19484,7 @@ class Agent:
         snap["ifc_run"] = ir
         # P2-07 (QA B3-1): hash the *final delivered* IFC so the temp execution
         # product can be bound to what the grader will actually read.
-        _wd = getattr(self.session, "workdir", "") or ""
-        _frel = "output/model.ifc"
-        _fp = os.path.join(_wd, _frel)
-        if os.path.isfile(_fp):
-          try:
-            _fraw = open(_fp, "rb").read()
-            ir["final_output_path"] = _frel
-            ir["final_output_sha256"] = hashlib.sha256(_fraw).hexdigest()
-            ir["final_output_size"] = len(_fraw)
-          except Exception as exc:  # pylint: disable=broad-except
-            ir["final_output_path"] = _frel
-            ir["final_output_sha256"] = ""
-            ir["final_output_error"] = str(exc)[:160]
+        await self._bind_final_ifc_hash(ir)
         # P2-06: bind script -> IFC product with an auditable provenance record
         # (script path/sha256, command, exit code, output sha256, baseline_ok).
         try:
@@ -19152,9 +19501,13 @@ class Agent:
         prov["gate_fail"] = bool(pdefs)
         prov["gate_defects"] = list(pdefs)
         try:
+          _prior_g = len(getattr(self, "state_write_errors", []) or [])
           await self.write_state(
               CFEC_GRADER_FILE,
               json.dumps(prov, ensure_ascii=False)[:120000])
+          _new_g = (getattr(self, "state_write_errors", []) or [])[_prior_g:]
+          if any(str(x).startswith(CFEC_GRADER_FILE + ":") for x in _new_g):
+            raise OSError("; ".join(str(x) for x in _new_g)[:200])
         except Exception as exc:  # pylint: disable=broad-except
           prov["state_write_error"] = str(exc)[:160]
           await self.session.log(
@@ -21074,6 +21427,10 @@ class Agent:
     left = self.session.time_left()
     self.max_output = self.output_limit()
     reply = Reply()
+    request_index = int(getattr(self, "_prompt_request_index", 0) or 0)
+    self._prompt_request_index = request_index + 1
+    if CFEC_PROMPT_DIET_ENABLED:
+      messages = await self._apply_prompt_diet(messages)
 
     async def read():
       if self.responses:
@@ -21131,6 +21488,8 @@ class Agent:
       call["id"] = call["id"] or f"call_{n}_{len(self.messages)}"
       # some open models leak chat-template tokens into it
       call["name"] = call["name"].split("<|")[0].strip()
+    if CFEC_PROMPT_DIET_ENABLED:
+      await self._record_token_breakdown(messages, reply, request_index)
     return reply
 
   async def respond(
@@ -21674,6 +22033,189 @@ class Agent:
         default=0,
     )
     return [m for m in self.messages[last:] if m["role"] == "tool"]
+
+  @staticmethod
+  def _prompt_tokens_of(obj: Any) -> int:
+    try:
+      return len(json.dumps(obj, ensure_ascii=False)) // 4
+    except Exception:  # pylint: disable=broad-except
+      return len(str(obj)) // 4
+
+  def _prompt_components(self, messages: list[dict[str, Any]]) -> dict[str, int]:
+    """Character/token components of one request (R2 token_breakdown)."""
+    chars = {"system": 0, "task": 0, "history": 0, "tool_results": 0,
+             "tool_args": 0, "cfec_evidence": 0}
+    for n, m in enumerate(messages or []):
+      role = str(m.get("role") or "")
+      body = json.dumps({k: v for k, v in m.items()
+                         if k not in ("tool_calls", "output_items")},
+                        ensure_ascii=False)
+      if role == "system":
+        chars["system"] += len(body)
+      elif role == "user" and n <= 2:
+        chars["task"] += len(body)
+      elif role == "tool":
+        chars["tool_results"] += len(body)
+      else:
+        chars["history"] += len(body)
+      for tc in m.get("tool_calls") or []:
+        args = (tc.get("function") or {}).get("arguments") or ""
+        chars["tool_args"] += len(str(args))
+      text = str(m.get("content") or "")
+      if text.startswith("[cfec evidence"):
+        chars["cfec_evidence"] += len(text)
+    out = {k: v // 4 for k, v in chars.items()}
+    out["chars"] = sum(chars.values())
+    out["tokens"] = sum(out[k] for k in chars)
+    return out
+
+  async def _apply_prompt_diet(
+      self, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """C2 R2 history hygiene: elide old tool args, spool large tool results.
+
+    Only already-executed turns are touched.  The newest assistant tool call
+    (the round about to run) keeps its arguments, and the last
+    `CFEC_PROMPT_KEEP_RECENT` tool results stay intact so the current
+    verification output is never lost.  Full outputs are written to
+    `.v4_state/prompt_spool/<sha256>.txt` and can be re-read by the model.
+    """
+    if not CFEC_PROMPT_DIET_ENABLED:
+      return messages
+    if not hasattr(self, "_prompt_spooled"):
+      self._prompt_spooled: dict[str, str] = {}
+    last_asst = max((n for n, m in enumerate(messages)
+                     if m.get("role") == "assistant"), default=-1)
+    for n, m in enumerate(messages):
+      if m.get("role") != "assistant" or n >= last_asst:
+        continue
+      for tc in m.get("tool_calls") or []:
+        fn = tc.get("function") or {}
+        args = fn.get("arguments")
+        if not isinstance(args, str) or len(args) <= 400:
+          continue
+        name = str(fn.get("name") or tc.get("name") or "tool")
+        path = ""
+        try:
+          parsed = json.loads(args)
+          path = str(parsed.get("path") or parsed.get("file_path")
+                     or parsed.get("command") or "")[:400]
+        except Exception:  # pylint: disable=broad-except
+          path = args[:160]
+        digest = hashlib.sha256(args.encode("utf-8", "replace")).hexdigest()
+        fn["arguments"] = (
+            "[elided tool args: tool=%s path=%s original_chars=%d "
+            "sha256=%s; use read_file to recover]"
+            % (name, path, len(args), digest))
+        tc["function"] = fn
+    # Older natural-language turns are also re-sent every request.  Keep the
+    # newest 12 messages intact; older text is spooled and clipped.  Never
+    # touch the system prompt or the task instruction (indices 0 and 1).
+    recent_cut = max(2, len(messages) - 12)
+    for n in range(2, recent_cut):
+      m = messages[n]
+      if m.get("role") not in ("assistant", "user"):
+        continue
+      text = str(m.get("content") or "")
+      if "[collapse guard]" in text:
+        continue
+      if len(text) <= 800:
+        continue
+      digest = hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()
+      rel = "%s/%s.txt" % (CFEC_PROMPT_SPOOL_DIR, digest)
+      if digest not in self._prompt_spooled:
+        try:
+          await self.write_state(rel, text)
+        except Exception:  # pylint: disable=broad-except
+          pass
+        self._prompt_spooled[digest] = rel
+      m["content"] = (
+          "%s\n[... turn text spooled: chars=%d sha256=%s path=%s ...]\n%s"
+          % (text[:400], len(text), digest, rel, text[-200:]))
+    tool_idx = [n for n, m in enumerate(messages) if m.get("role") == "tool"]
+    seen_digest: dict[str, str] = {}
+    for n in tool_idx[:-1]:
+      text = str(messages[n].get("content") or "")
+      digest = hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()
+      if digest in seen_digest:
+        messages[n]["content"] = (
+            "unchanged sha256=%s path=%s (same output as an earlier read)"
+            % (digest, seen_digest[digest]))
+      else:
+        seen_digest[digest] = "%s/%s.txt" % (CFEC_PROMPT_SPOOL_DIR, digest)
+    old_tool = set(tool_idx[:-max(1, CFEC_PROMPT_KEEP_RECENT)])
+    compact = sum(
+        len(json.dumps({k: v for k, v in m.items() if k != "output_items"},
+                       ensure_ascii=False)) for m in messages
+    ) // 4 > CFEC_PROMPT_COMPACT_AT_TOKENS
+    for n in sorted(old_tool):
+      m = messages[n]
+      text = str(m.get("content") or "")
+      if len(text) <= CFEC_PROMPT_LARGE_OUTPUT_CHARS and not compact:
+        continue
+      digest = hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()
+      rel = "%s/%s.txt" % (CFEC_PROMPT_SPOOL_DIR, digest)
+      if digest not in self._prompt_spooled:
+        try:
+          await self.write_state(rel, text)
+        except Exception:  # pylint: disable=broad-except
+          pass
+        self._prompt_spooled[digest] = rel
+      if len(text) > CFEC_PROMPT_LARGE_OUTPUT_CHARS:
+        head, tail = text[:1200], text[-1200:]
+        m["content"] = (
+            "%s\n[... output spooled: chars=%d sha256=%s path=%s; "
+            "read_file %s to recover ...]\n%s"
+            % (head, len(text), digest, rel, rel, tail))
+      else:
+        m["content"] = (
+            "unchanged sha256=%s path=%s (same content already shown)"
+            % (digest, rel))
+    return messages
+
+  async def _record_token_breakdown(
+      self, messages: list[dict[str, Any]], reply: Any,
+      request_index: int) -> None:
+    """Writes per-request token_breakdown.json; never changes the 3.0M gate."""
+    comp = self._prompt_components(messages)
+    usage = getattr(reply, "usage", None)
+    def _u(name: str) -> int:
+      try:
+        return int(getattr(usage, name, 0) or 0)
+      except Exception:  # pylint: disable=broad-except
+        return 0
+    cached = 0
+    try:
+      details = getattr(usage, "prompt_tokens_details", None)
+      cached = int(getattr(details, "cached_tokens", 0) or 0)
+    except Exception:  # pylint: disable=broad-except
+      cached = 0
+    entry = {
+        "schema_version": "c2-token-breakdown/1",
+        "request_index": request_index,
+        "turn_index": request_index,
+        "components": comp,
+        "input_tokens": _u("prompt_tokens") or comp["tokens"],
+        "cache_tokens": cached,
+        "output_tokens": _u("completion_tokens"),
+        "total_tokens": (_u("total_tokens")
+                         or (_u("prompt_tokens") or comp["tokens"])
+                         + _u("completion_tokens")),
+        "prompt_estimate": self.estimate_prompt_tokens(),
+        "cfec_evidence_sources": (0 if not getattr(
+            self, "cfec_evidence_sources", None) else 1),
+        "cum_prompt_tokens": int(getattr(self, "cum_prompt_tokens", 0) or 0),
+    }
+    if not hasattr(self, "token_breakdown"):
+      self.token_breakdown: list[dict[str, Any]] = []
+    self.token_breakdown.append(entry)
+    try:
+      await self.write_state(CFEC_TOKEN_BREAKDOWN_FILE,
+                             json.dumps(self.token_breakdown,
+                                        ensure_ascii=False)[:240000])
+    except Exception:  # pylint: disable=broad-except
+      pass
+    if hasattr(self, "audit_attempts"):
+      pass
 
   async def compact(self, force: bool = False) -> bool:
     """Compacts conversation history without modifying unread tool results.

@@ -62,6 +62,9 @@ on:
       shards:
         description: "for eval: split inputs.tasks across N parallel jobs (round robin); 1 = single job"
         default: "1"
+      c2_state_arm:
+        description: "C2 state export expectation: off (default, no CFEC markers), on (require four CFEC JSONs), auto (infer)"
+        default: "off"
       max_tasks_per_job:
         description: "for eval: fail fast if a job would run more than N tasks (0 = no cap; default 2; 5 serial tasks filled the runner disk at ~89 min, run 50513721538)"
         default: "2"
@@ -457,15 +460,17 @@ jobs:
           echo "rc=$rc"; df -h / | tail -1
           exit $rc
 
-      - name: Extract CFEC state log markers (shard 0)
-        if: ${{ always() && inputs.command == 'eval' && matrix.shard == 0 }}
+      - name: Extract CFEC state log markers (all shards)
+        if: ${{ always() && inputs.command == 'eval' }}
         run: |
           python3 tools/c2_state_log_extract.py \
             --runs-dir "$RUNNER_TEMP/ple/runs" \
-            --out "$RUNNER_TEMP/c2/cfec_state"
+            --out "$RUNNER_TEMP/c2/cfec_state" \
+            --arm "${{ inputs.c2_state_arm }}" \
+            ${{ inputs.c2_state_arm == 'on' && '--require' || '' }}
 
-      - name: C2 30-defect ledger (shard 0)
-        if: ${{ always() && inputs.command == 'eval' && matrix.shard == 0 }}
+      - name: C2 30-defect ledger (all shards)
+        if: ${{ always() && inputs.command == 'eval' }}
         run: |
           export PATH="$HOME/.local/bin:$PATH"
           mkdir -p "$RUNNER_TEMP/c2"
@@ -509,17 +514,26 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-      - name: Upload CFEC state + 30-defect ledger
-        if: always()
+      - name: Upload C2 CFEC state (ON arm, required)
+        if: ${{ always() && inputs.command == 'eval' && inputs.c2_state_arm == 'on' }}
         uses: actions/upload-artifact@v4
         with:
           name: ple-c2-state-${{ github.run_id }}-s${{ matrix.shard }}
           path: |
+            ${{ runner.temp }}/ple/runs/**/.ple_state/**
             ${{ runner.temp }}/ple/runs/**/deliverables/**/.ple_state/**
             artifacts/**/.ple_state/**
-            ${{ runner.temp }}/c2/c2_defect_ledger.json
             ${{ runner.temp }}/c2/cfec_state/**
-          if-no-files-found: ignore
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload C2 30-defect ledger
+        if: ${{ always() && inputs.command == 'eval' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ple-c2-ledger-${{ github.run_id }}-s${{ matrix.shard }}
+          path: ${{ runner.temp }}/c2/c2_defect_ledger.json
+          if-no-files-found: error
           retention-days: 14
 
       - name: Upload logs
