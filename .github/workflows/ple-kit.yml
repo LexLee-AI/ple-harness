@@ -65,6 +65,14 @@ on:
       max_tasks_per_job:
         description: "for eval: fail fast if a job would run more than N tasks (0 = no cap; default 2; 5 serial tasks filled the runner disk at ~89 min, run 50513721538)"
         default: "2"
+      cfec_arm:
+        description: "C1 dispatch-only CFEC arm injection (none | off | on); host values are allowlisted into the serve container by the evaluate step"
+        type: choice
+        options:
+          - "none"
+          - "off"
+          - "on"
+        default: "none"
 
 permissions:
   contents: write
@@ -198,6 +206,39 @@ jobs:
         if: ${{ inputs.command != 'test' && steps.shard.outputs.skip != '1' }}
         run: git clone --depth 1 https://github.com/google-research/ple.git "$RUNNER_TEMP/ple"
 
+      - name: "C1 dispatch: allowlist CFEC env into serve container"
+        if: ${{ inputs.command == 'eval' && inputs.cfec_arm != 'none' && steps.shard.outputs.skip != '1' }}
+        run: |
+          python3 - "$RUNNER_TEMP/ple/kit/check.py" <<'PY'
+          import hashlib, pathlib, sys
+          p = pathlib.Path(sys.argv[1])
+          text = p.read_text(encoding="utf-8")
+          anchor = "  env.update({k: spec.fill(v, protocol.PORT) for k, v in sub.env.items()})\n"
+          if text.count(anchor) != 1:
+              sys.exit(f"kit patch anchor count != 1: {text.count(anchor)}")
+          keys = (
+              "CFEC_ENABLED",
+              "CFEC_SKELETON_ENABLED",
+              "CFEC_FINAL_REVALIDATION",
+              "CFEC_FINAL_MAX_BOUNCES",
+              "CFEC_EVIDENCE_ENABLED",
+              "CFEC_EVIDENCE_TRACE",
+              "CFEC_EVIDENCE_PROMPT_CHARS",
+              "CFEC_IFC_EXPRESS",
+              "CFEC_IFC_FINAL_ENABLED",
+              "CFEC_BUDGET_ENABLED",
+              "CFEC_BUDGET_COMPLETE_PROMPT",
+              "CFEC_BUDGET_REPAIR_PROMPT",
+              "CFEC_BUDGET_HARD_PROMPT",
+              "CFEC_BUDGET_HARD_NOMINAL",
+              "CFEC_BUDGET_PROMPT_USD_PER_MTOK",
+              "CFEC_BUDGET_COMPLETION_USD_PER_MTOK",
+          )
+          block = anchor + "".join(f"  if {k!r} in values:\n    env[{k!r}] = spec.fill(values[{k!r}], protocol.PORT)\n" for k in keys)
+          p.write_text(text.replace(anchor, block), encoding="utf-8")
+          print("kit patch ok; patched check.py sha256=" + hashlib.sha256(p.read_bytes()).hexdigest())
+          PY
+
       - name: Free disk space (ubuntu-latest has ~14 GB; large task images filled it)
         if: ${{ (inputs.command == 'check' || inputs.command == 'eval') && steps.shard.outputs.skip != '1' }}
         run: |
@@ -319,6 +360,46 @@ jobs:
             [ "$smoke_ok" = 1 ] || { echo "proxy smoke failed for $m"; tail -40 "$RUNNER_TEMP/proxy.log"; exit 1; }
           done
           echo "model proxy ready on 0.0.0.0:4000 (${MODEL_ALIAS} + ${MODEL_ALIAS}-judge -> openai/${UPSTREAM_MODEL} @ ${UPSTREAM_URL})"
+
+      - name: "C1 dispatch: export explicit CFEC arm env"
+        if: ${{ inputs.command == 'eval' && inputs.cfec_arm != 'none' && steps.shard.outputs.skip != '1' }}
+        env:
+          CFEC_ARM: ${{ inputs.cfec_arm }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_ENV"
+          import os
+          arm = os.environ["CFEC_ARM"].strip().lower()
+          off = {
+              "CFEC_ENABLED": "0",
+              "CFEC_EVIDENCE_ENABLED": "0",
+              "CFEC_BUDGET_ENABLED": "0",
+              "CFEC_IFC_FINAL_ENABLED": "0",
+          }
+          on = {
+              "CFEC_ENABLED": "1",
+              "CFEC_SKELETON_ENABLED": "1",
+              "CFEC_FINAL_REVALIDATION": "1",
+              "CFEC_FINAL_MAX_BOUNCES": "2",
+              "CFEC_EVIDENCE_ENABLED": "1",
+              "CFEC_EVIDENCE_TRACE": "advisory",
+              "CFEC_EVIDENCE_PROMPT_CHARS": "2200",
+              "CFEC_IFC_EXPRESS": "0",
+              "CFEC_IFC_FINAL_ENABLED": "1",
+              "CFEC_BUDGET_ENABLED": "1",
+              "CFEC_BUDGET_COMPLETE_PROMPT": "2000000",
+              "CFEC_BUDGET_REPAIR_PROMPT": "5000000",
+              "CFEC_BUDGET_HARD_PROMPT": "10000000",
+              "CFEC_BUDGET_HARD_NOMINAL": "30",
+              "CFEC_BUDGET_PROMPT_USD_PER_MTOK": "3",
+              "CFEC_BUDGET_COMPLETION_USD_PER_MTOK": "15",
+          }
+          if arm not in ("off", "on"):
+              raise SystemExit(f"invalid cfec_arm: {arm!r}")
+          values = off if arm == "off" else on
+          for key, value in values.items():
+              print(f"{key}={value}")
+          print(f"# CFEC arm candidate: {arm}; explicit keys={len(values)}", file=os.sys.stderr)
+          PY
 
       - name: Run
         if: ${{ steps.shard.outputs.skip != '1' }}
