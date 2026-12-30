@@ -1,5 +1,6 @@
 """C2 B2-1: chunked log markers restore the four CFEC state JSONs."""
 import asyncio
+import base64
 import hashlib
 import importlib.util
 import json
@@ -67,12 +68,53 @@ def test_single_file_task_emits_and_restores_four_states():
         out = os.path.join(wd, "state")
         man = c2x.extract(os.path.join(wd, "runs"), out)
         assert man["status"] == "ok" and man["files_found"] == 4
+        assert man["export_ok"] is True
+        assert man["missing"] == [] and man["errors"] == []
+        assert man["trials"]["trialA"]["export_ok"] is True
+        assert man["trials"]["trialA"]["missing"] == []
+        assert man["trials"]["trialA"]["errors"] == []
         for name, data in payloads.items():
             path = os.path.join(out, "trialA", name)
             assert open(path, "rb").read() == data
             rec = man["trials"]["trialA"]["files"][name]
             assert rec["sha256"] == hashlib.sha256(data).hexdigest()
             assert rec["size"] == len(data)
+
+
+def _write_markers(run_dir, payloads):
+    os.makedirs(run_dir, exist_ok=True)
+    lines = ["CFEC_STATE_ARTIFACTS=on"]
+    for name, data in payloads.items():
+        sha = hashlib.sha256(data).hexdigest()
+        b64 = base64.b64encode(data).decode("ascii")
+        lines.append("CFEC_STATE_JSON_BEGIN name=%s sha256=%s size=%d "
+                     "chunks=1 seq=0/1 b64=%s CFEC_STATE_JSON_END" % (
+                         name, sha, len(data), b64))
+    with open(os.path.join(run_dir, "lex-ple-harness.txt"), "w",
+              encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+
+
+def test_missing_state_file_fails_export_gate():
+    with tempfile.TemporaryDirectory() as wd:
+        run = os.path.join(wd, "runs", "trialD", "agent")
+        expected = list(c2x.EXPECTED_STATE_FILES)
+        _write_markers(run, {n: b'{"ok": true}' for n in expected[:3]})
+        out = os.path.join(wd, "out")
+        man = c2x.extract(os.path.join(wd, "runs"), out)
+        assert man["export_ok"] is False
+        assert man["missing"] == [expected[3]]
+        assert man["errors"] == []
+        trial = man["trials"]["trialD"]
+        assert trial["export_ok"] is False
+        assert trial["missing"] == [expected[3]]
+        assert trial["errors"] == []
+        with open(os.path.join(out, "cfec_state_manifest.json"),
+                  encoding="utf-8") as f:
+            assert json.load(f)["export_ok"] is False
+        rc = c2x.main(["--runs-dir", os.path.join(wd, "runs"),
+                       "--out", os.path.join(wd, "out2")])
+        assert rc == 3
 
 
 def test_incomplete_marker_fails_nonzero():
@@ -88,6 +130,13 @@ def test_incomplete_marker_fails_nonzero():
         rc = c2x.main(["--runs-dir", os.path.join(wd, "runs"),
                        "--out", os.path.join(wd, "out")])
         assert rc != 0
+        with open(os.path.join(wd, "out", "cfec_state_manifest.json"),
+                  encoding="utf-8") as f:
+            man = json.load(f)
+        assert man["export_ok"] is False
+        assert man["errors"]
+        assert man["missing"] == list(c2x.EXPECTED_STATE_FILES)
+        assert man["trials"]["trialB"]["export_ok"] is False
 
 
 def test_enabled_without_state_fails_nonzero():
