@@ -155,7 +155,14 @@ def test_token_breakdown_components_and_file():
     assert e["total_tokens"] == 1290
     st = a.session.files.get(serve.CFEC_TOKEN_BREAKDOWN_FILE) or a.session.files.get(
         os.path.join(serve.STATE_DIR, serve.CFEC_TOKEN_BREAKDOWN_FILE))
-    assert st and b"c2-token-breakdown/1" in st
+    assert st and b"c2-token-breakdown/2" in st
+    doc = json.loads(st.decode("utf-8") if isinstance(st, bytes) else st)
+    assert doc["schema_version"] == "c2-token-breakdown/2"
+    assert doc["requests"][0]["request_index"] == 7
+    assert doc["summary"]["main_call_count"] == 1
+    assert doc["summary"]["main_input_tokens_sum"] == 1234
+    assert doc["invariants"]["cache_subset_of_input"] is True
+    assert doc["alignment"]["status"] == "unverified"
 
 
 def test_off_is_byte_identical_and_no_side_effect(monkeypatch):

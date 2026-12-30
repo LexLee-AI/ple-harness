@@ -22256,6 +22256,83 @@ class Agent:
             % (digest, rel))
     return messages
 
+  def _token_breakdown_document(self) -> dict[str, Any]:
+    """Builds the C2 token_breakdown.json v2 top-level document."""
+    reqs = list(getattr(self, "token_breakdown", []) or [])
+    main = [r for r in reqs if r.get("request_class", "main") == "main"]
+    def _sum(key: str, rows: list[dict[str, Any]]) -> int:
+      try:
+        return sum(int(r.get(key, 0) or 0) for r in rows)
+      except Exception:  # pylint: disable=broad-except
+        return 0
+    peak_row = max(reqs, key=lambda r: int(r.get("input_tokens", 0) or 0), default={})
+    summary = {
+        "model_call_count_total": len(reqs),
+        "main_call_count": len(main),
+        "aux_call_count": sum(1 for r in reqs if r.get("request_class") == "aux"),
+        "verifier_call_count": sum(1 for r in reqs if r.get("request_class") == "verifier"),
+        "retry_call_count": sum(1 for r in reqs if r.get("request_class") == "retry"),
+        "main_input_tokens_sum": _sum("input_tokens", main),
+        "aux_input_tokens_sum": _sum("input_tokens", [r for r in reqs if r.get("request_class") == "aux"]),
+        "verifier_input_tokens_sum": _sum("input_tokens", [r for r in reqs if r.get("request_class") == "verifier"]),
+        "retry_input_tokens_sum_candidate": _sum("input_tokens", [r for r in reqs if r.get("request_class") == "retry"]),
+        "input_tokens_sum_all_counted": _sum("input_tokens", reqs),
+        "cached_tokens_sum": _sum("cached_tokens", reqs),
+        "uncached_tokens_sum": _sum("uncached_tokens", reqs),
+        "output_tokens_sum": _sum("output_tokens", reqs),
+        "reasoning_output_tokens_sum": sum(int(r.get("reasoning_output_tokens", 0) or 0) for r in reqs),
+        "max_request_input_tokens": int(peak_row.get("input_tokens", 0) or 0),
+        "max_request_index": peak_row.get("request_index"),
+        "compaction_count": 0,
+        "main_round_cap_hit_count": sum(1 for r in reqs if (r.get("flags") or {}).get("main_round_cap_hit")),
+    }
+    expected = os.environ.get("C2_EXPECTED_INPUT_TOKENS", "").strip()
+    alignment: dict[str, Any] = {"status": "unverified", "expected_input_tokens": None,
+                                  "residual_tokens": None,
+                                  "residual_reason": "no external results.tokens.input bound"}
+    if expected.isdigit():
+      exp = int(expected)
+      got = summary["input_tokens_sum_all_counted"]
+      diff = got - exp
+      tol = max(2, int(0.001 * exp))
+      alignment = {"status": "exact" if diff == 0 else ("within_tolerance" if abs(diff) <= tol else "mismatch"),
+                   "expected_input_tokens": exp, "residual_tokens": diff,
+                   "residual_reason": "" if diff == 0 else "provider usage vs per-request sum",
+                   "tolerance": tol}
+    invariants = {
+        "cache_subset_of_input": all(int(r.get("cached_tokens", 0) or 0) <= int(r.get("input_tokens", 0) or 0) for r in reqs),
+        "uncached_equals_input_minus_cache": all(int(r.get("uncached_tokens", 0) or 0) == max(0, int(r.get("input_tokens", 0) or 0) - int(r.get("cached_tokens", 0) or 0)) for r in reqs),
+        "total_equals_input_plus_output": all(int(r.get("total_tokens", 0) or 0) == int(r.get("input_tokens", 0) or 0) + int(r.get("output_tokens", 0) or 0) for r in reqs),
+    }
+    return {
+        "schema_version": "c2-token-breakdown/2",
+        "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "run_id": os.environ.get("GITHUB_RUN_ID", ""),
+        "job_id": os.environ.get("GITHUB_JOB", ""),
+        "task_id": os.environ.get("TASK_ID", os.environ.get("PLE_TASK_ID", "")),
+        "arm": "on" if CFEC_PROMPT_DIET_ENABLED else "off",
+        "diet_config": {
+            "enabled": bool(CFEC_PROMPT_DIET_ENABLED),
+            "profile": "R2-Route-E",
+            "compact_at_tokens": CFEC_PROMPT_COMPACT_AT_TOKENS,
+            "keep_recent": CFEC_PROMPT_KEEP_RECENT,
+            "large_output_chars": CFEC_PROMPT_LARGE_OUTPUT_CHARS,
+            "aux_round_cap": CFEC_PROMPT_AUX_ROUND_CAP,
+            "verifier_round_cap": None,
+            "main_round_cap": None,
+            "reasoning_mode": "elide_old",
+            "reasoning_keep_turns": CFEC_PROMPT_REASONING_KEEP_TURNS,
+        },
+        "calibration": {"baseline_run_id": None, "alpha_fixed": 0.30,
+                        "alpha_msg": None, "method": "not_calibrated_in_process",
+                        "safety_factor": 1.15,
+                        "notes": "token_breakdown records observed usage; offline replay calibration is separate"},
+        "requests": reqs,
+        "summary": summary,
+        "alignment": alignment,
+        "invariants": invariants,
+    }
+
   async def _record_token_breakdown(
       self, messages: list[dict[str, Any]], reply: Any,
       request_index: int) -> None:
@@ -22301,7 +22378,7 @@ class Agent:
     self.token_breakdown.append(entry)
     try:
       await self.write_state(CFEC_TOKEN_BREAKDOWN_FILE,
-                             json.dumps(self.token_breakdown,
+                             json.dumps(self._token_breakdown_document(),
                                         ensure_ascii=False), strict=True)
     except Exception as exc:  # pylint: disable=broad-except
       # Never silently swallow a breakdown write failure: record it for the
