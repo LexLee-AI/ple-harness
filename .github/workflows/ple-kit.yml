@@ -457,6 +457,17 @@ jobs:
           echo "rc=$rc"; df -h / | tail -1
           exit $rc
 
+      - name: C2 30-defect ledger (shard 0)
+        if: ${{ always() && inputs.command == 'eval' && matrix.shard == 0 }}
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          mkdir -p "$RUNNER_TEMP/c2"
+          cd "$GITHUB_WORKSPACE"
+          uv run --with openpyxl --with-requirements requirements.txt \
+            python tools/c2_defect_ledger.py \
+            --out "$RUNNER_TEMP/c2/c2_defect_ledger.json" \
+            --code-commit "$GITHUB_SHA"
+
       - name: Commit artifacts
         if: ${{ inputs.command == 'eval' && inputs.commit_artifacts && steps.shard.outputs.skip != '1' }}
         env:
@@ -499,6 +510,7 @@ jobs:
           path: |
             ${{ runner.temp }}/ple/runs/**/deliverables/**/.ple_state/**
             artifacts/**/.ple_state/**
+            ${{ runner.temp }}/c2/c2_defect_ledger.json
           if-no-files-found: ignore
           retention-days: 14
 

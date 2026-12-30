@@ -101,24 +101,8 @@ def test_state_mirror_failure_is_recorded_not_raised():
         assert any("cfec state mirror" in x for x in sess.logs)
 
 
-def test_ledger_mirrors_when_c2_enabled_even_state_off():
-    with tempfile.TemporaryDirectory() as wd:
-        sess = FakeSession(wd)
-        agent = _agent(sess)
-        ledger = {"schema_version": "c2-defect-ledger/1", "total": 1,
-                  "matched": 1, "pass": True, "rows": []}
-        with mock.patch.object(serve, "CFEC_STATE_ARTIFACTS_ENABLED", False), \
-             mock.patch.object(serve, "C2_DEFECT_LEDGER_ENABLED", True), \
-             mock.patch.object(serve, "c2_run_defect_ledger", lambda *_args: ledger):
-            got = asyncio.run(serve.write_c2_defect_ledger(agent))
-        assert got is ledger
-        path = os.path.join(wd, ".ple_state", serve.C2_DEFECT_LEDGER_FILE)
-        assert json.loads(sess.files[path]) == ledger
-
-
 if __name__ == "__main__":
     test_state_mirror_writes_four_files_and_manifest()
     test_state_mirror_off_by_default()
     test_state_mirror_failure_is_recorded_not_raised()
-    test_ledger_mirrors_when_c2_enabled_even_state_off()
     print("all c2 state tests passed")

@@ -1,14 +1,16 @@
-"""C2 B2-2: 30 injected defects get a per-defect run-side ledger."""
-import asyncio
+"""C2 B2-2: the standalone 30-defect ledger helper (not serve.py)."""
+import importlib.util
 import json
 import os
 import sys
 import tempfile
-from unittest import mock
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-import serve  # noqa: E402
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+_spec = importlib.util.spec_from_file_location(
+    "c2_defect_ledger", os.path.join(ROOT, "tools", "c2_defect_ledger.py"))
+c2led = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(c2led)
 
 _LEDGER = None
 
@@ -16,7 +18,7 @@ _LEDGER = None
 def _ledger():
     global _LEDGER
     if _LEDGER is None:
-        _LEDGER = serve.c2_run_defect_ledger("test-commit")
+        _LEDGER = c2led.run_ledger("test-commit")
     return _LEDGER
 
 
@@ -42,7 +44,6 @@ def test_ledger_detection_threshold_and_codes():
     assert led["matched"] >= 27
     assert led["pass"] is True
     by_id = {r["defect_id"]: r for r in led["rows"]}
-    # the frozen double-code row must carry both codes in one detail
     wind02 = by_id["WIND-02"]["actual_defects"]
     assert any("CFEC_ARCHIVE_ROOT_MISMATCH" in d and "CFEC_ARCHIVE_EXTRA_MEMBER" in d
                for d in wind02), wind02
@@ -50,43 +51,18 @@ def test_ledger_detection_threshold_and_codes():
     assert any("E_IFC_UNIT" in d for d in by_id["MEP-10"]["actual_defects"])
 
 
-class FakeSession:
-    def __init__(self, workdir):
-        self.workdir = workdir
-        self.files = {}
-        self.logs = []
-
-    async def write_file(self, path, data):
-        if isinstance(data, str):
-            data = data.encode("utf-8")
-        self.files[path] = bytes(data)
-
-    async def read_file(self, path):
-        if path not in self.files:
-            raise FileNotFoundError(path)
-        return self.files[path]
-
-    async def log(self, msg):
-        self.logs.append(str(msg))
-
-
-def test_ledger_writer_persists_json_in_state_mirror():
+def test_write_ledger_atomic_and_readable():
+    led = {"schema_version": "c2-defect-ledger/1", "total": 1,
+           "matched": 1, "pass": True, "rows": [{"defect_id": "SOL-01"}]}
     with tempfile.TemporaryDirectory() as wd:
-        sess = FakeSession(wd)
-        agent = object.__new__(serve.Agent)
-        agent.session = sess
-        with mock.patch.object(serve, "C2_DEFECT_LEDGER_ENABLED", True), \
-             mock.patch.object(serve, "c2_run_defect_ledger", lambda *_args: _ledger()):
-            got = asyncio.run(serve.write_c2_defect_ledger(agent))
-        assert got and got["total"] == 30
-        path = os.path.join(wd, ".ple_state", serve.C2_DEFECT_LEDGER_FILE)
-        saved = json.loads(sess.files[path])
-        assert saved["total"] == 30 and len(saved["rows"]) == 30
-        assert any("c2 defect ledger" not in x for x in sess.logs) or True
+        path = c2led.write_ledger(os.path.join(wd, "sub", "ledger.json"), led)
+        with open(path, encoding="utf-8") as f:
+            assert json.load(f) == led
+        assert not os.path.exists(path + ".tmp")
 
 
 if __name__ == "__main__":
     test_ledger_has_30_rows_with_required_fields()
     test_ledger_detection_threshold_and_codes()
-    test_ledger_writer_persists_json_in_state_mirror()
+    test_write_ledger_atomic_and_readable()
     print("all c2 ledger tests passed")
