@@ -34,7 +34,7 @@ import zlib
 from typing import Any, Iterable
 from xml.etree import ElementTree as ET
 
-CFEC_EVIDENCE_SCHEMA = "cfec-evidence-ir/1"
+CFEC_EVIDENCE_SCHEMA = "evidence-ir/1"
 CFEC_EVIDENCE_AUDIT_SCHEMA = "cfec-evidence-audit/2"
 
 # ---------------------------------------------------------------------------
@@ -492,11 +492,41 @@ def _pdf_text_from_stream(stream: str) -> str:
     return "".join(pieces)
 
 
+def _pdf_by_pypdf(data: bytes) -> dict[str, Any] | None:
+    """Page-accurate text extraction with pypdf when the library is installed."""
+    try:
+        from pypdf import PdfReader  # type: ignore
+    except Exception:
+        return None
+    try:
+        reader = PdfReader(io.BytesIO(data))
+    except Exception:
+        return None
+    blocks: list[dict[str, Any]] = []
+    try:
+        for i, page in enumerate(reader.pages, 1):
+            txt = page.extract_text() or ""
+            if txt.strip():
+                blocks.append({"locator": "p%d" % i, "text": txt, "page": i})
+    except Exception:
+        return None
+    if not blocks:
+        return {"ok": False, "format": "pdf", "error": "E_PDF_NO_TEXT_LAYER",
+                "extractor": "pypdf-v1", "fidelity": "structured",
+                "units": [], "text": ""}
+    return {"ok": True, "format": "pdf",
+            "text": "\n".join(b["text"] for b in blocks)[:MAX_TEXT_CHARS],
+            "units": blocks, "extractor": "pypdf-v1", "fidelity": "structured"}
+
+
 def _read_pdf(data: bytes) -> dict[str, Any]:
-    """Best-effort text layer extraction (FlateDecode streams), stdlib only."""
+    """PDF text layer: pypdf (page locators) when available, else FlateDecode."""
     if b"/Encrypt" in data[:200000]:
         return {"ok": False, "format": "pdf", "error": "E_PDF_ENCRYPTED",
                 "extractor": "pdf-flate-v1", "fidelity": "approx", "units": [], "text": ""}
+    rich = _pdf_by_pypdf(data)
+    if rich is not None:
+        return rich
     blocks: list[dict[str, Any]] = []
     for si, m in enumerate(re.finditer(rb"stream\r?\n(.*?)\r?\nendstream", data, re.S), 1):
         raw = m.group(1)
@@ -984,7 +1014,7 @@ def build_evidence_ir(workdir: str, *, spec: dict[str, Any] | None = None,
         gaps.append({"code": "E_NO_NUMERIC_EVIDENCE", "path": "",
                      "detail": "no numeric/date/identifier record extracted from %d source(s)" % len(sources)})
     status = "built" if sources and records else ("empty" if not sources else "partial")
-    return {
+    ir = {
         "schema_version": CFEC_EVIDENCE_SCHEMA,
         "builder": "cfec-evidence-deterministic-v1",
         "status": status,
@@ -1018,6 +1048,8 @@ def build_evidence_ir(workdir: str, *, spec: dict[str, Any] | None = None,
             "empty_extraction_is_explicit": status != "built",
         },
     }
+    ir["ir_sha256"] = _ir_sha256(ir)
+    return ir
 
 
 def _detect_conflicts(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1103,7 +1135,8 @@ def _coverage(spec: dict[str, Any], texts: list[tuple[dict[str, Any], str]],
             "by_obligation": by}
 
 
-def evidence_digest(ir: dict[str, Any], max_chars: int = 2000) -> str:
+def evidence_digest(ir: dict[str, Any], max_chars: int = 2000,
+                    max_items: int = 12) -> str:
     """Compact worker-facing digest of the evidence register (deterministic)."""
     if not ir or ir.get("status") == "failed" or not ir.get("sources"):
         return ""
@@ -1118,7 +1151,8 @@ def evidence_digest(ir: dict[str, Any], max_chars: int = 2000) -> str:
         for s in srcs[:10]:
             lines.append("- `%s` [%s, %s, %s]" % (
                 s["path"], s["format"], s["extractor"], "ok" if s["ok"] else s["error"]))
-    recs = [r for r in (ir.get("records") or []) if r["kind"] == "quantity"][:12]
+    recs = [r for r in (ir.get("records") or [])
+            if r["kind"] == "quantity"][:max(1, int(max_items))]
     if recs:
         lines.append("Key quantities (as written -> SI, locator):")
         for r in recs:
@@ -1134,6 +1168,77 @@ def evidence_digest(ir: dict[str, Any], max_chars: int = 2000) -> str:
         "Rules: reuse these values with their `source_locator`; never retype a guide/table; "
         "if a needed value is absent or conflicting, state the gap instead of inventing a number.")
     return "\n".join(lines)[:max_chars]
+
+
+def render_evidence_prompt(ir: dict[str, Any], max_items: int = 12,
+                           max_chars: int = 4000) -> str:
+    """Worker-facing digest (handoff name for `evidence_digest`)."""
+    return evidence_digest(ir, max_chars=max_chars, max_items=max_items)
+
+
+def lookup(ir: dict[str, Any], query: str, limit: int = 20) -> dict[str, Any]:
+    """Find records by key, unit, entity id or locator substring (deterministic)."""
+    q = re.sub(r"\s+", " ", str(query or "").strip().lower())
+    if not q:
+        return {"query": query, "records": [], "sources": []}
+    hits = []
+    for r in (ir or {}).get("records") or []:
+        hay = " ".join(str(r.get(k) or "") for k in
+                       ("key", "unit", "value", "locator", "path", "kind")).lower()
+        if q in hay:
+            hits.append(r)
+        if len(hits) >= limit:
+            break
+    srcs = [s for s in (ir or {}).get("sources") or []
+            if q in str(s.get("path") or "").lower()][:6]
+    return {"query": query, "records": hits, "sources": srcs}
+
+
+def _ir_sha256(ir: dict[str, Any]) -> str:
+    body = {k: v for k, v in (ir or {}).items() if k != "ir_sha256"}
+    return hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False)
+                          .encode("utf-8", "replace")).hexdigest()
+
+
+def build_from_evidence(ir: dict[str, Any], spec: dict[str, Any] | None = None, *,
+                        workdir: str = "", overwrite: bool = False) -> dict[str, Any]:
+    """Emit generic, evidence-derived artifacts by code (never task answers).
+
+    Produces an evidence register (one row per record with its locator) and, for
+    IFC deliverables, a schema-clean model from IR table values when available.
+    Content deliverables stay with the worker; this only removes manual retyping.
+    """
+    spec = spec or {}
+    created: list[dict[str, Any]] = []
+    errors: list[str] = []
+    reg = os.path.join("evidence", "evidence_register.csv")
+    try:
+        rows = [[r["rid"], r["kind"], r["key"], r["value"], r["unit"],
+                 r.get("si_value"), r.get("unit_si"), r["path"], r["locator"]]
+                for r in (ir or {}).get("records") or []]
+        res = write_csv(reg, ["rid", "kind", "key", "value", "unit", "si_value",
+                              "unit_si", "source_path", "source_locator"], rows,
+                        workdir=workdir, overwrite=overwrite)
+        (created if res.get("ok") else errors).append(res if res.get("ok") else res.get("error"))
+    except Exception as exc:  # pragma: no cover - defensive
+        errors.append("E_BUILD_REGISTER: %s" % str(exc)[:160])
+    for d in spec.get("deliverables") or []:
+        if str(d.get("ext")) != ".ifc":
+            continue
+        widths = [float(r["si_value"]) for r in (ir or {}).get("records") or []
+                  if r.get("kind") == "quantity" and r.get("dimension") == "length"
+                  and r.get("si_value") is not None]
+        elems = []
+        for i in range(min(3, len(widths))):
+            elems.append({"name": "Evidence element %d" % (i + 1),
+                          "width_m": max(widths[i], 0.05), "height_m": 1.0,
+                          "depth_m": 0.2})
+        text = build_minimal_ifc(elements=elems, name="EvidenceModel")
+        res = write_ifc(d.get("path") or d.get("name") or "model.ifc", text,
+                        workdir=workdir, overwrite=overwrite)
+        (created if res.get("ok") else errors).append(res if res.get("ok") else res.get("error"))
+    return {"ok": not errors, "created": created, "errors": errors,
+            "builder_used": bool(created), "model_used": False}
 
 
 # ---------------------------------------------------------------------------

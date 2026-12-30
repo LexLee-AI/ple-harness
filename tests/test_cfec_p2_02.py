@@ -432,6 +432,35 @@ def test_structure_scan_includes_evidence_module():
     assert "hardcoded_task_or_output" in groups and "secret_or_env" in groups
 
 
+def test_lookup_render_and_build_from_evidence():
+    wd = _wd()
+    _write(os.path.join(wd, "guide.txt"),
+           "Bay width 4 m. Bay width 6 m. Slab thickness 200 mm.\n")
+    ir = ce.build_evidence_ir(wd)
+    assert ir["schema_version"] == "evidence-ir/1"
+    assert ir.get("ir_sha256")
+    hit = ce.lookup(ir, "bay width")
+    assert hit["records"] and all("bay width" in r["key"] for r in hit["records"])
+    assert ce.lookup(ir, "guide.txt")["sources"]
+    prompt = ce.render_evidence_prompt(ir, max_items=2, max_chars=1500)
+    assert "[harness CFEC evidence]" in prompt and len(prompt) <= 1500
+    assert prompt.count(" = ") <= 2 + 2  # only max_items quantities listed
+    built = ce.build_from_evidence(ir, {"deliverables": []}, workdir=wd)
+    assert built["ok"] and built["builder_used"]
+    assert os.path.exists(os.path.join(wd, "evidence", "evidence_register.csv"))
+    again = ce.build_from_evidence(ir, {"deliverables": []}, workdir=wd)
+    assert not again["ok"] and any("E_EXISTS" in e for e in again["errors"])
+    wd2 = _wd()
+    _write(os.path.join(wd2, "guide.txt"), "Bay width 4 m.\n")
+    ir2 = ce.build_evidence_ir(wd2)
+    spec_ifc = {"deliverables": [{"id": "D1", "name": "model.ifc",
+                                  "path": "model.ifc", "ext": ".ifc"}]}
+    built2 = ce.build_from_evidence(ir2, spec_ifc, workdir=wd2)
+    assert built2["ok"] and os.path.exists(os.path.join(wd2, "model.ifc"))
+    ifc = open(os.path.join(wd2, "model.ifc")).read()
+    assert ce.revalidate_ifc_text(ifc)["ok"]
+
+
 def main():
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     for fn in fns:

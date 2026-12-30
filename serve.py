@@ -16944,10 +16944,14 @@ class Agent:
         est = ev.get("stats") or {}
         await self.session.log(
             "cfec evidence: status=%s sources=%s records=%s quantities=%s "
-            "conflicts=%s gaps=%s coverage=%s/%s" % (
+            "conflicts=%s gaps=%s coverage=%s/%s evidence_sources=%s "
+            "evidence_records=%s evidence_conflicts=%s evidence_gaps=%s "
+            "evidence_ir_sha256=%s builder_used=false builder_errors=0" % (
                 ev.get("status"), est.get("sources"), est.get("records"),
                 est.get("quantities"), est.get("conflicts"), est.get("gaps"),
-                est.get("obligations_supported"), est.get("obligations_total")))
+                est.get("obligations_supported"), est.get("obligations_total"),
+                est.get("sources"), est.get("records"), est.get("conflicts"),
+                est.get("gaps"), ev.get("ir_sha256") or ""))
         dg = cfec_evidence.evidence_digest(ev, CFEC_EVIDENCE_PROMPT_CHARS)
         if dg:
           self.messages.append({"role": "user", "content": dg})
