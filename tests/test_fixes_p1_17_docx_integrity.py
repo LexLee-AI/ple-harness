@@ -24,13 +24,13 @@ def main():
     good = _zip({
         "[Content_Types].xml": "<Types/>",
         "_rels/.rels": "<Relationships/>",
-        "word/document.xml": "<w:document><w:body><w:p><w:r><w:t>Hello memo body with enough characters to pass the forty char minimum check.</w:t></w:r></w:p></w:body></w:document>",
+        "word/document.xml": "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body><w:p><w:r><w:t>Hello memo body with enough characters to pass the forty char minimum check.</w:t></w:r></w:p></w:body></w:document>",
     })
     r = analyze_file("Memo.docx", good, "loose")
     assert r.get("docx_ok") is True and r.get("chars", 0) > 10, r
 
     # the batch H failure: valid zip + word/document.xml but no [Content_Types].xml / rels
-    broken = _zip({"word/document.xml": "<w:document><w:body><w:p><w:r><w:t>text</w:t></w:r></w:p></w:body></w:document>"})
+    broken = _zip({"word/document.xml": "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body><w:p><w:r><w:t>text</w:t></w:r></w:p></w:body></w:document>"})
     rb = analyze_file("Memo.docx", broken, "loose")
     assert rb.get("docx_ok") is False and "Content_Types" in rb.get("docx_err", ""), rb
 

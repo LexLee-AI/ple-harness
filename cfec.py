@@ -1262,9 +1262,10 @@ def revalidate_deliverable_spec(spec: dict[str, Any], snap: dict[str, Any], *,
                             names_in_zip = zf.namelist()
                     except Exception:
                         names_in_zip = []
+                expected = [str(m) for m in (params.get("members") or [])]
                 zip_bases = {_base(x).lower() for x in names_in_zip}
                 missing = []
-                for m in params.get("members") or []:
+                for m in expected:
                     mb = _base(m).lower()
                     if names_in_zip:
                         ok_member = mb in zip_bases
@@ -1274,6 +1275,43 @@ def revalidate_deliverable_spec(spec: dict[str, Any], snap: dict[str, Any], *,
                         missing.append(m)
                 if missing:
                     code, detail = "CFEC_ARCHIVE_MEMBER", "archive `%s` misses %s" % (nm, ", ".join(missing[:8]))
+                if names_in_zip and not code:
+                    # P2-06: WIND-style archives are read at the ZIP root by the
+                    # grader.  Require exact root names: no nested paths, no
+                    # directory entries, no case variants, no unknown extras.
+                    dirs = [x for x in names_in_zip if x.endswith("/")]
+                    nested = [x for x in names_in_zip
+                              if not x.endswith("/") and ("/" in x or "\\" in x)]
+                    root = [x for x in names_in_zip
+                            if not x.endswith("/") and "/" not in x and "\\" not in x]
+                    exp_l = {m.lower(): m for m in expected}
+                    case_bad = [x for x in root if x.lower() in exp_l and exp_l[x.lower()] != x]
+                    extra = [x for x in root if x.lower() not in exp_l]
+                    dup = sorted({x for x in root if root.count(x) > 1})
+                    if dirs or nested or case_bad or dup:
+                        bits = []
+                        if dirs:
+                            bits.append("directory entries: %s" % ", ".join(dirs[:4]))
+                        if nested:
+                            bits.append("nested members: %s" % ", ".join(nested[:4]))
+                        if case_bad:
+                            bits.append("case mismatch: %s" % ", ".join(case_bad[:4]))
+                        if dup:
+                            bits.append("duplicate members: %s" % ", ".join(dup[:4]))
+                        code, detail = "CFEC_ARCHIVE_ROOT_MISMATCH", (
+                            "archive `%s` root must be exactly the declared members (%s)" % (
+                                nm, ", ".join(expected[:8])))
+                        detail += "; " + "; ".join(bits)
+                        if extra:
+                            # P2-06: joint injections (nested copy + stray root
+                            # file) must surface both codes, not only the
+                            # higher-priority one.
+                            detail += ("; CFEC_ARCHIVE_EXTRA_MEMBER: undeclared "
+                                       "root member(s): %s" % ", ".join(extra[:8]))
+                    elif extra:
+                        code, detail = "CFEC_ARCHIVE_EXTRA_MEMBER", (
+                            "archive `%s` has undeclared root member(s): %s" % (
+                                nm, ", ".join(extra[:8])))
         elif kind == "format_valid":
             d = deliverables.get(target) or {}
             nm = d.get("name") or ""
@@ -1284,7 +1322,8 @@ def revalidate_deliverable_spec(spec: dict[str, Any], snap: dict[str, Any], *,
             elif rec.get("error"):
                 code, detail = "CFEC_BAD_FORMAT", "`%s`: %s" % (nm, str(rec.get("error"))[:100])
             elif ext in _DOC_EXTS and rec.get("docx_ok") is False:
-                code, detail = "CFEC_BAD_DOCX", "`%s` is not a reopenable docx" % nm
+                code, detail = "CFEC_BAD_DOCX", "`%s` is not a reopenable docx: %s" % (
+                    nm, str(rec.get("docx_err") or "E_OOXML")[:140])
             elif ext in (".xlsx", ".xlsm") and not isinstance(rec.get("sheets"), list):
                 code, detail = "CFEC_BAD_XLSX", "`%s` has no readable sheets" % nm
             elif ext in _JSON_EXTS and rec.get("json_ok") is False:
@@ -1293,8 +1332,15 @@ def revalidate_deliverable_spec(spec: dict[str, Any], snap: dict[str, Any], *,
                 code, detail = "CFEC_BAD_DXF", "`%s` is not parseable DXF" % nm
             elif ext in _PDF_EXTS and not str(rec.get("magic") or "").startswith("%PDF"):
                 code, detail = "CFEC_BAD_PDF", "`%s` lacks PDF magic" % nm
+            elif ext in _PDF_EXTS and rec.get("pdf_text_ok") is False:
+                code, detail = "CFEC_BAD_PDF", "`%s`: %s" % (
+                    nm, str(rec.get("pdf_err") or "E_PDF_NO_TEXT_LAYER")[:120])
             elif ext in _IFC_EXTS and not (rec.get("ifc_header_ok") and rec.get("ifc_step_body")):
                 code, detail = "CFEC_BAD_IFC", "`%s` lacks ISO-10303-21 body" % nm
+            elif ext in _SCRIPT_EXTS and rec.get("py_syntax_error"):
+                sy = rec.get("py_syntax_error") or {}
+                code, detail = "CFEC_BAD_SCRIPT", "`%s` syntax error at line %s: %s" % (
+                    nm, sy.get("line"), str(sy.get("error") or "")[:120])
             elif ext in _SCRIPT_EXTS and int(rec.get("size") or 0) < 120:
                 code, detail = "CFEC_TOO_SMALL", "`%s` script too small" % nm
         elif kind == "schema_version":
@@ -1448,3 +1494,54 @@ def revalidation_prompt(result: dict[str, Any], max_defects: int = 12) -> str:
         "Fix the files at their exact paths, preserve valid containers/schema, then answer again. "
         "Do not replace binary deliverables with plain text or summaries."
     )
+
+
+# ---------------------------------------------------------------------------
+# P2-06: host grader provenance (script -> IFC product binding)
+# ---------------------------------------------------------------------------
+def ifc_run_provenance(ir: dict[str, Any] | None) -> dict[str, Any]:
+    """Normalize hc_ifc_run's script/product provenance and failure codes.
+
+    Returns a record with script path/sha256, command, exit code, output IFC
+    sha256/size and baseline_ok, plus host-exec failure codes.  It never invents a
+    hash: missing fields stay empty and are reported as missing.
+    """
+    ir = ir if isinstance(ir, dict) else {}
+    rc = ir.get("rc")
+    try:
+        rc_i = int(rc) if rc is not None else None
+    except Exception:
+        rc_i = None
+    error = str(ir.get("error") or "")
+    script_sha = str(ir.get("script_sha256") or "")
+    out_sha = str(ir.get("output_sha256") or "")
+    out_size = int(ir.get("output_size") or ir.get("size") or 0)
+    ifs_avail = bool(ir.get("ifs_available"))
+    ifs_issues = int(ir.get("ifs_issues") or 0)
+    baseline_ok = bool(ir.get("baseline_ok")) if "baseline_ok" in ir else bool(
+        rc_i == 0 and not error and out_sha and ifs_avail and ifs_issues == 0)
+    codes: list[str] = []
+    if rc_i != 0 or error:
+        codes.append("GRADER_SCRIPT_EXEC_FAILED")
+    if not out_sha or out_size <= 0:
+        codes.append("GRADER_MODEL_IFC_MISSING")
+    elif not baseline_ok:
+        codes.append("GRADER_MODEL_IFC_INVALID")
+    return {
+        "schema_version": "cfec-grader-provenance/1",
+        "grader": "hc_ifc_run",
+        "script_path": str(ir.get("script_path") or ir.get("script") or ""),
+        "script_sha256": script_sha,
+        "command": str(ir.get("command") or ""),
+        "exit_code": rc_i,
+        "error": error[:200],
+        "output_path": str(ir.get("model_path") or ""),
+        "output_sha256": out_sha,
+        "output_size": out_size,
+        "ifs_available": ifs_avail,
+        "ifs_issues": ifs_issues,
+        "baseline_ok": baseline_ok,
+        "failure_codes": codes,
+        "ok": not codes,
+        "model_used": False,
+    }
