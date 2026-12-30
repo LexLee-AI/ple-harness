@@ -81,7 +81,11 @@ def estimate(c1_root: str = C1_ROOT) -> dict:
     return {
         "schema_version": "c2-prompt-diet-estimate/1",
         "mode": "offline_estimate_from_c1_on_runs",
+        "replay_basis": (
+            "real C1 trajectory payload stats per profile; f/g are the C1 "
+            "analysis round/history factors, not a live canary"),
         "live_run": False,
+        "gate_note": "3,000,000/task gate is fixed; no gate lowering",
         "gate_per_task": GATE,
         "gate_lowered": False,
         "profiles": rows,
