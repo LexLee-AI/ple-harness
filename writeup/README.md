@@ -10,7 +10,7 @@ The submitted tree is **not** the current development head. Any reproduction or 
 
 ## Master has advanced beyond the submitted SHA
 
-- **Pre-cleanup `master` (base of this docs-only PR #203, 2026-12-31):** `59f3fba51ee9690e9e0cbb2af02cb643d5ced3a9`, tree `83ca8f6393962ee41bb61d208ec4cdc9312a61b8`, `docs(p2-04): protocol v1.3 register P2-05/06/07/08 IFC, parseable, provenance and ledger rules (#202)`; `P2_GATE_PROTOCOL.md` is 22,628 B, SHA256 `72e83ad58b154a057e122ccf2668f0f864b5d798ab76eb8664f3208d9f9a1ecf`. This cleanup PR adds only README/writeup documentation; no code, data or artifacts change.
+- **Pre-cleanup `master` (base of this docs-only PR #203, 2026-12-31):** `59f3fba51ee9690e9e0cbb2af02cb643d5ced3a9`, tree `83ca8f6393962ee41bb61d208ec4cdc9312a61b8`, `docs(p2-04): protocol v1.3 register P2-05/06/07/08 IFC, parseable, provenance and ledger rules (#202)`; `P2_GATE_PROTOCOL.md` is 22,628 B, SHA256 `72e83ad58b154a057e122ccf2668f0f864b5d798ab76eb8664f3208d9f9a1ecf`. This cleanup PR adds only README/writeup documentation; no code, data or artifacts change. PR #203 was merged into `master` as `1329c691b52cc4ee3e8e95201081d0a7f2fe5496`.
 - History since the submitted tree (selected commits):
   1. `0b5249d2bafdb5a7269575ac3efc9cfeb472cfd8` — submitted v6.9 tree and kit check `52566244521`.
   2. `daff7364cf945a662907c8d4246b81fb612671ba` — PR #189 merged P1-84 final-gate code (`serve.py`, `tests/test_fixes_p1_84_solar_witness_final_gate.py`); P1-84 canary was a **negative result** and is not in the submitted `0b5249d2` tree.
@@ -42,10 +42,10 @@ The submitted tree is **not** the current development head. Any reproduction or 
 - Title: `Daemons don't count: telemetry pitfalls and deliverable gates in a PLE harness` (78 chars). Subtitle stored by Kaggle: `Separating harness telemetry from model behavior, plus deliverable guards: QA dev 9/29 tasks at or above 0.60, mean 0.3041 (v59).` (Kaggle stores `≥` as `=`; ASCII equivalent used).
 - Project Description first line: `0b5249d2bafdb5a7269575ac3efc9cfeb472cfd8`; Project Link: `https://github.com/LexLee-AI/ple-harness`; gallery images: 4 (`228242`, `228243`, `228244`, `228245`) plus cover (`imgCount=5`).
 - Lead evidence: `/home/user/Doubao/chats/38458675473057282/Kaggle_v69_update_main_20261230.md`; screenshot `/tmp/gcu-72f76cd5-1c81-4f04-8686-2e983dc85789.png`. Assist evidence: `/home/user/Doubao/chats/38461066147510018/stage1_evidence_memo_52566244521_20261230.md` (9,150 B, SHA256 `3d4773548e9872ee4ad8ce53daa606433197c1d0626f2b73916d6dfdfc9f6b65`).
-- The Kaggle body is the frozen v6.9 text except for the 2026-12-31 non-numeric wording fix in §7.
+- The Kaggle body is the frozen v6.9 text except for the 2026-12-31 non-numeric wording fix in §7 (`final master` → `submitted commit`). On 2026-12-31 the live Kaggle form body was read back and compared byte-for-byte with `writeup/KAGGLE_PACK.md` §4 and `writeup/WRITEUP.md` body-minus-H1: exact match, 14,711 characters, SHA256 `51f4e6fe8cfebbcdfb81b014dbfaf3bd2050bcb68e2b9ee193b639b94b57db81`; Kaggle word counter 1,960 words.
 
 ## Document gates
 
 - Baseline PR #188 head: `9f91a2955c930b34de9b50be03ad7748742ad4ea`; `python3 tools/writeup_gate.py --root .` → `VERDICT: PASS` (body w/H1 = 1995; desc = 1982; desc+SHA = 1983; limit 2000); `python3 tests/test_writeup_gate.py -q` → 15/15 PASSED.
-- 2026-12-31 final docs update: `python3 tools/writeup_gate.py --root .` must stay `VERDICT: PASS`; the edit changes only "final master" → "submitted commit" in §7 / PACK §4, preserving all numeric and word-count fields.
+- 2026-12-31 final docs update: `python3 tools/writeup_gate.py --root .` → `VERDICT: PASS` (W1 body 1995 / desc 1982 / desc+SHA 1983; W2 PACK §4 == WRITEUP body-H1; W3 SHA line `0b5249d2…`; W4 claims lint PASS); `python3 tests/test_writeup_gate.py -q` → PASSED. The edits update wording only and preserve all numeric results; no code, data or artifacts change.
 - QA review memo (PR #188/#190): `/home/user/Doubao/chats/38461066311196674/QA_PR188_PR190_review_20261230.md`, 8,248 B, SHA256 `eebd4915826d6eab8b77330edb9a980fa42654e9d692a8a430bd4727c3b66ec9`.
