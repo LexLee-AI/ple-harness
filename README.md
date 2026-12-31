@@ -1,61 +1,78 @@
 # lex-ple-harness
 
-Entry for the **Physical-Engineering's Last Exam (PLE)** agent-harness competition.
+Entry for the **Google – Agent Harness on Physical-Engineering's Last Exam (PLE)** competition: a model-agnostic engineering-agent harness with deterministic deliverable guards, a read-only verifier, rubric accounting, and an optional (default-off) CFEC evidence/budget layer.
 
-- `serve.py`, `taskbridge.py` — the WebSocket harness server (starter: `minimal` sample, Apache-2.0).
-- `submission.yaml` — entry manifest.
-- `tests/test_harness_v3.py`, `tests/test_review_fixes.py`, `tests/test_stage2_env.py`, `tests/stage2_smoke.py` — offline tests (unit, scripted loop, env contract + startup, end-to-end smoke against a fake gateway and a fake evaluator).
-- `.github/workflows/ple-kit.yml` — GitHub Actions: offline `kit validate` / `kit artifacts` / unit tests by default; online `kit check` / `eval` only through the kit's own `google-cloud` proxy contract (repository secrets `MODEL_PROXY_URL` + `MODEL_PROXY_KEY`, plus `JUDGE_BASE_URL` / `JUDGE_MODEL` / `JUDGE_API_KEY` for `eval`). No third-party model endpoint and no in-job proxy is configured.
-- `artifacts/` — dev-set outputs produced by `eval/run.py` (committed on submission).
+- **Declared model:** `google-cloud/gemini-4-neon` (see `submission.yaml`; Stage 2 injects the endpoint, key and model id).
+- **Kaggle writeup:** `Daemons don't count: telemetry pitfalls and deliverable gates in a PLE harness` (v6.9), submitted as `new-writeup-1797570832692`; text and provenance are in `writeup/`.
+- **Submitted reference commit:** `0b5249d2bafdb5a7269575ac3efc9cfeb472cfd8`. Its full `kit check` run `52566244521` passed on 2026-12-29 (`ready to submit`). `master` has advanced since; the writeup's 40-character line remains this checked commit. See `writeup/README.md` for the submission-reference rule and history.
+- **License:** Apache-2.0 (`LICENSE`).
 
-Licensed under the Apache License 2.0 (see `LICENSE`).
+## Repository layout
+
+| Path | Purpose |
+|---|---|
+| `serve.py`, `taskbridge.py` | WebSocket harness server and taskbridge transport. Speaks the OpenAI chat API; runs the worker, deliverable gate, verifier and context compaction. |
+| `submission.yaml` | Entry manifest: model, install/serve commands and model settings. |
+| `artifacts/` | Committed dev-set artifact tree (`artifacts/manifest.json` + 29 task directories) read by `kit artifacts`. |
+| `writeup/` | Kaggle writeup text, figure sources, `KAGGLE_PACK.md` and submission provenance. |
+| `RESULTS.md`, `RESULTS_S2.md` | Dev-set ablation log and Stage-2 preparation notes. |
+| `tests/` | Offline unit, scripted-loop, environment-contract and end-to-end smoke tests. |
+| `.github/workflows/ple-kit.yml` | GitHub Actions: `validate`, `test`, `artifacts` offline; `check` / `eval` with an in-job LiteLLM proxy (secrets `LOCAL_MODEL_KEY` / `NVIDIA_KEY`). |
+| `P2_GATE_PROTOCOL.md`, `cfec*.py`, `tools/c2_*.py` | P2 CFEC/evidence/budget gating work. **Default off** (`CFEC_ENABLED=0`, `CFEC_EVIDENCE_ENABLED=0`, `CFEC_BUDGET_ENABLED=0`); the submitted runtime behaves as the v6.9 harness unless those flags are explicitly enabled. |
+
+## What the harness adds over the starter sample
+
+| Layer | Mechanism |
+|---|---|
+| Deliverable gate | Rejects a final answer until a usable deliverable exists (non-empty file or directory); feedback names the container-side state and absolute path. |
+| Output contract | Resolves a relative `output/` against the session workdir (`/app/files/output`, not `/app/output`) and lists all deliverable paths. |
+| Deliverable nudge | Reminds the worker at tool rounds 8/20/40/80 if no deliverable exists yet. |
+| Independent verifier | Read-only `bash`/`read_file` verifier returns `PASS`/`FAIL` with checked items and independent numeric recomputations; `FAIL` is fed back as a numbered defect list (up to 2 rounds). PASS without inspection or recomputation is re-asked once. |
+| Collapse guard + bit ledger | Compaction re-injects dropped deliverable paths and preserves external state bits (`deliverable`, `verified`, `compacted`, `gate_rejected`, `nudged`). |
+| v6 deliverable guards | Syntax-repair mode/rewrite phase, large-read preview, helper-source stub, guide converter and catalogue hints, review/verification/revision coverage hints, archive-contract checks and task-limited memo self-checks. |
+| Budget/time | 21,600 s attempt budget; verifier cap 600 s and minimum 600 s remaining; 180 s reserved for finalization. |
+
+The harness reads only evaluator-injected variables: `MODEL_NAME`, `MODEL_BASE_URL` / `OPENAI_BASE_URL`, `MODEL_API_KEY` / `OPENAI_API_KEY`. Nothing model- or key-specific is hard-coded. Stage 2 blocks custom keys, external model servers and web search.
+
+## Results (dev set, 29 tasks)
+
+- **Authoritative QA scoreboard v60/v61:** 9/29 tasks ≥ 0.60, sum `8.967096257306`, mean `0.309210215769`, gap `8.432903742694` (rubric 14 tasks sum `8.440018089239`; checks 15 tasks sum `0.527078168067`). Source: branch `agent/qa-scoreboard` and `analysis/QA_29_TASK_SCOREBOARD.md` (v61 branch `agent/p2-scoreboard-v61` @ `c5eefdf`).
+- **Submitted v6.9 writeup body:** reports the frozen **v59** snapshot — 9/29 ≥ 0.60, sum `8.817842525963`, mean `0.304063535378`.
+- **P1-84 negative result:** `solar-witness-test-package` canary `52592936635` @ `daff7364` scored 30/67 = 0.447761, below its 41/67 gate; recorded as negative, not retried.
+- **P2 C1 canaries:** 6 runs on frozen tree `59f3fba5` returned **C1 FAIL** (condition 1 grader execution and condition 3 prompt budget failed; condition 2 not judgeable from run-side evidence; condition 4 passed) → **C2 stop-loss**, no new runs dispatched, no G2 entry. Details are recorded in `analysis/QA_29_TASK_SCOREBOARD.md` and `P2_GATE_PROTOCOL.md`.
+- **Open artifact caveat:** master `artifacts/` is an intermediate export (manifest `google-cloud/gemini-4-neon`, mean 0.219171, 3/29 ≥ 0.60); the Stage-2 shipped artifact tree (`stage2-artifacts` @ `164c3be`) still declares `google-cloud/gemma-4-26b` and mean 0.1354. The identity mismatch is disclosed as OPEN/UNRESOLVED in the writeup §7 and `writeup/KAGGLE_PACK.md`.
+
+## Validate and test locally
+
+```bash
+# Kit validation (from a PLE kit checkout with its .venv)
+.venv/bin/python -m kit validate /path/to/ple-harness
+.venv/bin/python -m kit artifacts /path/to/ple-harness
+
+# Offline tests (plain Python; pytest markers are compatible with pytest as well)
+python3 -m pytest tests/test_harness_v3.py tests/test_review_fixes.py tests/test_stage2_env.py -q
+python3 tests/stage2_smoke.py
+
+# Writeup gate (word budget, SHA line, body/PACK sync, claims lint)
+python3 tools/writeup_gate.py --root .
+```
+
+The `artifacts/` tree passes `kit artifacts` as 29/29 usable with four known task-diff warnings (`solar-witness-test-package`, `pre-application-capacity-response`, `permission-to-operate-memo`, `backfeed-energization-reply`). Full `kit check` requires Docker and is run through the GitHub Actions `ple-kit` workflow.
 
 ## Stage 2 evaluation contract
 
-Stage 2 injects every model setting and blocks custom keys, external model servers and web search. `serve.py` reads only what the evaluator injects (docs/models.md, "What your server receives"):
+Stage 2 injects every model setting and blocks custom keys, external model servers and web search. `serve.py` reads only what the evaluator injects:
 
 | Variable | Value |
 |---|---|
 | `MODEL_NAME` | model id, e.g. `gemini-4-neon` for `google-cloud/gemini-4-neon` |
-| `MODEL_BASE_URL` / `OPENAI_BASE_URL` | the evaluator gateway URL (`.../v1`); `MODEL_BASE_URL` wins, `OPENAI_BASE_URL` is the fallback |
-| `MODEL_API_KEY` / `OPENAI_API_KEY` | the entry's key (same value in both); `MODEL_API_KEY` wins, `OPENAI_API_KEY` is the fallback |
+| `MODEL_BASE_URL` / `OPENAI_BASE_URL` | evaluator gateway URL (`.../v1`); `MODEL_BASE_URL` wins, `OPENAI_BASE_URL` is the fallback |
+| `MODEL_API_KEY` / `OPENAI_API_KEY` | entry key (same value in both); `MODEL_API_KEY` wins, `OPENAI_API_KEY` is the fallback |
 
-No endpoint, key or key file is hard-coded; `MODEL_API` (the `model_api` string) is not used by the harness. `serve.py` binds `0.0.0.0:$PORT` through `taskbridge.py` (measured ~1.5 s here), writes nothing inside `/opt/harness` (read-only in the serve container), and installs only `openai` + `websockets` from `requirements.txt`.
+`serve.py` binds `0.0.0.0:$PORT` through `taskbridge.py`, writes nothing inside `/opt/harness` (read-only in the serve container), and installs only `openai` + `websockets` from `requirements.txt`.
 
-`submission.yaml` declares `google-cloud/gemini-4-neon` and sets `MAX_OUTPUT_TOKENS=65536`, `COMPACT_AT_TOKENS=200000`, `REASONING_EFFORT=high` for it: Gemini 4's maximum output is 65,536 tokens with thinking counted inside them, so the default 32,000 cap can be eaten by thinking, and `high` is Gemini 4's effective maximum thinking level (the gateway default; `max` maps to `high`). The model was chosen from the public leaderboard of the 56 hidden test tasks (ple-bench.com, 2026-12-18): gemini-4-neon 0.507, claude-opus-5-5 0.483, gemini-4-carbon 0.468, gemini-4-argon 0.406, gemini-4-hydrogen 0.401, gemini-3.8-flash 0.275.
+`submission.yaml` declares `google-cloud/gemini-4-neon` with `MAX_OUTPUT_TOKENS=65536`, `COMPACT_AT_TOKENS=200000`, `REASONING_EFFORT=high`: Gemini 4's maximum output is 65,536 tokens with thinking counted inside, and `high` is its effective maximum thinking level.
 
-## What this harness adds over the minimal sample
+## License
 
-| Layer | Mechanism | Env knob (default) |
-|---|---|---|
-| Deliverable gate | A final answer is rejected until a usable deliverable exists (zip opens, non-empty); feedback includes the container-side state. | `DELIVERABLE_GATE_ATTEMPTS` (2) |
-| Output contract | When the instruction has a "Where to put your answer" section naming a relative `output/` directory, the harness resolves it against the session workdir (`/app/files/output`, not `/app/output`), adds it to the deliverable paths, treats a directory holding at least one non-empty file as usable, and the gate message names the absolute path. The worker prompt spells out that relative paths are relative to the workspace. | always on |
-| Deliverable nudge | At tool rounds 8/20/40/80, if no deliverable exists yet, a short reminder is appended to the newest tool result. | `DELIVERABLE_NUDGE_AT` (`8,20,40,80`) |
-| Verifier self-check | Before a final answer is accepted, an independent read-only verifier (tools: `bash`, `read_file` only) inspects the task and deliverable and returns `{"verdict": "PASS", "checked": [...], "recomputed": [...]}` or `{"verdict": "FAIL", "issues": [...]}`. FAIL is fed back as a numbered defect list and the worker keeps going; up to 2 rounds. A PASS with no inspection command is re-asked once (`VERIFY_INSPECT_FIRST`), and a PASS with no independently recomputed number is re-asked once (`VERIFY_NO_RECOMPUTE`): the verifier must redo the key arithmetic from the raw inputs with python3 and list each recomputation. | `VERIFY_ROUNDS` (2), `VERIFY_MAX_STEPS` (20), `VERIFY_MIN_SECONDS` (600), `VERIFY_BUDGET_SEC` (600), `VERIFY_REQUIRE_RECOMPUTE` (1) |
-| Collapse guard | When compaction replaces old turns with model-written notes, file paths/deliverables from the removed turns that the notes dropped are re-injected as a deterministic `[collapse guard]` block — the summary cannot silently lose the external record. | always on |
-| Bit ledger | External state bits (`deliverable`, `verified`, `compacted`, `gate_rejected`, `nudged`) kept outside the token context and echoed as `[state]` in harness-injected messages, so progress survives compaction. | always on |
-
-The verifier self-check and the time-share pattern are adapted from the official
-`plan-verify` sample; the collapse guard and bit ledger borrow the "external
-state register" idea from our BitRule/BitFlow work (bits + rules, no token
-footprint).
-
-## Tests
-
-```
-uv venv .venv && uv pip install -p .venv/bin/python -r requirements.txt
-.venv/bin/python tests/test_harness_v3.py
-.venv/bin/python tests/test_review_fixes.py
-.venv/bin/python tests/test_stage2_env.py      # env contract + 0.0.0.0:$PORT startup
-.venv/bin/python tests/stage2_smoke.py         # fake gateway + fake evaluator, end to end
-```
-
-The scripted-loop test drives `Agent.run()` end to end with a fake model:
-gate rejects a premature final answer, the verifier FAILs the first deliverable
-and PASSes the second, and the deliverable ends up on disk.
-
-`stage2_smoke.py` starts `serve.py` with only evaluator-style variables
-(`MODEL_NAME`, `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `PORT` + the submission env
-values), connects a fake evaluator over WebSocket, and plays a scripted model
-through a local SSE gateway: `write_file` → final answer → gate → verifier
-inspection → PASS verdict → `done`. Nothing leaves 127.0.0.1.
+Apache License 2.0 — see [LICENSE](LICENSE).
