@@ -37,10 +37,10 @@ The harness reads only evaluator-injected variables: `MODEL_NAME`, `MODEL_BASE_U
 ## Results (dev set, 29 tasks)
 
 - **Authoritative QA scoreboard v60/v61:** 9/29 tasks ≥ 0.60, sum `8.967096257306`, mean `0.309210215769`, gap `8.432903742694` (rubric 14 tasks sum `8.440018089239`; checks 15 tasks sum `0.527078168067`). Source: branch `agent/qa-scoreboard` and `analysis/QA_29_TASK_SCOREBOARD.md` (v61 branch `agent/p2-scoreboard-v61` @ `c5eefdf`).
-- **Submitted v6.9 writeup body:** reports the frozen **v59** snapshot — 9/29 ≥ 0.60, sum `8.817842525963`, mean `0.304063535378`.
+- **Kaggle writeup body (corrected 2026-12-31):** reports **v61/v60** — 9/29 ≥ 0.60, sum `8.967096257306`, mean `0.309210215769`; also discloses the P1-84 negative canary and the committed-artifacts facts (older intermediate export `8922036f`, mean `0.219171`, 3/29; legacy `stage2-artifacts` branch not submitted).
 - **P1-84 negative result:** `solar-witness-test-package` canary `52592936635` @ `daff7364` scored 30/67 = 0.447761, below its 41/67 gate; recorded as negative, not retried.
 - **P2 C1 canaries:** 6 runs on frozen tree `59f3fba5` returned **C1 FAIL** (condition 1 grader execution and condition 3 prompt budget failed; condition 2 not judgeable from run-side evidence; condition 4 passed) → **C2 stop-loss**, no new runs dispatched, no G2 entry. Details are recorded in `analysis/QA_29_TASK_SCOREBOARD.md` and `P2_GATE_PROTOCOL.md`.
-- **Open artifact caveat:** master `artifacts/` is an intermediate export (manifest `google-cloud/gemini-4-neon`, mean 0.219171, 3/29 ≥ 0.60); the Stage-2 shipped artifact tree (`stage2-artifacts` @ `164c3be`) still declares `google-cloud/gemma-4-26b` and mean 0.1354. The identity mismatch is disclosed as OPEN/UNRESOLVED in the writeup §7 and `writeup/KAGGLE_PACK.md`.
+- **Open artifact caveat:** the submitted commit `0b5249d2` carries `artifacts/` from an earlier intermediate export (manifest `google-cloud/gemini-4-neon`, matching `submission.yaml`; harness commit `8922036f`; 29 tasks; mean 0.219171, 3/29 ≥ 0.60) with four task-diff warnings. Those artifacts predate the submitted harness; the legacy `stage2-artifacts` branch @ `164c3be` (manifest `google-cloud/gemma-4-26b`, mean 0.1354) is not part of the submission. The committed-artifact/harness mismatch is disclosed in writeup §7 and `writeup/KAGGLE_PACK.md`.
 
 ## Validate and test locally
 
