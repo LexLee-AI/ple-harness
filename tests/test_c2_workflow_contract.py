@@ -58,3 +58,16 @@ def test_workflow_injects_c2_arm_cfec_env_explicitly():
     assert "CFEC_IFC_EXPRESS=0" in t
     assert "INPUT_C2_STATE_ARM: ${{ inputs.c2_state_arm }}" in t
     assert "case \"${INPUT_C2_STATE_ARM:-off}\"" in t
+
+
+def test_workflow_pins_prompt_diet_numeric_knobs():
+    t = _text()
+    for kv in ("CFEC_PROMPT_COMPACT_AT_TOKENS=45000",
+               "CFEC_PROMPT_KEEP_RECENT=6",
+               "CFEC_PROMPT_LARGE_OUTPUT_CHARS=4096",
+               "CFEC_PROMPT_AUX_ROUND_CAP=8",
+               "CFEC_PROMPT_REASONING_KEEP_TURNS=2"):
+        assert kv in t, kv
+    # numeric knobs belong to the ON arm block only (before OFF=0)
+    assert t.index("CFEC_PROMPT_COMPACT_AT_TOKENS=45000") < t.index(
+        "CFEC_PROMPT_DIET_ENABLED=0")

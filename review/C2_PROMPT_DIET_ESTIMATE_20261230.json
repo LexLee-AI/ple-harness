@@ -1,95 +1,13 @@
 {
- "all_profiles_at_or_below_gate": true,
+ "evidence_integrity": "unverified",
  "gate_lowered": false,
- "gate_note": "3,000,000/task gate is fixed; no gate lowering",
  "gate_per_task": 3000000,
  "live_run": false,
- "mean_after_est": 2822873,
- "mean_at_or_below_gate": true,
- "mean_before": 7265611,
- "mode": "offline_estimate_from_c1_on_runs",
- "pass": true,
- "peak_after_est": 2986235,
- "profiles": [
-  {
-   "after_total_est": 2820347,
-   "at_or_below_gate": true,
-   "before_total_input": 6715112,
-   "c1_run": "52722436350",
-   "evidence_preserved": {
-    "final_verification_not_truncated": true,
-    "large_tool_outputs_spooled": true,
-    "recent_messages_kept": 12,
-    "tool_args_elided_only_after_execution": true
-   },
-   "gate": 3000000,
-   "history_payload_factor_g": 0.7,
-   "main_round_factor_f": 0.6,
-   "payload": {
-    "agent_steps": 552,
-    "args_chars": 89892,
-    "large_args_chars": 41992,
-    "large_observation_chars": 5676414,
-    "observation_chars": 7336270,
-    "tool_calls": 551,
-    "trajectory": "/home/user/Doubao/chats/38460983693620994/c1_runs/52722436350/artifacts/solar-witness-test-package/trajectory.json"
-   },
-   "savings_ratio": 0.58,
-   "task": "solar-witness-test-package"
-  },
-  {
-   "after_total_est": 2986235,
-   "at_or_below_gate": true,
-   "before_total_input": 8332130,
-   "c1_run": "52722460022",
-   "evidence_preserved": {
-    "final_verification_not_truncated": true,
-    "large_tool_outputs_spooled": true,
-    "recent_messages_kept": 12,
-    "tool_args_elided_only_after_execution": true
-   },
-   "gate": 3000000,
-   "history_payload_factor_g": 0.64,
-   "main_round_factor_f": 0.56,
-   "payload": {
-    "agent_steps": 1164,
-    "args_chars": 159555,
-    "large_args_chars": 65495,
-    "large_observation_chars": 12920244,
-    "observation_chars": 16309443,
-    "tool_calls": 1163,
-    "trajectory": "/home/user/Doubao/chats/38460983693620994/c1_runs/52722460022/artifacts/data-hall-mep-routing-offset/trajectory.json"
-   },
-   "savings_ratio": 0.6416,
-   "task": "data-hall-mep-routing-offset"
-  },
-  {
-   "after_total_est": 2662038,
-   "at_or_below_gate": true,
-   "before_total_input": 6749590,
-   "c1_run": "52722482769",
-   "evidence_preserved": {
-    "final_verification_not_truncated": true,
-    "large_tool_outputs_spooled": true,
-    "recent_messages_kept": 12,
-    "tool_args_elided_only_after_execution": true
-   },
-   "gate": 3000000,
-   "history_payload_factor_g": 0.68,
-   "main_round_factor_f": 0.58,
-   "payload": {
-    "agent_steps": 639,
-    "args_chars": 126902,
-    "large_args_chars": 59526,
-    "large_observation_chars": 7670597,
-    "observation_chars": 9689838,
-    "tool_calls": 638,
-    "trajectory": "/home/user/Doubao/chats/38460983693620994/c1_runs/52722482769/artifacts/wind-diaphragm-shear/trajectory.json"
-   },
-   "savings_ratio": 0.6056,
-   "task": "wind-diaphragm-shear"
-  }
- ],
- "replay_basis": "real C1 trajectory payload stats per profile; f/g are the C1 analysis round/history factors, not a live canary",
- "schema_version": "c2-prompt-diet-estimate/1"
+ "mode": "require_per_request_replay_fixture",
+ "pass": false,
+ "profiles": [],
+ "reason": "no per-request replay_fixture.json; hard-coded f/g estimates are not accepted as condition-3 evidence",
+ "safety_factor": 1.15,
+ "schema_version": "c2-prompt-diet-replay-gate/2",
+ "status": "insufficient_evidence"
 }

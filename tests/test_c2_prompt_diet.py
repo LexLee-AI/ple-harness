@@ -89,7 +89,9 @@ def test_old_tool_args_elided_current_args_kept_and_result_spooled():
     assert msgs[4]["tool_calls"][0]["function"]["arguments"] == latest_args
     assert "output spooled" in msgs[3]["content"]
     spooled = [p for p in a.session.files if "prompt_spool" in p]
-    assert spooled and a.session.files[spooled[0]].decode().startswith("R" * 100)
+    blobs = [a.session.files[p].decode() for p in spooled]
+    assert any(b.startswith("R" * 100) for b in blobs)
+    assert any('"content": "' + "X" * 100 in b for b in blobs)
 
 
 def test_recent_tool_results_untouched():
@@ -232,3 +234,56 @@ def test_token_breakdown_write_failure_is_explicit(monkeypatch):
     asyncio.run(a._record_token_breakdown(_msgs(), reply, 1))
     assert "disk full" in a.token_breakdown_write_error
     assert any("CFEC_TOKEN_BREAKDOWN_WRITE_ERROR" in x for x in a.session.logs)
+    assert any(str(e).startswith("token_breakdown.json:")
+               for e in a.state_write_errors)
+
+
+def test_spool_write_failure_keeps_original_content_and_counts():
+    a = _agent()
+    msgs = _msgs()
+    msgs[2]["reasoning_content"] = "Q" * 3000
+    asst = [i for i, m in enumerate(msgs) if m.get("role") == "assistant"]
+    msgs[asst[0]]["reasoning_content"] = "REASON-" * 800
+    args_before = msgs[2]["tool_calls"][0]["function"]["arguments"]
+    out_before = msgs[3]["content"]
+
+    async def fail_state(name, text, strict=False):
+        raise OSError("spool disk full")
+
+    a.write_state = fail_state
+    asyncio.run(a._apply_prompt_diet(msgs))
+    assert msgs[2]["tool_calls"][0]["function"]["arguments"] == args_before
+    assert msgs[3]["content"] == out_before
+    assert msgs[asst[0]]["reasoning_content"] == "REASON-" * 800
+    assert a._prompt_spool_errors >= 2
+    assert any("CFEC_PROMPT_SPOOL_WRITE_ERROR" in x for x in a.session.logs)
+
+
+def test_compact_threshold_uses_previous_usage_not_post_diet_chars(monkeypatch):
+    monkeypatch.setattr(serve, "CFEC_PROMPT_COMPACT_AT_TOKENS", 50000)
+    a = _agent()
+    msgs = _msgs()
+    msgs[3]["content"] = "S" * 1000  # small old result, below large-output cut
+    a.prompt_tokens = 12000  # last real usage below threshold -> no compact
+    asyncio.run(a._apply_prompt_diet(msgs))
+    assert msgs[3]["content"] == "S" * 1000
+    a2 = _agent()
+    msgs2 = _msgs()
+    msgs2[3]["content"] = "S" * 1000
+    a2.prompt_tokens = 60000  # real previous prompt_tokens >= 45k -> compact
+    asyncio.run(a2._apply_prompt_diet(msgs2))
+    assert msgs2[3]["content"].startswith("unchanged sha256=")
+    assert "prompt_spool" in msgs2[3]["content"]
+
+
+def test_token_breakdown_error_surfaces_in_state_manifest(monkeypatch):
+    from unittest import mock as _mock
+    a = _agent()
+    a.state_write_errors = ["token_breakdown.json: disk full"]
+    with _mock.patch.object(serve, "CFEC_STATE_ARTIFACTS_ENABLED", True):
+        asyncio.run(a.write_state("cfec_metrics.json", "{}"))
+    mpaths = [p for p in a.session.files if p.endswith("cfec_state_manifest.json")]
+    assert mpaths
+    man = json.loads(a.session.files[mpaths[0]].decode("utf-8"))
+    assert any(str(e).startswith("token_breakdown.json:") for e in man["errors"])
+    assert man["export_ok"] is False

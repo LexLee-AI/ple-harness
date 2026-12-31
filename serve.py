@@ -305,7 +305,7 @@ CFEC_PROMPT_DIET_ENABLED = (
     os.environ.get("CFEC_PROMPT_DIET_ENABLED", "0").strip() == "1"
 )
 CFEC_PROMPT_COMPACT_AT_TOKENS = int(
-    os.environ.get("CFEC_PROMPT_COMPACT_AT_TOKENS", "55000"))
+    os.environ.get("CFEC_PROMPT_COMPACT_AT_TOKENS", "45000"))
 CFEC_PROMPT_KEEP_RECENT = int(
     os.environ.get("CFEC_PROMPT_KEEP_RECENT", "6"))
 CFEC_PROMPT_LARGE_OUTPUT_CHARS = int(
@@ -6481,6 +6481,11 @@ CFEC_STATE_MIRROR_FILES = (
     CFEC_REVAL_FILE, CFEC_GRADER_FILE, CFEC_METRICS_FILE, CFEC_IFC_FINAL_FILE,
 )
 CFEC_STATE_MANIFEST_FILE = "cfec_state_manifest.json"
+# token_breakdown errors are surfaced in the same manifest errors list so a
+# failed breakdown write can never look like a clean export.
+CFEC_STATE_MANIFEST_ERROR_FILES = CFEC_STATE_MIRROR_FILES + (
+    CFEC_TOKEN_BREAKDOWN_FILE,)
+
 BIT_CFEC = 256
 HC_CONTRACT_FILE = "contract.json"
 HC_REGISTER_FILE = "register_check.json"
@@ -17508,6 +17513,14 @@ class Agent:
           validate_contract_fn=validate_contract, base_contract=base)
       res = await self.cfec_evidence_check(res, snap or {}, wd)
       res = await self.cfec_ifc_final_check(res, wd)
+      _tb_err = str(getattr(self, "token_breakdown_write_error", "") or "")
+      if _tb_err:
+        _tb_def = "CFEC_TOKEN_BREAKDOWN_WRITE_ERROR: " + _tb_err
+        if _tb_def not in (res.get("defects") or []):
+          res["defects"] = list(res.get("defects") or []) + [_tb_def]
+          res["failed_obligations"] = int(
+              res.get("failed_obligations") or 0) + 1
+        res["ok"] = False
       self.cfec_revalidation = res
       await self.write_state(
           CFEC_REVAL_FILE,
@@ -18332,7 +18345,7 @@ class Agent:
         }
         missing = [n for n in CFEC_STATE_MIRROR_FILES if n not in files]
         _state_errs = [e for e in (getattr(self, "state_write_errors", []) or [])
-                       if any(str(e).startswith(n + ":") for n in CFEC_STATE_MIRROR_FILES)]
+                       if any(str(e).startswith(n + ":") for n in CFEC_STATE_MANIFEST_ERROR_FILES)]
         _errs = list(dict.fromkeys(
             _state_errs + (getattr(self, "cfec_state_mirror_errors", []) or [])
             + errs_here))
@@ -18371,7 +18384,7 @@ class Agent:
           man = json.loads(str(raw))
           if isinstance(man, dict):
             _state_errs = [e for e in (getattr(self, "state_write_errors", []) or [])
-                           if any(str(e).startswith(n + ":") for n in CFEC_STATE_MIRROR_FILES)]
+                           if any(str(e).startswith(n + ":") for n in CFEC_STATE_MANIFEST_ERROR_FILES)]
             _errs = list(dict.fromkeys(
                 _state_errs + (getattr(self, "cfec_state_mirror_errors", []) or [])
                 + errs_here))
@@ -22135,6 +22148,34 @@ class Agent:
     out["tokens"] = sum(out[k] for k in chars)
     return out
 
+  async def _spool_prompt_text(self, digest: str, text: str,
+                               kind: str) -> str | None:
+    """Persists one prompt-diet spool blob; fail-closed (None on failure).
+
+    Callers must keep original message content unless this returns a path:
+    eliding content without a durable spool copy would lose information.
+    """
+    if not hasattr(self, "_prompt_spooled"):
+      self._prompt_spooled: dict[str, str] = {}
+    if digest in self._prompt_spooled:
+      return self._prompt_spooled[digest]
+    suffix = ".reasoning.txt" if kind == "reasoning" else ".txt"
+    rel = "%s/%s%s" % (CFEC_PROMPT_SPOOL_DIR, digest, suffix)
+    try:
+      await self.write_state(rel, text, strict=True)
+    except Exception as exc:  # pylint: disable=broad-except
+      self._prompt_spool_errors = int(
+          getattr(self, "_prompt_spool_errors", 0) or 0) + 1
+      try:
+        await self.session.log(
+            "CFEC_PROMPT_SPOOL_WRITE_ERROR: %s %s: %s"
+            % (kind, digest[:16], str(exc)[:160]))
+      except Exception:  # pylint: disable=broad-except
+        pass
+      return None
+    self._prompt_spooled[digest] = rel
+    return rel
+
   async def _apply_prompt_diet(
       self, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """C2 R2 history hygiene: elide old tool args, spool large tool results.
@@ -22142,13 +22183,28 @@ class Agent:
     Only already-executed turns are touched.  The newest assistant tool call
     (the round about to run) keeps its arguments, and the last
     `CFEC_PROMPT_KEEP_RECENT` tool results stay intact so the current
-    verification output is never lost.  Full outputs are written to
-    `.v4_state/prompt_spool/<sha256>.txt` and can be re-read by the model.
+    verification output is never lost.  Every elision is gated on a durable
+    spool write (`_spool_prompt_text`); on a spool failure the original content
+    is kept and `_prompt_spool_errors` is incremented (never silent data loss).
+    Compaction is triggered by the previous response's real prompt_tokens
+    (or the pre-diet estimate when no usage exists yet), never by post-elision
+    chars//4.
     """
     if not CFEC_PROMPT_DIET_ENABLED:
       return messages
     if not hasattr(self, "_prompt_spooled"):
       self._prompt_spooled: dict[str, str] = {}
+    if not hasattr(self, "_prompt_spool_errors"):
+      self._prompt_spool_errors = 0
+    prev_usage = int(getattr(self, "prompt_tokens", 0) or 0)
+    if prev_usage > 0:
+      compact = prev_usage >= CFEC_PROMPT_COMPACT_AT_TOKENS
+    else:
+      pre = sum(
+          len(json.dumps({k: v for k, v in m.items() if k != "output_items"},
+                         ensure_ascii=False))
+          for m in messages) // 4
+      compact = pre >= CFEC_PROMPT_COMPACT_AT_TOKENS
     asst_indices = [n for n, m in enumerate(messages)
                     if m.get("role") == "assistant"]
     last_asst = asst_indices[-1] if asst_indices else -1
@@ -22162,16 +22218,11 @@ class Agent:
         reasoning = m.get("reasoning_content")
         if isinstance(reasoning, str) and reasoning:
           digest = hashlib.sha256(reasoning.encode("utf-8", "replace")).hexdigest()
-          rel = "%s/%s.reasoning.txt" % (CFEC_PROMPT_SPOOL_DIR, digest)
-          if digest not in self._prompt_spooled:
-            try:
-              await self.write_state(rel, reasoning)
-            except Exception:  # pylint: disable=broad-except
-              pass
-            self._prompt_spooled[digest] = rel
-          m["reasoning_content"] = (
-              "[reasoning elided: chars=%d sha256=%s path=%s]"
-              % (len(reasoning), digest, rel))
+          rel = await self._spool_prompt_text(digest, reasoning, "reasoning")
+          if rel:
+            m["reasoning_content"] = (
+                "[reasoning elided: chars=%d sha256=%s path=%s]"
+                % (len(reasoning), digest, rel))
       for tc in m.get("tool_calls") or []:
         fn = tc.get("function") or {}
         args = fn.get("arguments")
@@ -22186,10 +22237,13 @@ class Agent:
         except Exception:  # pylint: disable=broad-except
           path = args[:160]
         digest = hashlib.sha256(args.encode("utf-8", "replace")).hexdigest()
+        rel = await self._spool_prompt_text(digest, args, "args")
+        if not rel:
+          continue
         fn["arguments"] = (
             "[elided tool args: tool=%s path=%s original_chars=%d "
-            "sha256=%s; use read_file to recover]"
-            % (name, path, len(args), digest))
+            "sha256=%s spool=%s; use read_file to recover]"
+            % (name, path, len(args), digest, rel))
         tc["function"] = fn
     # Older natural-language turns are also re-sent every request.  Keep the
     # newest 12 messages intact; older text is spooled and clipped.  Never
@@ -22205,13 +22259,9 @@ class Agent:
       if len(text) <= 800:
         continue
       digest = hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()
-      rel = "%s/%s.txt" % (CFEC_PROMPT_SPOOL_DIR, digest)
-      if digest not in self._prompt_spooled:
-        try:
-          await self.write_state(rel, text)
-        except Exception:  # pylint: disable=broad-except
-          pass
-        self._prompt_spooled[digest] = rel
+      rel = await self._spool_prompt_text(digest, text, "history")
+      if not rel:
+        continue
       m["content"] = (
           "%s\n[... turn text spooled: chars=%d sha256=%s path=%s ...]\n%s"
           % (text[:400], len(text), digest, rel, text[-200:]))
@@ -22221,29 +22271,23 @@ class Agent:
       text = str(messages[n].get("content") or "")
       digest = hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()
       if digest in seen_digest:
-        messages[n]["content"] = (
-            "unchanged sha256=%s path=%s (same output as an earlier read)"
-            % (digest, seen_digest[digest]))
+        rel = await self._spool_prompt_text(digest, text, "result")
+        if rel:
+          messages[n]["content"] = (
+              "unchanged sha256=%s path=%s (same output as an earlier read)"
+              % (digest, rel))
       else:
         seen_digest[digest] = "%s/%s.txt" % (CFEC_PROMPT_SPOOL_DIR, digest)
     old_tool = set(tool_idx[:-max(1, CFEC_PROMPT_KEEP_RECENT)])
-    compact = sum(
-        len(json.dumps({k: v for k, v in m.items() if k != "output_items"},
-                       ensure_ascii=False)) for m in messages
-    ) // 4 > CFEC_PROMPT_COMPACT_AT_TOKENS
     for n in sorted(old_tool):
       m = messages[n]
       text = str(m.get("content") or "")
       if len(text) <= CFEC_PROMPT_LARGE_OUTPUT_CHARS and not compact:
         continue
       digest = hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()
-      rel = "%s/%s.txt" % (CFEC_PROMPT_SPOOL_DIR, digest)
-      if digest not in self._prompt_spooled:
-        try:
-          await self.write_state(rel, text)
-        except Exception:  # pylint: disable=broad-except
-          pass
-        self._prompt_spooled[digest] = rel
+      rel = await self._spool_prompt_text(digest, text, "result")
+      if not rel:
+        continue
       if len(text) > CFEC_PROMPT_LARGE_OUTPUT_CHARS:
         head, tail = text[:1200], text[-1200:]
         m["content"] = (
@@ -22382,8 +22426,16 @@ class Agent:
                                         ensure_ascii=False), strict=True)
     except Exception as exc:  # pylint: disable=broad-except
       # Never silently swallow a breakdown write failure: record it for the
-      # final gate/ledger and emit an explicit log marker.
+      # final gate/ledger/manifest errors and emit an explicit log marker.
       self.token_breakdown_write_error = str(exc)[:200]
+      _errs = getattr(self, "state_write_errors", None)
+      if _errs is None:
+        _errs = []
+        self.state_write_errors = _errs
+      if not any(str(e).startswith(CFEC_TOKEN_BREAKDOWN_FILE + ":")
+                 for e in _errs):
+        _errs.append("%s: %s" % (CFEC_TOKEN_BREAKDOWN_FILE,
+                                 str(exc)[:160]))
       try:
         await self.session.log(
             "CFEC_TOKEN_BREAKDOWN_WRITE_ERROR: " + str(exc)[:200])
