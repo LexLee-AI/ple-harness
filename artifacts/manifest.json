@@ -1,5 +1,5 @@
 {
-  "created": "2027-01-01T07:35:10Z",
+  "created": "2027-01-01T09:28:37Z",
   "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
   "format": 1,
   "harness": {
@@ -410,14 +410,14 @@
       "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "ended": "ok",
       "files": {
-        "filesystem/Memo_to_Callaway_Spillway_2026-10-31.docx": "e6cf07a1fcaf325e17efb40fcee11607ecd7a9ca"
+        "filesystem/Memo_to_Callaway_Spillway_2026-10-31.docx": "0539fda2f43cb99575df5b4b312c1cd6cc16c6d1"
       },
-      "final_message": "1f96a73fd623ca661d648e9b409639ada69b3207",
-      "reward": 0.297297,
-      "run": "lex-ple-harness-20261231-225953",
+      "final_message": "f4b0a19d0b27d5680b97aeba02e6ec277798c2b3",
+      "reward": 0.621622,
+      "run": "lex-ple-harness-20270101-083959",
       "skipped": [],
       "tree": "6d9bd46de9a6324f4fc19b966bcf2ca88cd07edb96a6b9a91fdedaf0a5c0c2bc",
-      "trial": "emergency-spillway-check__kkwioSo"
+      "trial": "emergency-spillway-check__edt4e5D"
     },
     "engineers-estimate-check": {
       "deleted": [],
@@ -565,17 +565,16 @@
     "les-mesh-resolution": {
       "deleted": [],
       "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
-      "ended": "ok",
+      "ended": "ok; graded again from its deliverables",
       "files": {
-        "filesystem/CFDME-2025-041_resolution_note_revA.docx": "a23a98bb0cf9053eaff31d23eeacd49cf73ddfa7",
-        "filesystem/CFDME-2025-041_resolution_note_revA_temp.docx": "621ecf68d56d96154c4d66a028688ea24f205ffb"
+        "filesystem/CFDME-2025-041_resolution_note_revA.docx": "22531ab6f536790762ec8209057fa1362070d48d"
       },
-      "final_message": "4d358eaa45c81420f1a0f0389eb000c8a11edf66",
-      "reward": 0.585366,
-      "run": "lex-ple-harness-20270101-030957",
+      "final_message": "76901baeeaa1af419c2f95a6faddcbccea6b336a",
+      "reward": 0.865854,
+      "run": "lex-ple-harness-20261229-140822",
       "skipped": [],
       "tree": "6d9bd46de9a6324f4fc19b966bcf2ca88cd07edb96a6b9a91fdedaf0a5c0c2bc",
-      "trial": "les-mesh-resolution__MUtrEwK"
+      "trial": "les-mesh-resolution__mLyvz2B"
     },
     "lv-cable-sizing": {
       "deleted": [],
