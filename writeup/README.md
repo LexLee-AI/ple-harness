@@ -3,14 +3,14 @@
 ## Submission reference
 
 - **Submitted reference SHA:** `573a78ddd23c5f21c837c406543d6e2f09350063` on branch `submission-refresh-20261231` (parent `bda7ccd1c6de5765d95e730a5758e766cc6c457f`); harness tree unchanged at `6d9bd46de9a6324f4fc19b966bcf2ca88cd07edb96a6b9a91fdedaf0a5c0c2bc`.
-- This is the tree referenced by the Kaggle writeup `new-writeup-1797570832692` (v6.9; first line of Project Description is this 40-char SHA). On 2027-01-01 the body was updated to the fresh committed-artifact numbers (8/29 ≥0.60, mean 0.284210896552), the new kit-check evidence, and the fresh-artifacts provenance. The QA analysis-branch v61/v60 scoreboard (9/29, mean 0.309210215769) remains in the body explicitly as separate analysis evidence, not as committed artifacts.
+- This is the tree referenced by the Kaggle writeup `new-writeup-1797570832692` (v6.9; first line of Project Description is this 40-char SHA). On 2027-01-01 the body was updated to the committed-artifact numbers (8/29 ≥0.60, mean 0.284210896552), the new kit-check evidence, and the fresh-artifacts provenance. The QA analysis-branch v61/v60 scoreboard (9/29, mean 0.309210215769) remains in the body explicitly as separate analysis evidence, not as committed artifacts.
 - **Kit check on the submitted tree:** run `53142202481` (`ple-kit`, workflow_dispatch), head `573a78ddd23c5f21c837c406543d6e2f09350063`, created 2027-01-01T13:02:27Z, `completed/success`; all five `kit` jobs succeeded. Result: `ready to submit`; files 192; bundle 120 MiB in 26 s; model answered 1.0 s; listen 2 s; smoke 457 s / 78 requests / 335,575 in / 31,548 out; mcp 14 s / 29 requests / 24,879 in / 882 out; `[WARN] artifacts: 29 of 29 dev tasks usable` with five task-diff warnings: `engineers-estimate-check`, `solar-witness-test-package`, `pre-application-capacity-response`, `permission-to-operate-memo`, `backfeed-energization-reply`.
 
 The submitted tree is **not** the current development head. Any reproduction or reference for the submitted entry should use `573a78dd...` and kit check `53142202481`; do not rewrite the submitted SHA when `master` advances.
 
 ## Master has advanced beyond the submitted SHA
 
-- **Current `master`:** `bfaae65b639f7b21867b11a1d992738ac7a10a96` (docs-only writeup correction). Earlier master history includes the P2 CFEC/evidence/budget machinery (`98c9ea96`, `1634da8b`, `129a8e5c`, `ddbe92ab`, `59f3fba5`; CFEC switches default off) and `daff7364` (P1-84 final gate, negative canary, not in the submitted tree). None of these master commits is part of the submitted branch or claimed as re-checked by kit run `53142202481`.
+- **Current `master`:** `f54dae6768a9c6749230faf5743d70294d94c1a4` (docs-only writeup correction). Earlier master history includes the P2 CFEC/evidence/budget machinery (`98c9ea96`, `1634da8b`, `129a8e5c`, `ddbe92ab`, `59f3fba5`; CFEC switches default off) and `daff7364` (P1-84 final gate, negative canary, not in the submitted tree). None of these master commits is part of the submitted branch or claimed as re-checked by kit run `53142202481`.
 - History of the submission line:
   1. `0b5249d2bafdb5a7269575ac3efc9cfeb472cfd8` — v6.9 harness tree `6d9bd46d…` (lineage through P1-83).
   2. `bda7ccd1c6de5765d95e730a5758e766cc6c457f` — refreshed all 29 `artifacts/` under the unchanged harness tree and updated writeup docs.
@@ -34,7 +34,7 @@ The submitted tree is **not** the current development head. Any reproduction or 
 - Entry: `https://www.kaggle.com/competitions/physical-engineerings-last-exam/writeups/new-writeup-1797570832692` (updated in place, not recreated).
 - Title: `Daemons don't count: telemetry pitfalls and deliverable gates in a PLE harness` (78 chars). Subtitle: `Separating harness telemetry from model behavior, plus deliverable guards: fresh committed dev 8/29 tasks at or above 0.60, mean 0.2842.` (136 chars).
 - Project Description first line: `573a78ddd23c5f21c837c406543d6e2f09350063`; Project Link: `https://github.com/LexLee-AI/ple-harness`.
-- Body target: `writeup/WRITEUP.md` body-minus-H1 + SHA line == `writeup/KAGGLE_PACK.md` §4. After `Update Submission` on 2027-01-01, the edit form was reopened and the live textarea read back byte-for-byte equal to `KAGGLE_PACK.md` §4: 14,682 characters (14,751 UTF-8 bytes), SHA256 `9e43ed2d3e972cc023c4cebcd87e011ab0fd31e670ebf91493888251f3979fc2`; Kaggle word counter 1,962 words; live copy saved at `/home/user/Doubao/chats/38458675473057282/kaggle_desc_after_20270101.txt`. Subtitle readback matches the 136-character string above. State: `Submitted!`.
+- Body target: `writeup/WRITEUP.md` body-minus-H1 + SHA line == `writeup/KAGGLE_PACK.md` §4. After `Update Submission` on 2027-01-01, the edit form was reopened and the live textarea read back byte-for-byte equal to `KAGGLE_PACK.md` §4: 14,682 characters (14,751 UTF-8 bytes), SHA256 `9e43ed2d3e972cc023c4cebcd87e011ab0fd31e670ebf91493888251f3979fc2`; Kaggle word counter 1,964 words; live copy saved at `/home/user/Doubao/chats/38458675473057282/kaggle_desc_after_20270101.txt`. Subtitle readback matches the 136-character string above. State: `Submitted!`.
 
 ## Document gates
 
