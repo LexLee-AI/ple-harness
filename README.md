@@ -4,7 +4,7 @@ Entry for the **Google – Agent Harness on Physical-Engineering's Last Exam (PL
 
 - **Declared model:** `google-cloud/gemini-4-neon` (see `submission.yaml`; Stage 2 injects the endpoint, key and model id).
 - **Kaggle writeup:** `Daemons don't count: telemetry pitfalls and deliverable gates in a PLE harness` (v6.9), submitted as `new-writeup-1797570832692`; text and provenance are in `writeup/`.
-- **Submitted reference commit:** `0b5249d2bafdb5a7269575ac3efc9cfeb472cfd8`. Its full `kit check` run `52566244521` passed on 2026-12-29 (`ready to submit`). `master` has advanced since; the writeup's 40-character line remains this checked commit. See `writeup/README.md` for the submission-reference rule and history.
+- **Submitted reference commit:** `4b967cd1f769ad4b12832bfc9e414cd6aad15e5e` on branch `submission-refresh-20261231` (parent `0b5249d2`; harness tree `6d9bd46d…` unchanged). Its full `kit check` run `53109815831` passed on 2027-01-01 (`ready to submit`). `master` has advanced since; the writeup's 40-character line remains this checked commit. See `writeup/README.md` for the submission-reference rule and history.
 - **License:** Apache-2.0 (`LICENSE`).
 
 ## Repository layout
@@ -36,11 +36,12 @@ The harness reads only evaluator-injected variables: `MODEL_NAME`, `MODEL_BASE_U
 
 ## Results (dev set, 29 tasks)
 
-- **Authoritative QA scoreboard v60/v61:** 9/29 tasks ≥ 0.60, sum `8.967096257306`, mean `0.309210215769`, gap `8.432903742694` (rubric 14 tasks sum `8.440018089239`; checks 15 tasks sum `0.527078168067`). Source: branch `agent/qa-scoreboard` and `analysis/QA_29_TASK_SCOREBOARD.md` (v61 branch `agent/p2-scoreboard-v61` @ `c5eefdf`).
-- **Kaggle writeup body (corrected 2026-12-31):** reports **v61/v60** — 9/29 ≥ 0.60, sum `8.967096257306`, mean `0.309210215769`; also discloses the P1-84 negative canary and the committed-artifacts facts (older intermediate export `8922036f`, mean `0.219171`, 3/29; legacy `stage2-artifacts` branch not submitted).
+- **Committed fresh dev artifacts (2027-01-01, submitted tree `6d9bd46d…`):** all 29 tasks rerun under the submitted harness; **5/29 tasks ≥ 0.60**, sum `7.216362`, mean `0.248840068966` (manifest SHA256 `51bf38f8…`, created 2027-01-01T07:35:10Z, 29/29 task trees matching). The five passing tasks are `fill-compaction-acceptance 1.000000`, `pre-application-capacity-response 0.897436`, `solar-supplemental-review 0.753247`, `landscape-sheet-revision 0.662338`, `fire-solve-convergence 0.658915`.
+- **QA analysis-branch scoreboard v60/v61 (separate from committed artifacts):** 9/29 tasks ≥ 0.60, sum `8.967096257306`, mean `0.309210215769`, gap `8.432903742694` (rubric 14 tasks sum `8.440018089239`; checks 15 tasks sum `0.527078168067`). Source: branch `agent/qa-scoreboard` and `analysis/QA_29_TASK_SCOREBOARD.md` (v61 branch `agent/p2-scoreboard-v61` @ `c5eefdf`).
+- **Kaggle writeup body (updated 2027-01-01):** reports the fresh committed-artifact numbers (5/29 ≥ 0.60, mean `0.248840068966`), the new kit check `53109815831` on `4b967cd…`, and the separate v61/v60 analysis scoreboard; also discloses the P1-84 negative canary and states the legacy `stage2-artifacts` branch is not submitted.
 - **P1-84 negative result:** `solar-witness-test-package` canary `52592936635` @ `daff7364` scored 30/67 = 0.447761, below its 41/67 gate; recorded as negative, not retried.
 - **P2 C1 canaries:** 6 runs on frozen tree `59f3fba5` returned **C1 FAIL** (condition 1 grader execution and condition 3 prompt budget failed; condition 2 not judgeable from run-side evidence; condition 4 passed) → **C2 stop-loss**, no new runs dispatched, no G2 entry. Details are recorded in `analysis/QA_29_TASK_SCOREBOARD.md` and `P2_GATE_PROTOCOL.md`.
-- **Open artifact caveat:** the submitted commit `0b5249d2` carries `artifacts/` from an earlier intermediate export (manifest `google-cloud/gemini-4-neon`, matching `submission.yaml`; harness commit `8922036f`; 29 tasks; mean 0.219171, 3/29 ≥ 0.60) with four task-diff warnings. Those artifacts predate the submitted harness; the legacy `stage2-artifacts` branch @ `164c3be` (manifest `google-cloud/gemma-4-26b`, mean 0.1354) is not part of the submission. The committed-artifact/harness mismatch is disclosed in writeup §7 and `writeup/KAGGLE_PACK.md`.
+- **Artifact freshness resolved:** the submitted commit `4b967cd…` carries all 29 artifacts rerun under its harness tree (`kit artifacts`: 29/29 usable; five task-diff warnings: `engineers-estimate-check`, `solar-witness-test-package`, `pre-application-capacity-response`, `permission-to-operate-memo`, `backfeed-energization-reply`). The old intermediate export (`8922036f`, mean 0.219171) is superseded; legacy `stage2-artifacts` @ `164c3be` (`gemma-4-26b`, mean 0.1354) is not part of the submission. Details in writeup §7 and `writeup/KAGGLE_PACK.md`.
 
 ## Validate and test locally
 
@@ -57,7 +58,7 @@ python3 tests/stage2_smoke.py
 python3 tools/writeup_gate.py --root .
 ```
 
-The `artifacts/` tree passes `kit artifacts` as 29/29 usable with four known task-diff warnings (`solar-witness-test-package`, `pre-application-capacity-response`, `permission-to-operate-memo`, `backfeed-energization-reply`). Full `kit check` requires Docker and is run through the GitHub Actions `ple-kit` workflow.
+The `artifacts/` tree passes `kit artifacts` as 29/29 usable with five known task-diff warnings (`engineers-estimate-check`, `solar-witness-test-package`, `pre-application-capacity-response`, `permission-to-operate-memo`, `backfeed-energization-reply`). Full `kit check` requires Docker and is run through the GitHub Actions `ple-kit` workflow.
 
 ## Stage 2 evaluation contract
 
