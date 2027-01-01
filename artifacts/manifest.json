@@ -1,5 +1,5 @@
 {
-  "created": "2027-01-01T09:28:37Z",
+  "created": "2027-01-01T12:13:12Z",
   "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
   "format": 1,
   "harness": {
@@ -497,14 +497,14 @@
       "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "ended": "ok",
       "files": {
-        "filesystem/output/Thelbridge_Verification_Memo_Item051_BlockC.docx": "8da3aeb853526fa8c0942c7de5afaa28ebf8fdef"
+        "filesystem/output/Thelbridge_Verification_Memo_Item051_BlockC.docx": "746fc2f261615137ff3757b05741e7a323751e0f"
       },
-      "final_message": "da083307e7050f5a9be1e5c29ea25cf1184acb77",
-      "reward": 0.419355,
-      "run": "lex-ple-harness-20261231-105453",
+      "final_message": "652d0006f012a7646c5f322044d46f9aaa9e35a6",
+      "reward": 0.741935,
+      "run": "lex-ple-harness-20270101-111508",
       "skipped": [],
       "tree": "6d9bd46de9a6324f4fc19b966bcf2ca88cd07edb96a6b9a91fdedaf0a5c0c2bc",
-      "trial": "footing-settlement-verification__VXvisiy"
+      "trial": "footing-settlement-verification__JZg7wYn"
     },
     "foundation-strategy": {
       "deleted": [],
@@ -872,17 +872,14 @@
       "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "ended": "ok",
       "files": {
-        "filesystem/Thelbridge_Verification_Memo_Item048_BlockB.docx": "4e2b21ff23b4333c3f5951c736fe0599d4579d81",
-        "filesystem/create_memo.py": "d2d0b28b59240b91ec3954455a05aee9a422e9a7",
-        "filesystem/full_memo.py": "7eee0dbca6c04b229da6c35744a4942bb966e892",
-        "filesystem/update_memo.py": "bce57d4b0035b1d77e24c272b6bb13ea086217f4"
+        "filesystem/Thelbridge_Verification_Memo_Item048_BlockB.docx": "085e3a7e13e084dcfe37943afec16d23d3ad5ec3"
       },
-      "final_message": "b71c4b5424154bdb18669ca34f62aaaadb1c35ba",
-      "reward": 0.459016,
-      "run": "lex-ple-harness-20261231-210946",
+      "final_message": "330856fbc648a8e01427f0e4243212639476b340",
+      "reward": 0.557377,
+      "run": "lex-ple-harness-20270101-083459",
       "skipped": [],
       "tree": "6d9bd46de9a6324f4fc19b966bcf2ca88cd07edb96a6b9a91fdedaf0a5c0c2bc",
-      "trial": "shoring-design-verification__4MrvBTX"
+      "trial": "shoring-design-verification__AvhzQbn"
     },
     "solar-supplemental-review": {
       "deleted": [],
