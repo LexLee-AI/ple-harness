@@ -33,9 +33,9 @@ The submitted tree is **not** the current development head. Any reproduction or 
 - Entry: `https://www.kaggle.com/competitions/physical-engineerings-last-exam/writeups/new-writeup-1797570832692` (updated in place, not recreated).
 - Title: `Daemons don't count: telemetry pitfalls and deliverable gates in a PLE harness` (78 chars). Subtitle: `Separating harness telemetry from model behavior, plus deliverable guards: fresh committed dev 7/29 tasks at or above 0.60, mean 0.2697.` (136 chars).
 - Project Description first line: `bda7ccd1c6de5765d95e730a5758e766cc6c457f`; Project Link: `https://github.com/LexLee-AI/ple-harness`.
-- Body target: `writeup/WRITEUP.md` body-minus-H1 + SHA line == `writeup/KAGGLE_PACK.md` §4. After `Update Submission` on 2027-01-01, the edit form was reopened and the live textarea read back byte-for-byte equal to `KAGGLE_PACK.md` §4: 14,649 characters (14,718 UTF-8 bytes), SHA256 `203e9cb8f5b7d3cfbf38a174df56aef03507f91edfcf669dab9ea5ac3d905848`; Kaggle word counter 1,960 words; live copy saved at `/home/user/Doubao/chats/38458675473057282/kaggle_desc_after_20270101.txt`. Subtitle readback matches the 136-character string above. State: `Submitted!`.
+- Body target: `writeup/WRITEUP.md` body-minus-H1 + SHA line == `writeup/KAGGLE_PACK.md` §4. After `Update Submission` on 2027-01-01, the edit form was reopened and the live textarea read back byte-for-byte equal to `KAGGLE_PACK.md` §4: 14,682 characters (14,751 UTF-8 bytes), SHA256 `9e43ed2d3e972cc023c4cebcd87e011ab0fd31e670ebf91493888251f3979fc2`; Kaggle word counter 1,962 words; live copy saved at `/home/user/Doubao/chats/38458675473057282/kaggle_desc_after_20270101.txt`. Subtitle readback matches the 136-character string above. State: `Submitted!`.
 
 ## Document gates
 
-- 2027-01-01 update target: `python3 tools/writeup_gate.py --root .` → PASS (body 1997 / desc 1984 / desc+SHA 1985; W2 PACK §4 == WRITEUP body-H1; W3 SHA line `bda7ccd1…`; W4 claims lint PASS); `python3 tests/test_writeup_gate.py -q` → 15/15 PASSED.
+- 2027-01-01 update gate: `python3 tools/writeup_gate.py --root .` → PASS (body 1997 / desc 1984 / desc+SHA 1985; W2 PACK §4 == WRITEUP body-H1; W3 SHA line `bda7ccd1…`; W4 claims lint PASS); `python3 tests/test_writeup_gate.py -q` → 15/15 PASSED.
 - Earlier 2026-12-31 gate run: body 1978 / desc 1965 / desc+SHA 1966; superseded.
