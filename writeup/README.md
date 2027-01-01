@@ -37,5 +37,5 @@ The submitted tree is **not** the current development head. Any reproduction or 
 
 ## Document gates
 
-- 2027-01-01 update target: `python3 tools/writeup_gate.py --root .` → PASS (body 1998 / desc 1985 / desc+SHA 1986; W2 PACK §4 == WRITEUP body-H1; W3 SHA line `bda7ccd1…`; W4 claims lint PASS); `python3 tests/test_writeup_gate.py -q` → 15/15 PASSED.
+- 2027-01-01 update target: `python3 tools/writeup_gate.py --root .` → PASS (body 1997 / desc 1984 / desc+SHA 1985; W2 PACK §4 == WRITEUP body-H1; W3 SHA line `bda7ccd1…`; W4 claims lint PASS); `python3 tests/test_writeup_gate.py -q` → 15/15 PASSED.
 - Earlier 2026-12-31 gate run: body 1978 / desc 1965 / desc+SHA 1966; superseded.

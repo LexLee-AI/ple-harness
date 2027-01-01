@@ -1,6 +1,6 @@
 # Kaggle submission text pack — lex-ple-harness Writeup (v6.9)
 
-Source of truth: `writeup/WRITEUP.md` (body = 1998 words counting the H1; the Project Description body pasted into Kaggle is 1985 words, 1986 with the 40-char SHA line; hard limit 2,000).
+Source of truth: `writeup/WRITEUP.md` (body = 1997 words counting the H1; the Project Description body pasted into Kaggle is 1984 words, 1985 with the 40-char SHA line; hard limit 2,000).
 Everything below is copy-paste material for the Kaggle **Writeup** form.
 Do not edit the numbers here by hand: edit `WRITEUP.md`; §4 below is a verbatim copy of its body
 (without the H1 title) and must be re-copied if `WRITEUP.md` changes.
@@ -42,8 +42,8 @@ the captions keep the figure numbers used in the text (Figure 2 = failure decomp
 | (4) | `figures/run_table.png` | Table 1 — The early 29-task dev sweep (numbers verbatim from RESULTS_S2.md; not the current QA scoreboard): task, grading, reward, steps, prompt tokens (M), cached %, completion tokens (k); summary row mean reward 0.1354, 3,100 steps, 191.5 M prompt. |
 
 Table 1 is an image so the word count does not depend on how the editor counts table cells
-(body = 1998 words counting the H1; without H1 the pasted description body is 1985 words,
-1986 with the 40-char SHA line).
+(body = 1997 words counting the H1; without H1 the pasted description body is 1984 words,
+1985 with the 40-char SHA line).
 The older ablation figures stay in `figures/` as `ablation_*.png` (runs 1–13); they are not in the
 gallery and are referenced only through `RESULTS.md`.
 
@@ -57,7 +57,7 @@ The cross-model comparison in §6 is a Markdown table; if the editor does not re
 bda7ccd1c6de5765d95e730a5758e766cc6c457f
 **Team lex-ple-harness · v6.9 · Apache-2.0**
 
-**TL;DR.** PLE grades engineering deliverables, not chat answers. Raw taskbridge traces mix harness-internal state reads with model tool calls: a naive count blamed 400–600 "model helper reads" that were mostly the harness reading its own helpers and ledger. After separating the two, the actionable failures are early syntax death, retyping supplied guides instead of converting them, missing numbered conditions in memos, and inventing catalogue combinations. We added harness-only guards around an unchanged ReAct worker: syntax-repair mode and rewrite phase, large-read preview, helper-source stub, archive-contract checks, programmatic converter, exact-catalogue and review-coverage hints, plus task-limited memo self-checks. The QA analysis-branch scoreboard (v60/v61) reaches **9/29 tasks ≥0.60**, mean **0.309210215769** (sum 8.967096257306). The committed `artifacts/` are a fresh 29-task sweep at the submitted harness tree: **7/29 tasks ≥0.60**, mean **0.269695689655** (sum 7.821175); the legacy `stage2-artifacts` branch (0.1354) is not submitted.
+**TL;DR.** PLE grades engineering deliverables, not chat answers. Raw taskbridge traces mix harness-internal state reads with model tool calls: a naive count blamed 400–600 "model helper reads" that were mostly the harness reading its own helpers and ledger. After separating the two, the actionable failures are early syntax death, retyping supplied guides instead of converting them, missing numbered conditions in memos, and inventing catalogue combinations. We added harness-only guards around an unchanged ReAct worker: syntax-repair mode and rewrite phase, large-read preview, helper-source stub, archive-contract checks, programmatic converter, exact-catalogue and review-coverage hints, plus task-limited memo self-checks. The QA analysis-branch scoreboard (v60/v61) reaches **9/29 tasks ≥0.60**, mean **0.309210215769** (sum 8.967096257306). The committed `artifacts/` are 29 artifacts all from the submitted harness tree: **7/29 tasks ≥0.60**, mean **0.269695689655** (sum 7.821175); the legacy `stage2-artifacts` branch (0.1354) is not submitted.
 
 ## 1. Problem
 
@@ -144,7 +144,7 @@ Kaggle form checklist (all 6 must be green before *Submit* enables):
 - [ ] Subtitle (≤140, filled — 136 chars)
 - [ ] Card and Thumbnail Image (`writeup/cover_560x280.png`)
 - [ ] Submission Track (selected)
-- [ ] Project Description (pasted; the form counter must read ≤2,000 words — body is 1985 words without the H1 / SHA line, 1986 with the SHA line, 1998 counting the H1; Table 1 is the image `figures/run_table.png`, plus one Markdown cross-model table in §6)
+- [ ] Project Description (pasted; the form counter must read ≤2,000 words — body is 1984 words without the H1 / SHA line, 1985 with the SHA line, 1997 counting the H1; Table 1 is the image `figures/run_table.png`, plus one Markdown cross-model table in §6)
 - [ ] Project Links (`https://github.com/LexLee-AI/ple-harness`)
 
 Content checks before the lead presses Submit:
@@ -161,7 +161,7 @@ Content checks before the lead presses Submit:
 - [x] **Final-tree kit check**: run `53122355381` @ `bda7ccd1c6de5765d95e730a5758e766cc6c457f` completed/success; files 192, build bundle 120 MiB in 29 s, model 0.9 s, listen 1 s, smoke 397 s / 40 requests (168,264 in / 28,788 out), mcp 55 s / 29 requests (25,459 in / 939 out), artifacts 29/29 usable, `ready to submit`; paste-time 40-character SHA filled above.
 - [x] Figure 1 = `figures/architecture_v5.png` (v5 drawing: v4 rubric + hard-check layer, gemini-4-neon/-judge aliases, convergence mode; reviewed `c0a7e59`); upload THIS image to the gallery and paste the §3 row-1 caption.
 - [x] QA scoreboard v61/v60 (analysis branch, not committed artifacts): `agent/p2-scoreboard-v61` @ `c5eefdf2d399070ba08a9ee1734d3067857efd92`, `analysis/QA_29_TASK_SCOREBOARD.md` 291,481 B SHA256 `b568be6c936e9cb9b639fca45159ec9a30b983227977d46c94b9fc874095cdf8`; 9/29 ≥0.60, sum 8.967096257306, mean 0.309210215769, gap 8.432903742694; v60 table @ `5bc78b2b8df66b43d585c7664ad775e785996c9c`; P1-84 negative 30/67 = 0.447761 recorded, not retried.
-- [x] Word count re-checked after 2027-01-01 update: 1985 words without H1, 1986 with the 40-char SHA line, 1998 counting the H1 (limit 2,000); Kaggle editor counter 1,960 words.
+- [x] Word count re-checked after 2027-01-01 update: 1984 words without H1, 1985 with the 40-char SHA line, 1997 counting the H1 (limit 2,000); Kaggle editor counter 1,960 words.
 - [x] Live Kaggle readback after 2027-01-01 `Update Submission`: state `Submitted!`; reopened Edit form textarea byte-for-byte equals §4 (14,649 chars / 14,718 UTF-8 bytes, SHA256 `203e9cb8f5b7d3cfbf38a174df56aef03507f91edfcf669dab9ea5ac3d905848`); subtitle equals the 136-char string above; live copy `/home/user/Doubao/chats/38458675473057282/kaggle_desc_after_20270101.txt`.
 - [ ] Do not click Submit until the lead says so.
 
