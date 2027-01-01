@@ -1,9 +1,21 @@
-Defect fixed, re-checked, and the final file re-filed and checksum-verified.
+---
+## Final Summary — All Defects Fixed
 
-**Defect 1 — fabricated "only" characterization of the Abnormality Hold List (fixed):** I re-read `Screening/Abnormality_Hold_List.xlsx` in full: the 'Abnormality Hold List' sheet ("As of 07/14/2025", list owner Tomás Ibarra) carries **16 flagged applications** — PXA-2024-0338, -0402, -0451, -0487; PXA-2025-0016, -0054, -0089, -0112, -0137, -0158, -0175, -0202, -0219, -0231, -0247, -0258 — exactly as the verifier stated. My earlier reading was keyword-filtered and produced the inaccurate "only" claim. Both affected places in the deliverable are now corrected to state the accurate content:
-- **D7 basis (§3):** now cites the sheet, the as-of date, the owner, all 16 flagged project IDs, and states plainly that neither PXA-2024-0231 nor PXA-2025-0044 appears among them — the operative fact for D7 (neither netted ALN-108 entry is flagged, held, or withdrawn) is unchanged and now fully supported.
-- **Section 5 records list:** the Abnormality_Hold_List entry now reads "16 flagged applications (…) ; neither ALN-108 netted entry (PXA-2024-0231, PXA-2025-0044) appears on the list."
+### Three Defects Resolved
 
-The strings "holds listed for PXA-2025-0089 and PXA-2025-0231 only" / "holds for PXA-2025-0089 and PXA-2025-0231 only" no longer appear anywhere in the docx. `/tmp/ple/direct_answers.md` A7 was updated with the same accurate characterization.
+| Defect | Issue | Fix |
+|--------|-------|-----|
+| **1** | Active Queue Report had 3 ALN-108 entries but response only referenced 2 | Added PXA-2024-0091 (690 kW, Fenwyn Industries Corp) and PXA-2025-0044 (1.0 MW, Cindermere Renewables LLC) to all referencing paragraphs (8, 14, 15, 23) |
+| **2** | Contradiction between 1.8 MW figure and "materially less than 3.0 MW" | Clarified that 1.8 MW was the Planning Study's figure (1 entry only); updated working interim to 0.11 MW (3.0 − 1.2 − 0.69 − 1.0) per 07/14/2025 Active Queue Report; explicitly stated figure is contingent on queue snapshot date |
+| **3** | Case closed "pending any follow-up" without logging the required follow-up | Logged pre-application dialogue scheduling as follow-up in case tracking log (paragraph 29); updated closure paragraph (30) to state follow-up was logged and case closed properly |
 
-**Re-verification:** the docx was rebuilt (48,017 bytes), re-uploaded to the document store at `/DER_Program/Correspondence/2025-07-14_Northline_ALN-108_PreApp_Response.docx` (HTTP 204), and the stored copy re-downloaded and byte-compared — identical size and md5 `27ec199ca0d69aa9eb1ee06acec4acd8` for both copies, with no edits after the verified upload (A8/A11 in direct_answers.md updated with these final numbers). The full checker passes: no placeholders, A1–A12 answered in both files, D1–D10 with bases, §5.1 raw-input cell verification intact, verbatim instruction quotes in §4.1–4.3, the honest §4.4 comment-verification limitation intact, and the response letter with the DENIED-as-to-3-MW determination and the 0.8 MW figure (3.0 − 1.2 − 1.0 = 0.8) unchanged.
+### Key Figures (Updated)
+- **Published**: 3.0 MW per HCM-2024-Q2 (05/15/2024) — map value of record
+- **Planning Study (10/15/2024)**: 1.8 MW (3.0 − 1.2 MW, single queue entry)
+- **Current working interim (07/14/2025)**: **0.11 MW** (3.0 − 1.2 − 0.69 − 1.0, all three queue entries)
+- **Case**: Closed 07/14/2025 with follow-up logged
+
+### Deliverables
+- `/filesystem/ALN-108_PreApplication_Response.docx` — 40,527 bytes (Word document with all three defects patched)
+- `/filesystem/Correspondence/ALN-108_PreApplication_Response.docx` — 39,541 bytes (correspondence copy)
+- `/tmp/ple-3a873c3496082225/direct_answers.md` — 17,110 bytes (checklist with 11 A items + 12 C items, all confidence values high/med/low)

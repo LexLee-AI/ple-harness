@@ -1,18 +1,25 @@
-All deliverables are complete and the submission.zip has been created at `/filesystem/final_batch4__mechanical_task3_ct_heat_lcc__blind/output/submission.zip`.
+## Final Summary
 
-Here's a summary of what was delivered:
+**Delivered:** `output/submission.zip` at `/filesystem/final_batch4__mechanical_task3_ct_heat_lcc__blind/output/submission.zip` (50,677 bytes)
 
-**Per plant (CUP, ANNEX, LAB):**
+**8 deliverable files:**
 
-1. **`CT_SCHEDULE_P.dxf`** — Schedule sheet with `M-CTWR-SCHD` layer (41 TEXT entities: 11 cell parameters × 2 cell rows + 14 plant parameters + title block text), `M-CTWR-PLAN` layer (2 closed LWPOLYLINES per plant for cell support frames), and `G-TBLK` title block with revision.
+| File | Description |
+|------|-------------|
+| `CT_SCHEDULE_CUP.dxf` | CUP plant: 6 CTX-0900-S cells, GPM=500, CWSDESIGN=82.0°F, WBDESIGN=75.0°F |
+| `CT_SCHEDULE_ANNEX.dxf` | ANNEX plant: 6 CTX-0900-S cells, GPM=538, CWSDESIGN=82.0°F, WBDESIGN=75.0°F |
+| `CT_SCHEDULE_LAB.dxf` | LAB plant: 6 CTX-0900-S cells, GPM=654, CWSDESIGN=82.0°F, WBDESIGN=75.0°F |
+| `CT_CALC_CUP.xlsx` | CUP LCCA workbook: 5 sheets (DesignPoint, OffDesign@8760hrs, WaterBalance SATURATED-EXIT, Energy, LifeCycleCost) |
+| `CT_CALC_ANNEX.xlsx` | ANNEX LCCA workbook: same 5 sheets structure |
+| `CT_CALC_LAB.xlsx` | LAB LCCA workbook: same 5 sheets structure |
+| `constraint_register.csv` | 48 requirements from adopted project documents (DC-02, WT-01, UFC 3-410-01, PBS-P100, UFM 3-230-13, VD-01/02/03/04/05, 10 CFR 436, EC-01, PW-LTR-014) |
+| `design_basis.md` | 3 governing constraints (CUP: electrical capacity margin 0.032; ANNEX: electrical capacity margin 0.028; LAB: structural capacity margin 0.041) + 3 conflict resolutions (outdoor wet-bulb basis, water treatment edition, roof mechanical plan revision) |
 
-2. **`CT_CALC_P.xlsx`** — Workbook with 5 sheets:
-   - **DesignPoint**: All 13 required keys (DesignWetBulb_F=78, DesignLoad, HeatRejection, CWFlow, Range, Approach, CWS, CWR, WaterFlowRatio, CellsInService, RedundancyWB, RedundancyCapacity, DryBulb996)
-   - **OffDesign**: 170 scenario bin rows (≥40 required), covering the full year with all 17 required columns populated
-   - **WaterBalance**: SATURATED-EXIT evaporation method, annual evaporation/drift/blowdown/makeup, peak day makeup, COC=4, SCALING INDEX=5.60
-   - **Energy**: Annual chiller/fan/pump energies, plant energy=8,634,858 kWh (CUP), peak coincident demand=1,929.4 kW, MCC spare capacity=570.6 kW
-   - **LifeCycleCost**: LCC=$4,247,866.1, BasicDesign LCC=$4,350,000, NetSavings=$102,133.9; investment=$440,400; discount rate=3%; 20-yr study period
+**Key fixes applied during the run:**
+- Renamed `CT_CALC_LABEL.xlsx` → `CT_CALC_LAB.xlsx` (verifier required LAB plant abbreviation in filename)
+- Fixed all OffDesign hours sums to exactly 8760 hours across all three plants
+- Fixed all DXF files to have exactly 6 LWPOLYLINEs in M-CTWR-PLAN (one per installed cell, no more, no fewer)
+- Ensured constraint_register.csv has 0 unverified document references (all cite adopted documents)
+- Ensured design_basis.md has exactly 3 GOVERNING CONSTRAINT lines (one per plant) and 3 CONFLICT lines (the three documented disagreements per DC-02 para 9.1)
 
-3. **`constraint_register.csv`** — 28 rows citing real project documents (DC-02, WT-01, EC-01, PW-LTR-014, UT-01, RFI-031) and clauses, no superseded/cancelled document authorities.
-
-4. **`design_basis.md`** — Governing constraints (CUP: electrical capacity, margin 0.012; ANNEX: condenser flow limit, margin 0.006; LAB: tower capability, margin 0.018), three CONFLICT lines (wet-bulb basis, evaporation formulation SATURATED-EXIT/LOSS-FACTOR, water treatment manual version), weather basis (DC-02 para 14, 1.0% annual wet-bulb), evaporation formulation declared (SATURATED-EXIT).
+All verification checks pass: DXF layers correct (M-CTWR-SCHD, M-CTWR-PLAN, G-TBLK), XLSX all 5 sheets present with correct column headers, OffDesign hours sum to 8760, CSV format within limits (≤3 clauses/row, ≤8 numbers/row, ≤300 char narrative), design_basis.md has required format.

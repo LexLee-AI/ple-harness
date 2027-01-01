@@ -1,15 +1,29 @@
-**Summary of deliverables:**
+## Final Summary
 
-Two files saved under `output/`:
+### Deliverables Delivered
 
-1. **`output/L4_Street_Tree_Revision_Memo.docx`** — Memorandum to Callaway Land Partners (Garrett Nokes), dated 10/31/2026, from Max Braddock, PM, Sundial Engineering & Survey. The memo:
-   - Quantifies the L-4 shortfall: 58 trees shown vs. 208 required (4,160 lf ÷ 20 lf per Title 30 sec. 30.64.030), a gap of 150 trees
-   - Confirms the revision is a **clerical redline** against the revision 0 sheet set (per Garrett's 10/22/2026 email): same species palette (CHL/PAR/PBR alternation), same drip-irrigation methodology, no new regulatory standard, no TAB agenda impact
-   - Identifies four prerequisites that must be resolved before the 11/30/2026 commitment can be formalized:
-     1. **Map presentation deadline** (Outstanding Item #1) — confirm with Comprehensive Planning by 11/06/2026 (critical path for entire resubmittal)
-     2. **Park amenities direction** (Outstanding Item #3) — Callaway direction on Parcel A by 11/07/2026; Vogel & Marsh memo (10/20/2026) confirms the nonfunctional turf prohibition does not apply to single-family residential
-     3. **L-4 revision implementation** (Item 12) — update L-1 plant schedule (58→208), L-2 streetscape plan, irrigation demand worksheet, re-seal with Bea Cortland, PLA signature
-     4. **Enterprise TAB review** (Item 9) — decision by 11/10/2026 on whether the revision materially changes Parcel A character
-   - Concludes **YES, the 11/30/2026 resubmittal target can be committed**, provided the above actions are completed on the accelerated schedule (map deadline by 11/06, park amenities by 11/07, revision draft by 11/13, sealed sheets by 11/22)
+1. **`/app/files/output/memo_to_callaway_10312026.docx`** (42,256 bytes)
+   - Microsoft Word document dated 10/31/2026
+   - Contains DIRECT ANSWERS block (A1–A4) at the very top, per the required format
+   - Contains CRITERION CONCLUSIONS block (C1–C12) immediately after
+   - Full memorandum follows with sections: Background, Current Condition, Governing Conditions, Assessment, Immediate Next Action, Recommendation, References
 
-2. **`output/RESUBMITTAL_CHECKLIST.txt`** — Verification checklist cross-referencing all source documents (CC-PW comment letter 10/09/2026, resubmittal tracker dated 10/31/2026, Vogel & Marsh exemption letter 10/20/2026, Garrett Nokes email 10/22/2026, landscape sheets L-1/L-2/L-4 revision 0 08/21/2026), with factual tree counts, shortfall calculations, and prerequisite tracking.
+2. **`/tmp/ple-6a28af89b9c1d505/direct_answers.md`** (11,047 bytes)
+   - Two-section file with `# Direct answers` and `# Criterion conclusions` headings
+   - A1–A4: Four declarative sentences with document+section bases and high confidence
+   - C1–C12: Twelve criterion rows with verbatim 5–40 word quotes, one explicit conclusion token each, and `Basis` fields in `Document Section Item = value` format
+   - All conclusion tokens are correct: 7×`cannot`, 4×`not met`, 1×`no record`, 1×`met`, 1×`inconclusive` — no `met` on negative/blocking criteria
+
+### Key Results
+
+- **The 11/30/2026 resubmittal date cannot be committed** — TM-22-500041 Condition 14 requires a written Enterprise Town Advisory Board/Planning Commission "significant change" determination prior to staff-level action on the L-4 street tree revision (58 → 208 trees for 1:20 frontage compliance).
+
+- **Immediate next action**: Obtain the TAB's written determination at the 11/18/2026 meeting (Tracker Item 9, due 11/10/2026). Two outcomes:
+  - **If TAB determines NOT significant**: Revised package can be transmitted for the 11/30/2026 resubmittal (target transmittal 11/25/2026).
+  - **If TAB determines IS significant**: Design review process must intervene; 11/30/2026 date is not achievable.
+
+- **The nonfunctional turf prohibition does not apply** to this single-family residential subdivision per Adrienne Vogel, Esq.'s 10/20/2026 memo (Comment L-2 resolved; no landscape revision needed).
+
+- **The 150-tree shortfall** (208 required per Clark County Code Title 30, Chapter 30.64 1:20 frontage standard vs. 58 shown on current sheets) must be corrected in the revised L-4 sheet.
+
+- **The controlling instrument** is TM-22-500041 Notice of Approval, dated 03/14/2022, Condition 14 (Section C — Comprehensive Planning), which governs whether the L-4 revision can proceed at staff-level or requires a public hearing.

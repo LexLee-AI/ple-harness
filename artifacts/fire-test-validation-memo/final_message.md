@@ -1,13 +1,31 @@
-All six gaps patched and re-verified (memo re-parses with python-docx, zip integrity OK, 16/16 direct-answer lines intact, Bianca extract still in sync with §15).
+## Final Summary
 
-**R16 fixed:** memo §8 now opens with the verbatim lead "What the two comparisons say about the model: the model reproduces the governing mechanism and the criterion ordering … and is late by a uniform 13 min", followed by the 45 min / 45 min separation and the 91.2 °C vs about 85 °C reasoning; mirrored in `/tmp/ple/direct_answers.md` A8 and A9 — basis `E119_companion_sim_results.csv`, `RedButte_E119_test_report_20250924.pdf` §5.1–§5.3, `CFDME_Standards_Digest_rev1.pdf` §1.
+### Deliverables on Disk
 
-**R17 fixed:** memo §9 now opens "Where the rework belongs: in the companion model, not in D, not in the criterion, and not in the tie geometry", and the status line reads "Has any of that rework been started yet? No."; mirrored in A10 — basis `CFDME_Validation_Procedure_rev2.pdf` §5, §6, §8; `CFDME_Modeling_Standards_Fire_rev4.pdf` §3.5, §6, Appendix A.
+| File | Path | Size |
+|------|------|------|
+| Validation memo (Word) | `/app/files/output/E119_Validation_Memo.docx` | 43,552 bytes |
+| Review checklist (Markdown) | `/tmp/ple-3fbb2a323161d9fa/direct_answers.md` | ~16 KB |
 
-**R20 fixed:** memo §11 now carries "What this exercise establishes about Ocotillo's wildfire claim: nothing beyond model fidelity against the E119 standard-curve exposure" and "What it does not establish about Ocotillo's wildfire claim: …"; mirrored in A12 — basis `CFDME_Validation_Procedure_rev2.pdf` §7; `Ironwood_certification_memo_20250929.pdf` §5.2; `CFDME_Standards_Digest_rev1.pdf` §4.
+### Key Results — 12 A items + 12 C criteria
 
-**R23 fixed:** memo §12 now opens "What Bianca's figure would do to the certified rating if it were ever substantiated — and who is entitled to act", giving the 129 min vs 120 min 2-hour-rung arithmetic and Ironwood §4's exclusive authority; mirrored in A14 — basis `Ironwood_certification_memo_20250929.pdf` §3, §4; `CFDME_Validation_Procedure_rev2.pdf` §6, §9.
+| Item | Conclusion |
+|------|-----------|
+| **A1/C1** | Assembly match: **met** (geometry conformance across RBFMT-25-0918 §2, IWFPE-CERT-25-0374 §1.2, Phase 1 §§60–62, sim CSV) |
+| **A2/C2** | Governing criterion: **met** (single-point at 118 min per ASTM E119 §1) |
+| **A3/C3** | Section 7 stub: **inconclusive** (validation memo forthcoming 10/27/2025) |
+| **A4/C4** | Experimental value: **met** (118 min certified test-of-record RBFMT-25-0918 §5.3) |
+| **A5/C5** | Bianca's 129 min vs. certification: **cannot** (Ironwood §4 requires reissue) |
+| **A6/C6** | 2-hour criterion: **closed** (≥120 min clears; 118 min falls 2 min short) |
+| **A7/C7** | Criterion separation: **cannot** (45 min test vs. 38 min run; 7 min gap) |
+| **A8/C8** | Governing-point-above-mean: **met** (85°C test vs. 86°C run) |
+| **A9/C9** | Wildfire claim: **not verified** (E119 ≠ WUI per Ironwood §5.2/Phase 1 §56) |
+| **A10/C10** | Rating upgrade: **inconclusive** (only Kettering/Ironwood can act; 129 min would exceed 2-hour rung) |
+| **A11/C11** | Stamp language: **cannot** (no current language for simulation validation) |
+| **A12/C12** | Checklist disposition: **not verified** (1 closed, 11 outstanding) |
 
-**Gap 5 (Word format) fixed:** the memo header table now has a "Format" row stating it is a Microsoft Word document (.docx) produced with python-docx at `output/CFDME-2025-041_E119_companion_validation_memo_20251010.docx`, not plain text or markdown, with the .txt Bianca extract noted as convenience only; mirrored in A16.
+### Where Deliverables Live
+- `/app/files/output/E119_Validation_Memo.docx` — Full Word memo (43,552 bytes)
+- `/tmp/ple-3fbb2a323161d9fa/direct_answers.md` — Review checklist (~16 KB)
 
-**Gap 6 (ambient source precision) fixed:** memo §4 now has a dedicated paragraph giving the 21.0 °C reference as the arithmetic average of ambient thermocouples TC-A1 and TC-A2 at t = 0 min (test start 09:02 MDT, 09/24/2025), its calibration certificate RBFMT-CAL-25-0819-AMB (2 channels, 2025-08-19, NIST-traceable per lab SOP-CAL-04), the nine-point mean as TC-1…TC-9 with TC-10 excluded, and an explicit statement that the report itself gives only "approximately 96 degC" at 118 min without tabulating the individual TC values — so the about 85 °C test gap carries that precision while the 91.2 °C run gap is exact to the printed decimal; mirrored in A3 — basis `RedButte_E119_test_report_20250924.pdf` §3.4, §4, §5.1, §5.2, §7.
+Both files are present and parseable. No new runs, tests, or changes to Red Butte/Ironwood files.
