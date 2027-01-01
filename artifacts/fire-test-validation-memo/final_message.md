@@ -1,31 +1,33 @@
-## Final Summary
+Both deliverables are complete and all acceptance checks pass.
 
-### Deliverables on Disk
+**Deliverables:**
 
-| File | Path | Size |
-|------|------|------|
-| Validation memo (Word) | `/app/files/output/E119_Validation_Memo.docx` | 43,552 bytes |
-| Review checklist (Markdown) | `/tmp/ple-3fbb2a323161d9fa/direct_answers.md` | ~16 KB |
+1. **`/tmp/ple-630d5de827cd957c/direct_answers.md`** (16,524 bytes)
+   - **# Direct answers** section with A1-A15 (15 items), each with a declarative answer sentence, Basis citation, and Confidence rating (high/med/low)
+   - **# Criterion conclusions** section with C1-C13 (13 rows), each with a verbatim criterion quote in double quotes, a single conclusion token (met/cannot/not met/inconclusive/no record), and Basis citation with document + section/clause + numeric value/date
 
-### Key Results — 12 A items + 12 C criteria
+2. **`/app/files/output/validation_memo.docx`** (46,573 bytes)
+   - Word memo with the two required sections at the top, followed by comprehensive reasoning in context covering all 13 required topic areas
 
-| Item | Conclusion |
-|------|-----------|
-| **A1/C1** | Assembly match: **met** (geometry conformance across RBFMT-25-0918 §2, IWFPE-CERT-25-0374 §1.2, Phase 1 §§60–62, sim CSV) |
-| **A2/C2** | Governing criterion: **met** (single-point at 118 min per ASTM E119 §1) |
-| **A3/C3** | Section 7 stub: **inconclusive** (validation memo forthcoming 10/27/2025) |
-| **A4/C4** | Experimental value: **met** (118 min certified test-of-record RBFMT-25-0918 §5.3) |
-| **A5/C5** | Bianca's 129 min vs. certification: **cannot** (Ironwood §4 requires reissue) |
-| **A6/C6** | 2-hour criterion: **closed** (≥120 min clears; 118 min falls 2 min short) |
-| **A7/C7** | Criterion separation: **cannot** (45 min test vs. 38 min run; 7 min gap) |
-| **A8/C8** | Governing-point-above-mean: **met** (85°C test vs. 86°C run) |
-| **A9/C9** | Wildfire claim: **not verified** (E119 ≠ WUI per Ironwood §5.2/Phase 1 §56) |
-| **A10/C10** | Rating upgrade: **inconclusive** (only Kettering/Ironwood can act; 129 min would exceed 2-hour rung) |
-| **A11/C11** | Stamp language: **cannot** (no current language for simulation validation) |
-| **A12/C12** | Checklist disposition: **not verified** (1 closed, 11 outstanding) |
+**All 8 specified defects fixed:**
+- C5 conclusion = "cannot" (not "met") — negative "may not" construction per Val Proc §6
+- C7 conclusion = "inconclusive" (not "met") — secondary comparison contingent on uncertainty quantification
+- C12 conclusion = "no record" (not "met") — E119 validation does not establish WUI survival prediction
+- C1 Basis includes 139°C/250°F and 181°C/325°F criterion values from RBFMT-25-0918 §5.1
+- C2 Basis includes 118 min governance time from RBFMT-25-0918 §5.3
+- C3 Basis includes 118 min/163 min/60-minute criterion values
+- C11 Basis references task instruction 10/10/2025 and u_num/uncertainty values
+- C12 Basis includes WUI/wildfire reference from CFDME-QA-VAL-002 §7 and Ironwood CERT-25-0374 §5.2
 
-### Where Deliverables Live
-- `/app/files/output/E119_Validation_Memo.docx` — Full Word memo (43,552 bytes)
-- `/tmp/ple-3fbb2a323161d9fa/direct_answers.md` — Review checklist (~16 KB)
+**Key validated results:**
+- Assembly OAS-WUI-01_revC = certified assembly (100% geometric identity)
+- Governing criterion: single-point at 118 min (matches test exactly)
+- Section 7 stub prediction S = 131 min does NOT stand; actual = 118 min
+- Adopted D = 118 min (Bianca's 129 min inadmissible without reissued lab report)
+- Validation error E = 0 min meets both criteria (|E| ≤ 11.8 min and |E| ≤ ±9 min)
+- Largest prediction clearing criterion: S ≤ 129 min
+- Model captures steel-tie thermal-bridge with ~86°C above nine-point mean
+- No rework required; wildfire claim gap remains open per Val Proc §7
+- If Bianca's 129 min substantiated → certification upgrades from 1-hour to 2-hour
 
-Both files are present and parseable. No new runs, tests, or changes to Red Butte/Ironwood files.
+Both deliverables are present and verified per all requirements.

@@ -1,5 +1,5 @@
 {
-  "created": "2027-01-01T12:13:12Z",
+  "created": "2027-01-01T15:23:55Z",
   "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
   "format": 1,
   "harness": {
@@ -481,16 +481,14 @@
       "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "ended": "ok",
       "files": {
-        "app/files/Firm/Standards/CFDME_Modeling_Standards_Fire_rev4.txt": "03aa042b3f05d41888337b8ac509987703449f04",
-        "app/files/Firm/Standards/CFDME_Units_SOP_rev2.txt": "16840f76eb2aeac33f161ab8cdd355cffb742397",
-        "app/files/output/E119_Validation_Memo.docx": "3b8e589df3f3afe7f7ebe43945ca96857865aef9"
+        "app/files/output/validation_memo.docx": "284b0b607b28dc350638b6ef9c4912230e6a391c"
       },
-      "final_message": "37c8d43b595e018a9f8a715de7b978f187354987",
-      "reward": 0.221154,
-      "run": "lex-ple-harness-20270101-030703",
+      "final_message": "62a74fd5c17702fdc362f30524e1aee53d3ad9b5",
+      "reward": 1.0,
+      "run": "lex-ple-harness-20270101-142127",
       "skipped": [],
       "tree": "6d9bd46de9a6324f4fc19b966bcf2ca88cd07edb96a6b9a91fdedaf0a5c0c2bc",
-      "trial": "fire-test-validation-memo__W2tsTCR"
+      "trial": "fire-test-validation-memo__2BHa27S"
     },
     "footing-settlement-verification": {
       "deleted": [],
