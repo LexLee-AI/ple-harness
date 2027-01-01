@@ -10,7 +10,7 @@ The submitted tree is **not** the current development head. Any reproduction or 
 
 ## Master has advanced beyond the submitted SHA
 
-- **Current `master`:** `f54dae6768a9c6749230faf5743d70294d94c1a4` (docs-only writeup correction). Earlier master history includes the P2 CFEC/evidence/budget machinery (`98c9ea96`, `1634da8b`, `129a8e5c`, `ddbe92ab`, `59f3fba5`; CFEC switches default off) and `daff7364` (P1-84 final gate, negative canary, not in the submitted tree). None of these master commits is part of the submitted branch or claimed as re-checked by kit run `53142202481`.
+- **Current `master`:** documentation-only writeup commits after the submitted SHA (see `git log master`; none is part of the submitted commit). Earlier master history includes the P2 CFEC/evidence/budget machinery (`98c9ea96`, `1634da8b`, `129a8e5c`, `ddbe92ab`, `59f3fba5`; CFEC switches default off) and `daff7364` (P1-84 final gate, negative canary, not in the submitted tree). None of these master commits is part of the submitted branch or claimed as re-checked by kit run `53142202481`.
 - History of the submission line:
   1. `0b5249d2bafdb5a7269575ac3efc9cfeb472cfd8` — v6.9 harness tree `6d9bd46d…` (lineage through P1-83).
   2. `bda7ccd1c6de5765d95e730a5758e766cc6c457f` — refreshed all 29 `artifacts/` under the unchanged harness tree and updated writeup docs.
