@@ -188,24 +188,30 @@ def test_default_path_investigation_one_nudge_edit_keeps_two():
     assert a._incomplete_final_investigation_nudges == 1
     assert getattr(a, "_incomplete_final_nudges", 0) == 0
 
-    # P1-31 edit plan still gets the original 2-nudge default budget.
+    # P1-31 edit plans get the bounded INCOMPLETE_FINAL_NUDGES default budget.
     b = _agent()
     edit_msg = "Now I understand the API. Let me rewrite the entire solution.py:"
-    assert asyncio.run(b.nudge_incomplete_final(edit_msg, 600)) is True
-    assert asyncio.run(b.nudge_incomplete_final(edit_msg, 600)) is True
+    for _ in range(serve.INCOMPLETE_FINAL_NUDGES):
+        assert asyncio.run(b.nudge_incomplete_final(edit_msg, 600)) is True
     assert asyncio.run(b.nudge_incomplete_final(edit_msg, 600)) is False
-    assert b._incomplete_final_nudges == 2
-    assert len(b.messages) == 2
+    assert b._incomplete_final_nudges == serve.INCOMPLETE_FINAL_NUDGES
+    assert len(b.messages) == serve.INCOMPLETE_FINAL_NUDGES
 
-    # Investigate-and-fix repair plans are edit-kind too (2 nudges).
+    # "restore" is an edit verb (2027-01-02 data-center/lv early-stop fix).
+    r = _agent()
+    assert asyncio.run(r.nudge_incomplete_final(
+        "I see the issue - I over-simplified the files. Let me restore the full, correct content:",
+        600)) is True
+    assert r._incomplete_final_nudges == 1
+
+    # Investigate-and-fix repair plans are edit-kind too.
     c = _agent()
-    assert asyncio.run(c.nudge_incomplete_final(
-        "Let me investigate and fix.", 600)) is True
-    assert asyncio.run(c.nudge_incomplete_final(
-        "Let me investigate and fix.", 600)) is True
+    for _ in range(serve.INCOMPLETE_FINAL_NUDGES):
+        assert asyncio.run(c.nudge_incomplete_final(
+            "Let me investigate and fix.", 600)) is True
     assert asyncio.run(c.nudge_incomplete_final(
         "Let me investigate and fix.", 600)) is False
-    assert c._incomplete_final_nudges == 2
+    assert c._incomplete_final_nudges == serve.INCOMPLETE_FINAL_NUDGES
 
 
 def test_explicit_limit_and_negatives_and_low_time():
@@ -274,10 +280,10 @@ def test_r203c_colon_variants_and_colon_false_suppression():
         assert frag, s
         assert kind == "edit", (s, kind)
         agent = _agent()
-        assert asyncio.run(agent.nudge_incomplete_final(s, 600)) is True
-        assert asyncio.run(agent.nudge_incomplete_final(s, 600)) is True
+        for _ in range(serve.INCOMPLETE_FINAL_NUDGES):
+            assert asyncio.run(agent.nudge_incomplete_final(s, 600)) is True
         assert asyncio.run(agent.nudge_incomplete_final(s, 600)) is False
-        assert agent._incomplete_final_nudges == 2
+        assert agent._incomplete_final_nudges == serve.INCOMPLETE_FINAL_NUDGES
     # URL / time / ratio colons must not suppress a legitimate short plan.
     for s in (
         "Let me check https://example.com/model.ifc and then continue.",

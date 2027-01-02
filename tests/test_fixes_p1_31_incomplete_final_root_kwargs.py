@@ -91,10 +91,11 @@ def test_nudge_incomplete_final():
     assert "[harness gate]" in c and "not a final answer" in c.lower(), c
     assert "call the needed tool" in c and "Let me rewrite" in c, c
     assert a.logs and "incomplete final answer nudge #1" in a.logs[0], a.logs
-    assert asyncio.run(a.nudge_incomplete_final(msg, 600)) is True
-    assert len(a.messages) == 2
+    for i in range(serve.INCOMPLETE_FINAL_NUDGES - 1):
+        assert asyncio.run(a.nudge_incomplete_final(msg, 600)) is True
+    assert len(a.messages) == serve.INCOMPLETE_FINAL_NUDGES
     assert asyncio.run(a.nudge_incomplete_final(msg, 600)) is False
-    assert len(a.messages) == 2
+    assert len(a.messages) == serve.INCOMPLETE_FINAL_NUDGES
     # Low time: no nudge (the finish path must run).
     b = _nudge_agent(left=30, margin=60)
     assert asyncio.run(b.nudge_incomplete_final(msg, 30)) is False

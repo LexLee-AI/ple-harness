@@ -6407,7 +6407,7 @@ FINAL_SELFCHECK_PROMPT = (
 # never rewritten and the task scored 0.  Such an unfinished action statement
 # is not a final summary: nudge the worker to call the tool it just described.
 INCOMPLETE_FINAL_NUDGES = max(
-    0, int(os.environ.get("INCOMPLETE_FINAL_NUDGES", "2"))
+    0, int(os.environ.get("INCOMPLETE_FINAL_NUDGES", "8"))
 )
 # P1-45 R203b: pure investigation-plan finals ("Now let me read ...") get a
 # single bounded nudge by default (separate counter), and only a genuinely
@@ -15559,7 +15559,8 @@ class Agent:
     edit_verbs = (
         r"fix|rewrite|repair|patch|update|edit|modify|adjust|correct|"
         r"revise|replace|regenerate|write|create|move|remove|delete|add|"
-        r"insert|change|apply|implement|finish|complete"
+        r"insert|change|apply|implement|finish|complete|restore|recreate|"
+        r"rebuild|overwrite|refactor|redo|rework|reproduce"
     )
     inv_zh = r"检查|查看|验证|分析|审查|阅读|理解|排查|调查|核对"
     edit_zh = (
@@ -15644,7 +15645,8 @@ class Agent:
     tail = last[-600:]
     cue = re.search(
         r"(?i)\b(let me|let's|i'll|i will|i'm going to|i am going to|"
-        r"i'm now going to|now i(?:'ll| will)|i need to|i should|i must|"
+        r"i'm now going to|now i(?:'ll| will)|i need to|i still need to|"
+        r"i should|i must|"
         r"i have to|next,?\s+i|then,?\s+i|first,?\s+i|time to)\s+"
         r"(?:(?:just|now|first|also|still|carefully|thoroughly|closely|"
         r"quickly|again|please|need to|have to|should|must)\s+)*"
