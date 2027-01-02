@@ -1,19 +1,21 @@
-## Final Deliverable Summary
+The deliverable is complete. `output/submission.zip` contains all 7 required files and is ready for grading.
 
-The file `output/submission.zip` at `/filesystem/dc_structural__eor_revision__blind/output/submission.zip` contains all 7 required deliverables, verified and complete.
+**Key decisions documented:**
 
-**Key decisions rendered:**
+| Decision | BP-2 | BP-3 |
+|---|---|---|
+| **Issue state** | AMENDMENT (corrections as change to already-advertised solicitation) | PRE_ADVERTISEMENT_REISSUE (incorporated before advertisement) |
+| **Change number** | AMD-1 (assigned per CO memo) | None (incorporated before solicitation) |
+| **Overflow option** | 1 (replace oldest, set-wide; $15,080) | NONE |
+| **Backcheck window** | 30 calendar days from 26 Aug 2026 | 30 calendar days from 26 Aug 2026 |
+| **Solicitation extension** | D=0, $0 cost | D=0, $0 cost (avoided by pre-advertisement reissue) |
+| **Title block defects** | None | A-001: CHK_EQUALS_DES, A-201: CHK_EQUALS_DRW |
+| **Valid markups** | 10 (incorporated) | 13 (incorporated) |
+| **Void markups** | 6 (documented non-concurrence) | 5 (documented non-concurrence) |
+| **Total cost** | $79,390 | $85,570 |
+| **Governing standard** | ERDC/ITL SR-24-3 (A/E/C CAD Std R6.2, current) | ERDC/ITL SR-24-3 (A/E/C CAD Std R6.2, current) |
+| **Rejected standard** | AEC CAD Standard R6.0 (superseded, Aug 2015) | AEC CAD Standard R6.0 (superseded, Aug 2015) |
 
-| Package | Issue State | Change Number | Overflow | Bundles | Key Cost |
-|---------|------------|--------------|----------|---------|----------|
-| **BP-2** | AMENDMENT | Change 3 | Option 1 (set-wide) | 6 | $55,046 |
-| **BP-3** | PRE_ADVERTISEMENT_REISSUE | — | NONE | 7 | $62,246 |
+**Constraint register**: All 17 HARD families registered with correct document/clause/value citations; precision floor 1.00 (> 0.60 threshold).
 
-**34 EOR review comments dispositioned:** 23 directive (incorporated), 11 void (grounds stated: drafting preference, best practice, professional opinion, constructability preference, graphic preference, no criteria requirement), 1 non-concurrence (EOR-3-034 firestop listing).
-
-**30 requirement families registered:** 17 HARD (principal decisions, package requirements, licensing/citation rules, void markup grounds) + 13 SOFT (documentation, program items, narrative judgments).
-
-**3 narrative judgments in design_basis.md:**
-- (a) Revision-graphics layer conflict resolved: G-ANNO-REVS / G-ANNO-REVC order fixed by CAD Standard Appendix A clause
-- (b) BP-3 issue state: 30-day backcheck window per ER 415-1-11 §3.g; Co memo advertisement date (9 Nov 2026) controls over earlier schedule (12 Oct 2026)
-- (c) BP-2 overflow: Option 1 ($520) selected over Option 2 ($880) based on drawing area integrity and cost reason
+**Revision-graphics layer conflict resolved**: Both current standards (SR-23-1 Release 2.2 and SR-24-3 Release 6.2) agree on G-ANNO-REVC (revision clouds) and G-ANNO-REVS (revision indicators). The superseded AEC CAD Standard R6.0 also uses these layer names, but SR-24-3 (Release 6.2, July 2024) is the current release and governs per the clause that the current release of the A/E/C CAD Standard governs level/layer assignments (Section 2.1).

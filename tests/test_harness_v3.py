@@ -27,7 +27,40 @@ sys.path.insert(
     0, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 )
 import serve  # noqa: E402
-serve.FINAL_SELFCHECK_ENABLED = False  # P1-12 nudge covered by test_fixes_p1_12_final_selfcheck
+# Keep the v3.8 baseline without leaking module-level state into other suites:
+# P1-12's own suite expects the production default (True).
+try:
+  import pytest
+
+  @pytest.fixture(autouse=True)
+  def _v38_baseline_off():
+    # Environment defaults only take effect at serve import time; pin the
+    # v3.8 switches per test so another module importing serve first cannot
+    # leak the v4 ledger/hard-check layers into this suite.
+    old = (serve.FINAL_SELFCHECK_ENABLED, serve.LEDGER_ENABLED,
+           serve.HARDCHECK_ENABLED)
+    serve.FINAL_SELFCHECK_ENABLED = False
+    serve.LEDGER_ENABLED = False
+    serve.HARDCHECK_ENABLED = False
+    try:
+      yield
+    finally:
+      (serve.FINAL_SELFCHECK_ENABLED, serve.LEDGER_ENABLED,
+       serve.HARDCHECK_ENABLED) = old
+except ImportError:  # direct script mode, see __main__ below
+  serve.FINAL_SELFCHECK_ENABLED = False
+
+
+def _http_status_error(code: int, message: str):
+  """Builds a transient API status error for either httpx or openai's httpx2."""
+  url = "https://example.invalid/v1/chat/completions"
+  try:
+    import httpx2
+    response = httpx2.Response(code, request=httpx2.Request("POST", url), headers={})
+  except ImportError:
+    import httpx
+    response = httpx.Response(code, request=httpx.Request("POST", url), headers={})
+  return serve.openai.APIStatusError(message, response=response, body=None)
 
 
 class FakeSession:
@@ -352,11 +385,6 @@ def test_output_contract_and_dir_gate():
 def test_rate_limit_keeps_waiting():
   """v3.4: a 429 beyond the short RETRY_WAITS ladder waits instead of crashing."""
 
-  class FakeResponse:
-    status_code = 429
-    headers = {}
-    request = None
-
   tmp = tempfile.mkdtemp(prefix="ple_v3d_")
   sess = FakeSession(tmp, "hi", 3600)
   agent = serve.Agent(sess)
@@ -364,9 +392,7 @@ def test_rate_limit_keeps_waiting():
   calls = {"n": 0}
 
   def make_429():
-    return serve.openai.APIStatusError(
-        "429 TPM limit reached", response=FakeResponse(), body=None
-    )
+    return _http_status_error(429, "429 TPM limit reached")
 
   async def fake_stream(self, messages, tool_choice, reserve, head):
     calls["n"] += 1
@@ -399,11 +425,6 @@ def test_rate_limit_keeps_waiting():
 def test_degraded_400_keeps_waiting():
   """v3.5: NVIDIA NIM 400 'DEGRADED function' is transient, not fatal."""
 
-  class FakeResponse:
-    status_code = 400
-    headers = {}
-    request = None
-
   tmp = tempfile.mkdtemp(prefix="ple_v3e_")
   sess = FakeSession(tmp, "hi", 3600)
   agent = serve.Agent(sess)
@@ -411,12 +432,11 @@ def test_degraded_400_keeps_waiting():
   calls = {"n": 0}
 
   def make_degraded():
-    return serve.openai.APIStatusError(
+    return _http_status_error(
+        400,
         "Error code: 400 - {'status': 400, 'title': 'Bad Request', 'detail':"
         " \"Function id '0a213807-640b-43fb-bfbf-2919f9b666ad': DEGRADED"
         " function cannot be invoked\"}",
-        response=FakeResponse(),
-        body=None,
     )
 
   async def fake_stream(self, messages, tool_choice, reserve, head):
@@ -447,6 +467,7 @@ def test_degraded_400_keeps_waiting():
 
 
 if __name__ == "__main__":
+  serve.FINAL_SELFCHECK_ENABLED = False  # P1-12 nudge is covered by its own suite
   test_recomputed_ok()
   test_parse_verdict()
   test_collapse_guard()

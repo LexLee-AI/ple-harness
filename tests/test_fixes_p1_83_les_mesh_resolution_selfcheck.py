@@ -867,8 +867,15 @@ def test_b1_cross_sentence_band_and_old_artifact_replay():
 
     artifact = os.path.join(ROOT, OLD_ARTIFACT_REL)
     assert os.path.isfile(artifact), artifact
-    with zipfile.ZipFile(artifact) as zf:
-        xml = zf.read("word/document.xml").decode("utf-8")
+    with open(artifact, "rb") as fh:
+        raw = fh.read()
+    if raw[:2] == b"PK":
+        with zipfile.ZipFile(artifact) as zf:
+            xml = zf.read("word/document.xml").decode("utf-8")
+    else:
+        # The committed les-mesh artifact is Word 2003 flat XML with a .docx
+        # suffix; accept it as XML so this replay test checks the actual artifact.
+        xml = raw.decode("utf-8")
     xml = re.sub(r"</w:p>", "\n", xml)
     text = html.unescape(re.sub(r"<[^>]+>", "", xml))
     codes = _codes(text)
