@@ -1,5 +1,5 @@
 {
-  "created": "2027-01-01T15:23:55Z",
+  "created": "2027-01-01T18:48:31Z",
   "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
   "format": 1,
   "harness": {
@@ -465,16 +465,16 @@
     "fire-solve-convergence": {
       "deleted": [],
       "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
-      "ended": "ok; graded again from its deliverables",
+      "ended": "ok",
       "files": {
-        "filesystem/CFDME-2025-041_transient_solve_disposition_revA.docx": "f79563c1be43d1a440a35e6f7d2f188d02b3d1bf"
+        "filesystem/CFDME-2025-041_transient_solve_disposition_revA.docx": "aac47affb88da3a8378b0c4611b9874575a975d8"
       },
-      "final_message": "10690fb5841e8b730eb7438aba4446b1262045d7",
-      "reward": 0.658915,
-      "run": "lex-ple-harness-20261231-230000",
+      "final_message": "c77c729531f090f17df47ff5fd06039a1f8d14a4",
+      "reward": 0.930233,
+      "run": "lex-ple-harness-20270101-174955",
       "skipped": [],
       "tree": "6d9bd46de9a6324f4fc19b966bcf2ca88cd07edb96a6b9a91fdedaf0a5c0c2bc",
-      "trial": "fire-solve-convergence__hxkVSUU"
+      "trial": "fire-solve-convergence__Phmona3"
     },
     "fire-test-validation-memo": {
       "deleted": [],
