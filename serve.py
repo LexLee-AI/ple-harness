@@ -16036,8 +16036,13 @@ class Agent:
     if not frag:
       return False
     if kind == "investigation":
-      if not await self._p145_investigation_deliverable_guard():
-        return False
+      # A colon-terminated plan with no result details ("Let me verify all
+      # deliverables are correct:") is unfinished even after a deliverable
+      # was updated; the deliverable-state guard only distinguishes completed
+      # summaries from plans, not a dangling colon.
+      if not str(text or "").rstrip().endswith((":", "：")):
+        if not await self._p145_investigation_deliverable_guard():
+          return False
     budget = INCOMPLETE_FINAL_NUDGES if limit is None else limit
     counter_name = counter
     if (

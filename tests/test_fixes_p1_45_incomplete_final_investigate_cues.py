@@ -308,6 +308,19 @@ def test_r203c_deliverable_state_guard():
     assert asyncio.run(a.nudge_incomplete_final(FINAL_136B, 600)) is False
     assert not a.messages
     assert getattr(a, "_incomplete_final_investigation_nudges", 0) == 0
+    # ... but a colon-terminated verification plan with NO result details is
+    # still unfinished, even when a deliverable was just updated (lv-cable
+    # 2027-01-02 ended at 'Now let me verify all deliverables are correct:').
+    d = _agent()
+    d._p145_deliverable_baseline = {"/ws/output/submission.zip": (1000, 100.0)}
+
+    async def snap_updated2():
+        return {"/ws/output/submission.zip": (30000, 200.0)}
+
+    d._p145_snapshot_deliverables = snap_updated2
+    colon_plan = "All ZIP issues fixed. Now let me verify all deliverables are correct:"
+    assert asyncio.run(d.nudge_incomplete_final(colon_plan, 600)) is True
+    assert d.messages and "stopped mid-plan" in d.messages[0]["content"]
 
     # Unchanged stale model file (mtime unchanged from baseline): no
     # deliverable was produced, so the bounded investigation nudge applies.
