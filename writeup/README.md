@@ -36,7 +36,7 @@ The submitted tree is **not** the current development head. Any reproduction or 
 - Entry: `https://www.kaggle.com/competitions/physical-engineerings-last-exam/writeups/new-writeup-1797570832692` (updated in place, not recreated).
 - Title: `Daemons don't count: telemetry pitfalls and deliverable gates in a PLE harness` (78 chars). Subtitle: `Separating harness telemetry from model behavior, plus deliverable guards: fresh committed dev 9/29 tasks at or above 0.60, mean 0.3204.` (136 chars).
 - Project Description first line: `0279a962cbc1e1e8f263adf7186f8cab94a59046`; Project Link: `https://github.com/LexLee-AI/ple-harness`.
-- Body target: `writeup/WRITEUP.md` body-minus-H1 + SHA line == `writeup/KAGGLE_PACK.md` §4. After `Update Submission` on 2027-01-02, the edit form was reopened and the live textarea read back byte-for-byte equal to `KAGGLE_PACK.md` §4: 14,751 characters (14,820 UTF-8 bytes), SHA256 `57bc0cb9d839af1722486c39742744a8932fcc3c8fdc6abe2a424282ef7747ce`; Kaggle word counter 1,964 words; live copy saved at `/home/user/Doubao/chats/38458675473057282/kaggle_desc_after_20270102.txt`. Subtitle readback matches the 136-character string above. State: `Submitted!`.
+- Body target: `writeup/WRITEUP.md` body-minus-H1 + SHA line == `writeup/KAGGLE_PACK.md` §4. After `Update Submission` on 2027-01-02, the edit form was reopened and the live textarea read back byte-for-byte equal to `KAGGLE_PACK.md` §4: 14,781 characters (14,850 UTF-8 bytes), SHA256 `e6d51bec8fbd889313a1a59d851c99b02bca62b66bb01843f8416a6d55b9b783`; Kaggle word counter 1,964 words; live copy saved at `/home/user/Doubao/chats/38458675473057282/kaggle_desc_after_20270102.txt`. Subtitle readback matches the 136-character string above. State: `Submitted!`.
 
 ## Document gates
 
